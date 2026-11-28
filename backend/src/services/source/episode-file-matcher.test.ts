@@ -54,3 +54,85 @@ describe('matchEpisodeFile', () => {
     expect(matchEpisodeFile(source, 1, 1)?.videoFilePath).toBe('Pack/[Group] Show - 01.mkv');
   });
 });
+
+describe('specials (season 0) are matched by title as well', () => {
+  const show = 'Gintama';
+  const pack = (files: string[], releaseName = 'Gintama Collection') =>
+    ({ files, releaseName }) as Parameters<typeof matchEpisodeFile>[0];
+  const collection = pack([
+    'Gintama Collection/Specials/Gintama x Mameshiba [1080p]/Gintama x Mameshiba - 01.mkv',
+    'Gintama Collection/Specials/[Group] Gintama - Jump Festa 2005 Special.mkv',
+    'Gintama Collection/Specials/[Group] Gintama - Jump Festa 2014 Special.mkv',
+    'Gintama Collection/Specials/[Group] Gintama x Monster Strike - 01.mkv',
+    'Gintama Collection/Specials/[Group] Gintama x Monster Strike - 02.mkv',
+  ]);
+
+  it('refuses a special that only shares the number', () => {
+    const mameshiba =
+      'Gintama Collection/Specials/Gintama x Mameshiba [1080p]/Gintama x Mameshiba - 01.mkv';
+    expect(
+      matchChosenFile(mameshiba, 0, 1, false, { episode: 'Jump Festa 2005 Special', show })
+    ).toBeNull();
+    expect(
+      matchChosenFile('Pack/[Silver-Yasha] Gintama OAD – 02 [480p].mkv', 0, 2, false, {
+        episode: 'Jump Anime Tour 2008: Birth of White Demon',
+        show,
+      })
+    ).toBeNull();
+  });
+
+  it('finds the file carrying the title, whatever its number', () => {
+    expect(
+      matchEpisodeFile(collection, 0, 1, false, { episode: 'Jump Festa 2005 Special', show })
+        ?.videoFilePath
+    ).toBe('Gintama Collection/Specials/[Group] Gintama - Jump Festa 2005 Special.mkv');
+    // TMDB's 6 is IMDb's 9: the year tells the two Jump Festa specials apart
+    expect(
+      matchEpisodeFile(collection, 0, 6, false, { episode: 'Jump Festa 2014 Special', show })
+        ?.videoFilePath
+    ).toBe('Gintama Collection/Specials/[Group] Gintama - Jump Festa 2014 Special.mkv');
+    expect(
+      matchEpisodeFile(collection, 0, 11, false, {
+        episode: 'Gintama x Monster Strike - Episode 2',
+        show,
+      })?.videoFilePath
+    ).toBe('Gintama Collection/Specials/[Group] Gintama x Monster Strike - 02.mkv');
+  });
+
+  it('accepts the title in the name of a one-video release', () => {
+    const release = pack(
+      ['[HonokaSubs] Gintama Jump Special Anime Festa 2015 - 01 [720p].mkv'],
+      '[HonokaSubs] Gintama Jump Special Anime Festa 2015 - 01 [720p]'
+    );
+    expect(
+      matchEpisodeFile(release, 0, 7, false, { episode: 'Jump Festa 2015 Special', show })
+        ?.matchKind
+    ).toBe('single');
+    expect(
+      matchEpisodeFile(release, 0, 6, false, { episode: 'Jump Festa 2014 Special', show })
+    ).toBeNull();
+  });
+
+  it('falls back to the title without its subtitle, refusing when that is ambiguous', () => {
+    const semiFinal = pack([
+      'Gintama/10. Gintama; The Semi-Final/[mal lu zen] Gintama Special - The Semi-Final - 01 [BD 720p].mkv',
+      'Gintama/10. Gintama; The Semi-Final/[mal lu zen] Gintama Special - The Semi-Final - 02 [BD 720p].mkv',
+    ]);
+    expect(
+      matchEpisodeFile(semiFinal, 0, 18, false, {
+        episode: "Gintama: The Semi-Final - Don't Spread the Wrapping Cloth Without Thinking Ahead",
+        show,
+      })
+    ).toBeNull();
+    const theFinal = pack([
+      'Gintama (2006-2021)/11. Gintama; The Final/Gintama Movie - The Final.mkv',
+    ]);
+    expect(
+      matchEpisodeFile(theFinal, 0, 17, false, { episode: 'Gintama: The Final', show })?.matchKind
+    ).toBe('single');
+  });
+
+  it('keeps numbers alone when the catalog gives no title', () => {
+    expect(matchChosenFile('Pack/Video 2.mkv', 0, 1, false)?.matchKind).toBe('single');
+  });
+});
