@@ -22,7 +22,7 @@ import {
 } from '@shared/design-system';
 import { type MessageKey, useT } from '@shared/i18n';
 import { FocusGroup } from '@shared/navigation';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 
 import * as styles from './sourcesSetup.css';
 import { type SourceKind, SOURCES_SETUP_NAV } from './sourcesSetupNav';
@@ -138,19 +138,27 @@ export function SourcesSetup({ header, actions, initialNavId, children }: Source
   const providers = useGetProvidersQuery(undefined, { refetchOnMountOrArgChange: true });
   const [updateProvider] = useUpdateProviderMutation();
   const enabledCount = (providers.data ?? []).filter(provider => provider.enabled).length;
+  /** Bumped on every page change, so a slow addition only closes the page it was made on. */
+  const pageRef = useRef(0);
 
   const open = (next: SourceKind) => {
+    pageRef.current += 1;
     setNotice('');
     setError('');
     setKind(next);
   };
   const back = () => {
+    pageRef.current += 1;
     if (kind) setReturnTo(NAV.option(kind));
     setKind(null);
   };
 
-  /** Turns a just-added source on; a form's page then returns to the list with the outcome. */
+  /**
+   * Turns a just-added source on; a form's page then returns to the list with the outcome, unless
+   * the admin has already left it (Back, then another page whose form must stay as typed).
+   */
   const added = async (view: ProviderView, leave: boolean) => {
+    const page = pageRef.current;
     setError('');
     try {
       await updateProvider({ id: view.id, enabled: true }).unwrap();
@@ -164,7 +172,7 @@ export function SourcesSetup({ header, actions, initialNavId, children }: Source
         })
       );
     }
-    if (leave) back();
+    if (leave && pageRef.current === page) back();
   };
 
   const messages = (

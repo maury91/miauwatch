@@ -307,6 +307,43 @@ describe('ConfigWizardPage', () => {
     expect(screen.getByText('Added My addon and turned it on.')).toBeVisible();
   });
 
+  it('keeps a newer page open when an earlier addition finishes after leaving its page', async () => {
+    sourcesMocks.useGetProvidersQuery.mockReturnValue({ data: [], isLoading: false });
+    mocks.useGetConfigQuery.mockReturnValue({ data: [], isLoading: false });
+    const addStremio = vi.fn().mockReturnValue({
+      unwrap: () => Promise.resolve({ id: 'local-addon', name: 'My addon' }),
+    });
+    sourcesMocks.useAddStremioProviderMutation.mockReturnValue([addStremio, { isLoading: false }]);
+    let finishUpdate: () => void = () => {};
+    const update = vi.fn().mockReturnValue({
+      unwrap: () => new Promise<void>(resolve => (finishUpdate = resolve)),
+    });
+    sourcesMocks.useUpdateProviderMutation.mockReturnValue([update]);
+
+    render(<ConfigurationWizardPage onDismiss={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stremio addon' }));
+    fireEvent.change(screen.getByLabelText('Addon link', { selector: 'input' }), {
+      target: { value: 'https://addon.example.com/manifest.json' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add addon' }));
+    });
+    expect(update).toHaveBeenCalledWith({ id: 'local-addon', enabled: true });
+
+    // While turning it on is still pending, the admin goes back and opens another page
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sources' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Jackett or Prowlarr' }));
+    fireEvent.change(screen.getByLabelText('Name', { selector: 'input' }), {
+      target: { value: 'My Jackett' },
+    });
+    await act(async () => finishUpdate());
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Jackett or Prowlarr' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Name', { selector: 'input' })).toHaveValue('My Jackett');
+  });
+
   it("leaves a way's page with Back", () => {
     sourcesMocks.useGetProvidersQuery.mockReturnValue({ data: [], isLoading: false });
     mocks.useGetConfigQuery.mockReturnValue({ data: [], isLoading: false });
