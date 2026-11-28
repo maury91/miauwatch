@@ -1,6 +1,7 @@
 import { backfillMediaVariants } from './backfill-media-variants.migration';
 import { backfillSourceVideoVerdicts } from './backfill-source-video-verdicts.migration';
 import { backfillStreamingScores } from './backfill-streaming-scores.migration';
+import { dropSpecialEpisodeFiles } from './drop-special-episode-files.migration';
 import { encryptSensitiveColumns } from './encrypt-sensitive-columns.migration';
 import { generateMissingAvatars } from './generate-missing-avatars.migration';
 import type { Migration } from './migration.types';
@@ -21,4 +22,5 @@ export const migrations: readonly Migration[] = [
   generateMissingAvatars,
   backfillMediaVariants,
   rescoreUnseededSources,
+  dropSpecialEpisodeFiles,
 ];

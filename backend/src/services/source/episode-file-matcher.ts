@@ -16,7 +16,9 @@ export function matchEpisodeFile(
   episodeNumber: number,
   allowCombined = false
 ): EpisodeFileMatch | null {
-  const videoFiles = (source.files ?? []).filter(isVideoFile);
+  const videoFiles = (source.files ?? []).filter(
+    path => isVideoFile(path) && !isSpecialFileFor(path, seasonNumber)
+  );
   let exact = videoFiles.filter(path => {
     const identity = episodeIdentity(path, seasonNumber);
     return identity.episodes.length === 1 && identity.episodes[0] === episodeNumber;
@@ -67,12 +69,26 @@ export function matchChosenFile(
   episodeNumber: number,
   allowCombined: boolean
 ): EpisodeFileMatch | null {
-  if (!isVideoFile(path)) return null;
+  if (!isVideoFile(path) || isSpecialFileFor(path, seasonNumber)) return null;
   if (!namesAnyEpisode(path)) return { videoFilePath: path, matchKind: 'single' };
   const { episodes } = episodeIdentity(path, seasonNumber);
   if (!episodes.includes(episodeNumber)) return null;
   if (episodes.length === 1) return { videoFilePath: path, matchKind: 'single' };
   return allowCombined ? { videoFilePath: path, matchKind: 'combined' } : null;
+}
+
+/** Specials, OVAs and recaps count on their own: "Gintama Special - 01" is not episode 1. */
+const SPECIAL_FILE =
+  /(?:^|[\s[(_.-])(?:specials?|sp|ova|oad|omake|recap)(?:[\s_.-]*\d+)?(?:$|[\s\])_.-])/i;
+
+/**
+ * Whether a file is a special, OVA or recap (judged by its own name, not its folder's), which
+ * can stand for an episode only in season 0, where TMDB keeps specials.
+ */
+export function isSpecialFileFor(path: string, seasonNumber: number): boolean {
+  if (seasonNumber === 0) return false;
+  const name = (path.split('/').pop() ?? path).replace(/\.[^.]+$/, '');
+  return SPECIAL_FILE.test(name);
 }
 
 /**
