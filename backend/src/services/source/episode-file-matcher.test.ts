@@ -43,9 +43,25 @@ describe('isSpecialFileFor', () => {
     expect(isSpecialFileFor('[Group] Show - Recap.mkv', 1)).toBe(true);
     expect(isSpecialFileFor('[Group] Spectacle - 01.mkv', 1)).toBe(false);
   });
+
+  it('does not take a word of the show title for a special marker', () => {
+    expect(isSpecialFileFor('Special.Ops.S01E01.mkv', 1, 'Special Ops')).toBe(false);
+    expect(isSpecialFileFor('Special.Ops.Special.01.mkv', 1, 'Special Ops')).toBe(true);
+    expect(isSpecialFileFor('Special.Ops.S01E01.mkv', 1)).toBe(true);
+  });
 });
 
 describe('matchEpisodeFile', () => {
+  it('never falls back to a special as a combined file', () => {
+    const source = {
+      files: ['Show Special - 01.mkv'],
+      season: 1,
+      episode: 1,
+      releaseName: 'Show.S01E01E02',
+    } as Parameters<typeof matchEpisodeFile>[0];
+    expect(matchEpisodeFile(source, 1, 1, true)).toBeNull();
+  });
+
   it('skips specials numbered like the episode in a pack', () => {
     const source = {
       files: ['Pack/[Group] Show - 01.mkv', 'Pack/Specials/[Group] Show Special - 01.mkv'],
@@ -97,6 +113,24 @@ describe('specials (season 0) are matched by title as well', () => {
         show,
       })?.videoFilePath
     ).toBe('Gintama Collection/Specials/[Group] Gintama x Monster Strike - 02.mkv');
+  });
+
+  it('keeps the number of a dropped subtitle', () => {
+    expect(
+      matchEpisodeFile(pack(['Gintama x Monster Strike - 01.mkv']), 0, 11, false, {
+        episode: 'Gintama x Monster Strike - Episode 2',
+        show,
+      })
+    ).toBeNull();
+  });
+
+  it('reads a dotted release name whole, its last part being no extension', () => {
+    expect(
+      matchEpisodeFile(pack(['video.mkv'], 'Gintama.Jump.Festa.2015'), 0, 7, false, {
+        episode: 'Jump Festa 2015 Special',
+        show,
+      })?.videoFilePath
+    ).toBe('video.mkv');
   });
 
   it('accepts the title in the name of a one-video release', () => {

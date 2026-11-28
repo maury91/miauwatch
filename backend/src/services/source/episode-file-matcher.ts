@@ -24,7 +24,7 @@ export function matchEpisodeFile(
   titles: EpisodeTitles = {}
 ): EpisodeFileMatch | null {
   const videoFiles = (source.files ?? []).filter(
-    path => isVideoFile(path) && !isSpecialFileFor(path, seasonNumber)
+    path => isVideoFile(path) && !isSpecialFileFor(path, seasonNumber, titles.show)
   );
   const special = specialTitleVariants(seasonNumber, titles);
   if (special) return matchSpecialFile(source, videoFiles, special);
@@ -61,7 +61,7 @@ export function matchEpisodeFile(
     source.episode === episodeNumber &&
     /(?:e\d{1,3}\s*[-&+]\s*e?\d{1,3}|e\d{1,3}e\d{1,3})/i.test(source.releaseName ?? '')
   ) {
-    const named = source.files?.find(isVideoFile) ?? null;
+    const named = videoFiles[0];
     return named ? { videoFilePath: named, matchKind: 'combined' } : null;
   }
   return null;
@@ -79,7 +79,7 @@ export function matchChosenFile(
   allowCombined: boolean,
   titles: EpisodeTitles = {}
 ): EpisodeFileMatch | null {
-  if (!isVideoFile(path) || isSpecialFileFor(path, seasonNumber)) return null;
+  if (!isVideoFile(path) || isSpecialFileFor(path, seasonNumber, titles.show)) return null;
   const special = specialTitleVariants(seasonNumber, titles);
   if (special)
     return special.some(words => namesWords(path, words))
@@ -108,7 +108,7 @@ function matchSpecialFile(
     const named = videoFiles.filter(path => namesWords(path, words));
     if (named.length === 1) return { videoFilePath: named[0], matchKind: 'single' };
     if (named.length > 1) return null;
-    if (videoFiles.length === 1 && namesWords(source.releaseName ?? '', words))
+    if (videoFiles.length === 1 && holdsWords(source.releaseName ?? '', words))
       return { videoFilePath: videoFiles[0], matchKind: 'single' };
   }
   return null;
@@ -177,29 +177,62 @@ function specialTitleVariants(seasonNumber: number, titles: EpisodeTitles): stri
   const full = distinctive(titles.episode);
   if (!full.length) return null;
   const parts = titles.episode.split(/\s+[-–]\s+|\s*:\s+/);
-  const shorter = parts.length > 1 ? distinctive(parts.slice(0, -1).join(' ')) : [];
+  // A dropped subtitle's numbers still tell specials apart ("… Monster Strike - Episode 2").
+  const shorter =
+    parts.length > 1
+      ? distinctive(
+          [
+            ...parts.slice(0, -1),
+            ...titleWords(parts.at(-1)!).filter(word => /^\d+$/.test(word)),
+          ].join(' ')
+        )
+      : [];
   return shorter.length && shorter.length < full.length ? [full, shorter] : [full];
 }
 
-/** Whether a file's own name (not its folder's) holds every one of `words`. */
+/** Whether a file's own name (not its folder's, nor its extension) holds every one of `words`. */
 function namesWords(path: string, words: string[]): boolean {
-  const name = (path.split('/').pop() ?? path).replace(/\.[^.]+$/, '');
-  const present = new Set(titleWords(name));
+  return holdsWords((path.split('/').pop() ?? path).replace(/\.[^.]+$/, ''), words);
+}
+
+/** Whether `text` (a release name: its last dotted part is no extension) holds every word. */
+function holdsWords(text: string, words: string[]): boolean {
+  const present = new Set(titleWords(text));
   return words.every(word => present.has(word));
 }
 
 /** Specials, OVAs and recaps count on their own: "Gintama Special - 01" is not episode 1. */
-const SPECIAL_FILE =
-  /(?:^|[\s[(_.-])(?:specials?|sp|ova|oad|omake|recap)(?:[\s_.-]*\d+)?(?:$|[\s\])_.-])/i;
+const SPECIAL_MARKER = /^(?:specials?|sp|ova|oad|omake|recap)\d*$/;
 
 /**
  * Whether a file is a special, OVA or recap (judged by its own name, not its folder's), which
- * can stand for an episode only in season 0, where TMDB keeps specials.
+ * can stand for an episode only in season 0, where TMDB keeps specials. The show's own title is
+ * left out first, so "Special.Ops.S01E01" of a show named "Special Ops" is a regular episode.
  */
-export function isSpecialFileFor(path: string, seasonNumber: number): boolean {
+export function isSpecialFileFor(
+  path: string,
+  seasonNumber: number,
+  showTitle?: string | null
+): boolean {
   if (seasonNumber === 0) return false;
   const name = (path.split('/').pop() ?? path).replace(/\.[^.]+$/, '');
-  return SPECIAL_FILE.test(name);
+  return withoutSequence(titleWords(name), titleWords(showTitle ?? '')).some(word =>
+    SPECIAL_MARKER.test(word)
+  );
+}
+
+/** `words` with every run of `sequence` in it removed. */
+function withoutSequence(words: string[], sequence: string[]): string[] {
+  if (!sequence.length) return words;
+  const kept: string[] = [];
+  for (let index = 0; index < words.length; ) {
+    if (sequence.every((word, offset) => words[index + offset] === word)) {
+      index += sequence.length;
+    } else {
+      kept.push(words[index++]);
+    }
+  }
+  return kept;
 }
 
 /**

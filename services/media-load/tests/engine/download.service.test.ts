@@ -667,17 +667,35 @@ describe('DownloadService', () => {
       const { service } = setupTest();
       const hash = 'abcdef1234567890abcdef1234567890abcdef12';
       const torrentFile = Buffer.from('temporary');
-      const torrent = { infoHash: hash, torrentFile } as unknown as Torrent;
+      const torrent = Object.assign(new EventEmitter(), { infoHash: hash, torrentFile });
       (mockedTorrentInstance as unknown as { torrents: Torrent[] }).torrents = [];
       mockedTorrentInstance.add.mockImplementation((_link, _options, callback) => {
-        callback?.(torrent);
-        return torrent;
+        callback?.(torrent as unknown as Torrent);
+        return torrent as unknown as Torrent;
       });
 
       await expect(
         service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 5000)
       ).resolves.toBe(torrentFile);
       expect(mockedTorrentInstance.remove).toHaveBeenCalledWith(hash, { destroyStore: true });
+      expect(torrent.listenerCount('error')).toBe(0);
+      expect(torrent.listenerCount('close')).toBe(0);
+    });
+
+    it('fails at once when the metadata torrent errors, with the configured trackers', async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      const torrent = Object.assign(new EventEmitter(), { infoHash: hash });
+      (mockedTorrentInstance as unknown as { torrents: Torrent[] }).torrents = [];
+      mockedTorrentInstance.add.mockImplementation(() => torrent as unknown as Torrent);
+
+      const lookup = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 60000);
+      torrent.emit('error', new Error('boom'));
+
+      await expect(lookup).rejects.toMatchObject({ status: 'add_error' });
+      expect(mockedTorrentInstance.add.mock.calls[0][1]).toHaveProperty('announce');
+      expect(mockedTorrentInstance.remove).toHaveBeenCalledWith(hash, { destroyStore: true });
+      expect(torrent.listenerCount('close')).toBe(0);
     });
 
     it('waits for the metadata of a torrent another operation is still adding', async () => {

@@ -10,11 +10,11 @@ import type { Migration } from './migration.types';
  */
 export const dropSpecialEpisodeFiles: Migration = async ({ db, logger }) => {
   const repository = db.getRepository(EpisodeSource);
-  const links = await repository.find({ relations: { episode: { season: true } } });
+  const links = await repository.find({ relations: { episode: { season: { tvShow: true } } } });
   const special = links.filter(link => {
     if (!link.videoFilePath || !link.episode?.season) return false;
     const season = link.episode.providerSeasonNumber ?? link.episode.season.seasonNumber;
-    return isSpecialFileFor(link.videoFilePath, season);
+    return isSpecialFileFor(link.videoFilePath, season, link.episode.season.tvShow?.name);
   });
   if (!special.length) return;
   await repository.delete(special.map(link => link.id));

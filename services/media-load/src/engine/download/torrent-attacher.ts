@@ -34,6 +34,8 @@ export class TorrentAttacher {
   readonly client: WebTorrent;
   /** Torrent adds in flight, by lower-case info hash; a second start joins the first. */
   private readonly torrentStartPromises = new Map<string, Promise<Torrent>>();
+  /** The highest priority asked of each start in flight, raised by callers that join it. */
+  private readonly torrentStartPriorities = new Map<string, number>();
   private bestTrackers: string[] = [];
   private readonly staticTrackers: string[];
   private readonly bestTrackersDownloadUrl: string;
@@ -177,8 +179,14 @@ export class TorrentAttacher {
     return new Promise((resolve, rejectRaw) => {
       let settled = false;
       let temporaryTorrent: Torrent | null = null;
+      const onTemporaryError = () =>
+        reject(new ErrorWithStatus(`Error adding file to client`, 'add_error'));
+      const onTemporaryClose = () =>
+        reject(new ErrorWithStatus(`Torrent was removed while adding file`, 'add_error'));
       const remove = async () => {
         if (!temporaryTorrent) return;
+        temporaryTorrent.off('error', onTemporaryError);
+        temporaryTorrent.off('close', onTemporaryClose);
         try {
           await this.client.remove(temporaryTorrent.infoHash, { destroyStore: true });
         } catch (error) {
@@ -235,6 +243,8 @@ export class TorrentAttacher {
         temporaryTorrent = this.client.add(
           normalizeMagnetLink(sourceLink),
           {
+            // Added to the magnet's own trackers, so a magnet without a working one still resolves.
+            announce: this.bestTrackers,
             deselect: true,
             destroyStoreOnDestroy: true,
             skipVerify: true,
@@ -245,6 +255,12 @@ export class TorrentAttacher {
             onSourceMetadata(torrent);
           }
         );
+        // Failing before its metadata arrives: settle now rather than at the timeout. Not when
+        // the add already settled the lookup (a callback run at once): the torrent is going.
+        if (!settled) {
+          temporaryTorrent.once('error', onTemporaryError);
+          temporaryTorrent.once('close', onTemporaryClose);
+        }
       } catch (error: unknown) {
         logger.error('DownloadService', 'Error adding data source', error);
         reject(new ErrorWithStatus(`Error adding file to client`, 'add_error'));
@@ -289,7 +305,8 @@ export class TorrentAttacher {
           store: EncryptedChunkStore,
           storeCacheSlots: TORRENT_STORE_CACHE_SLOTS,
           announce: this.bestTrackers,
-          priority,
+          // A caller may have joined at a higher priority while the metadata was fetched.
+          priority: Math.max(priority, this.torrentStartPriorities.get(hash.toLowerCase()) ?? 0),
           storeOpts: {
             encryptionKey: this.config.getOrThrow('SOURCE_SECURITY_KEY'),
             ...storeEncryptionOptions(storage, hash),
@@ -384,7 +401,12 @@ export class TorrentAttacher {
     const key = source.hash.toLowerCase();
     const inFlight = this.torrentStartPromises.get(key);
     if (inFlight) {
-      // A playback joining a background start must not wait for metadata at background priority.
+      // A playback joining a background start must not wait for metadata at background priority,
+      // nor download at it once the content torrent is added in place of the metadata one.
+      this.torrentStartPriorities.set(
+        key,
+        Math.max(this.torrentStartPriorities.get(key) ?? priority, priority)
+      );
       const pending = this.client.torrents.find(item => item.infoHash?.toLowerCase() === key);
       if (pending && (pending.priority ?? 1) < priority) pending.setPriority?.(priority);
       return inFlight;
@@ -393,9 +415,11 @@ export class TorrentAttacher {
     const start = this.addTorrent(source, storage, priority).finally(() => {
       if (this.torrentStartPromises.get(key) === start) {
         this.torrentStartPromises.delete(key);
+        this.torrentStartPriorities.delete(key);
       }
     });
     this.torrentStartPromises.set(key, start);
+    this.torrentStartPriorities.set(key, priority);
     return start;
   }
 

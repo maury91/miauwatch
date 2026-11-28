@@ -146,11 +146,12 @@ export function AvplayVideo({
   }, [media]);
 
   // Every active cue, like a browser draws them: a long sign ("The Plot Thus Far") must not
-  // hide the dialogue running under it.
+  // hide the dialogue running under it. In start order, as `activeCues` is, whatever the file's.
   const caption = subtitleCues
     .filter(
       (cue: SubtitleCue) => now >= cue.start + subtitleOffset && now < cue.end + subtitleOffset
     )
+    .sort((left, right) => left.start - right.start)
     .map(cue => cue.text)
     .join('\n');
 
