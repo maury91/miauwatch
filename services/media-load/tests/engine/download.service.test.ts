@@ -739,6 +739,51 @@ describe('DownloadService', () => {
       expect(mockedTorrentInstance.remove).toHaveBeenCalledWith(torrent, { destroyStore: false });
       expect(torrent.listenerCount('error')).toBe(0);
     });
+
+    it('fetches the metadata of a fresh magnet first, so the empty store is not hashed', async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      // A .torrent of one file in 17 pieces of 16 KiB (bencoded by hand)
+      const pieces = Buffer.alloc(17 * 20, 1);
+      const torrentFile = Buffer.concat([
+        Buffer.from('d4:infod6:lengthi278528e4:name9:movie.mkv12:piece lengthi16384e6:pieces340:'),
+        pieces,
+        Buffer.from('ee'),
+      ]);
+      (mockedTorrentInstance as unknown as { torrents: unknown[] }).torrents = [];
+      const metadataTorrent = Object.assign(new EventEmitter(), {
+        infoHash: hash,
+        torrentFile,
+      });
+      const added = Object.assign(new EventEmitter(), { infoHash: hash, destroyed: false });
+      mockedTorrentInstance.add
+        .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
+          setImmediate(() => onReady(metadataTorrent));
+          return metadataTorrent as unknown as Torrent;
+        })
+        .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
+          setImmediate(() => onReady(added));
+          return added as unknown as Torrent;
+        });
+
+      const torrent = await (
+        units(service).torrents as unknown as {
+          addTorrent: (source: object, storage: object) => Promise<Torrent>;
+        }
+      ).addTorrent(
+        { hash, magnetLink: `magnet:?xt=urn%3Abtih%3A${hash}` },
+        { location: '/x', downloadedPieces: new Uint8Array(0), verifiedBytes: 0 }
+      );
+
+      expect(torrent).toBe(added as unknown as Torrent);
+      const [[metadataId], [contentId, contentOptions]] = mockedTorrentInstance.add.mock.calls as [
+        [unknown],
+        [unknown, { bitfield?: Uint8Array }],
+      ];
+      expect(metadataId).toBe(`magnet:?xt=urn:btih:${hash}`);
+      expect(contentId).toBe(torrentFile);
+      expect(contentOptions.bitfield).toEqual(new Uint8Array(3));
+    });
   });
 
   describe('network fence', () => {

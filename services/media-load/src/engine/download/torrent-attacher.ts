@@ -9,7 +9,7 @@ import EncryptedChunkStore, {
 import { ErrorWithStatus } from '../../lib/errors';
 import { logger } from '../../lib/logger';
 import type { ContentSource, Storage } from '../../storage/types';
-import { getIpSet, getTrackers } from '../download.utils';
+import { getIpSet, getTrackers, normalizeMagnetLink } from '../download.utils';
 import type { EngineConfig } from '../engine-config';
 import { fenceTorrent, unfenceTorrent } from '../network-fence';
 import { TorrentDiagnostics } from '../torrent-diagnostics';
@@ -233,7 +233,7 @@ export class TorrentAttacher {
           return;
         }
         temporaryTorrent = this.client.add(
-          sourceLink,
+          normalizeMagnetLink(sourceLink),
           {
             deselect: true,
             destroyStoreOnDestroy: true,
@@ -262,6 +262,22 @@ export class TorrentAttacher {
     timeout: number = 30000
   ): Promise<Torrent> {
     const { location } = storage;
+    // A fresh store with no torrent file: fetch the metadata first (in memory, no verification),
+    // so `startupBitfield` can size an all-zero bitfield. Added from the magnet alone, WebTorrent
+    // would hash every piece of the empty store after the metadata arrives, which for a large
+    // torrent outlasts the add timeout, so the torrent never becomes ready.
+    if (
+      !file &&
+      !storage.downloadedPieces?.length &&
+      storage.verifiedBytes === 0 &&
+      !this.client.torrents.some(t => t.infoHash?.toLowerCase() === hash.toLowerCase())
+    ) {
+      file = await this.getSourceMetadataFile(
+        magnetLink ? normalizeMagnetLink(magnetLink) : hash,
+        hash.toLowerCase(),
+        timeout
+      );
+    }
     const downloadedPieces = await startupBitfield(file, storage);
     return new Promise((resolve, reject) => {
       try {
@@ -340,7 +356,7 @@ export class TorrentAttacher {
 
         try {
           temporaryTorrent = this.client.add(
-            file || magnetLink || hash,
+            file || (magnetLink ? normalizeMagnetLink(magnetLink) : hash),
             torrentOptions,
             torrent => {
               if (settle()) resolve(torrent);

@@ -12,6 +12,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Sources
 
 - Miauwatch no longer comes with source providers. Setup now asks you to add the ones you choose: it explains the three kinds (Stremio addon, your own Jackett or Prowlarr, or an indexer from the public catalog), each on its own page with step-by-step instructions, and turns on each source you add (also on servers configured from `.env`, where an admin is asked while no source is on), and you can change them later under Settings → Sources. Existing servers keep the providers they had.
+- Newly found sources that hadn't been downloaded before could fail to play right away ("Invalid torrent identifier"). They play again, including the ones already saved, and start without waiting for the server to check an empty download.
 
 ### Samsung TV
 
