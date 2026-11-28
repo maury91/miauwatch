@@ -31,6 +31,7 @@ import type {
 } from '@services/source/source-availability.service';
 import { KeyedTokenBucket } from '@utils/keyed-token-bucket';
 import { isAllowedOrigin, isTvAppOrigin } from '@utils/origin.util';
+import { redactText } from '@utils/redact.util';
 
 import type { RealtimeSearchChannel, SearchClient } from './realtime.search';
 
@@ -900,7 +901,8 @@ export class RealtimeGateway {
       logger.warn(
         'PlayerEvents',
         `media-error at ${seconds(event.from)} (playback ${event.playbackId ?? 'unknown'}` +
-          `): ${event.detail ?? 'no detail'}`
+          // What the player said can quote the stream's URL, whose token grants the stream
+          `): ${event.detail === undefined ? 'no detail' : redactText(event.detail)}`
       );
       return;
     }

@@ -133,15 +133,15 @@ before the TV app can sign in.
      apps2samsung-cli install miauwatch.wgt --tv 192.168.1.50 --launch
      ```
 
-   - **A package you built**, from the repository root:
+   - **A package you built** (see [Build the package](#build-the-package), with the options
+     you chose there), from the repository root:
 
      ```bash
-     npm run package:tizen
      npm run install:tizen -- 192.168.1.50
      ```
 
      `install:tizen` (`scripts/install-tizen.sh`, or set `MIAUWATCH_TV_IP`) checks the TV,
-     then installs and opens `dist/miauwatch.wgt`.
+     then installs and opens `dist/miauwatch.wgt` as it was built.
 
    Either way the package is signed with a Samsung certificate. The first install for a TV
    opens a Samsung account sign-in in the browser to create that certificate; later installs
@@ -153,7 +153,8 @@ The desktop app works too: enable **Force Samsung Certificate** (and **Partner S
 desktop) in its settings, pick the TV, choose **Custom WGT File** and select the downloaded
 `miauwatch.wgt` (or `dist/miauwatch.wgt` if you built it).
 
-For every frontend update, install the newer release's package (or rebuild yours) the same way.
+For every frontend update, install the newer release's package, or rebuild yours with the same
+options, the same way.
 
 If an install fails with `Connection reset by peer`, quit the Apps2Samsung desktop app: the TV
 accepts one SDB connection at a time. If it fails with `Author certificate not match`, the copy on

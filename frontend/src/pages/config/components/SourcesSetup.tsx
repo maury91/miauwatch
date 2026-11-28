@@ -138,27 +138,35 @@ export function SourcesSetup({ header, actions, initialNavId, children }: Source
   const providers = useGetProvidersQuery(undefined, { refetchOnMountOrArgChange: true });
   const [updateProvider] = useUpdateProviderMutation();
   const enabledCount = (providers.data ?? []).filter(provider => provider.enabled).length;
-  /** Bumped on every page change, so a slow addition only closes the page it was made on. */
+  /**
+   * Bumped on every page change, so a slow addition only closes the page it was started on. The
+   * state is what a page's callbacks carry; the ref is the page shown now.
+   */
+  const [page, setPage] = useState(0);
   const pageRef = useRef(0);
+  const nextPage = () => {
+    pageRef.current += 1;
+    setPage(pageRef.current);
+  };
 
   const open = (next: SourceKind) => {
-    pageRef.current += 1;
+    nextPage();
     setNotice('');
     setError('');
     setKind(next);
   };
   const back = () => {
-    pageRef.current += 1;
+    nextPage();
     if (kind) setReturnTo(NAV.option(kind));
     setKind(null);
   };
 
   /**
    * Turns a just-added source on; a form's page then returns to the list with the outcome, unless
-   * the admin has already left it (Back, then another page whose form must stay as typed).
+   * the admin has already left it (Back, then another page whose form must stay as typed). `from`
+   * is the page the addition was started on: the form calls back once its own request is over.
    */
-  const added = async (view: ProviderView, leave: boolean) => {
-    const page = pageRef.current;
+  const added = async (view: ProviderView, leave: boolean, from: number) => {
     setError('');
     try {
       await updateProvider({ id: view.id, enabled: true }).unwrap();
@@ -172,7 +180,7 @@ export function SourcesSetup({ header, actions, initialNavId, children }: Source
         })
       );
     }
-    if (leave && pageRef.current === page) back();
+    if (leave && pageRef.current === from) back();
   };
 
   const messages = (
@@ -216,19 +224,19 @@ export function SourcesSetup({ header, actions, initialNavId, children }: Source
             <StremioAddonForm
               title={t(text.title)}
               titleHidden
-              onAdded={view => void added(view, true)}
+              onAdded={view => void added(view, true, page)}
             />
           )}
           {kind === 'torznab' && (
             <TorznabForm
               title={t(text.title)}
               titleHidden
-              onAdded={view => void added(view, true)}
+              onAdded={view => void added(view, true, page)}
             />
           )}
           {/* Several indexers can be added in a row: the page stays open */}
           {kind === 'catalog' && (
-            <IndexerCatalog entryHeadingLevel={2} onAdded={view => void added(view, false)} />
+            <IndexerCatalog entryHeadingLevel={2} onAdded={view => void added(view, false, page)} />
           )}
         </Stack>
       </SettingsLayout>

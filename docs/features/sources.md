@@ -8,7 +8,12 @@ Media is downloaded through BitTorrent, which transfers pieces of a file between
 
 ## Adding providers
 
-Miauwatch comes with no providers. An administrator adds the ones they choose during first-run setup, or later under **Settings → Sources**, and turns them on; until at least one is on, no searches run. A provider starts switched off when it is added. Servers set up before this change keep the providers they had.
+Miauwatch comes with no providers, and until at least one is on, no searches run. An administrator adds the ones they choose:
+
+- **During first-run setup** (or the sources prompt shown while none is on), where a provider is switched on as soon as it is added.
+- **Later, under Settings → Sources**, where a provider starts switched off when it is added: turn it on there once it is set up.
+
+Servers set up before this change keep the providers they had.
 
 Miauwatch doesn't recommend any site: check that the providers you add are legal to use where you live.
 

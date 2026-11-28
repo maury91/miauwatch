@@ -287,9 +287,10 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
     [getServiceEntries, markServiceSaved, optionalService, saveServiceConfig, t, testServiceConfig]
   );
 
+  // A layout of its own: the page that follows mounts afresh, so its scope takes focus
   if (isLoading || includeSources === null)
     return (
-      <SettingsLayout title={t('config.setUp')} staticLogo>
+      <SettingsLayout key="loading" title={t('config.setUp')} staticLogo>
         {null}
       </SettingsLayout>
     );

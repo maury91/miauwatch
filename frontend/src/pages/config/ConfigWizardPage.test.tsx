@@ -344,6 +344,40 @@ describe('ConfigWizardPage', () => {
     expect(screen.getByLabelText('Name', { selector: 'input' })).toHaveValue('My Jackett');
   });
 
+  it('keeps a newer page open when the addition request itself finishes after leaving', async () => {
+    sourcesMocks.useGetProvidersQuery.mockReturnValue({ data: [], isLoading: false });
+    mocks.useGetConfigQuery.mockReturnValue({ data: [], isLoading: false });
+    let finishAdd: (view: { id: string; name: string }) => void = () => {};
+    const addStremio = vi.fn().mockReturnValue({
+      unwrap: () => new Promise(resolve => (finishAdd = resolve)),
+    });
+    sourcesMocks.useAddStremioProviderMutation.mockReturnValue([addStremio, { isLoading: false }]);
+    const update = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    sourcesMocks.useUpdateProviderMutation.mockReturnValue([update]);
+
+    render(<ConfigurationWizardPage onDismiss={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stremio addon' }));
+    fireEvent.change(screen.getByLabelText('Addon link', { selector: 'input' }), {
+      target: { value: 'https://addon.example.com/manifest.json' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add addon' }));
+
+    // While adding it is still pending, the admin goes back and opens another page
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sources' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Jackett or Prowlarr' }));
+    fireEvent.change(screen.getByLabelText('Name', { selector: 'input' }), {
+      target: { value: 'My Jackett' },
+    });
+    await act(async () => finishAdd({ id: 'local-addon', name: 'My addon' }));
+
+    // Still turned on, but the page it was started from is gone: nothing to return from
+    expect(update).toHaveBeenCalledWith({ id: 'local-addon', enabled: true });
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Jackett or Prowlarr' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Name', { selector: 'input' })).toHaveValue('My Jackett');
+  });
+
   it("leaves a way's page with Back", () => {
     sourcesMocks.useGetProvidersQuery.mockReturnValue({ data: [], isLoading: false });
     mocks.useGetConfigQuery.mockReturnValue({ data: [], isLoading: false });

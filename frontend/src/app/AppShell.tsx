@@ -108,6 +108,9 @@ export function AppShell() {
 
   const handleConfigDismiss = useCallback(() => {
     setConfigurationWizardActive(false);
+    // The wizard may have opened over sources setup: it doesn't come back by itself (it reopens
+    // only while no source is on and the prompt wasn't dismissed)
+    setSourcesSetupActive(false);
     dispatch(dismissConfigWizard());
   }, [dispatch]);
   const handleSourcesDismiss = useCallback(() => {
