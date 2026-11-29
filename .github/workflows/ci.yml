@@ -81,6 +81,10 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      # The TV bundle imports the frontend, which imports the shared packages' built dist/.
+      - name: Build shared packages
+        run: npm run build:libs
+
       - name: Native runtime tests
         run: dotnet test tizen/Miauwatch.Native.Tests
 
