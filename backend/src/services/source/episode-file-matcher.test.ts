@@ -115,6 +115,22 @@ describe('specials (season 0) are matched by title as well', () => {
     ).toBe('Gintama Collection/Specials/[Group] Gintama x Monster Strike - 02.mkv');
   });
 
+  it('does not take a compound for its last part', () => {
+    const both = pack([
+      'Gintama/[Group] Gintama Special - The Semi-Final - 01.mkv',
+      'Gintama/[Group] Gintama Movie - The Final.mkv',
+    ]);
+    expect(
+      matchEpisodeFile(both, 0, 17, false, { episode: 'Gintama: The Final', show })?.videoFilePath
+    ).toBe('Gintama/[Group] Gintama Movie - The Final.mkv');
+    expect(
+      matchChosenFile('Gintama Special - The.Semi.Final - 01.mkv', 0, 18, false, {
+        episode: 'Gintama: The Semi-Final',
+        show,
+      })?.matchKind
+    ).toBe('single');
+  });
+
   it('keeps the number of a dropped subtitle', () => {
     expect(
       matchEpisodeFile(pack(['Gintama x Monster Strike - 01.mkv']), 0, 11, false, {

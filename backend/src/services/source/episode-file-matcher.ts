@@ -127,6 +127,19 @@ export function fileNamesSpecialTitle(
   return variants ? variants.some(words => namesWords(path, words)) : null;
 }
 
+/**
+ * Whether a release's name carries the special's title, for a release of one video (see
+ * `matchSpecialFile`); null when the title decides nothing.
+ */
+export function releaseNamesSpecialTitle(
+  releaseName: string,
+  seasonNumber: number,
+  titles: EpisodeTitles
+): boolean | null {
+  const variants = specialTitleVariants(seasonNumber, titles);
+  return variants ? variants.some(words => holdsWords(releaseName, words)) : null;
+}
+
 /** Words too common in special titles and file names to tell one special from another. */
 const GENERIC_TITLE_WORDS = new Set([
   'a',
@@ -164,14 +177,22 @@ function titleWords(text: string): string[] {
 }
 
 /**
+ * `titleWords` keeping a hyphenated compound whole ("Semi-Final" → "semifinal"), so "The Final"
+ * does not match "The Semi-Final". Used where a title is matched, not to spot special markers.
+ */
+function titleTokens(text: string): string[] {
+  return titleWords(text.replace(/(\p{L})-(?=\p{L})/gu, '$1'));
+}
+
+/**
  * The word sets a file of this special must hold, most specific first; null outside season 0 or
  * when the title has no word of its own beyond the show's name.
  */
 function specialTitleVariants(seasonNumber: number, titles: EpisodeTitles): string[][] | null {
   if (seasonNumber !== 0 || !titles.episode) return null;
-  const show = new Set(titleWords(titles.show ?? ''));
+  const show = new Set(titleTokens(titles.show ?? ''));
   const distinctive = (text: string) =>
-    [...new Set(titleWords(text))].filter(
+    [...new Set(titleTokens(text))].filter(
       word => !GENERIC_TITLE_WORDS.has(word) && !show.has(word)
     );
   const full = distinctive(titles.episode);
@@ -195,9 +216,16 @@ function namesWords(path: string, words: string[]): boolean {
   return holdsWords((path.split('/').pop() ?? path).replace(/\.[^.]+$/, ''), words);
 }
 
-/** Whether `text` (a release name: its last dotted part is no extension) holds every word. */
+/**
+ * Whether `text` (a release name: its last dotted part is no extension) holds every word. A
+ * compound word of the title is also found spelled apart ("Semi.Final"); a compound in the text
+ * is never taken for its parts.
+ */
 function holdsWords(text: string, words: string[]): boolean {
-  const present = new Set(titleWords(text));
+  const tokens = titleTokens(text);
+  const present = new Set(tokens);
+  for (let index = 1; index < tokens.length; index++)
+    present.add(tokens[index - 1] + tokens[index]);
   return words.every(word => present.has(word));
 }
 

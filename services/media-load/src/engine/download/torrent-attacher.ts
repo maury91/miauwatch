@@ -174,7 +174,13 @@ export class TorrentAttacher {
     return `magnet:?xt=urn:btih:${hash}&${params.toString()}`;
   }
 
-  async getSourceMetadataFile(sourceLink: string, hash: string, timeout: number): Promise<Buffer> {
+  /** `priority`: the start this lookup serves (a playback's); WebTorrent's default otherwise. */
+  async getSourceMetadataFile(
+    sourceLink: string,
+    hash: string,
+    timeout: number,
+    priority?: number
+  ): Promise<Buffer> {
     this.assertNetworkAllowed();
     return new Promise((resolve, rejectRaw) => {
       let settled = false;
@@ -249,6 +255,7 @@ export class TorrentAttacher {
             destroyStoreOnDestroy: true,
             skipVerify: true,
             store: MemoryChunkStore,
+            ...(priority === undefined ? {} : { priority }),
           },
           torrent => {
             temporaryTorrent ??= torrent;
@@ -278,6 +285,9 @@ export class TorrentAttacher {
     timeout: number = 30000
   ): Promise<Torrent> {
     const { location } = storage;
+    // A caller may join at a higher priority while this start is under way.
+    const startPriority = () =>
+      Math.max(priority, this.torrentStartPriorities.get(hash.toLowerCase()) ?? 0);
     // A fresh store with no torrent file: fetch the metadata first (in memory, no verification),
     // so `startupBitfield` can size an all-zero bitfield. Added from the magnet alone, WebTorrent
     // would hash every piece of the empty store after the metadata arrives, which for a large
@@ -291,7 +301,8 @@ export class TorrentAttacher {
       file = await this.getSourceMetadataFile(
         magnetLink ? normalizeMagnetLink(magnetLink) : hash,
         hash.toLowerCase(),
-        timeout
+        timeout,
+        startPriority()
       );
     }
     const downloadedPieces = await startupBitfield(file, storage);
@@ -305,8 +316,7 @@ export class TorrentAttacher {
           store: EncryptedChunkStore,
           storeCacheSlots: TORRENT_STORE_CACHE_SLOTS,
           announce: this.bestTrackers,
-          // A caller may have joined at a higher priority while the metadata was fetched.
-          priority: Math.max(priority, this.torrentStartPriorities.get(hash.toLowerCase()) ?? 0),
+          priority: startPriority(),
           storeOpts: {
             encryptionKey: this.config.getOrThrow('SOURCE_SECURITY_KEY'),
             ...storeEncryptionOptions(storage, hash),

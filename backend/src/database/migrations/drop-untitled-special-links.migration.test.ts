@@ -96,6 +96,36 @@ describe('dropUntitledSpecialLinks', () => {
     expect(await db.getRepository(EpisodeSource).count()).toBe(2);
   });
 
+  it('keeps a lone-video release whose name carries the title', async () => {
+    const db = await dbHelper.setupTestDatabase();
+    const factory = new TestDataFactory(db);
+    const movie = await factory.createTestMovie();
+    const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+    const named = await factory.createTestContentSource(movie.id, {
+      hash,
+      magnetLink: `magnet:?xt=urn:btih:${hash}&dn=Gintama.Jump.Festa.2005.Special`,
+    });
+    const show = await db.getRepository(TVShow).save({
+      mediaId: 1,
+      name: 'Gintama',
+      overview: '',
+      firstAirDate: '2006-04-04',
+      poster: '',
+      backdrop: '',
+      status: 'Ended',
+      popularity: 1,
+      rating: 1,
+    } as Partial<TVShow>);
+    const special = await createEpisode(db, show, 0, 'Jump Festa 2005 Special');
+    const kept = await db
+      .getEpisodeSourceRepository()
+      .associate(special.id, named.id, 'video.mkv', 'single');
+
+    await dropUntitledSpecialLinks({ db, logger });
+
+    expect((await db.getRepository(EpisodeSource).find()).map(link => link.id)).toEqual([kept.id]);
+  });
+
   it('does nothing on an empty database', async () => {
     const db = await dbHelper.setupTestDatabase();
     await dropUntitledSpecialLinks({ db, logger });

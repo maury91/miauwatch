@@ -694,8 +694,28 @@ describe('DownloadService', () => {
 
       await expect(lookup).rejects.toMatchObject({ status: 'add_error' });
       expect(mockedTorrentInstance.add.mock.calls[0][1]).toHaveProperty('announce');
+      // A standalone lookup keeps WebTorrent's default priority.
+      expect(mockedTorrentInstance.add.mock.calls[0][1]).not.toHaveProperty('priority');
       expect(mockedTorrentInstance.remove).toHaveBeenCalledWith(hash, { destroyStore: true });
       expect(torrent.listenerCount('close')).toBe(0);
+    });
+
+    it("fetches metadata for a start at that start's priority", async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      const torrent = Object.assign(new EventEmitter(), { infoHash: hash });
+      (mockedTorrentInstance as unknown as { torrents: Torrent[] }).torrents = [];
+      mockedTorrentInstance.add.mockImplementation(() => torrent as unknown as Torrent);
+
+      const lookup = service['torrents'].getSourceMetadataFile(
+        `magnet:?xt=urn:btih:${hash}`,
+        hash,
+        60000,
+        6
+      );
+      expect(mockedTorrentInstance.add.mock.calls[0][1]).toMatchObject({ priority: 6 });
+      torrent.emit('close');
+      await expect(lookup).rejects.toMatchObject({ status: 'add_error' });
     });
 
     it('waits for the metadata of a torrent another operation is still adding', async () => {
