@@ -36,7 +36,6 @@ namespace Facebook.Yoga
         private LayoutResults _layout = new LayoutResults();
         
         private nuint _lineIndex = 0;
-        private nuint _contentsChildrenCount = 0;
         private Node? _owner;
         private List<Node> _children = new List<Node>();
         
@@ -83,7 +82,6 @@ namespace Facebook.Yoga
             _style = other._style.Clone();
             _layout = other._layout.Clone();
             _lineIndex = other._lineIndex;
-            _contentsChildrenCount = other._contentsChildrenCount;
             _owner = other._owner;
             _children = new List<Node>(other._children);
             _config = other._config;
@@ -146,7 +144,14 @@ namespace Facebook.Yoga
 
         public bool HasErrata(Errata errata) => _config!.HasErrata(errata);
 
-        public bool HasContentsChildren() => _contentsChildrenCount != 0;
+        // Derived from the children's current styles: a cached count would go stale when an attached
+        // child's display changes.
+        public bool HasContentsChildren()
+        {
+            foreach (var child in _children)
+                if (child.Style.Display == Display.Contents) return true;
+            return false;
+        }
 
         public YGDirtiedFunc? GetDirtiedFunc() => _dirtiedFunc;
 
@@ -169,7 +174,7 @@ namespace Facebook.Yoga
 
         public nuint GetLayoutChildCount()
         {
-            if (_contentsChildrenCount == 0)
+            if (!HasContentsChildren())
             {
                 return (nuint)_children.Count;
             }
@@ -258,18 +263,15 @@ namespace Facebook.Yoga
         public void SetChildren(IReadOnlyList<Node> children)
         {
             _children = new List<Node>(children);
-            _contentsChildrenCount = 0;
-            foreach (var child in children)
-            {
-                if (child.Style.Display == Display.Contents)
-                {
-                    _contentsChildrenCount++;
-                }
-            }
         }
 
         public void SetLayoutLastOwnerDirection(Direction direction) => _layout.LastOwnerDirection = direction;
-        public void SetLayoutComputedFlexBasis(FloatOptional computedFlexBasis) => _layout.ComputedFlexBasis = computedFlexBasis;
+        public void SetLayoutComputedFlexBasis(FloatOptional computedFlexBasis)
+        {
+            _layout.ComputedFlexBasis = computedFlexBasis;
+            // Callers that resolve it against owner sizes record them afterwards (SetFlexBasisReference).
+            _layout.ClearFlexBasisReference();
+        }
         public void SetLayoutComputedFlexBasisGeneration(uint computedFlexBasisGeneration) => _layout.ComputedFlexBasisGeneration = computedFlexBasisGeneration;
         public void SetLayoutMeasuredDimension(float measuredDimension, Dimension dimension) => _layout.SetMeasuredDimension(dimension, measuredDimension);
         public void SetLayoutHadOverflow(bool hadOverflow) => _layout.SetHadOverflow(hadOverflow);
@@ -339,7 +341,7 @@ namespace Facebook.Yoga
                 crossAxisTrailingEdge);
         }
 
-        private float RelativePosition(FlexDirection axis, Direction direction, float axisSize)
+        internal float RelativePosition(FlexDirection axis, Direction direction, float axisSize)
         {
             if (_style.PositionType == PositionType.Static) return 0;
             if (_style.IsInlineStartPositionDefined(axis, direction) &&
@@ -410,70 +412,32 @@ namespace Facebook.Yoga
         public void ClearChildren()
         {
             _children.Clear();
-            _contentsChildrenCount = 0;
             // _children.shrink_to_fit(); // Not available in standard C#
         }
 
         public void ReplaceChild(Node child, nuint index)
         {
-            var previousChild = _children[(int)index];
-            if (previousChild.Style.Display == Display.Contents &&
-                child.Style.Display != Display.Contents)
-            {
-                _contentsChildrenCount--;
-            }
-            else if (previousChild.Style.Display != Display.Contents &&
-                     child.Style.Display == Display.Contents)
-            {
-                _contentsChildrenCount++;
-            }
             _children[(int)index] = child;
         }
 
         public void ReplaceChild(Node oldChild, Node newChild)
         {
-            if (oldChild.Style.Display == Display.Contents &&
-                newChild.Style.Display != Display.Contents)
-            {
-                _contentsChildrenCount--;
-            }
-            else if (oldChild.Style.Display != Display.Contents &&
-                     newChild.Style.Display == Display.Contents)
-            {
-                _contentsChildrenCount++;
-            }
             int index = _children.IndexOf(oldChild);
             if (index >= 0) _children[index] = newChild;
         }
 
         public void InsertChild(Node child, nuint index)
         {
-            if (child.Style.Display == Display.Contents)
-            {
-                _contentsChildrenCount++;
-            }
             _children.Insert((int)index, child);
         }
 
         public bool RemoveChild(Node child)
         {
-            bool removed = _children.Remove(child);
-            if (removed)
-            {
-                if (child.Style.Display == Display.Contents)
-                {
-                    _contentsChildrenCount--;
-                }
-            }
-            return removed;
+            return _children.Remove(child);
         }
 
         public void RemoveChild(nuint index)
         {
-            if (_children[(int)index].Style.Display == Display.Contents)
-            {
-                _contentsChildrenCount--;
-            }
             _children.RemoveAt((int)index);
         }
 
@@ -568,7 +532,6 @@ namespace Facebook.Yoga
             _style = new Style();
             _layout = new LayoutResults();
             _lineIndex = 0;
-            _contentsChildrenCount = 0;
             _owner = null;
             _children.Clear();
             _processedDimensions = new StyleSizeLength[] { StyleSizeLength.Undefined(), StyleSizeLength.Undefined() };

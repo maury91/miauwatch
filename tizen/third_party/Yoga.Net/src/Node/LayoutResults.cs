@@ -9,6 +9,10 @@ namespace Facebook.Yoga
 
         public uint ComputedFlexBasisGeneration = 0;
         public FloatOptional ComputedFlexBasis = FloatOptional.Undefined;
+        // The owner sizes ComputedFlexBasis was resolved against, when it came from the style's basis.
+        public float ComputedFlexBasisMainOwnerSize = float.NaN;
+        public float ComputedFlexBasisOwnerWidth = float.NaN;
+        private bool _flexBasisHasReference = false;
 
         public uint GenerationCount = 0;
         public uint ConfigVersion = 0;
@@ -185,12 +189,37 @@ namespace Facebook.Yoga
             }
         }
 
+        public void SetFlexBasisReference(float mainOwnerSize, float ownerWidth)
+        {
+            _flexBasisHasReference = true;
+            ComputedFlexBasisMainOwnerSize = mainOwnerSize;
+            ComputedFlexBasisOwnerWidth = ownerWidth;
+        }
+
+        public void ClearFlexBasisReference()
+        {
+            _flexBasisHasReference = false;
+            ComputedFlexBasisMainOwnerSize = float.NaN;
+            ComputedFlexBasisOwnerWidth = float.NaN;
+        }
+
+        /// <summary>Whether ComputedFlexBasis was resolved from the style against these owner sizes.</summary>
+        public bool FlexBasisResolvedAgainst(float mainOwnerSize, float ownerWidth) =>
+            _flexBasisHasReference &&
+            SameSize(ComputedFlexBasisMainOwnerSize, mainOwnerSize) &&
+            SameSize(ComputedFlexBasisOwnerWidth, ownerWidth);
+
+        static bool SameSize(float a, float b) => (float.IsNaN(a) && float.IsNaN(b)) || a == b;
+
         public LayoutResults Clone()
         {
             var clone = new LayoutResults
             {
                 ComputedFlexBasisGeneration = ComputedFlexBasisGeneration,
                 ComputedFlexBasis = ComputedFlexBasis,
+                ComputedFlexBasisMainOwnerSize = ComputedFlexBasisMainOwnerSize,
+                ComputedFlexBasisOwnerWidth = ComputedFlexBasisOwnerWidth,
+                _flexBasisHasReference = _flexBasisHasReference,
                 GenerationCount = GenerationCount,
                 ConfigVersion = ConfigVersion,
                 LastOwnerDirection = LastOwnerDirection,

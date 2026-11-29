@@ -101,9 +101,11 @@ namespace Facebook.Yoga
                     break;
                 }
 
-                if (child.Style.FlexStartMarginIsAuto(mainAxis, direction))
+                // Same direction as MarginForAxis uses for the child's numeric margins.
+                Direction childDirection = child.ResolveDirection(direction);
+                if (child.Style.FlexStartMarginIsAuto(mainAxis, childDirection))
                     numberOfAutoMargins++;
-                if (child.Style.FlexEndMarginIsAuto(mainAxis, direction))
+                if (child.Style.FlexEndMarginIsAuto(mainAxis, childDirection))
                     numberOfAutoMargins++;
                 child.SetLineIndex((nuint)lineCount);
 

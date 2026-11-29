@@ -93,7 +93,10 @@ namespace Facebook.Yoga
 
             if (useResolvedFlexBasis)
             {
+                // A percentage basis depends on the owner's size, so the cached basis is only reused
+                // while the sizes it was resolved against are unchanged.
                 if (child.Layout.ComputedFlexBasis.IsUndefined() ||
+                    !child.Layout.FlexBasisResolvedAgainst(mainAxisOwnerSize, ownerWidth) ||
                     (child.Config.IsExperimentalFeatureEnabled(
                          ExperimentalFeature.WebFlexBasis) &&
                      child.Layout.ComputedFlexBasisGeneration != generationCount))
@@ -102,6 +105,7 @@ namespace Facebook.Yoga
                         BoundAxis.PaddingAndBorderForAxis(child, mainAxis, direction, ownerWidth));
                     child.SetLayoutComputedFlexBasis(
                         FloatOptional.MaxOrDefined(resolvedFlexBasis, paddingAndBorder));
+                    child.Layout.SetFlexBasisReference(mainAxisOwnerSize, ownerWidth);
                 }
             }
             else if (isMainAxisRow && isRowStyleDimDefined)
@@ -557,7 +561,9 @@ namespace Facebook.Yoga
                 SizingMode childMainSizingMode = SizingMode.StretchFit;
 
                 var childStyle = currentLineChild.Style;
-                if (childStyle.AspectRatio.IsDefined())
+                // The ratio only derives the cross size when the style doesn't set it.
+                if (childStyle.AspectRatio.IsDefined() &&
+                    !currentLineChild.HasDefiniteLength(crossAxis.Dimension(), availableInnerCrossDim))
                 {
                     childCrossSize = isMainAxisRow
                         ? (childMainSize - marginMain) / childStyle.AspectRatio.Unwrap()
@@ -636,50 +642,70 @@ namespace Facebook.Yoga
             float ownerWidth, float mainAxisOwnerSize,
             float availableInnerMainDim, float availableInnerWidth)
         {
-            var sizes = new (float Basis, float Size, float Factor, float Weight, float Violation)[flexLine.ItemsInFlow.Count];
+            // Basis and Size start as the hypothetical size (the flex basis within min/max), which is
+            // what the line was collected and its free space measured with. Flexing follows CSS
+            // flexbox 9.7: items whose bound already works against the flex are frozen at their
+            // hypothetical size; the others grow or shrink from their unclamped flex basis.
+            int count = flexLine.ItemsInFlow.Count;
+            var sizes = new (float Basis, float Size, float Factor, float Weight, float Violation)[count];
+            var flexBasis = new float[count];
+            var frozen = new bool[count];
             float initialFreeSpace = flexLine.Layout.RemainingFreeSpace;
             bool growing = initialFreeSpace > 0;
-            for (int i = 0; i < sizes.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var child = flexLine.ItemsInFlow[i];
-                float basis = BoundAxis.BoundAxisWithinMinAndMax(child, direction, mainAxis,
+                float basis = child.Layout.ComputedFlexBasis.Unwrap();
+                float hypothetical = BoundAxis.BoundAxisWithinMinAndMax(child, direction, mainAxis,
                     child.Layout.ComputedFlexBasis, mainAxisOwnerSize, ownerWidth).Unwrap();
                 float factor = growing ? child.ResolveFlexGrow() : child.ResolveFlexShrink();
-                sizes[i] = (basis, basis, factor, growing ? factor : factor * basis, 0);
+                flexBasis[i] = basis;
+                frozen[i] = !(factor > 0) || (growing ? basis > hypothetical : basis < hypothetical);
+                sizes[i] = (hypothetical, hypothetical, factor, growing ? factor : factor * basis, 0);
             }
 
             if (!Comparison.IsDefined(initialFreeSpace) || initialFreeSpace == 0)
                 return sizes;
 
-            // Evaluate all items against the same remaining space. Freeze the bounds responsible
-            // for the net violation, then redistribute the rest until no bounds are hit.
+            // The line's free space counted every item at its hypothetical size; the items left to
+            // flex count at their flex basis instead.
+            float startFreeSpace = initialFreeSpace;
+            for (int i = 0; i < count; i++)
+                if (!frozen[i]) startFreeSpace -= flexBasis[i] - sizes[i].Basis;
+
+            // Evaluate all unfrozen items against the same remaining space. Freeze the bounds
+            // responsible for the net violation, then redistribute the rest until no bounds are hit.
             while (true)
             {
                 float remaining = initialFreeSpace;
                 float totalFactor = 0;
                 float totalWeight = 0;
-                foreach (var item in sizes)
+                bool anyUnfrozen = false;
+                for (int i = 0; i < count; i++)
                 {
-                    if (item.Weight > 0)
+                    if (frozen[i])
                     {
-                        totalFactor += item.Factor;
-                        totalWeight += item.Weight;
+                        remaining -= sizes[i].Size - sizes[i].Basis;
                     }
                     else
                     {
-                        remaining -= item.Size - item.Basis;
+                        anyUnfrozen = true;
+                        remaining -= flexBasis[i] - sizes[i].Basis;
+                        totalFactor += sizes[i].Factor;
+                        totalWeight += sizes[i].Weight;
                     }
                 }
-                if (totalWeight == 0) break;
-                if (totalFactor < 1 && Math.Abs(initialFreeSpace * totalFactor) < Math.Abs(remaining))
-                    remaining = initialFreeSpace * totalFactor;
+                if (!anyUnfrozen) break;
+                if (totalFactor < 1 && Math.Abs(startFreeSpace * totalFactor) < Math.Abs(remaining))
+                    remaining = startFreeSpace * totalFactor;
 
                 float totalViolation = 0;
-                for (int i = 0; i < sizes.Length; i++)
+                for (int i = 0; i < count; i++)
                 {
+                    if (frozen[i]) continue;
                     ref var item = ref sizes[i];
-                    if (!(item.Weight > 0)) continue;
-                    float proposed = item.Basis + remaining * (item.Weight / totalWeight);
+                    float share = totalWeight > 0 ? remaining * (item.Weight / totalWeight) : 0;
+                    float proposed = flexBasis[i] + share;
                     item.Size = BoundAxis.ComputeBoundAxis(flexLine.ItemsInFlow[i], mainAxis, direction,
                         proposed, availableInnerMainDim, availableInnerWidth);
                     item.Violation = item.Size - proposed;
@@ -687,12 +713,11 @@ namespace Facebook.Yoga
                 }
 
                 if (float.IsNaN(totalViolation) || Comparison.InexactEquals(totalViolation, 0)) break;
-                for (int i = 0; i < sizes.Length; i++)
+                for (int i = 0; i < count; i++)
                 {
-                    ref var item = ref sizes[i];
-                    if (item.Weight > 0 &&
-                        (totalViolation > 0 ? item.Violation > 0 : item.Violation < 0))
-                        item.Weight = 0;
+                    if (!frozen[i] &&
+                        (totalViolation > 0 ? sizes[i].Violation > 0 : sizes[i].Violation < 0))
+                        frozen[i] = true;
                 }
             }
             return sizes;
@@ -847,7 +872,7 @@ namespace Facebook.Yoga
                     flexLine.Layout.MainDim +=
                         child.DimensionWithMargin(mainAxis, availableInnerWidth);
 
-                    if (isNodeBaselineLayout && AlignHelper.ResolveChildAlignment(node, child) == Align.Baseline)
+                    if (isNodeBaselineLayout && IsBaselineAligned(node, child, direction))
                     {
                         float ascent = Baseline.CalculateBaseline(child) +
                             child.Style.ComputeFlexStartMargin(
@@ -871,6 +896,13 @@ namespace Facebook.Yoga
             if (isNodeBaselineLayout)
                 flexLine.Layout.CrossDim = Math.Max(flexLine.Layout.CrossDim, maxAscentForCurrentLine + maxDescentForCurrentLine);
         }
+
+        // Baseline alignment ignores children with an auto cross-axis margin: the margin places them.
+        // Baseline layout is only for row containers, so the cross axis is the column.
+        private static bool IsBaselineAligned(Node node, Node child, Direction direction) =>
+            AlignHelper.ResolveChildAlignment(node, child) == Align.Baseline &&
+            !child.Style.FlexStartMarginIsAuto(FlexDirection.Column, direction) &&
+            !child.Style.FlexEndMarginIsAuto(FlexDirection.Column, direction);
 
         private static void CalculateLayoutImpl(
             Node node, float availableWidth, float availableHeight,
@@ -1292,7 +1324,7 @@ namespace Facebook.Yoga
                                     child.Layout.MeasuredDimension(crossAxis.Dimension()) +
                                         child.MarginForAxis(crossAxis, direction, availableInnerWidth));
                             }
-                            if (AlignHelper.ResolveChildAlignment(node, child) == Align.Baseline)
+                            if (IsBaselineAligned(node, child, direction))
                             {
                                 float ascent = Baseline.CalculateBaseline(child) +
                                     child.Style.ComputeFlexStartMargin(FlexDirection.Column, direction, availableInnerWidth);
@@ -1322,7 +1354,8 @@ namespace Facebook.Yoga
                                 float offset = startAuto ? (endAuto ? space / 2 : space) : 0;
                                 child.SetLayoutPosition(currentLead + offset +
                                     child.Style.ComputeFlexStartMargin(crossAxis, direction, availableInnerWidth) +
-                                    child.Style.ComputeFlexStartPosition(crossAxis, direction, availableInnerWidth),
+                                    child.RelativePosition(crossAxis, direction,
+                                        isMainAxisRow ? availableInnerHeight : availableInnerWidth),
                                     crossAxis.FlexStartEdge());
                                 continue;
                             }
@@ -1356,7 +1389,7 @@ namespace Facebook.Yoga
                                     if (!child.HasDefiniteLength(crossAxis.Dimension(), availableInnerCrossDim))
                                     {
                                         float childMain = child.DimensionWithMargin(mainAxis, availableInnerWidth);
-                                        float childCross = leadPerLine + lineHeight;
+                                        float childCross = lineHeight;
                                         if (!Comparison.InexactEquals(childCross, child.DimensionWithMargin(crossAxis, availableInnerWidth)))
                                         {
                                             float childWidthML = isMainAxisRow ? childMain : childCross;

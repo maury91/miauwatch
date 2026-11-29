@@ -160,26 +160,36 @@ function URL(input, base) {
     if (href.charAt(0) === '/') href = b.protocol + '//' + b.host + href;
     else href = b.protocol + '//' + b.host + b.pathname.replace(/[^\/]*$/, '') + href;
   }
-  var m = __urlPattern.exec(href);
-  this.protocol = m[1].toLowerCase();
-  this.host = m[2];
-  var hostParts = m[2].split(':');
-  this.hostname = hostParts[0];
-  this.port = hostParts[1] || '';
-  this.pathname = m[3] || '/';
-  this.search = m[4] && m[4] !== '?' ? m[4] : '';
-  this.hash = m[5] || '';
-  this.origin = this.protocol + '//' + this.host;
-  this.searchParams = new URLSearchParams(this.search);
+  this.searchParams = new URLSearchParams('');
   var self = this;
   this.searchParams._update = function () {
     var query = self.searchParams.toString();
     self.search = query ? '?' + query : '';
   };
+  __parseUrlInto(this, href);
+}
+// Sets the URL's fields from an absolute href. Refills the existing searchParams in place so
+// references to it stay live.
+function __parseUrlInto(url, href) {
+  var m = __urlPattern.exec(href);
+  if (!m) throw new TypeError('Invalid URL: ' + href);
+  url.protocol = m[1].toLowerCase();
+  url.host = m[2];
+  var hostParts = m[2].split(':');
+  url.hostname = hostParts[0];
+  url.port = hostParts[1] || '';
+  url.pathname = m[3] || '/';
+  url.search = m[4] && m[4] !== '?' ? m[4] : '';
+  url.hash = m[5] || '';
+  url.origin = url.protocol + '//' + url.host;
+  url.searchParams._pairs = new URLSearchParams(url.search)._pairs;
 }
 Object.defineProperty(URL.prototype, 'href', {
   get: function () {
     return this.origin + this.pathname + this.search + this.hash;
+  },
+  set: function (value) {
+    __parseUrlInto(this, String(value));
   },
 });
 URL.prototype.toString = function () {

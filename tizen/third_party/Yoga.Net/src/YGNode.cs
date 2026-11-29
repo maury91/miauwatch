@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Facebook.Yoga
 {
@@ -49,6 +50,11 @@ namespace Facebook.Yoga
             if (owner != null)
             {
                 YGNodeRemoveChild(owner, node);
+                // A dirtied callback run by the removal may have attached the node again; a node in a
+                // tree must not be freed.
+                var newOwner = node.GetOwner();
+                if (newOwner != null && newOwner.GetChildren().Contains(node))
+                    return;
             }
 
             nuint childCount = node.GetChildCount();
@@ -203,6 +209,11 @@ namespace Facebook.Yoga
                 YGNodeRemoveAllChildren(owner);
                 return;
             }
+
+            Debug.AssertFatal.AssertWithNode(
+                owner,
+                !owner.HasMeasureFunc(),
+                "Cannot add child: Nodes with measure functions cannot have children.");
 
             var childrenSet = new HashSet<Node>(children);
             foreach (var oldChild in owner.GetChildren())

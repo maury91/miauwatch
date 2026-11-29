@@ -34,7 +34,7 @@ namespace Miauwatch.Native.Js
         readonly HttpClient _http;
         readonly BlockingCollection<Action> _queue = new BlockingCollection<Action>();
         readonly Dictionary<int, Timer> _timers = new Dictionary<int, Timer>();
-        readonly Dictionary<string, string> _storage;
+        Dictionary<string, string> _storage;
         readonly Thread _thread;
 
         // Key-to-screen: from a key arriving on the main loop to its commit applied there.
@@ -187,19 +187,30 @@ namespace Miauwatch.Native.Js
         void SetTimer(int id, double ms, bool repeat)
         {
             var period = (int)Math.Max(ms, 1);
+            // Always one-shot: an interval is re-armed after its callback has run, so a callback
+            // slower than the period never queues a backlog ahead of keys and fetches.
             Timer timer = null;
             timer = new Timer(_ => Run(() =>
             {
-                if (!_timers.ContainsKey(id)) return;
+                if (!_timers.TryGetValue(id, out var current) || current != timer) return;
                 if (!repeat)
                 {
                     _timers.Remove(id);
                     timer.Dispose();
                 }
-                Call("__hostTimer", id);
+                try
+                {
+                    Call("__hostTimer", id);
+                }
+                finally
+                {
+                    // Still registered: the callback didn't clear it.
+                    if (repeat && _timers.TryGetValue(id, out current) && current == timer)
+                        timer.Change(period, Timeout.Infinite);
+                }
             }), null, Timeout.Infinite, Timeout.Infinite);
             _timers[id] = timer;
-            timer.Change(period, repeat ? period : Timeout.Infinite);
+            timer.Change(period, Timeout.Infinite);
         }
 
         void ClearTimer(int id)
@@ -231,9 +242,22 @@ namespace Miauwatch.Native.Js
                 var headers = response.Headers.Concat(response.Content.Headers)
                     .GroupBy(h => h.Key.ToLowerInvariant())
                     .ToDictionary(group => group.Key, group => string.Join(", ", group.SelectMany(h => h.Value)));
-                var headersJsonResult = ToFlatJson(headers);
                 var status = (int)response.StatusCode;
-                Run(() => Call("__hostFetchDone", id, status, headersJsonResult, text, JsValue.Null));
+                // ToFlatJson uses the engine, so it runs on the JS thread.
+                Run(() =>
+                {
+                    string headersJsonResult;
+                    try
+                    {
+                        headersJsonResult = ToFlatJson(headers);
+                    }
+                    catch (Exception e)
+                    {
+                        Call("__hostFetchDone", id, 0, "{}", JsValue.Null, "unreadable response headers: " + e.Message);
+                        return;
+                    }
+                    Call("__hostFetchDone", id, status, headersJsonResult, text, JsValue.Null);
+                });
             }
             catch (Exception e)
             {
@@ -245,11 +269,23 @@ namespace Miauwatch.Native.Js
 
         string StoragePath => Path.Combine(_dataDir, "localStorage.json");
 
+        string StorageTempPath => StoragePath + ".tmp";
+
         Dictionary<string, string> LoadStorage()
         {
             try
             {
-                return File.Exists(StoragePath) ? ParseFlatJson(File.ReadAllText(StoragePath)) : new Dictionary<string, string>();
+                if (File.Exists(StoragePath)) return ParseFlatJson(File.ReadAllText(StoragePath));
+                // No storage file but a complete temp file: a save stopped before its move. The temp
+                // file is only moved once fully written, so it parses or is discarded.
+                if (File.Exists(StorageTempPath))
+                {
+                    var recovered = ParseFlatJson(File.ReadAllText(StorageTempPath));
+                    File.Move(StorageTempPath, StoragePath);
+                    _log("storage recovered from " + Path.GetFileName(StorageTempPath));
+                    return recovered;
+                }
+                return new Dictionary<string, string>();
             }
             catch (Exception e)
             {
@@ -258,12 +294,19 @@ namespace Miauwatch.Native.Js
             }
         }
 
-        void SaveStorage()
+        /// <summary>
+        /// Writes <paramref name="storage"/> to disk and only then makes it the live map, so a
+        /// failed save leaves memory matching the file.
+        /// </summary>
+        void SaveStorage(Dictionary<string, string> storage)
         {
-            var temp = StoragePath + ".tmp";
-            File.WriteAllText(temp, ToFlatJson(_storage));
-            if (File.Exists(StoragePath)) File.Delete(StoragePath);
-            File.Move(temp, StoragePath);
+            var temp = StorageTempPath;
+            File.WriteAllText(temp, ToFlatJson(storage));
+            // File.Replace is a single rename over the old file on Linux, so there is never a
+            // moment without a storage file.
+            if (File.Exists(StoragePath)) File.Replace(temp, StoragePath, null);
+            else File.Move(temp, StoragePath);
+            _storage = storage;
         }
 
         // Headers and storage are flat string maps. Jint parses and writes them, so .NET needs no
@@ -306,13 +349,16 @@ namespace Miauwatch.Native.Js
 
             public void storageSet(string key, string value)
             {
-                _host._storage[key] = value;
-                _host.SaveStorage();
+                var next = new Dictionary<string, string>(_host._storage) { [key] = value };
+                _host.SaveStorage(next);
             }
 
             public void storageRemove(string key)
             {
-                if (_host._storage.Remove(key)) _host.SaveStorage();
+                if (!_host._storage.ContainsKey(key)) return;
+                var next = new Dictionary<string, string>(_host._storage);
+                next.Remove(key);
+                _host.SaveStorage(next);
             }
 
             public void exit() => _host.ExitRequested?.Invoke();

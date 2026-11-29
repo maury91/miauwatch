@@ -338,5 +338,60 @@ namespace Miauwatch.Native.Tests
 
             Assert.Equal(20f, YGNodeLayoutGetTop(child));
         }
+
+        [Fact]
+        public void GrowStartsFromUnclampedBasesOfUnfrozenItems()
+        {
+            var row = YGNodeNew();
+            YGNodeStyleSetFlexDirection(row, YGFlexDirection.Row);
+            var a = YGNodeNew();
+            var b = YGNodeNew();
+            foreach (var child in new[] { a, b })
+            {
+                YGNodeStyleSetFlexBasis(child, 50);
+                YGNodeStyleSetFlexGrow(child, 1);
+            }
+            YGNodeStyleSetMinWidth(a, 100);
+            YGNodeInsertChild(row, a, 0);
+            YGNodeInsertChild(row, b, 1);
+
+            YGNodeCalculateLayout(row, 250, 10, YGDirection.LTR);
+
+            Assert.Equal(125f, YGNodeLayoutGetWidth(a));
+            Assert.Equal(125f, YGNodeLayoutGetWidth(b));
+        }
+
+        [Fact]
+        public void AspectRatioKeepsDefiniteCrossSize()
+        {
+            var row = YGNodeNew();
+            YGNodeStyleSetFlexDirection(row, YGFlexDirection.Row);
+            YGNodeStyleSetAlignItems(row, YGAlign.FlexStart);
+            var child = YGNodeNew();
+            YGNodeStyleSetWidth(child, 100);
+            YGNodeStyleSetHeight(child, 40);
+            YGNodeStyleSetAspectRatio(child, 1);
+            YGNodeInsertChild(row, child, 0);
+
+            YGNodeCalculateLayout(row, 300, 300, YGDirection.LTR);
+
+            Assert.Equal(100f, YGNodeLayoutGetWidth(child));
+            Assert.Equal(40f, YGNodeLayoutGetHeight(child));
+        }
+
+        [Fact]
+        public void LayoutChildCountFollowsDisplayChangeOfAttachedChild()
+        {
+            var root = YGNodeNew();
+            var wrapper = YGNodeNew();
+            YGNodeInsertChild(wrapper, YGNodeNew(), 0);
+            YGNodeInsertChild(wrapper, YGNodeNew(), 1);
+            YGNodeInsertChild(root, wrapper, 0);
+            Assert.Equal((nuint)1, root.GetLayoutChildCount());
+
+            YGNodeStyleSetDisplay(wrapper, YGDisplay.Contents);
+
+            Assert.Equal((nuint)2, root.GetLayoutChildCount());
+        }
     }
 }
