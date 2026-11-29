@@ -49,6 +49,8 @@ describe('video conversion cost', () => {
   it('limits only a faster source to 30 fps, and gives the encoder threads to keep up', () => {
     expect(conversionPlan(hevc1080).frameRate).toBeUndefined();
     expect(conversionPlan({ ...hevc1080, avg_frame_rate: '60/1' }).frameRate).toBe(30);
+    expect(conversionPlan({ ...hevc1080, avg_frame_rate: '61/2' }).frameRate).toBe(30);
+    expect(conversionPlan({ ...hevc1080, avg_frame_rate: '30000/1001' }).frameRate).toBeUndefined();
     expect(conversionPlan(hi10pDvd).threads).toBe(1);
     expect(conversionPlan(hevc1080).threads).toBe(2);
   });

@@ -185,6 +185,18 @@ it('offers movie and series search only for addons that stream by IMDb id', () =
   expect(kitsuOnly(['kitsu:86'])).toContain('kitsuId');
   expect(kitsuOnly(['kitsu'])).toContain('kitsuId');
   expect(kitsuOnly(['mal:'])).not.toContain('kitsuId');
+  // An addon of Kitsu ids alone: Kitsu queries, with the episode's routing for series.
+  expect(
+    capsOf(
+      parseManifest({
+        id: 'ko',
+        name: 'Kitsu only',
+        types: ['anime'],
+        idPrefixes: ['kitsu:'],
+        resources: ['stream'],
+      })
+    )
+  ).toEqual({ movie: ['kitsuId'], tv: ['kitsuId', 'season', 'ep', 'idEp'], anime: [] });
   // A prefix narrower than `tt` still serves some IMDb ids.
   expect(
     capsOf(

@@ -444,6 +444,11 @@ export class SourceService {
     airDate?: string | null;
     /** Look for releases in this language (ISO 639-1) too, whatever is stored already. */
     language?: string;
+    /**
+     * The releases the caller may keep: files are resolved only for these, and matches of the
+     * others alone don't stop that (they are still linked).
+     */
+    acceptSource?: (source: ContentSource) => boolean;
   }): Promise<EpisodeSource[]> {
     if (!this.isEpisodeWithinLeakTolerance(episode.airDate)) return [];
     const existing = await this.episodeSourceRepository.findByEpisodeId(episode.episodeId);
@@ -474,6 +479,7 @@ export class SourceService {
       episodeNumber: episode.providerEpisodeNumber ?? episode.episodeNumber,
     };
     const releases = await this.getTVReleases(searched, episode.language);
+    const accepted = (release: TVRelease) => episode.acceptSource?.(release.source) ?? true;
     const titles: EpisodeTitles = { episode: episode.episodeTitle, show: episode.showTitle };
     const associate = (allowCombined: boolean) =>
       releases.flatMap(release => {
@@ -495,10 +501,12 @@ export class SourceService {
         return match ? [{ release, match }] : [];
       });
     let matches = associate(false);
-    if (!matches.length) {
+    if (!matches.some(({ release }) => accepted(release))) {
       const metadataCandidates = releases
-        .filter(release =>
-          mayContainEpisode(release.metadata, searched.seasonNumber, searched.episodeNumber)
+        .filter(
+          release =>
+            accepted(release) &&
+            mayContainEpisode(release.metadata, searched.seasonNumber, searched.episodeNumber)
         )
         .sort((left, right) => {
           const exact = (release: TVRelease) =>

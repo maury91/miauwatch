@@ -146,10 +146,17 @@ export function streamsKitsu(manifest: StremioManifest): boolean {
 }
 
 export function capsOf(manifest: StremioManifest): ProviderCaps {
-  const kitsu: Param[] = streamsKitsu(manifest) ? ['kitsuId'] : [];
+  // An addon of Kitsu ids alone serves anime movies and series by them, numbered its own way.
+  const kitsu = streamsKitsu(manifest);
+  const byKitsu = (imdb: boolean, own: Param[]): Param[] =>
+    imdb
+      ? [...own, ...(kitsu ? (['kitsuId'] as Param[]) : [])]
+      : kitsu
+        ? ['kitsuId', ...own.filter(p => p !== 'imdbid')]
+        : [];
   return {
-    movie: streamsFor(manifest, 'movie') ? [...MOVIE, ...kitsu] : [],
-    tv: streamsFor(manifest, 'series') ? [...SERIES, ...kitsu] : [],
+    movie: byKitsu(streamsFor(manifest, 'movie'), MOVIE),
+    tv: byKitsu(streamsFor(manifest, 'series'), SERIES),
     anime: [],
   };
 }
@@ -160,7 +167,7 @@ export function unusableReason(manifest: StremioManifest): string | null {
     return 'This addon must be configured first: add the link it gives after configuring it';
   const caps = capsOf(manifest);
   if (!caps.movie.length && !caps.tv.length)
-    return 'This addon does not offer streams for movies or series by IMDb id';
+    return 'This addon does not offer streams for movies or series by IMDb or Kitsu id';
   return null;
 }
 

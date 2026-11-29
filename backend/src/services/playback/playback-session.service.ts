@@ -946,11 +946,18 @@ export class PlaybackSessionService {
             candidate.target,
             AbortSignal.timeout(Math.max(1, Math.min(STAND_IN_PROBE_MS, deadline - Date.now())))
           );
-        // A file that cannot be delivered at all counts as needing conversion.
-        const known = await this.audioPlaybackService
-          ?.knownDelivery(candidate.target, preferences)
-          .catch(() => undefined);
-        const storage = await this.storage?.getStorageState(candidate.source.id).catch(() => null);
+        // A file that cannot be delivered at all counts as needing conversion. Every lookup
+        // waits only until the search's deadline: past it, the original source plays.
+        const known = await beforeDeadline(
+          this.audioPlaybackService?.knownDelivery(candidate.target, preferences),
+          deadline
+        ).catch(() => undefined);
+        if (Date.now() >= deadline) return null;
+        const storage = await beforeDeadline(
+          this.storage?.getStorageState(candidate.source.id),
+          deadline
+        ).catch(() => null);
+        if (Date.now() >= deadline) return null;
         const fits = standsIn({
           candidate: candidate.source,
           storage: storage ?? null,
@@ -965,9 +972,12 @@ export class PlaybackSessionService {
           (known === null ||
             known?.mode === 'direct' ||
             (reference.avoid === 'video' && !!known && !known.transcodeVideo) ||
-            (await this.hasUsableRemux(candidate.target, known, preferences)))
+            (await beforeDeadline(
+              this.hasUsableRemux(candidate.target, known, preferences),
+              deadline
+            ).catch(() => false)))
         )
-          return { sourceId: candidate.source.id, avoided };
+          return Date.now() < deadline ? { sourceId: candidate.source.id, avoided } : null;
         avoided.push(candidate.source.id);
       }
     } catch (error) {
@@ -1213,4 +1223,16 @@ function remuxFits(
 function videoSize(probe: ProbeResult | null | undefined): VideoSize | null {
   const video = probe?.streams?.find(stream => stream.codec_type === 'video');
   return video ? { width: video.width, height: video.height } : null;
+}
+
+/** `promise`, or a rejection once `deadline` (a time) has passed. */
+function beforeDeadline<T>(promise: Promise<T> | T, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Stand-in search deadline passed')),
+      Math.max(0, deadline - Date.now())
+    );
+  });
+  return Promise.race([Promise.resolve(promise), expired]).finally(() => clearTimeout(timer));
 }

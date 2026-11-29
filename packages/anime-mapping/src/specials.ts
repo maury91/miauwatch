@@ -89,21 +89,31 @@ function variantsOf(title: string, show: Set<string>): string[][] {
 const isNumber = (word: string) => /^\d+$/.test(word);
 
 /**
- * Whether `own` (a name's words) holds `words` run together ("Dai Hanseikai" in "Daihanseikai"):
- * only letters join, numbers must stand as numbers ("Recap 1" is not in "Recap 10").
+ * Whether `own` (a name's words) holds `words` run together ("Dai Hanseikai" in "Daihanseikai"),
+ * or spells a one-word title apart ("Daihanseikai" as "Dai Hanseikai"): only letters join,
+ * numbers must stand as numbers ("Recap 1" is not in "Recap 10").
  */
 function holdsJoined(own: string[], words: string[]): boolean {
   const letters = words.filter(word => !isNumber(word));
   const joined = letters.join('');
+  if (joined.length < 6 || !words.filter(isNumber).every(word => own.includes(word))) return false;
+  const ownLetters = own.filter(word => !isNumber(word));
   return (
-    letters.length > 1 &&
-    joined.length >= 6 &&
-    words.filter(isNumber).every(word => own.includes(word)) &&
-    own
-      .filter(word => !isNumber(word))
-      .join('')
-      .includes(joined)
+    (letters.length > 1 && ownLetters.join('').includes(joined)) ||
+    (letters.length === 1 && spelledApart(ownLetters, joined))
   );
+}
+
+/** Whether two or more of `words` in a row spell `joined`. */
+function spelledApart(words: readonly string[], joined: string): boolean {
+  for (let from = 0; from < words.length; from++) {
+    let spelled = words[from]!;
+    for (let to = from + 1; to < words.length && spelled.length < joined.length; to++) {
+      spelled += words[to];
+      if (spelled === joined) return true;
+    }
+  }
+  return false;
 }
 
 /**

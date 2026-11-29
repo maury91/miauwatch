@@ -168,6 +168,11 @@ describe('special titles in release names', () => {
     assert.ok(!namesSpecial('[Group] Gintama MonsterStrike 10', titles, SHOW));
   });
 
+  it('reads a one-word title spelled apart', () => {
+    assert.ok(namesSpecial('Gintama Dai Hanseikai', ['Anime Gintama Daihanseikai'], SHOW));
+    assert.ok(!namesSpecial('Gintama Dai Hanseikai 2', ['Daihanseikai 1'], SHOW));
+  });
+
   it('takes no title of numbers alone', () => {
     assert.deepEqual(specialSearchWords('Special 2', SHOW), []);
     assert.ok(!namesSpecial('[Group] Gintama OVA 2', ['Special 2'], SHOW));

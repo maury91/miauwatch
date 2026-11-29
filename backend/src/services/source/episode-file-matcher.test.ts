@@ -329,6 +329,30 @@ describe('specials (season 0) are matched by title as well', () => {
     ).toBe('Arc/Love Incense Arc - 02.mkv');
   });
 
+  it("refuses another episode of the special's entry, whichever title found it", () => {
+    const titles = {
+      episode: 'Love Incense Arc',
+      show,
+      special: { titles: [], entry: { titles: ['Love Incense Arc'], episodes: 2, number: 2 } },
+    };
+    expect(
+      matchEpisodeFile(pack(['Arc/Love Incense Arc - 01.mkv']), 0, 9, false, titles)
+    ).toBeNull();
+    expect(matchChosenFile('Arc/Love Incense Arc - 01.mkv', 0, 9, false, titles)).toBeNull();
+    expect(matchChosenFile('Arc/Love Incense Arc - 02.mkv', 0, 9, false, titles)?.matchKind).toBe(
+      'single'
+    );
+  });
+
+  it('reads a one-word title spelled apart', () => {
+    expect(
+      matchChosenFile('[Group] Gintama Dai Hanseikai [DVD].mkv', 0, 3, false, {
+        episode: 'Gintama Daihanseikai',
+        show,
+      })?.matchKind
+    ).toBe('single');
+  });
+
   it('keeps numbers alone when the catalog gives no title', () => {
     expect(matchChosenFile('Pack/Video 2.mkv', 0, 1, false)?.matchKind).toBe('single');
   });

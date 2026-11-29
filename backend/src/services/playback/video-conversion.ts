@@ -105,7 +105,7 @@ export function conversionPlan(
   const fps = sourceFrameRate(video);
   return {
     maxHeight,
-    ...(fps > MAX_OUTPUT_FPS + 0.5 ? { frameRate: MAX_OUTPUT_FPS } : {}),
+    ...(fps > MAX_OUTPUT_FPS ? { frameRate: MAX_OUTPUT_FPS } : {}),
     threads: Math.min(MAX_THREADS, Math.max(1, Math.ceil(cores))),
     cores,
   };

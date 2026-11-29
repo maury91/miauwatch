@@ -138,6 +138,18 @@ describe('namesOtherTitle', () => {
     expect(other(name)).toBe(false);
   });
 
+  it('ends the lead at a "#01" episode marker', () => {
+    expect(other('Gintama #01 - You Guys.mkv')).toBe(false);
+  });
+
+  it('reads a title run partly together as the title', () => {
+    const titan = ['Attack on Titan'];
+    const names = (name: string) => namesOtherTitle(parseAnimeRelease(name, titan).lead, titan);
+    expect(names('AttackOn Titan - 01.mkv')).toBe(false);
+    expect(names('AttackonTitan - 01.mkv')).toBe(false);
+    expect(names('AttackOn Titan Another Work - 01.mkv')).toBe(true);
+  });
+
   it('finds nothing in a name without an episode', () => {
     expect(parseAnimeRelease('Gintama Complete Collection', titles).lead).toBeUndefined();
     expect(namesOtherTitle(undefined, titles)).toBe(false);

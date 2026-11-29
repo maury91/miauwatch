@@ -547,6 +547,9 @@ interface ProbeFailure {
 }
 
 /** Bounded, disk-free audio conversion over the existing decrypted torrent range reader. */
+/** How long a file's probe is kept in memory. */
+const PROBE_CACHE_MS = 15 * 60_000;
+
 export class AudioPlaybackService {
   private readonly probes = new Map<
     string,
@@ -615,7 +618,7 @@ export class AudioPlaybackService {
         if (this.probes.get(cacheKey)?.value === value) this.probes.delete(cacheKey);
         throw error;
       });
-    this.probes.set(cacheKey, { expires: Date.now() + 15 * 60_000, value });
+    this.probes.set(cacheKey, { expires: Date.now() + PROBE_CACHE_MS, value });
     const cancelCache = () => {
       if (this.probes.get(cacheKey)?.value === value) this.probes.delete(cacheKey);
     };
@@ -681,6 +684,12 @@ export class AudioPlaybackService {
       if (!signal?.aborted && !this.closed) this.probeFailed(target);
       throw error;
     }
+    // Kept in memory first: storing is best effort, and listeners read the probe right away.
+    this.probes.set(`${target.source.id}:${target.filePath}`, {
+      expires: Date.now() + PROBE_CACHE_MS,
+      value: Promise.resolve(result),
+      result,
+    });
     await this.store
       ?.save(target.source.id, target.filePath, JSON.stringify(result))
       .catch(error => logger.warn('AudioPlaybackService', 'Failed to store media probe', error));

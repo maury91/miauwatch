@@ -265,6 +265,22 @@ function specialRules(seasonNumber: number, titles: EpisodeTitles): SpecialRule[
     for (const words of entry.titles.flatMap(own))
       rules.push(name => holdsWords(name, words, ignored) && numbered(name));
   }
+  // A file named for an entry of several episodes with another number is another of its
+  // episodes, whichever title found it ("Love Incense Arc - 01" for the entry's episode 2).
+  if (entry && entry.number !== undefined && entry.episodes !== 1) {
+    const entryWords = entry.titles.flatMap(own);
+    const otherEpisode = (name: string) => {
+      const parsed = parseAnimeRelease(name);
+      return (
+        parsed.episode !== undefined &&
+        parsed.episode !== entry.number &&
+        entryWords.some(words => holdsWords(name, words, ignored))
+      );
+    };
+    return rules.length
+      ? rules.map(rule => (name: string) => rule(name) && !otherEpisode(name))
+      : null;
+  }
   return rules.length ? rules : null;
 }
 
@@ -293,15 +309,26 @@ function holdsWords(text: string, words: string[], ignored: Set<string>): boolea
   const isNumber = (word: string) => /^\d+$/.test(word);
   const letters = words.filter(word => !isNumber(word));
   const joined = letters.join('');
+  if (joined.length < 6 || !words.filter(isNumber).every(word => present.has(word))) return false;
+  const textLetters = titleWords(text).filter(word => !isNumber(word));
+  // The title's words run together in the name, or the name's words in a row spell the title's
+  // one word ("Dai Hanseikai" for "Daihanseikai").
   return (
-    letters.length > 1 &&
-    joined.length >= 6 &&
-    words.filter(isNumber).every(word => present.has(word)) &&
-    titleWords(text)
-      .filter(word => !isNumber(word))
-      .join('')
-      .includes(joined)
+    (letters.length > 1 && textLetters.join('').includes(joined)) ||
+    (letters.length === 1 && spelledApart(textLetters, joined))
   );
+}
+
+/** Whether two or more of `words` in a row spell `joined`. */
+function spelledApart(words: readonly string[], joined: string): boolean {
+  for (let from = 0; from < words.length; from++) {
+    let spelled = words[from]!;
+    for (let to = from + 1; to < words.length && spelled.length < joined.length; to++) {
+      spelled += words[to];
+      if (spelled === joined) return true;
+    }
+  }
+  return false;
 }
 
 /** Specials, OVAs and recaps count on their own: "Gintama Special - 01" is not episode 1. */

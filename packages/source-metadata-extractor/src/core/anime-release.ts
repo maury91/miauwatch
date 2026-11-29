@@ -105,6 +105,7 @@ export function parseAnimeRelease(name: string, titles: readonly string[] = []):
     /\bS\d{1,2}[ ._-]?E\d{1,4}/i,
     /\s-\s(?:ep(?:isode)?\.? ?)?\d{1,4}(?:v\d)?(?:\s|$)/i,
     /\b(?:ep(?:isode)?|e)\.? ?\d{1,4}(?:v\d)?\b/i,
+    /#\d{1,4}\b/,
     /(?<![\p{L}\d.])\d{1,4} ?[-~] ?\d{1,4}(?:\s|$)/u,
     /(?:^|\s)\d{1,4}(?:v\d)?$/,
   ]
@@ -235,21 +236,32 @@ const leadWords = (text: string) =>
  */
 export function namesOtherTitle(lead: string | undefined, titles: readonly string[]): boolean {
   if (!lead) return false;
-  const known = new Set(titles.flatMap(leadWords));
-  const joined = titles.map(title => leadWords(title).join(''));
+  // Runs of a title's words, together: a run of the lead's words spelling one, apart or run
+  // together ("Gin Tama", "AttackOn Titan"), is the title's.
+  const runs = new Set<string>();
+  for (const title of titles) {
+    const words = leadWords(title);
+    for (let from = 0; from < words.length; from++)
+      for (let to = from + 1; to <= words.length; to++) runs.add(words.slice(from, to).join(''));
+  }
+  const all = leadWords(lead);
+  const covered = all.map(() => false);
+  for (let from = 0; from < all.length; from++)
+    for (let to = all.length; to > from; to--)
+      if (runs.has(all.slice(from, to).join(''))) {
+        covered.fill(true, from, to);
+        break;
+      }
   // Only Latin-script words count: the titles known are romaji and English, and a name in
   // Japanese or Cyrillic ("銀魂 - 01") is the show's as often as not.
-  const words = leadWords(lead).filter(
-    word =>
+  const words = all.filter(
+    (word, index) =>
       /[a-z]/.test(word) &&
-      !known.has(word) &&
+      !covered[index] &&
       !RELEASE_WORDS.has(word) &&
       !/^\d+(?:st|nd|rd|th)?$/.test(word) &&
       !/^s\d{1,2}$/.test(word) &&
       !/^(?:ii|iii|iv|v|vi)$/.test(word)
   );
-  if (!words.length) return false;
-  // A title spelled apart ("Gin Tama") or run together ("Gintama" for "Gin Tama").
-  const rest = words.join('');
-  return !joined.some(title => title && rest === title);
+  return words.length > 0;
 }

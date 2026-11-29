@@ -368,6 +368,7 @@ export class PlayablePreparationService {
       providerSeasonNumber: episode.providerSeasonNumber,
       providerEpisodeNumber: episode.providerEpisodeNumber,
       airDate: episode.airDate,
+      ...(options.acceptSource ? { acceptSource: options.acceptSource } : {}),
     });
     this.throwIfAborted(options.signal);
     /** Every eligible match: the fallbacks when the viewer's choice turns out unplayable. */
