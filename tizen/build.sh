@@ -13,6 +13,8 @@
 #   BENCH    true to replay the TV benchmark once Home renders, then exit (default false)
 #   TV       the TV's address for install/run (default 192.168.31.154)
 #   PROFILE  Tizen Studio signing profile     (default flutter-spike)
+#   SIGN     false to skip Tizen Studio's signing (CI: no Tizen Studio; the .tpk keeps the SDK's
+#            developer signature, and apps2samsung-cli re-signs for the TV anyway)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -36,7 +38,7 @@ node "$here/js/build.mjs" "$entry" "$app/res/app.js" --minify
 
 dotnet build "$app" -c Release 2>&1 | grep -E ' error |Build succeeded' | sort -u
 tpk="$(ls -t "$app"/bin/Release/tizen40/*.tpk | head -1)"
-"$TIZEN" package -t tpk -s "$PROFILE" -- "$tpk" | tail -1
+[ "${SIGN:-true}" = false ] || "$TIZEN" package -t tpk -s "$PROFILE" -- "$tpk" | tail -1
 echo "built $tpk"
 
 [ "$mode" = build ] && exit 0

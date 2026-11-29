@@ -38,8 +38,15 @@ namespace Miauwatch.Tv
                     var bytes = await Http.GetByteArrayAsync(uri);
                     var temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
                     File.WriteAllBytes(temp, bytes);
-                    if (File.Exists(path)) File.Delete(temp);
-                    else File.Move(temp, path);
+                    try
+                    {
+                        File.Move(temp, path);
+                    }
+                    catch (IOException) when (File.Exists(path))
+                    {
+                        // Another download of the same image published it first.
+                        File.Delete(temp);
+                    }
                     return path;
                 }
                 catch (Exception e)

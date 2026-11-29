@@ -14,8 +14,8 @@ import type {
   QrLoginClaimPending,
   QrLoginResponse,
 } from '@miauwatch/backend';
-import { getHeroBackdropLayout, getHeroTextGeometry } from '@pages/home/hero-backdrop-layout';
 import { HERO_SHADE } from '@pages/home/hero/heroShade.metrics';
+import { getHeroBackdropLayout, getHeroTextGeometry } from '@pages/home/hero-backdrop-layout';
 import { HOME_VH } from '@pages/home/homeLayout';
 import { authenticatedRequest } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
@@ -27,7 +27,15 @@ import {
 import { artworkUrl, cardImageUrl, getMediaTitle } from '@shared/lib/media.utils';
 import ErrorCorrectLevel from 'qr.js/lib/ErrorCorrectLevel';
 import QRCodeImpl from 'qr.js/lib/QRCode';
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   Animated,
   AppRegistry,
@@ -345,7 +353,8 @@ const Hero = memo(function Hero({ media }: { media: MediaDto | undefined }) {
 function HeroSlot({ lists, items }: { lists: ListDto[]; items: Record<string, MediaDto[]> }) {
   const row = useFocus(() => heroFocus.row);
   const col = useFocus(() => heroFocus.col);
-  return <Hero media={items[lists[row].slug]?.[col]} />;
+  const list = lists[row];
+  return <Hero media={list ? items[list.slug]?.[col] : undefined} />;
 }
 
 // --- Home -----------------------------------------------------------------------------------------
@@ -388,6 +397,31 @@ type SetItems = (
   update: (current: Record<string, MediaDto[]>) => Record<string, MediaDto[]>
 ) => void;
 
+// A row's request, tried again on its own after a failure (2 s, then 4 s): up to this many times
+// in all. The slug stays requested meanwhile, so keys don't start a second one.
+const LIST_ATTEMPTS = 3;
+function fetchList(session: string, slug: string, setItems: SetItems, attempt = 1) {
+  const start = now();
+  const failed = (reason: string) => {
+    console.warn(`list ${slug} failed (${attempt}/${LIST_ATTEMPTS}): ${reason}`);
+    if (attempt < LIST_ATTEMPTS) {
+      setTimeout(() => fetchList(session, slug, setItems, attempt + 1), 2000 * attempt);
+    }
+  };
+  getList(session, slug)
+    .then(result => {
+      if ('error' in result) {
+        failed(`${result.error.status} ${result.error.data}`);
+        return;
+      }
+      console.log(
+        `GET /api/list/${slug}: ${(now() - start).toFixed(0)} ms, ${result.data.results.length} items`
+      );
+      setItems(current => ({ ...current, [slug]: result.data.results }));
+    })
+    .catch(error => failed(String(error)));
+}
+
 // The rows' vertical track: the only component that follows the focused row, so Up/Down re-renders
 // it and the two Rows whose focus changed, not Home.
 const RowsTrack = memo(function RowsTrack({
@@ -420,17 +454,7 @@ const RowsTrack = memo(function RowsTrack({
         const slug = lists[r].slug;
         if (items[slug] || requested.has(slug)) continue;
         requested.add(slug);
-        const start = now();
-        getList(session, slug).then(result => {
-          if ('error' in result) {
-            console.warn(`list ${slug} failed: ${result.error.status} ${result.error.data}`);
-            return;
-          }
-          console.log(
-            `GET /api/list/${slug}: ${(now() - start).toFixed(0)} ms, ${result.data.results.length} items`
-          );
-          setItems(current => ({ ...current, [slug]: result.data.results }));
-        });
+        fetchList(session, slug, setItems);
       }
     }, 0);
     return () => clearTimeout(timer);
@@ -458,11 +482,23 @@ const RowsTrack = memo(function RowsTrack({
   );
 });
 
+// The TV's benchmark (bench=true in res/config.txt) starts on "home ready": the rows it moves
+// through have loaded. "home empty" means there's nothing to move through.
+const BENCH_ROWS = 3;
+
 function Home({ session, lists }: { session: string; lists: ListDto[] }) {
   const [items, setItems] = useState<Record<string, MediaDto[]>>({});
   homeLists = lists;
   homeItems = items;
   useTVEventHandler(event => handleKey(event.eventType));
+  const reported = useRef(false);
+  useEffect(() => {
+    if (reported.current) return;
+    const first = lists.slice(0, BENCH_ROWS);
+    if (!first.every(list => items[list.slug])) return;
+    reported.current = true;
+    console.log(first.some(list => items[list.slug].length) ? 'home ready' : 'home empty');
+  }, [items, lists]);
   return (
     <View style={styles.page}>
       <HeroSlot lists={lists} items={items} />
@@ -500,10 +536,11 @@ function qrRuns(value: string): { size: number; rows: [number, number][][] } {
 }
 
 const QR_SIZE = 480;
+const QR_RETRIES = 3;
 
 // One View per dark run; whole-pixel modules so no row blurs into the next.
 function QRCode({ value }: { value: string }) {
-  const [{ size, rows }] = useState(() => qrRuns(value));
+  const { size, rows } = useMemo(() => qrRuns(value), [value]);
   const cell = Math.floor(QR_SIZE / size);
   return (
     <View style={{ width: cell * size, height: cell * size }}>
@@ -529,17 +566,42 @@ function Login({ onSession }: { onSession: (session: string) => void }) {
   const [code, setCode] = useState<{ data: QrLoginResponse; url: string } | null>(null);
   const [left, setLeft] = useState(0);
   const [status, setStatus] = useState('Getting a code…');
+  // Bumped to ask for a new code: when one expires, or after a failed request.
+  const [attempt, setAttempt] = useState(0);
+  // Failed requests in a row: retried on their own up to QR_RETRIES times, then on OK.
+  const failures = useRef(0);
+  const [gaveUp, setGaveUp] = useState(false);
+  useTVEventHandler(event => {
+    if (gaveUp && event.eventType === 'select') {
+      failures.current = 0;
+      setGaveUp(false);
+      setStatus('Getting a code…');
+      setAttempt(n => n + 1);
+    }
+  });
 
   useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
     backendClient.api.auth.qr
       .$post()
       .then(r => r.json() as Promise<QrLoginResponse>)
       .then(data => {
+        failures.current = 0;
         setCode({ data, url: qrApprovalUrl(data.approvalPath) });
         setStatus('Scan with a phone signed in to Miauwatch');
       })
-      .catch(error => setStatus(`Failed: ${error}`));
-  }, []);
+      .catch(error => {
+        failures.current++;
+        if (failures.current <= QR_RETRIES) {
+          setStatus(`Failed: ${error}. Trying again in 5 s…`);
+          retry = setTimeout(() => setAttempt(n => n + 1), 5000);
+        } else {
+          setGaveUp(true);
+          setStatus(`Failed: ${error}. Press OK to try again.`);
+        }
+      });
+    return () => clearTimeout(retry);
+  }, [attempt]);
 
   useEffect(() => {
     if (!code) return undefined;
@@ -547,7 +609,16 @@ function Login({ onSession }: { onSession: (session: string) => void }) {
     let lastPoll = 0;
     let polling = false;
     const interval = setInterval(() => {
-      setLeft(Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)));
+      const remaining = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+      setLeft(remaining);
+      if (remaining === 0) {
+        // Expired: stop polling this request and get a new code (and QR).
+        clearInterval(interval);
+        setCode(null);
+        setStatus('Code expired, getting a new one…');
+        setAttempt(n => n + 1);
+        return;
+      }
       if (polling || Date.now() - lastPoll < code.data.pollInterval * 1000) return;
       polling = true;
       lastPoll = Date.now();
@@ -618,7 +689,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // The TV's benchmark (bench=true in res/config.txt) starts on this line.
+    // Startup's end in the TV's log (the benchmark waits for "home ready").
     if (screen.kind === 'home') console.log('home first render');
   }, [screen]);
 

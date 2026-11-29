@@ -24,6 +24,8 @@ namespace Miauwatch.Tv
     /// <item>overflow hidden (and a mask, and an Image with a radius): an Evas clipper, a rectangle
     /// or a rounded or gradient image;</item>
     /// <item>Text: a Textblock; Image: an Elementary image, downloaded once and faded in natively.</item>
+    /// <item>scale: frames arrive scaled; Text is zoomed with an Evas map, square borders get
+    /// thicker; radii (9-slice images) keep their size.</item>
     /// </list>
     /// </summary>
     sealed class EvasViews : IViewFactory
@@ -108,19 +110,25 @@ namespace Miauwatch.Tv
         readonly ShadowNode _node;
 
         EvasObject _fill;
-        bool _fillRounded;
+        int _fillRadius;
         Image _gradient;
         string _drawnGradient, _pendingGradient;
         Rectangle[] _border;
         EvasImage _ring;
         string _drawnRing;
         EvasImage _cap;
+        int _capRadius;
         EvasObject _clipper;
         string _clipperKind;
-        int _clipCount;
+        // Objects (this node's and descendants') clipped by _clipper, and the clippers this node's
+        // own objects are attached to, so either side can let go.
+        readonly List<EvasObject> _clipped = new List<EvasObject>();
+        readonly List<(NodeView owner, EvasObject obj)> _clippedBy = new List<(NodeView, EvasObject)>();
         TextBlock _text;
         Image _image;
-        string _drawnUri;
+        string _resizeMode;
+        string _drawnUri, _pendingUri;
+        double _opacity = 1;
         bool _visible;
         bool _destroyed;
 
@@ -171,33 +179,59 @@ namespace Miauwatch.Tv
             var h = Math.Max(1, (int)Math.Round(_node.Height));
             var kind = mask != null ? "mask:" + mask + "@" + w + "x" + h : radius > 0 ? "round:" + radius : "rect";
             if (_clipper != null && kind == _clipperKind) return;
-            if (_clipper != null)
-            {
-                // A different shape (the mask's size changed): clipped objects move to the new one
-                // as they are redrawn.
-                _clipper.Unrealize();
-                _clipCount = 0;
-            }
+            var old = _clipper;
             _clipper = mask != null ? _views.MaskImage(mask, w, h)
                 : radius > 0 ? (EvasObject)_views.Rounded(radius, 0)
                 : new Rectangle(Window);
             _clipper.Color = Color.White;
             _clipperKind = kind;
+            if (old != null)
+            {
+                // A different shape (the mask's size changed): everything it clipped moves over.
+                foreach (var o in _clipped) o.SetClip(_clipper);
+                Drop(old);
+            }
             var outer = ClipOwner(_node.Parent);
-            if (outer != null) outer.Clip(_clipper);
+            if (outer != null) ClipTo(outer, _clipper);
         }
 
-        void Clip(EvasObject o)
+        void Attach(EvasObject o)
         {
             o.SetClip(_clipper);
-            _clipCount++;
-            // A clipper with nothing to clip draws itself (white): show it only once used.
+            _clipped.Add(o);
+            // A clipper with nothing to clip draws itself (white): show it only while used.
             if (_visible) _clipper.Show();
+        }
+
+        void Detach(EvasObject o)
+        {
+            _clipped.Remove(o);
+            if (_clipped.Count == 0) _clipper?.Hide();
+        }
+
+        void ClipTo(NodeView owner, EvasObject o)
+        {
+            owner.Attach(o);
+            _clippedBy.Add((owner, o));
+        }
+
+        // Unrealizes one of this node's objects, letting go of the clipper it was attached to.
+        void Drop(EvasObject o)
+        {
+            if (o == null) return;
+            for (var i = _clippedBy.Count - 1; i >= 0; i--)
+            {
+                if (_clippedBy[i].obj != o) continue;
+                _clippedBy[i].owner.Detach(o);
+                _clippedBy.RemoveAt(i);
+            }
+            o.Unrealize();
         }
 
         T Make<T>(T o) where T : EvasObject
         {
-            ClipOwner(_node)?.Clip(o);
+            var owner = ClipOwner(_node);
+            if (owner != null) ClipTo(owner, o);
             _views.WantsRestack = true;
             return o;
         }
@@ -207,13 +241,14 @@ namespace Miauwatch.Tv
             if (_destroyed) return;
             var visible = opacity > 0 && f.Width > 0 && f.Height > 0 && node.Str("display") != "none";
             _visible = visible;
+            _opacity = opacity;
 
             if (ClipsChildren)
             {
                 EnsureClipper();
                 _clipper.Move(f.X, f.Y);
                 _clipper.Resize(f.Width, f.Height);
-                Show(_clipper, visible && _clipCount > 0);
+                Show(_clipper, visible && _clipped.Count > 0);
             }
 
             DrawBackground(f, opacity, visible);
@@ -234,11 +269,11 @@ namespace Miauwatch.Tv
                 _fill?.Hide();
                 return;
             }
-            if (_fill == null || _fillRounded != radius > 0)
+            if (_fill == null || _fillRadius != radius)
             {
-                _fill?.Unrealize();
+                Drop(_fill);
                 _fill = Make(radius > 0 ? (EvasObject)_views.Rounded(radius, 0) : new Rectangle(Window));
-                _fillRounded = radius > 0;
+                _fillRadius = radius;
             }
             _fill.Color = ColorOf(color, opacity);
             Place(_fill, f, visible);
@@ -261,7 +296,7 @@ namespace Miauwatch.Tv
                 var key = radius + "/" + width;
                 if (_ring == null || _drawnRing != key)
                 {
-                    _ring?.Unrealize();
+                    Drop(_ring);
                     _ring = Make(_views.Rounded(radius, width));
                     _drawnRing = key;
                 }
@@ -271,6 +306,8 @@ namespace Miauwatch.Tv
                 return;
             }
             _ring?.Hide();
+            // Square borders scale with the node (rounded ones are 9-sliced at their own width).
+            width = Math.Max(1, (int)Math.Round(width * Math.Min(_node.PaintedScaleX, _node.PaintedScaleY)));
             if (_border == null) _border = new[] { Make(new Rectangle(Window)), Make(new Rectangle(Window)), Make(new Rectangle(Window)), Make(new Rectangle(Window)) };
             Place(_border[0], new Frame(f.X, f.Y, f.Width, width), c, visible);
             Place(_border[1], new Frame(f.X, f.Y + f.Height - width, f.Width, width), c, visible);
@@ -287,11 +324,14 @@ namespace Miauwatch.Tv
                 _cap?.Hide();
                 return;
             }
-            if (_cap == null)
+            if (_cap == null || _capRadius != radius)
             {
+                Drop(_cap);
                 // Clipped by the parent's clipper, not this node's: it paints outside the radius.
                 _cap = _views.Rounded(radius, -1);
-                ClipOwner(_node.Parent)?.Clip(_cap);
+                _capRadius = radius;
+                var owner = ClipOwner(_node.Parent);
+                if (owner != null) ClipTo(owner, _cap);
                 _views.WantsRestack = true;
             }
             _cap.Color = ColorOf(color, opacity);
@@ -304,6 +344,8 @@ namespace Miauwatch.Tv
             var spec = _node.Str("gradients");
             if (spec == null)
             {
+                // A rasterization still running must not show itself when it lands.
+                _pendingGradient = null;
                 _gradient?.Hide();
                 return;
             }
@@ -328,12 +370,17 @@ namespace Miauwatch.Tv
                 if (task.IsFaulted)
                 {
                     _views.Log("gradient failed: " + task.Exception?.GetBaseException().Message);
+                    // Lets the next paint try this gradient again, unless a newer one is pending.
+                    EcoreMainloop.PostAndWakeUp(() =>
+                    {
+                        if (_pendingGradient == key) _pendingGradient = null;
+                    });
                     return;
                 }
                 EcoreMainloop.PostAndWakeUp(async () =>
                 {
                     if (_destroyed || _pendingGradient != key) return;
-                    if (!await image.LoadAsync(path) || _destroyed) return;
+                    if (!await image.LoadAsync(path) || _destroyed || _pendingGradient != key) return;
                     _drawnGradient = key;
                     if (task.Result > 50) _views.Log("gradient " + w + "x" + h + " ready in " + task.Result.ToString("0") + " ms");
                     if (_visible) image.Show();
@@ -347,36 +394,72 @@ namespace Miauwatch.Tv
             var color = Scale(_node.Str("color") ?? "#ffffffff", opacity);
             var wrap = _node.TextStyle.NumberOfLines != 1;
             _text.Set(_node.Text, _node.TextStyle, color, wrap);
-            Place(_text, f, visible);
+            double sx = _node.PaintedScaleX, sy = _node.PaintedScaleY;
+            if (sx == 1 && sy == 1)
+            {
+                if (_text.IsMapEnabled) _text.IsMapEnabled = false;
+                Place(_text, f, visible);
+                return;
+            }
+            // Scaled: lay the text out at its own size (so it wraps as measured) and zoom it
+            // onto the frame with an Evas map, rather than re-shaping it at another font size.
+            var w = Math.Max(1, (int)Math.Round(_node.Width));
+            var h = Math.Max(1, (int)Math.Round(_node.Height));
+            _text.Move(f.X, f.Y);
+            _text.Resize(w, h);
+            var map = new EvasMap(4);
+            map.PopulatePoints(new Rect(f.X, f.Y, w, h), 0);
+            map.Zoom(sx, sy, f.X, f.Y);
+            _text.EvasMap = map;
+            _text.IsMapEnabled = true;
+            Show(_text, visible);
         }
 
         void DrawImage(Frame f, double opacity, bool visible)
         {
-            if (_image == null)
+            if (_image == null) _image = Make(new Image(Window));
+            var mode = _node.Str("resizeMode") ?? "cover";
+            if (mode != _resizeMode)
             {
-                _image = Make(new Image(Window));
-                var mode = _node.Str("resizeMode") ?? "cover";
                 _image.IsFixedAspect = mode != "stretch";
                 _image.CanFillOutside = mode == "cover";
+                _resizeMode = mode;
             }
             _image.Move(f.X, f.Y);
             _image.Resize(f.Width, f.Height);
             var uri = _node.Str("uri") ?? "";
             _image.Color = new Color(255, 255, 255, (int)Math.Round(255 * opacity * _node.ImageAlpha));
             Show(_image, visible && _drawnUri == uri);
-            if (_drawnUri == uri || uri.Length == 0) return;
-            _drawnUri = uri;
+            if (_drawnUri == uri || _pendingUri == uri || uri.Length == 0) return;
+            // Drawn only once loaded; a failed download or load lets a later paint try again.
+            _pendingUri = uri;
             var image = _image;
+            void Failed()
+            {
+                if (_pendingUri == uri) _pendingUri = null;
+            }
             _views.Images.Get(uri).ContinueWith(task =>
             {
-                if (task.IsFaulted || task.Result == null) return;
+                if (task.IsFaulted || task.Result == null)
+                {
+                    EcoreMainloop.PostAndWakeUp(Failed);
+                    return;
+                }
                 EcoreMainloop.PostAndWakeUp(async () =>
                 {
                     // The node may be gone, or showing another image by now.
-                    if (_destroyed || _image != image || _node.Str("uri") != uri) return;
-                    if (!await image.LoadAsync(task.Result) || _destroyed || _image != image) return;
-                    image.Color = new Color(255, 255, 255, 0);
-                    _views.Tree.FadeInImage(_node);
+                    if (_destroyed || _image != image || _pendingUri != uri) return;
+                    if (!await image.LoadAsync(task.Result))
+                    {
+                        Failed();
+                        return;
+                    }
+                    if (_destroyed || _image != image || _pendingUri != uri) return;
+                    _pendingUri = null;
+                    _drawnUri = uri;
+                    // Faded in natively, or shown at once when fadeDuration is 0.
+                    var alpha = _views.Tree.FadeInImage(_node) ? 0 : _opacity * _node.ImageAlpha;
+                    image.Color = new Color(255, 255, 255, (int)Math.Round(255 * alpha));
                     if (_visible) image.Show();
                 });
             });
@@ -385,6 +468,9 @@ namespace Miauwatch.Tv
         public void Destroy()
         {
             _destroyed = true;
+            foreach (var (owner, o) in _clippedBy) owner.Detach(o);
+            _clippedBy.Clear();
+            _clipped.Clear();
             foreach (var o in Objects()) o.Unrealize();
             _cap?.Unrealize();
             _clipper?.Unrealize();

@@ -113,5 +113,32 @@ namespace Miauwatch.Native.Tests
             Assert.Equal(1, _views.Views[1].ImageAlpha);
             Assert.Empty(_events.Log);
         }
+
+        [Fact]
+        public void ScalesAroundTheCentreWithChildren()
+        {
+            _tree.Apply(new List<NativeOp>
+            {
+                new NativeOp { Kind = 'v', Id = 1, Number = 1 },
+                new NativeOp { Kind = 'c', Id = 1, Type = "View", Props = new Dictionary<string, object> { ["position"] = "absolute", ["left"] = 100.0, ["top"] = 100.0, ["width"] = 200.0, ["height"] = 100.0, ["scaleX"] = "@1", ["scaleY"] = "@1" } },
+                new NativeOp { Kind = 'c', Id = 2, Type = "View", Props = new Dictionary<string, object> { ["position"] = "absolute", ["left"] = 20.0, ["top"] = 10.0, ["width"] = 50.0, ["height"] = 40.0 } },
+                new NativeOp { Kind = 'a', Id = 1, A = 2 },
+                new NativeOp { Kind = 'a', Id = 0, A = 1 },
+            });
+            Assert.Equal(new Frame(100, 100, 200, 100), _views.Views[1].Frame);
+            Assert.Equal(new Frame(120, 110, 50, 40), _views.Views[2].Frame);
+
+            Animate(3, 1.5, 100, Linear(7));
+            _clock.Now = 200;
+            _loop.Frame();
+
+            // 300×150 around the centre (200, 150); the child keeps its place in it, scaled.
+            Assert.Equal(new Frame(50, 75, 300, 150), _views.Views[1].Frame);
+            Assert.Equal(new Frame(80, 90, 75, 60), _views.Views[2].Frame);
+            Assert.Equal(1.5, _tree.Find(2).PaintedScaleX);
+
+            _tree.Apply(new List<NativeOp> { new NativeOp { Kind = 'm', Id = 2, A = 9 } });
+            Assert.Contains("measured 9 20,10 50x40 page 80,90", _events.Log);
+        }
     }
 }

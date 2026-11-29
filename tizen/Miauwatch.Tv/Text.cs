@@ -114,9 +114,10 @@ namespace Miauwatch.Tv
             _block.Set(text, style, null, wrap);
             _block.Resize(wrap ? Math.Max(1, (int)Math.Ceiling(maxWidth)) : Unbounded, Unbounded);
             var (w, h) = _block.Formatted();
-            if (style.NumberOfLines > 0 && wrap)
+            if (style.NumberOfLines > 0)
             {
-                // Textblock has no line limit: cap the height at that many lines of this style.
+                // Textblock has no line limit: cap the height at that many lines of this style
+                // (unwrapped text can still have line breaks).
                 _block.Set("Ag", style, null, false);
                 var (_, line) = _block.Formatted();
                 h = Math.Min(h, line * style.NumberOfLines);

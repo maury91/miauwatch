@@ -1,6 +1,6 @@
 # Plan: Miauwatch on React Native
 
-Status: Phase 1 in progress (2026-11-28). Follows the Tizen 5.5 native-runtime spike
+Status: Phase 1 in progress (2026-11-29). Follows the Tizen 5.5 native-runtime spike
 (`~/projects/tizen55-webview-spike`, `SPIKE.md`, outside this repository). See
 [Progress](#progress).
 
@@ -95,8 +95,9 @@ with what's left out:
   - border, `borderRadius` and `overflow`;
   - `opacity` and `transform` (translate and scale);
   - text styles from the design system's fonts.
-- **Extensions beyond React Native**, from the spike, as `experimental_` styles (react-native-web
-  maps them to CSS):
+- **Extensions beyond React Native**, from the spike, as `experimental_` styles. react-native-web
+  ignores them, so a migrated screen that uses one needs a web fallback, such as CSS through a
+  `.web.tsx` component or a wrapper that maps the style:
   - `backgroundImage` gradients, linear and radial;
   - `maskImage` gradients;
   - `cornerColor` corner caps.
@@ -297,7 +298,7 @@ the web-only player adapter and SSR entry.
 
 ## Progress
 
-Phase 1, 2026-11-28 (uncommitted on `remove-source-pre-selection`):
+Phase 1, 2026-11-28, continued 2026-11-29 (on `feat/react-native-tizen-demo`):
 
 - Done: `tizen/` (Miauwatch.Native, its tests on the Mac, Miauwatch.Tv, `build.sh`),
   `packages/react-native-tizen` with fake-host tests, the spike's Home on the `react-native`
@@ -316,8 +317,32 @@ run`, three cold launches):
   Key-to-screen over 10 keys: median 57–67 ms, p90 115–176 ms (run 10's p90 was about 130 ms).
   Startup: JS host ready in about 650 ms, then about 3 s to Home's first render.
 
-- Not done: the CI job for the `.tpk`; `Modal`, `TextInput`, `ActivityIndicator`, windowed
-  `FlatList`, `scale` transforms.
+- Done on 2026-11-29: `Modal`, `ActivityIndicator`, `TextInput` (drawn, and typing from a
+  hardware keyboard; the on-screen keyboard stays with Search in Phase 4), windowed `FlatList`,
+  `Animated.loop`, and `scale` transforms drawn natively (Text through an Evas map), with fake-host
+  and .NET tests. CI's `tizen-tv` job runs the .NET tests and builds the `.tpk` as an artifact,
+  without Tizen Studio's signing (`SIGN=false`; apps2samsung-cli signs on install).
+- The benchmark re-run with them (2026-11-29, `BENCH=true tizen/build.sh run`, three cold
+  launches, the first right after install) still matches run 10:
+
+  | Window                      | Home demo, fps | p90 / max (ms)    | Over 50 ms |
+  | --------------------------- | -------------- | ----------------- | ---------- |
+  | Row 3 first pass, 4 × Right | 60, 59, 59     | 20.3–20.6 / 25–47 | 0, 0, 0    |
+  | 4 × Left back               | 59, 60, 59     | 20.4–20.6 / 36–54 | 0, 1, 1    |
+  | Hold Right 2.5 s            | 60, 60, 60     | 20.3–21.2 / 35–45 | 0, 0, 0    |
+  | 3 × Down, 800 ms apart      | 60, 60, 60     | 23.6–24.8 / 46–53 | 1, 0, 1    |
+
+  Key-to-screen over 10 keys: median 71–77 ms, p90 102–212 ms. Startup: JS host ready in
+  650–890 ms, Home's first render about 4 s after it (7 s on the launch right after install).
+  The 3 × Down p90 is about 4 ms above the 2026-11-28 runs in all three launches, but it is not
+  from this change. In an A/B on the same evening, the previous commit (d2a4fbc5) and this build
+  were installed in turn, four launches each. 3 × Down p90 was 20.3–24.4 ms (mean 22.7) for the
+  previous commit and 20.7–23.3 ms (mean 22.2) for this build. Over-50 ms frames were 6 and 9 in
+  total, key-to-screen medians were 73–86 and 73–99 ms, and the other windows overlap. The rise
+  comes from the TV or the network on that day, not from scale or the modal layer.
+
+- Not done: scaled Text's Evas map and a shown `Modal` on the TV (the Home demo has only the
+  empty modal layer), and signing in CI, which waits for the release workflow (Phase 5).
 
 ## Open questions
 

@@ -75,13 +75,25 @@ namespace Miauwatch.Tv
 
         bool _benchStarted;
 
-        // The benchmark starts once Home has rendered (the demo logs it).
+        // The benchmark starts once Home's first rows have their cards (the demo logs "home ready"),
+        // so it never times an empty carousel; with no rows it reports that and exits.
         void OnLog(string message)
         {
-            if (_benchStarted || message != "console.log: home first render") return;
+            if (_benchStarted || !message.StartsWith("console.log: home ")) return;
             if (!_config.TryGetValue("bench", out var bench) || bench != "true") return;
-            _benchStarted = true;
-            _loop.Post(() => Bench.Run(_js, _tree, _loop, Log, () => EcoreMainloop.AddTimer(0.5, () => { Exit(); return false; })));
+            void Done() => EcoreMainloop.AddTimer(0.5, () => { Exit(); return false; });
+            if (message == "console.log: home empty")
+            {
+                _benchStarted = true;
+                Log("bench: skipped, Home has no rows");
+                Log("bench: done");
+                _loop.Post(Done);
+            }
+            else if (message == "console.log: home ready")
+            {
+                _benchStarted = true;
+                _loop.Post(() => Bench.Run(_js, _tree, _loop, Log, Done));
+            }
         }
 
         // Development builds send their log to scripts' beacon listener (TVs block dlog).
