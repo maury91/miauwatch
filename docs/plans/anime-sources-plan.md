@@ -165,5 +165,11 @@ service's anime check and the backend's anime file matching, addon picks include
 - ani.zip is rate limited (the resolver already caches and limits to 60 a minute); season 0
   reads more entries per show, bounded by `MAX_ENTRIES`.
 - Other torrentio instances and Comet may not accept `kitsu` ids: gated on each manifest.
-- Kitsu numbering of a multi-cour entry can differ from AniList's; regular-season Kitsu queries
-  should be checked on a split-cour show before being turned on everywhere.
+- Kitsu numbering of a multi-cour entry can differ from AniList's. Checked on 2026-11-29: no
+  Kitsu id in Fribb's list is shared by two AniList entries, and 87 of 5,920 finished entries
+  have a different episode count on Kitsu (57 fewer, 30 more; many off by one for an episode 0).
+  The split case is real: AniList's Stone Ocean Part 2 (146722, 26 episodes) is Kitsu's 46010
+  (12) and its sequel 46598 (14). `KitsuEpisodes` (sources, `anime/kitsu.ts`) counts an episode
+  past the mapped entry's end on along its single series sequel (up to 3 hops), checks the air
+  date when both sides have one (7 days), and drops the Kitsu query when that fails; when Kitsu
+  is unreachable or slow (4 s) the numbering is taken as it is.

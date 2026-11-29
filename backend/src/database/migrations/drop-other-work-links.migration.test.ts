@@ -85,7 +85,15 @@ describe('dropOtherWorkLinks', () => {
       'c'.repeat(40),
       '[SubsPlease] Kusuriya no Hitorigoto - 01 (1080p) [F1E2BDCC].mkv'
     );
+    const kusuriyaPack = await sourceNamed(
+      factory,
+      movie.id,
+      'd'.repeat(40),
+      'Kusuriya no Hitorigoto Season 1 Batch'
+    );
+    const friendsPack = await sourceNamed(factory, movie.id, 'e'.repeat(40), 'Friends Season 1');
     const gintama = await createEpisode(db, await createShow(db, 1, 'Gintama'), 101);
+    const friends = await createEpisode(db, await createShow(db, 3, 'Friends'), 301);
     const apothecary = await createEpisode(
       db,
       await createShow(db, 2, 'The Apothecary Diaries'),
@@ -121,6 +129,15 @@ describe('dropOtherWorkLinks', () => {
         '[SubsPlease] Kusuriya no Hitorigoto - 01 (1080p) [F1E2BDCC].mkv',
         'single'
       ),
+      // A pack named after its files' title, which isn't stored.
+      await links.associate(
+        apothecary.id,
+        kusuriyaPack.id,
+        'Kusuriya no Hitorigoto - 02.mkv',
+        'single'
+      ),
+      // Not anime: an episode title in the file name is no other work.
+      await links.associate(friends.id, friendsPack.id, 'Friends - Pilot - 01.mkv', 'single'),
     ];
 
     await dropOtherWorkLinks({ db, logger });

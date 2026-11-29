@@ -170,6 +170,21 @@ it('offers movie and series search only for addons that stream by IMDb id', () =
       })
     )
   ).toEqual({ movie: [], tv: [], anime: [] });
+  // A prefix naming some Kitsu ids still takes Kitsu queries.
+  const kitsuOnly = (idPrefixes: string[]) =>
+    capsOf(
+      parseManifest({
+        id: 'k',
+        name: 'Kitsu',
+        types: ['series', 'anime'],
+        resources: [
+          { name: 'stream', types: ['series', 'anime'], idPrefixes: ['tt', ...idPrefixes] },
+        ],
+      })
+    ).tv;
+  expect(kitsuOnly(['kitsu:86'])).toContain('kitsuId');
+  expect(kitsuOnly(['kitsu'])).toContain('kitsuId');
+  expect(kitsuOnly(['mal:'])).not.toContain('kitsuId');
   // A prefix narrower than `tt` still serves some IMDb ids.
   expect(
     capsOf(

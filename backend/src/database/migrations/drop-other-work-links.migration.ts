@@ -1,3 +1,5 @@
+import { parseAnimeRelease } from '@miauwatch/source-metadata-extractor';
+
 import { ContentSource } from '@entities/content-source.entity';
 import { EpisodeSource } from '@entities/episode-source.entity';
 import { namesOtherWork } from '@services/source/episode-file-matcher';
@@ -14,8 +16,11 @@ import type { Migration } from './migration.types';
  *
  * The anime databases' titles aren't stored ("Kusuriya no Hitorigoto" for "The Apothecary
  * Diaries"), so a file naming another title is removed only when it also names the show, or when
- * it is a file of a pack named otherwise and neither names the show. Files numbered `SxxEyy` are
- * left alone: anime numbering ("- 03") is what spin-offs and specials share.
+ * it is a file of a pack named otherwise (not after the file's own title) and neither names the
+ * show. Files numbered `SxxEyy` are left alone: anime numbering ("- 03") is what spin-offs and
+ * specials share. Only anime shows are checked (in the AniList layout, or with a linked file
+ * named the fansub way, "[Group] …"): other shows' file names often carry an episode title
+ * ("Friends - Pilot - 01").
  */
 export const dropOtherWorkLinks: Migration = async ({ db, logger }) => {
   const repository = db.getRepository(EpisodeSource);
@@ -32,12 +37,21 @@ export const dropOtherWorkLinks: Migration = async ({ db, logger }) => {
     return found;
   };
 
+  // Anime shows: in the AniList layout, or with a file or release named the fansub way.
+  const anime = new Set<number>();
+  for (const link of links) {
+    const show = link.episode?.season?.tvShow;
+    if (!show) continue;
+    if (show.seasonLayoutVersion || GROUP.test(fileName(link.videoFilePath ?? '')))
+      anime.add(show.id);
+  }
+
   const wrong: number[] = [];
   for (const link of links) {
     const season = link.episode?.season;
     const show = season?.tvShow;
     const path = link.videoFilePath;
-    if (!path || !season || !show?.name) continue;
+    if (!path || !season || !show?.name || !anime.has(show.id)) continue;
     const seasonNumber = link.episode.providerSeasonNumber ?? season.seasonNumber;
     if (seasonNumber === 0 || /s\d{1,2}[ ._-]*e\d{1,4}/i.test(fileName(path))) continue;
     const names = [
@@ -48,14 +62,17 @@ export const dropOtherWorkLinks: Migration = async ({ db, logger }) => {
         .filter((name): name is string => !!name && !/^season \d+$/i.test(name)),
     ];
     if (!namesOtherWork(path, seasonNumber, show.name, names)) continue;
+    const { name, videoFiles } = await release(link.sourceId);
     if (!holds(fileName(path), show.name)) {
-      const { name, videoFiles } = await release(link.sourceId);
       // A one-file torrent is named after its file, extension included.
       const pack =
         !!name &&
         (videoFiles ?? 0) !== 1 &&
         words(fileName(name)).join(' ') !== words(fileName(path)).join(' ');
-      if (!pack || holds(name, show.name) || holds(path, show.name)) continue;
+      // A pack named after its file's title ("Kusuriya no Hitorigoto Season 1 Batch" holding
+      // "Kusuriya no Hitorigoto - 01") is the show under a title that isn't stored.
+      const lead = parseAnimeRelease(fileName(path)).lead ?? '';
+      if (!pack || holds(name, show.name) || holds(path, show.name) || holds(name, lead)) continue;
     }
     wrong.push(link.id);
   }
@@ -63,6 +80,9 @@ export const dropOtherWorkLinks: Migration = async ({ db, logger }) => {
   await repository.delete(wrong);
   logger.info('Migrations', `Removed ${wrong.length} episode links to files of other works`);
 };
+
+/** A fansub group tag opening a name: "[Judas] Gintama - 03". */
+const GROUP = /^\[[^\]]+\]/;
 
 const fileName = (path: string) => (path.split('/').pop() ?? path).replace(/\.[^.]+$/, '');
 

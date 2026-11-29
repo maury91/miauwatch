@@ -308,6 +308,27 @@ describe('specials (season 0) are matched by title as well', () => {
     ).toBe('single');
   });
 
+  it('joins title words run together by their letters only', () => {
+    const titles = { episode: 'Gintama x Monster Strike - Episode 1', show };
+    expect(
+      matchChosenFile('Gintama MonsterStrike - Episode 10.mkv', 0, 1, false, titles)
+    ).toBeNull();
+    expect(
+      matchChosenFile('Gintama MonsterStrike - Episode 1.mkv', 0, 1, false, titles)?.matchKind
+    ).toBe('single');
+  });
+
+  it('lets a later rule choose among the files an earlier one could not tell apart', () => {
+    const arc = pack(['Arc/Love Incense Arc - 01.mkv', 'Arc/Love Incense Arc - 02.mkv']);
+    expect(
+      matchEpisodeFile(arc, 0, 9, false, {
+        episode: 'Love Incense Arc',
+        show,
+        special: { titles: [], entry: { titles: ['Love Incense Arc'], episodes: 2, number: 2 } },
+      })?.videoFilePath
+    ).toBe('Arc/Love Incense Arc - 02.mkv');
+  });
+
   it('keeps numbers alone when the catalog gives no title', () => {
     expect(matchChosenFile('Pack/Video 2.mkv', 0, 1, false)?.matchKind).toBe('single');
   });

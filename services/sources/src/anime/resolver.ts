@@ -18,6 +18,7 @@ import type { Store } from '../db/store';
 import type { HttpClient } from '../http/http-client';
 import { withAbort } from '../util/single-flight';
 import type { AnimeEntry, AnimeLists } from './anime-lists';
+import { KITSU_URL, type KitsuEpisode, KitsuEpisodes } from './kitsu';
 
 export { ANI_ZIP_URL };
 const DAY = DAY_MS;
@@ -37,6 +38,11 @@ export interface AnimeContext {
   anidbAid?: number;
   /** The matched entry's Kitsu id, which some stream addons (torrentio) are asked by. */
   kitsuId?: number;
+  /**
+   * A show episode in Kitsu's numbering (the entry Kitsu files it under, and its number there);
+   * unset when Kitsu has no episode that is surely this one.
+   */
+  kitsuEpisode?: KitsuEpisode;
   /** Set for show episodes that were matched to an entry. */
   episode?: AnimeEpisode;
   /**
@@ -88,8 +94,12 @@ export class AnimeResolver {
     private readonly store: Store,
     private readonly http: HttpClient,
     private readonly now = Date.now,
-    private readonly url = ANI_ZIP_URL
-  ) {}
+    private readonly url = ANI_ZIP_URL,
+    kitsuUrl = KITSU_URL
+  ) {
+    this.kitsu = new KitsuEpisodes(http, store, kitsuUrl);
+  }
+  private readonly kitsu: KitsuEpisodes;
 
   /** Null when the title is not anime, or nothing is known yet. Never throws. */
   async resolve(request: SourceSearchRequest, signal: AbortSignal): Promise<AnimeContext | null> {
@@ -132,11 +142,21 @@ export class AnimeResolver {
       if (!match) return { titles: [...new Set(entries.flatMap(e => namesOf(e.data).titles))] };
       const { entry, episode } = match;
       const info = episode.info;
+      const kitsuId = entry.entry.kitsuId ?? undefined;
+      const kitsuEpisode = kitsuId
+        ? await this.kitsu.locate(
+            kitsuId,
+            episode.number,
+            info.airdate ?? info.airDate ?? request.airDate,
+            signal
+          )
+        : null;
       return {
         ...namesOf(entry.data),
         anilistId: entry.entry.anilistId,
         anidbAid: entry.entry.anidbId ?? entry.data.mappings?.anidb_id ?? undefined,
-        kitsuId: entry.entry.kitsuId ?? undefined,
+        kitsuId,
+        ...(kitsuEpisode ? { kitsuEpisode } : {}),
         episode: {
           anidbEid: info.anidbEid ?? undefined,
           number: episode.number,

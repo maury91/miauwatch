@@ -8,6 +8,7 @@ import type {
 import {
   calculateApproximateBitrate,
   extractSourceMetadata,
+  parseAnimeRelease,
 } from '@miauwatch/source-metadata-extractor';
 
 import { type AnimeMatch, episodeAliases, matchAnimeRelease } from '../anime/release';
@@ -117,7 +118,37 @@ export function toCandidate(
       [request.episodeTitle, ...(anime?.special?.titles ?? [])].filter((t): t is string => !!t),
       [request.media.title, request.media.originalTitle ?? '', ...(anime?.titles ?? [])]
     );
-  if (namedSpecial) {
+  // A release named for the dedicated entry the special is ("Aizome Kaori-hen - 02"): the
+  // special's episode of it, or the whole entry for a movie or one-episode entry.
+  const special = anime?.special;
+  const entryRelease =
+    isShow && request.season === 0 && !addonPickedSpecial && !namedSpecial && special?.dedicated
+      ? parseAnimeRelease(withoutGroup(raw.title), anime!.titles)
+      : null;
+  const namedEntry =
+    !!entryRelease &&
+    !entryRelease.extra &&
+    namesSpecial(withoutGroup(raw.title), anime!.titles, [
+      request.media.title,
+      request.media.originalTitle ?? '',
+    ]) &&
+    (special!.movie ||
+      special!.entryEpisodes === 1 ||
+      entryRelease.episode === special!.number ||
+      (entryRelease.episode === undefined &&
+        (entryRelease.pack ||
+          (!!entryRelease.range &&
+            special!.number !== undefined &&
+            entryRelease.range[0] <= special!.number &&
+            special!.number <= entryRelease.range[1]))));
+  if (
+    namedEntry &&
+    entryRelease!.episode === undefined &&
+    !special!.movie &&
+    special!.entryEpisodes !== 1
+  )
+    batch = true;
+  if (namedSpecial || namedEntry) {
     finalSeason = 0;
     finalEpisode = batch ? undefined : request.episode;
   } else if (animeMatch) {
@@ -134,7 +165,12 @@ export function toCandidate(
     !(raw.absoluteEpisode && raw.absoluteEpisode === query.absoluteEpisode)
   )
     return null;
-  if (addonPickedSpecial && finalSeason === undefined) finalSeason = 0;
+  // Filed under the special asked for, whatever numbers its name carries ("S00E14" for TMDB's
+  // special 3): the backend checks the file the addon picked by its title.
+  if (addonPickedSpecial) {
+    finalSeason = 0;
+    finalEpisode = batch ? undefined : request.episode;
+  }
   const aliases = isShow && anime ? episodeAliases(anime, request) : [];
   const specialNames = isShow && request.season === 0 ? namesOfSpecial(anime) : undefined;
   // The anime side's names for the show and season, which the backend accepts in file names

@@ -161,4 +161,15 @@ describe('special titles in release names', () => {
     );
     assert.ok(!namesSpecial('[Group] Gintama - 01 [1080p]', ['Jump Festa 2005 Special'], SHOW));
   });
+
+  it('joins words run together by their letters only, numbers standing as numbers', () => {
+    const titles = ['Monster Strike 1'];
+    assert.ok(namesSpecial('[Group] Gintama MonsterStrike 1', titles, SHOW));
+    assert.ok(!namesSpecial('[Group] Gintama MonsterStrike 10', titles, SHOW));
+  });
+
+  it('takes no title of numbers alone', () => {
+    assert.deepEqual(specialSearchWords('Special 2', SHOW), []);
+    assert.ok(!namesSpecial('[Group] Gintama OVA 2', ['Special 2'], SHOW));
+  });
 });

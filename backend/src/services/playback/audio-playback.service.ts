@@ -949,6 +949,18 @@ export class AudioPlaybackService {
       );
       if (controller.signal.aborted)
         throw new AudioPlaybackError('Audio preparation was cancelled.');
+      // The CPU planned for during inspection is checked again and counted in one step, so two
+      // streams starting at once can't both take the same spare CPU.
+      if (delivery.videoConversion) {
+        if (
+          this.videoConversionMode() === 'auto' &&
+          delivery.videoConversion.cores > this.budget.spare(owner)
+        )
+          throw new AudioConversionRequiredError(
+            'The server has no CPU to spare to convert this video right now.'
+          );
+        releaseCpu = this.budget.reserve(owner, delivery.videoConversion.cores);
+      }
       const spawnStartedAt = performance.now();
       child = spawn(
         'ffmpeg',
@@ -965,8 +977,6 @@ export class AudioPlaybackService {
         }
       );
       this.processes.add(child);
-      if (delivery.videoConversion)
-        releaseCpu = this.budget.reserve(owner, delivery.videoConversion.cores);
       child.stderr!.resume();
       controller.signal.addEventListener(
         'abort',

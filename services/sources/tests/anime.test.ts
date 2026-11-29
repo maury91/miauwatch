@@ -152,7 +152,8 @@ const setup = () => {
     store,
     http,
     () => NOW,
-    ANI_ZIP
+    ANI_ZIP,
+    ''
   );
   return { dir, http, store, resolver, calls };
 };
@@ -229,7 +230,8 @@ it('keeps the anime list on disk and the mappings in the cache', async () => {
     store,
     http,
     () => NOW,
-    ANI_ZIP
+    ANI_ZIP,
+    ''
   );
   expect((await restarted.resolve(show(2, iso(day(7))), signal()))?.anilistId).toBe(1001);
   expect(calls.filter(c => c === LISTS)).toHaveLength(1);
@@ -250,7 +252,14 @@ it('is not anime when the list cannot be read', async () => {
     s => s,
     () => NOW
   );
-  const resolver = new AnimeResolver(new AnimeLists(dir, http, () => NOW, LISTS), store, http);
+  const resolver = new AnimeResolver(
+    new AnimeLists(dir, http, () => NOW, LISTS),
+    store,
+    http,
+    () => NOW,
+    undefined,
+    ''
+  );
   expect(await resolver.resolve(show(1), signal())).toBeNull();
 });
 
@@ -464,6 +473,7 @@ it('searches an anime episode end to end and reports it in TMDB numbering', asyn
     resolveHost: fixtureResolver,
     animeListsUrl: LISTS,
     aniZipUrl: ANI_ZIP,
+    kitsuUrl: '',
     fetch: fixtureFetch(url => {
       if (url.href === LISTS) return Response.json(fribb);
       if (url.href.startsWith(ANI_ZIP)) {
@@ -585,6 +595,7 @@ it.each(['interactive', 'background'] as const)(
       resolveHost: fixtureResolver,
       animeListsUrl: LISTS,
       aniZipUrl: ANI_ZIP,
+      kitsuUrl: '',
       fetch: fixtureFetch(url => {
         if (url.href === LISTS) return Response.json(fribb);
         if (url.href.startsWith(ANI_ZIP))
@@ -660,6 +671,7 @@ it('searches providers with an anime category in the first tier of an anime sear
     resolveHost: fixtureResolver,
     animeListsUrl: LISTS,
     aniZipUrl: ANI_ZIP,
+    kitsuUrl: '',
     fetch: fixtureFetch(url => {
       if (url.href === LISTS) return Response.json(fribb);
       if (url.href.startsWith(ANI_ZIP)) {
@@ -769,11 +781,19 @@ it('asks stream addons by Kitsu id, and by IMDb only with a special IMDb numbers
     titles: ['Kaizoku Gakuen'],
     kitsuId: 7001,
     episode: { number: 1, releaseSeason: 1 },
+    kitsuEpisode: { kitsuId: 7001, episode: 1 },
   };
   expect(variantsFor(addon(), regular, context).map(v => [v.matchedBy, v.query])).toEqual([
     ['kitsu', { kind: 'tv', kitsuId: 7001, idEp: 1, imdbid: 'tt0000901', season: 1, ep: 1 }],
     ['imdb', { kind: 'tv', imdbid: 'tt0000901', season: 1, ep: 1 }],
   ]);
+  // Kitsu splits the entry: the episode is asked by its place in Kitsu's own entry.
+  const split = { ...context, kitsuEpisode: { kitsuId: 7003, episode: 2 } };
+  expect(variantsFor(addon(), regular, split)[0]?.query).toMatchObject({ kitsuId: 7003, idEp: 2 });
+  // Kitsu doesn't have the episode (or it's ambiguous): IMDb alone.
+  expect(
+    variantsFor(addon(), regular, { ...context, kitsuEpisode: undefined }).map(v => v.matchedBy)
+  ).toEqual(['imdb']);
   // A dedicated special: its Kitsu entry replaces IMDb's number, which names another special.
   const dedicated: AnimeContext = {
     titles: [],
@@ -921,4 +941,53 @@ it('searches anime providers by the title of a special without an entry of its o
       inShow
     )
   ).toBeNull();
+});
+
+it("searches anime providers by a dedicated entry's title with the special's number", () => {
+  const dedicated: AnimeContext = {
+    titles: ['Kaizoku Gakuen: Ai no Kaori-hen'],
+    kitsuId: 7002,
+    special: { dedicated: true, number: 2, entryEpisodes: 2, titles: [] },
+  };
+  const request = special(9, 'A Heart Without Love', '2022-11-04');
+  const provider = animeProvider({ movie: [], tv: [], anime: ['q'] });
+  const queries = variantsFor(provider, request, dedicated).map(v => v.query.q);
+  expect(queries[0]).toBe('Kaizoku Gakuen: Ai no Kaori-hen 02');
+  // A search in a language gets them too, tagged.
+  expect(
+    variantsFor(provider, { ...request, language: 'it' }, dedicated).map(v => v.query.q)
+  ).toContain('Kaizoku Gakuen: Ai no Kaori-hen 02 ITA');
+  const candidate = (title: string) =>
+    toCandidate(
+      { title, hash: 'c'.repeat(40) },
+      provider,
+      'title',
+      { kind: 'anime', q: queries[0] },
+      request,
+      s => s,
+      dedicated
+    );
+  expect(candidate('[Group] Kaizoku Gakuen - Ai no Kaori-hen - 02 [720p]')).toMatchObject({
+    season: 0,
+    episode: 9,
+  });
+  expect(candidate('[Group] Kaizoku Gakuen - Ai no Kaori-hen - 01 [720p]')).toBeNull();
+});
+
+it("files an addon's pick of a special under the special, whatever its name numbers", () => {
+  const candidate = toCandidate(
+    {
+      title: 'Pirate School S00E14 Love Incense 1080p',
+      hash: 'd'.repeat(40),
+      season: 0,
+      streamFile: { season: 0, episode: 9, index: 0 },
+    },
+    addon(),
+    'kitsu',
+    { kind: 'tv', kitsuId: 7002, idEp: 2, season: 0, ep: 9 },
+    special(9, 'x', '2022-11-04'),
+    s => s,
+    { titles: [], kitsuId: 7002, special: { dedicated: true, number: 2, titles: [] } }
+  );
+  expect(candidate).toMatchObject({ season: 0, episode: 9 });
 });

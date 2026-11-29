@@ -32,4 +32,19 @@ it('takes an anime pack as enough only once it is known to hold the episode', ()
     )
   ).toBe(true);
   expect(isSufficient(request, [candidate({ episode: 3 })], anime)).toBe(true);
+  // Its listed files must hold the episode, in TMDB's numbering or an anime one.
+  expect(
+    isSufficient(
+      request,
+      [candidate({ batch: true, files: ['S01/Gintama S01E01.mkv', 'S01/Gintama S01E02.mkv'] })],
+      anime
+    )
+  ).toBe(false);
+  expect(
+    isSufficient(
+      request,
+      [candidate({ batch: true, files: ['Gintama - 15.mkv'], episodeAliases: [{ episode: 15 }] })],
+      anime
+    )
+  ).toBe(true);
 });

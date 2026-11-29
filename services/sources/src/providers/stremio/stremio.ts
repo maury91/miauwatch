@@ -112,7 +112,7 @@ const imdbPrefix = (prefix: string, type: 'movie' | 'series' | 'anime') =>
 export function streamsFor(
   manifest: StremioManifest,
   type: 'movie' | 'series' | 'anime',
-  id?: string
+  id?: string | ((prefix: string) => boolean)
 ): boolean {
   return manifest.resources.some(entry => {
     const name = typeof entry === 'string' ? entry : entry.name;
@@ -124,14 +124,25 @@ export function streamsFor(
     return (
       types.includes(type) &&
       (!prefixes?.length ||
-        prefixes.some(p => (id === undefined ? imdbPrefix(p, type) : id.startsWith(p))))
+        prefixes.some(p =>
+          id === undefined
+            ? imdbPrefix(p, type)
+            : typeof id === 'function'
+              ? id(p)
+              : id.startsWith(p)
+        ))
     );
   });
 }
 
 /** Whether the addon answers anime stream requests by Kitsu id (`kitsu:<id>:<episode>`). */
 export function streamsKitsu(manifest: StremioManifest): boolean {
-  return streamsFor(manifest, 'anime', 'kitsu:1:1');
+  // A prefix of "kitsu:" itself, or one naming some Kitsu ids ("kitsu:86").
+  return streamsFor(
+    manifest,
+    'anime',
+    prefix => 'kitsu:'.startsWith(prefix) || /^kitsu:\d*$/.test(prefix)
+  );
 }
 
 export function capsOf(manifest: StremioManifest): ProviderCaps {

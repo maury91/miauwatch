@@ -117,19 +117,21 @@ export function matchChosenFile(
  * Specials are numbered differently by TMDB, IMDb (what stream addons are asked in) and release
  * groups ("Mameshiba - 01", "OAD - 02"), so a number alone points at the wrong special. In season
  * 0 a file must also carry the special's name (see `specialRules`), tried in order: a name that
- * more than one file carries decides nothing. A release of one video may
- * carry it in its own name instead ("[HonokaSubs] Gintama Jump Special Anime Festa 2015 - 01").
+ * more than one file carries decides nothing itself, and the later rules choose among those
+ * files only. A release of one video may carry it in its own name instead ("[HonokaSubs] Gintama Jump Special Anime Festa 2015 - 01").
  */
 function matchSpecialFile(
   source: SourceMetadata,
   videoFiles: string[],
   rules: SpecialRule[]
 ): EpisodeFileMatch | null {
+  // A name several files carry narrows the files the later rules choose among.
+  let files = videoFiles;
   for (const names of rules) {
-    const named = videoFiles.filter(path => names(fileName(path)));
+    const named = files.filter(path => names(fileName(path)));
     if (named.length === 1) return { videoFilePath: named[0], matchKind: 'single' };
-    if (named.length > 1) return null;
-    if (videoFiles.length === 1 && names(source.releaseName ?? ''))
+    if (named.length > 1) files = named;
+    else if (videoFiles.length === 1 && names(source.releaseName ?? ''))
       return { videoFilePath: videoFiles[0], matchKind: 'single' };
   }
   return null;
@@ -214,7 +216,7 @@ function titleVariants(title: string, show: Set<string>): string[][] {
     );
   const full = distinctive(title);
   if (!full.length) return [];
-  const parts = title.split(/\s+[-–]\s+|\s*:\s+/);
+  const parts = title.replace(/\s+/g, ' ').split(/ [-–] | ?: /);
   // A dropped subtitle's numbers still tell specials apart ("… Monster Strike - Episode 2").
   const shorter =
     parts.length > 1
@@ -286,8 +288,20 @@ function holdsWords(text: string, words: string[], ignored: Set<string>): boolea
       for (const part of parts) present.add(part);
   }
   if (words.every(word => present.has(word))) return true;
-  const joined = words.join('');
-  return words.length > 1 && joined.length >= 6 && titleWords(text).join('').includes(joined);
+  // Run together, only letters join: numbers must stand as numbers ("Episode 1" is not in
+  // "Episode 10").
+  const isNumber = (word: string) => /^\d+$/.test(word);
+  const letters = words.filter(word => !isNumber(word));
+  const joined = letters.join('');
+  return (
+    letters.length > 1 &&
+    joined.length >= 6 &&
+    words.filter(isNumber).every(word => present.has(word)) &&
+    titleWords(text)
+      .filter(word => !isNumber(word))
+      .join('')
+      .includes(joined)
+  );
 }
 
 /** Specials, OVAs and recaps count on their own: "Gintama Special - 01" is not episode 1. */

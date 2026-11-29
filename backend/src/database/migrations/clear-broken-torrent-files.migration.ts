@@ -28,11 +28,12 @@ export const clearBrokenTorrentFiles: Migration = async ({ db, logger }) => {
     after = batch.at(-1)!.id;
     for (const source of batch) {
       if (!source.file || isTorrentFile(source.file)) continue;
-      // A failed write fails the migration, so it runs again at the next start.
-      // The column's transformer writes nothing for an empty file: clear it directly.
-      await repository.query('UPDATE content_source SET file = NULL WHERE id = ?', [source.id]);
+      // A failed write fails the migration, so it runs again at the next start. The magnet link
+      // goes first: a source whose file was cleared is not picked up again.
       if (!source.magnetLink)
         await repository.update(source.id, { magnetLink: magnetForHash(source.hash) });
+      // The column's transformer writes nothing for an empty file: clear it directly.
+      await repository.query('UPDATE content_source SET file = NULL WHERE id = ?', [source.id]);
       cleared++;
     }
   }

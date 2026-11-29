@@ -63,14 +63,15 @@ export function titleWords(text: string): string[] {
 /**
  * The word sets a title must be found by, most specific first: all its distinctive words, then
  * those without its last subtitle ("The Semi-Final - Don't Spread…" → "The Semi-Final"), whose
- * numbers are kept ("… Monster Strike - Episode 2").
+ * numbers are kept ("… Monster Strike - Episode 2"). A title of numbers alone once its filler is
+ * left out ("Special 2") gives none: a number tells no special apart.
  */
 function variantsOf(title: string, show: Set<string>): string[][] {
   const distinctive = (text: string) =>
     [...new Set(titleWords(text))].filter(word => !GENERIC_WORDS.has(word) && !show.has(word));
   const full = distinctive(title);
-  if (!full.length) return [];
-  const parts = title.split(/\s+[-–]\s+|\s*:\s+/);
+  if (!full.some(word => !isNumber(word))) return [];
+  const parts = title.replace(/\s+/g, ' ').split(/ [-–] | ?: /);
   const shorter =
     parts.length > 1
       ? distinctive(
@@ -80,7 +81,29 @@ function variantsOf(title: string, show: Set<string>): string[][] {
           ].join(' ')
         )
       : [];
-  return shorter.length && shorter.length < full.length ? [full, shorter] : [full];
+  return shorter.some(word => !isNumber(word)) && shorter.length < full.length
+    ? [full, shorter]
+    : [full];
+}
+
+const isNumber = (word: string) => /^\d+$/.test(word);
+
+/**
+ * Whether `own` (a name's words) holds `words` run together ("Dai Hanseikai" in "Daihanseikai"):
+ * only letters join, numbers must stand as numbers ("Recap 1" is not in "Recap 10").
+ */
+function holdsJoined(own: string[], words: string[]): boolean {
+  const letters = words.filter(word => !isNumber(word));
+  const joined = letters.join('');
+  return (
+    letters.length > 1 &&
+    joined.length >= 6 &&
+    words.filter(isNumber).every(word => own.includes(word)) &&
+    own
+      .filter(word => !isNumber(word))
+      .join('')
+      .includes(joined)
+  );
 }
 
 /**
@@ -92,8 +115,7 @@ function titleHolds(title: string, words: string[], show: Set<string>): boolean 
   const own = titleWords(title).filter(word => !show.has(word));
   const present = new Set(own);
   if (words.every(word => present.has(word))) return true;
-  const joined = words.join('');
-  if (words.length > 1 && joined.length >= 6 && own.join('').includes(joined)) return true;
+  if (holdsJoined(own, words)) return true;
   const theirs = [...present].filter(word => !GENERIC_WORDS.has(word));
   return theirs.length >= 2 && theirs.every(word => words.includes(word));
 }
@@ -118,9 +140,7 @@ export function namesSpecial(
   const present = new Set(own);
   return titles.some(title =>
     variantsOf(title, show).some(words => {
-      if (words.every(word => present.has(word))) return true;
-      const joined = words.join('');
-      return words.length > 1 && joined.length >= 6 && own.join('').includes(joined);
+      return words.every(word => present.has(word)) || holdsJoined(own, words);
     })
   );
 }

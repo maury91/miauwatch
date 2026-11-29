@@ -340,12 +340,17 @@ export class PlaybackSessionService {
       ? undefined
       : await findResumeFraction(this.progress, userId, playable);
     let lastAttempt: SourceAttempt | undefined;
-    const prepare = (allowHevc: boolean, avoid: readonly number[] = options.avoidSourceIds ?? []) =>
+    // `sourceId` pins a source validated as a stand-in, which the plain ranking may not pick.
+    const prepare = (
+      allowHevc: boolean,
+      avoid: readonly number[] = options.avoidSourceIds ?? [],
+      sourceId = options.sourceId
+    ) =>
       this.preparation.prepare(playable, {
         through: options.deferDownload ? 'sources' : 'warm',
         ...(resumeFraction ? { resumeFraction } : {}),
         ...(avoid.length ? { avoidSourceIds: avoid } : {}),
-        ...(options.sourceId ? { sourceId: options.sourceId } : {}),
+        ...(sourceId ? { sourceId } : {}),
         preferences: { ...preferences, allowHevc, decodesHevc },
         workClass: 'interactive',
         ownerKey: this.playableKey(playable),
@@ -412,7 +417,8 @@ export class PlaybackSessionService {
                 )
               : null;
           if (alternative) await this.releaseWatched(source.id, ownerKey);
-          const switched = alternative && (await prepare(allowHevc, alternative.avoided));
+          const switched =
+            alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
           if (switched?.source && switched.source.id === alternative?.sourceId) {
             logger.info(
               'PlaybackSessionService',
@@ -475,7 +481,8 @@ export class PlaybackSessionService {
       // Candidate lookup does not warm the file. Release our old claim before the replacement
       // asks for space, so its admission can reclaim the abandoned source.
       const released = alternative && (await this.releaseWatched(converting, ownerKey));
-      const switched = alternative && (await prepare(allowHevc, alternative.avoided));
+      const switched =
+        alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
       if (switched && switched.source?.id === alternative.sourceId && switched.target) {
         logger.info(
           'PlaybackSessionService',
@@ -921,7 +928,8 @@ export class PlaybackSessionService {
           avoidSourceIds: avoided,
           // Sources whose name already rules them out are not resolved at all.
           acceptSource: source => namedStandIn(source, reference.source, languages),
-          preferences,
+          // Ranked by what the client decodes: H.265 the server would convert is no stand-in.
+          preferences: { ...preferences, decodesHevc: reference.decodesHevc },
           workClass,
           signal: AbortSignal.timeout(left),
         });

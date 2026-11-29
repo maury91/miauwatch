@@ -33,7 +33,7 @@ See [TV source support plan](docs/architecture/tv-source-support.md).
 - [x] When seeking pause the video
 - [x] When seeking show thumbnails above the progress bar
 - [ ] Show episode name/number instead of just the name of the show ( Preparing "{show name} {episode name}" for playback )
--
+- [ ] Update the top bar to include [{back button}, {play from beginning}, {next episode (optional)}], use icons with tooltip
 
 ## Storage page
 
