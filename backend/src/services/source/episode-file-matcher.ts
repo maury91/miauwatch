@@ -82,9 +82,7 @@ export function matchChosenFile(
   if (!isVideoFile(path) || isSpecialFileFor(path, seasonNumber, titles.show)) return null;
   const special = specialTitleVariants(seasonNumber, titles);
   if (special)
-    return special.some(words => namesWords(path, words))
-      ? { videoFilePath: path, matchKind: 'single' }
-      : null;
+    return namesSpecial(path, special) ? { videoFilePath: path, matchKind: 'single' } : null;
   if (!namesAnyEpisode(path)) return { videoFilePath: path, matchKind: 'single' };
   const { episodes } = episodeIdentity(path, seasonNumber);
   if (!episodes.includes(episodeNumber)) return null;
@@ -102,13 +100,13 @@ export function matchChosenFile(
 function matchSpecialFile(
   source: SourceMetadata,
   videoFiles: string[],
-  variants: string[][]
+  special: SpecialTitle
 ): EpisodeFileMatch | null {
-  for (const words of variants) {
-    const named = videoFiles.filter(path => namesWords(path, words));
+  for (const words of special.variants) {
+    const named = videoFiles.filter(path => namesWords(path, words, special.ignored));
     if (named.length === 1) return { videoFilePath: named[0], matchKind: 'single' };
     if (named.length > 1) return null;
-    if (videoFiles.length === 1 && holdsWords(source.releaseName ?? '', words))
+    if (videoFiles.length === 1 && holdsWords(source.releaseName ?? '', words, special.ignored))
       return { videoFilePath: videoFiles[0], matchKind: 'single' };
   }
   return null;
@@ -123,8 +121,8 @@ export function fileNamesSpecialTitle(
   seasonNumber: number,
   titles: EpisodeTitles
 ): boolean | null {
-  const variants = specialTitleVariants(seasonNumber, titles);
-  return variants ? variants.some(words => namesWords(path, words)) : null;
+  const special = specialTitleVariants(seasonNumber, titles);
+  return special ? namesSpecial(path, special) : null;
 }
 
 /**
@@ -136,8 +134,10 @@ export function releaseNamesSpecialTitle(
   seasonNumber: number,
   titles: EpisodeTitles
 ): boolean | null {
-  const variants = specialTitleVariants(seasonNumber, titles);
-  return variants ? variants.some(words => holdsWords(releaseName, words)) : null;
+  const special = specialTitleVariants(seasonNumber, titles);
+  return special
+    ? special.variants.some(words => holdsWords(releaseName, words, special.ignored))
+    : null;
 }
 
 /** Words too common in special titles and file names to tell one special from another. */
@@ -176,23 +176,20 @@ function titleWords(text: string): string[] {
     .map(word => (/^\d+$/.test(word) ? String(Number(word)) : word));
 }
 
-/**
- * `titleWords` keeping a hyphenated compound whole ("Semi-Final" → "semifinal"), so "The Final"
- * does not match "The Semi-Final". Used where a title is matched, not to spot special markers.
- */
-function titleTokens(text: string): string[] {
-  return titleWords(text.replace(/(\p{L})-(?=\p{L})/gu, '$1'));
+/** What a file of a special must hold. */
+interface SpecialTitle {
+  /** Word sets, most specific first; a file holding every word of one carries the title. */
+  variants: string[][];
+  /** Words that tell no special apart: the show's name and `GENERIC_TITLE_WORDS`. */
+  ignored: Set<string>;
 }
 
-/**
- * The word sets a file of this special must hold, most specific first; null outside season 0 or
- * when the title has no word of its own beyond the show's name.
- */
-function specialTitleVariants(seasonNumber: number, titles: EpisodeTitles): string[][] | null {
+/** Null outside season 0, or when the title has no word of its own beyond the show's name. */
+function specialTitleVariants(seasonNumber: number, titles: EpisodeTitles): SpecialTitle | null {
   if (seasonNumber !== 0 || !titles.episode) return null;
-  const show = new Set(titleTokens(titles.show ?? ''));
+  const show = new Set(titleWords(titles.show ?? ''));
   const distinctive = (text: string) =>
-    [...new Set(titleTokens(text))].filter(
+    [...new Set(titleWords(text))].filter(
       word => !GENERIC_TITLE_WORDS.has(word) && !show.has(word)
     );
   const full = distinctive(titles.episode);
@@ -208,24 +205,39 @@ function specialTitleVariants(seasonNumber: number, titles: EpisodeTitles): stri
           ].join(' ')
         )
       : [];
-  return shorter.length && shorter.length < full.length ? [full, shorter] : [full];
+  return {
+    variants: shorter.length && shorter.length < full.length ? [full, shorter] : [full],
+    ignored: new Set([...show, ...GENERIC_TITLE_WORDS]),
+  };
+}
+
+function namesSpecial(path: string, special: SpecialTitle): boolean {
+  return special.variants.some(words => namesWords(path, words, special.ignored));
 }
 
 /** Whether a file's own name (not its folder's, nor its extension) holds every one of `words`. */
-function namesWords(path: string, words: string[]): boolean {
-  return holdsWords((path.split('/').pop() ?? path).replace(/\.[^.]+$/, ''), words);
+function namesWords(path: string, words: string[], ignored: Set<string>): boolean {
+  return holdsWords((path.split('/').pop() ?? path).replace(/\.[^.]+$/, ''), words, ignored);
 }
+
+/** Stands for a hyphen inside a word while `titleWords` splits the rest; a letter, so kept. */
+const JOINED = 'ǂ';
 
 /**
  * Whether `text` (a release name: its last dotted part is no extension) holds every word. A
- * compound word of the title is also found spelled apart ("Semi.Final"); a compound in the text
- * is never taken for its parts.
+ * hyphenated word counts as its parts ("Jump-Festa" holds "jump" and "festa") only when each part
+ * belongs to the title or is `ignored`; otherwise it is a word of its own, so "The Semi-Final"
+ * does not hold the "final" of "The Final".
  */
-function holdsWords(text: string, words: string[]): boolean {
-  const tokens = titleTokens(text);
-  const present = new Set(tokens);
-  for (let index = 1; index < tokens.length; index++)
-    present.add(tokens[index - 1] + tokens[index]);
+function holdsWords(text: string, words: string[], ignored: Set<string>): boolean {
+  const known = new Set([...words, ...ignored]);
+  const present = new Set<string>();
+  for (const token of titleWords(text.replace(/(\p{L})-(?=\p{L})/gu, `$1${JOINED}`))) {
+    const parts = token.split(JOINED);
+    present.add(parts.join(''));
+    if (parts.length > 1 && parts.every(part => known.has(part)))
+      for (const part of parts) present.add(part);
+  }
   return words.every(word => present.has(word));
 }
 

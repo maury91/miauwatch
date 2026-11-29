@@ -131,6 +131,21 @@ describe('specials (season 0) are matched by title as well', () => {
     ).toBe('single');
   });
 
+  it('takes a hyphenated word for its parts when they all belong to the title', () => {
+    expect(
+      matchChosenFile('[Group] Gintama-Jump-Festa 2005 Special.mkv', 0, 1, false, {
+        episode: 'Jump Festa 2005 Special',
+        show,
+      })?.matchKind
+    ).toBe('single');
+    expect(
+      matchChosenFile('[Group] Gintama Special - The Semi-Final - 01.mkv', 0, 18, false, {
+        episode: 'Gintama: Semi Final',
+        show,
+      })?.matchKind
+    ).toBe('single');
+  });
+
   it('keeps the number of a dropped subtitle', () => {
     expect(
       matchEpisodeFile(pack(['Gintama x Monster Strike - 01.mkv']), 0, 11, false, {

@@ -75,6 +75,13 @@ describe('dropUntitledSpecialLinks', () => {
       'Gintama Collection/Specials/[Group] Gintama - Jump Festa 2005 Special.mkv',
       'single'
     );
+    // No release name carries the title here: the file's own name keeps it.
+    const hyphenated = await links.associate(
+      special.id,
+      source.id,
+      'Gintama Collection/Specials/[Group] Gintama Jump-Festa 2005.mkv',
+      'single'
+    );
     const episode = await links.associate(
       regular.id,
       source.id,
@@ -85,7 +92,7 @@ describe('dropUntitledSpecialLinks', () => {
     await dropUntitledSpecialLinks({ db, logger });
 
     const remaining = (await db.getRepository(EpisodeSource).find()).map(link => link.id);
-    expect(remaining.sort()).toEqual([titled.id, episode.id].sort());
+    expect(remaining.sort()).toEqual([titled.id, hyphenated.id, episode.id].sort());
     expect(remaining).not.toContain(wrong.id);
     expect(logger.info).toHaveBeenCalledWith(
       'Migrations',
@@ -93,7 +100,7 @@ describe('dropUntitledSpecialLinks', () => {
     );
 
     await dropUntitledSpecialLinks({ db, logger });
-    expect(await db.getRepository(EpisodeSource).count()).toBe(2);
+    expect(await db.getRepository(EpisodeSource).count()).toBe(3);
   });
 
   it('keeps a lone-video release whose name carries the title', async () => {
