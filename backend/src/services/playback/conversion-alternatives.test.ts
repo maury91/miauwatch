@@ -98,6 +98,11 @@ describe('a source standing in for one that needs converting', () => {
     expect(namedStandIn({ quality: Quality.SD, languages: null }, reference, ['en'])).toBe(false);
     expect(namedStandIn({ quality: Quality.HD, languages: null }, reference, ['en'])).toBe(true);
     expect(namedStandIn({ quality: null, languages: null }, reference, ['en'])).toBe(true);
+    // Named 1080p, probed 704×480: a 480p release is as good.
+    const dvd = { width: 704, height: 480 };
+    expect(namedStandIn({ quality: Quality.SD, languages: null }, reference, ['en'], dvd)).toBe(
+      true
+    );
   });
 
   it('reads frame sizes as quality steps', () => {

@@ -130,6 +130,27 @@ describe('pickSpecial', () => {
     assert.equal(hit?.by, 'date');
   });
 
+  it("keeps the asked title's numbers when a candidate's title is the shorter one", () => {
+    const strikes: AniZip = {
+      titles: { en: 'Gintama' },
+      episodes: {
+        '1': { airDate: '2006-04-04' },
+        S1: { airDate: '2019-01-01', title: { en: 'Monster Strike' } },
+        S2: { airDate: '2019-02-01', title: { en: 'Monster Strike 2' } },
+      },
+    };
+    const tvOnly: SpecialCandidate[] = [
+      {
+        entry: toEntry({ ...base, anilistId: 918, type: 'TV', tmdbSeason: 1 }, strikes, {
+          specials: true,
+        }),
+        dedicated: false,
+      },
+    ];
+    const hit = pickSpecial(tvOnly, 'Gintama x Monster Strike 2', SHOW, null);
+    assert.equal(hit?.episode?.info.title?.en, 'Monster Strike 2');
+  });
+
   it('never picks by number alone', () => {
     assert.equal(pick('Monster Strike', null), null);
     assert.equal(pick('Monster Strike', '2019-01-01'), null);
@@ -171,6 +192,11 @@ describe('special titles in release names', () => {
   it('reads a one-word title spelled apart', () => {
     assert.ok(namesSpecial('Gintama Dai Hanseikai', ['Anime Gintama Daihanseikai'], SHOW));
     assert.ok(!namesSpecial('Gintama Dai Hanseikai 2', ['Daihanseikai 1'], SHOW));
+  });
+
+  it('joins whole words only', () => {
+    assert.ok(!namesSpecial('[Group] Gintama LoveIncenseArchive', ['Love Incense Arc'], SHOW));
+    assert.ok(namesSpecial('[Group] Gintama LoveIncenseArc', ['Love Incense Arc'], SHOW));
   });
 
   it('takes no title of numbers alone', () => {

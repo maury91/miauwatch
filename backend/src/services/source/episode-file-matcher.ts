@@ -123,7 +123,7 @@ export function matchChosenFile(
 function matchSpecialFile(
   source: SourceMetadata,
   videoFiles: string[],
-  rules: SpecialRule[]
+  rules: SpecialRules
 ): EpisodeFileMatch | null {
   // A name several files carry narrows the files the later rules choose among.
   let files = videoFiles;
@@ -131,7 +131,12 @@ function matchSpecialFile(
     const named = files.filter(path => names(fileName(path)));
     if (named.length === 1) return { videoFilePath: named[0], matchKind: 'single' };
     if (named.length > 1) files = named;
-    else if (videoFiles.length === 1 && names(source.releaseName ?? ''))
+    // Not a file naming another of the entry's episodes ("- 01" in a release named "- 02").
+    else if (
+      videoFiles.length === 1 &&
+      names(source.releaseName ?? '') &&
+      !rules.otherEpisode?.(fileName(videoFiles[0]))
+    )
       return { videoFilePath: videoFiles[0], matchKind: 'single' };
   }
   return null;
@@ -232,6 +237,8 @@ function titleVariants(title: string, show: Set<string>): string[][] {
 
 /** Whether a name (a file's own, or a release's) is the special's. */
 type SpecialRule = (name: string) => boolean;
+/** The rules, and what tells a name of another episode of the special's entry. */
+type SpecialRules = SpecialRule[] & { otherEpisode?: (name: string) => boolean };
 
 /**
  * What names a special's files, most specific first; null outside season 0, or when no title
@@ -243,7 +250,7 @@ type SpecialRule = (name: string) => boolean;
  * - A dedicated entry's title ("Aizome Kaori-hen"): alone for an entry of one episode, with the
  *   special's number within it otherwise ("Aizome Kaori-hen - 02").
  */
-function specialRules(seasonNumber: number, titles: EpisodeTitles): SpecialRule[] | null {
+function specialRules(seasonNumber: number, titles: EpisodeTitles): SpecialRules | null {
   if (seasonNumber !== 0) return null;
   const show = new Set(titleWords(titles.show ?? ''));
   // Words that tell no special apart, which a hyphenated word may be made of.
@@ -260,7 +267,7 @@ function specialRules(seasonNumber: number, titles: EpisodeTitles): SpecialRule[
     const numbered = (name: string) => {
       if (entry.episodes === 1) return true;
       const parsed = parseAnimeRelease(name);
-      return !parsed.extra && parsed.episode === entry.number;
+      return !parsed.extra && entryNumbers(parsed).includes(entry.number!);
     };
     for (const words of entry.titles.flatMap(own))
       rules.push(name => holdsWords(name, words, ignored) && numbered(name));
@@ -270,18 +277,27 @@ function specialRules(seasonNumber: number, titles: EpisodeTitles): SpecialRule[
   if (entry && entry.number !== undefined && entry.episodes !== 1) {
     const entryWords = entry.titles.flatMap(own);
     const otherEpisode = (name: string) => {
-      const parsed = parseAnimeRelease(name);
+      const numbers = entryNumbers(parseAnimeRelease(name));
       return (
-        parsed.episode !== undefined &&
-        parsed.episode !== entry.number &&
+        numbers.length > 0 &&
+        !numbers.includes(entry.number!) &&
         entryWords.some(words => holdsWords(name, words, ignored))
       );
     };
-    return rules.length
-      ? rules.map(rule => (name: string) => rule(name) && !otherEpisode(name))
-      : null;
+    if (!rules.length) return null;
+    const guarded: SpecialRules = rules.map(
+      rule => (name: string) => rule(name) && !otherEpisode(name)
+    );
+    guarded.otherEpisode = otherEpisode;
+    return guarded;
   }
   return rules.length ? rules : null;
+}
+
+/** The episode numbers a name gives within its entry: its `SxxEyy` ones, or its "- 02". */
+function entryNumbers(parsed: ReturnType<typeof parseAnimeRelease>): number[] {
+  if (parsed.pairs.length) return parsed.pairs.map(pair => pair.episode);
+  return parsed.episode === undefined ? [] : [parsed.episode];
 }
 
 /** Stands for a hyphen inside a word while `titleWords` splits the rest; a letter, so kept. */
@@ -310,22 +326,23 @@ function holdsWords(text: string, words: string[], ignored: Set<string>): boolea
   const letters = words.filter(word => !isNumber(word));
   const joined = letters.join('');
   if (joined.length < 6 || !words.filter(isNumber).every(word => present.has(word))) return false;
-  const textLetters = titleWords(text).filter(word => !isNumber(word));
-  // The title's words run together in the name, or the name's words in a row spell the title's
-  // one word ("Dai Hanseikai" for "Daihanseikai").
-  return (
-    (letters.length > 1 && textLetters.join('').includes(joined)) ||
-    (letters.length === 1 && spelledApart(textLetters, joined))
+  // Whole words of the name in a row spell the title's words run together ("Daihanseikai" for
+  // "Dai Hanseikai"), or its one word spelled apart ("Dai Hanseikai" for "Daihanseikai"); never
+  // part of a word ("Love Incense Archive" is not "Love Incense Arc").
+  return spelledBy(
+    titleWords(text).filter(word => !isNumber(word)),
+    joined,
+    letters.length > 1 ? 1 : 2
   );
 }
 
-/** Whether two or more of `words` in a row spell `joined`. */
-function spelledApart(words: readonly string[], joined: string): boolean {
+/** Whether `least` or more of `words` in a row, whole, spell `joined`. */
+function spelledBy(words: readonly string[], joined: string, least: number): boolean {
   for (let from = 0; from < words.length; from++) {
-    let spelled = words[from]!;
-    for (let to = from + 1; to < words.length && spelled.length < joined.length; to++) {
+    let spelled = '';
+    for (let to = from; to < words.length && spelled.length < joined.length; to++) {
       spelled += words[to];
-      if (spelled === joined) return true;
+      if (spelled === joined && to - from + 1 >= least) return true;
     }
   }
   return false;

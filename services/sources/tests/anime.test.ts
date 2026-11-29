@@ -972,6 +972,12 @@ it("searches anime providers by a dedicated entry's title with the special's num
     episode: 9,
   });
   expect(candidate('[Group] Kaizoku Gakuen - Ai no Kaori-hen - 01 [720p]')).toBeNull();
+  // Numbered within the entry: S01E02 is its episode 2.
+  expect(candidate('Kaizoku Gakuen Ai no Kaori-hen S01E02 1080p')).toMatchObject({
+    season: 0,
+    episode: 9,
+  });
+  expect(candidate('Kaizoku Gakuen Ai no Kaori-hen S01E01 1080p')).toBeNull();
 });
 
 it("files an addon's pick of a special under the special, whatever its name numbers", () => {

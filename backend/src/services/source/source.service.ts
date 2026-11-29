@@ -452,7 +452,13 @@ export class SourceService {
   }): Promise<EpisodeSource[]> {
     if (!this.isEpisodeWithinLeakTolerance(episode.airDate)) return [];
     const existing = await this.episodeSourceRepository.findByEpisodeId(episode.episodeId);
-    const single = existing.filter(association => association.matchKind === 'single');
+    // Only matches the caller may keep stop a search.
+    const single = existing.filter(
+      association =>
+        association.matchKind === 'single' &&
+        (!episode.acceptSource ||
+          (!!association.source && episode.acceptSource(association.source)))
+    );
     // Matches with a live swarm are enough. Weak ones are searched again now and then: a provider
     // enabled since (or newer releases) may have a better copy. So are ones stored before release
     // languages were recorded: the search records them, and selection needs them.
@@ -578,7 +584,8 @@ export class SourceService {
       await Promise.all(metadataCandidates.map(resolveFiles));
       matches = associate(false);
     }
-    if (!matches.length) matches = associate(true);
+    // No match the caller may keep: combined files may hold one (the others' matches stay).
+    if (!matches.some(({ release }) => accepted(release))) matches = associate(true);
 
     for (const { release, match } of matches) {
       await this.episodeSourceRepository.associate(

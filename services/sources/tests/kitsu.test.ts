@@ -27,7 +27,15 @@ const entries: Record<string, { episodeCount: number | null; status: string; seq
     '201': { episodeCount: 12, status: 'finished', sequels: [] },
     '202': { episodeCount: 12, status: 'finished', sequels: [] },
     '300': { episodeCount: 12, status: 'current', sequels: [] },
+    // Relations over two pages: a sequel on each (ambiguous), or one on the second.
+    '400': { episodeCount: 12, status: 'finished', sequels: ['401', '402'] },
+    '401': { episodeCount: 12, status: 'finished', sequels: [] },
+    '402': { episodeCount: 12, status: 'finished', sequels: [] },
+    '500': { episodeCount: 12, status: 'finished', sequels: ['501'] },
+    '501': { episodeCount: 12, status: 'finished', sequels: [] },
   };
+/** Entries whose relations come one per page, the sequels after a prequel. */
+const PAGED = new Set(['400', '500']);
 const airdates: Record<string, string> = { '101:1': '2022-12-01', '100:3': '2022-01-15' };
 
 const setup = (online = true) => {
@@ -46,7 +54,29 @@ const setup = (online = true) => {
         return Response.json({
           data: { attributes: { episodeCount: entry.episodeCount, status: entry.status } },
         });
-      if (part === 'media-relationships')
+      if (part === 'media-relationships') {
+        const relation = (role: string, other: string) => ({
+          data: [
+            {
+              attributes: { role },
+              relationships: { destination: { data: { type: 'anime', id: other } } },
+            },
+          ],
+          included: [{ id: other, type: 'anime', attributes: { subtype: 'TV' } }],
+        });
+        if (PAGED.has(id!)) {
+          const pages = [
+            relation('prequel', '1'),
+            ...entry.sequels.map(s => relation('sequel', s)),
+          ];
+          const page = Number(url.searchParams.get('page[offset]') ?? 0);
+          const next = new URL(url.href);
+          next.searchParams.set('page[offset]', String(page + 1));
+          return Response.json({
+            ...pages[page],
+            links: page + 1 < pages.length ? { next: next.href } : {},
+          });
+        }
         return Response.json({
           data: entry.sequels.map(sequel => ({
             attributes: { role: 'sequel' },
@@ -58,6 +88,7 @@ const setup = (online = true) => {
             attributes: { subtype: 'TV' },
           })),
         });
+      }
       const number = url.searchParams.get('filter[number]');
       const airdate = airdates[`${id}:${number}`];
       return Response.json({ data: airdate ? [{ attributes: { airdate } }] : [] });
@@ -103,6 +134,12 @@ it('takes the numbering as it is for an airing entry, or without Kitsu', async (
     kitsuId: 100,
     episode: 13,
   });
+});
+
+it('reads every page of relations before following a sequel', async () => {
+  const { kitsu } = setup();
+  expect(await kitsu.locate(500, 13, null, signal())).toEqual({ kitsuId: 501, episode: 1 });
+  expect(await kitsu.locate(400, 13, null, signal())).toBeNull();
 });
 
 it('asks Kitsu about an entry once', async () => {

@@ -80,9 +80,11 @@ export interface StandInCheck {
 export function namedStandIn(
   candidate: Pick<ContentSource, 'languages' | 'quality'>,
   reference: Pick<ContentSource, 'languages' | 'quality'>,
-  viewerLanguages: readonly string[]
+  viewerLanguages: readonly string[],
+  /** The converted file's probed frame size: its real quality, when its name overstates it. */
+  referenceSize?: VideoSize | null
 ): boolean {
-  const wanted = qualityRank(reference);
+  const wanted = resolutionStep(referenceSize) ?? qualityRank(reference);
   const offered = qualityRank(candidate);
   if (wanted !== null && offered !== null && offered < wanted - 1) return false;
   return (

@@ -1,12 +1,13 @@
 import type { SourceCandidate, SourceSearchRequest } from '@miauwatch/service-contracts';
-import { parseAnimeRelease } from '@miauwatch/source-metadata-extractor';
+import { namesOtherTitle, parseAnimeRelease } from '@miauwatch/source-metadata-extractor';
 
 const VIDEO = /\.(?:mkv|mp4|avi|webm|m4v|ts)$/i;
 
 /**
  * Whether a listed pack has a file numbered as the episode: in TMDB's numbering, or one of the
- * anime numberings (`episodeAliases`). Specials are named by title, so any listing counts for
- * season 0 (the backend checks the title).
+ * anime numberings (`episodeAliases`), and naming no other work (a spin-off's "Gintama - 3-nen
+ * Z-gumi Ginpachi-sensei - 03"), as the backend matches files. Specials are named by title, so
+ * any listing counts for season 0 (the backend checks the title).
  */
 function listsEpisode(c: SourceCandidate, request: SourceSearchRequest): boolean {
   if (request.season === 0) return true;
@@ -14,10 +15,13 @@ function listsEpisode(c: SourceCandidate, request: SourceSearchRequest): boolean
     { season: request.season, episode: request.episode! },
     ...(c.episodeAliases ?? []),
   ];
+  const titles = c.animeTitles?.length ? [request.media.title, ...c.animeTitles] : [];
   return c.files!.some(path => {
     if (!VIDEO.test(path)) return false;
-    const parsed = parseAnimeRelease(path.split('/').pop()!);
+    const name = path.split('/').pop()!;
+    const parsed = parseAnimeRelease(name, titles);
     if (parsed.extra) return false;
+    if (titles.length && namesOtherTitle(parsed.lead, titles)) return false;
     return wanted.some(
       alias =>
         parsed.pairs.some(

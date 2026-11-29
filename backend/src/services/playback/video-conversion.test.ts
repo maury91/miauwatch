@@ -88,6 +88,20 @@ describe('ConversionBudget', () => {
     expect(budget.spare()).toBe(5);
   });
 
+  it("leaves out a viewer's just-stopped conversion the load average still shows, on a seek", () => {
+    const { state, budget } = system(1);
+    const release = budget.reserve('viewer', 2);
+    state.now = 61_000;
+    state.load = 3;
+    release();
+    expect(budget.spare('viewer')).toBe(5);
+    expect(budget.spare('other')).toBe(3);
+    // Once the load average no longer shows it, nothing is left out.
+    state.now = 125_000;
+    state.load = 1;
+    expect(budget.spare('viewer')).toBe(5);
+  });
+
   it('leaves out the conversion a viewer is replacing', () => {
     const { budget } = system(0);
     budget.reserve('viewer', 2);

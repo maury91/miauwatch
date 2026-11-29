@@ -27,6 +27,15 @@ export interface KitsuEpisode {
 interface JsonApi<T> {
   data: T;
   included?: { id: string; type: string; attributes?: Record<string, unknown> }[];
+  links?: { next?: string };
+}
+
+/** Pages of an entry's relations read at most (10 relations each). */
+const MAX_RELATION_PAGES = 5;
+
+interface Relation {
+  attributes: { role?: string };
+  relationships: { destination: { data: { type: string; id: string } } };
 }
 
 /**
@@ -89,12 +98,7 @@ export class KitsuEpisodes {
         `/anime/${id}?fields[anime]=episodeCount,status`,
         signal
       ),
-      this.get<
-        {
-          attributes: { role?: string };
-          relationships: { destination: { data: { type: string; id: string } } };
-        }[]
-      >(`/anime/${id}/media-relationships?include=destination&fields[anime]=subtype`, signal),
+      this.relations(id, signal),
     ]);
     const subtype = new Map(
       (relations.included ?? [])
@@ -116,6 +120,25 @@ export class KitsuEpisodes {
     return entry;
   }
 
+  /**
+   * Every page of an entry's relations: a sequel on a later page counts too (two are ambiguous).
+   * Past `MAX_RELATION_PAGES` the entry fails, and its numbering is taken as it is.
+   */
+  private async relations(id: number, signal: AbortSignal): Promise<JsonApi<Relation[]>> {
+    const all: JsonApi<Relation[]> = { data: [], included: [] };
+    let url: string | undefined =
+      `${this.url}/anime/${id}/media-relationships?include=destination&fields[anime]=subtype`;
+    for (let page = 0; url; page++) {
+      if (page >= MAX_RELATION_PAGES) throw new Error(`Kitsu entry ${id} has too many relations`);
+      const response: JsonApi<Relation[]> = await this.getUrl<Relation[]>(url, signal);
+      all.data.push(...response.data);
+      all.included!.push(...(response.included ?? []));
+      // Only pages of Kitsu's own API are followed.
+      url = response.links?.next?.startsWith(this.url) ? response.links.next : undefined;
+    }
+    return all;
+  }
+
   /** When Kitsu says an episode aired; null when it does not say. */
   private async airdate(id: number, number: number, signal: AbortSignal): Promise<number | null> {
     const key = `kitsu:${id}:ep:${number}`;
@@ -133,7 +156,11 @@ export class KitsuEpisodes {
   }
 
   private get<T>(path: string, signal: AbortSignal): Promise<JsonApi<T>> {
-    return this.http.json<JsonApi<T>>(`${this.url}${path}`, {
+    return this.getUrl<T>(`${this.url}${path}`, signal);
+  }
+
+  private getUrl<T>(url: string, signal: AbortSignal): Promise<JsonApi<T>> {
+    return this.http.json<JsonApi<T>>(url, {
       signal,
       perMinute: 60,
       headers: { accept: 'application/vnd.api+json' },

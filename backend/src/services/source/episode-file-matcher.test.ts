@@ -344,6 +344,47 @@ describe('specials (season 0) are matched by title as well', () => {
     );
   });
 
+  it("reads an entry's episode from SxxEyy numbers too", () => {
+    const titles = {
+      episode: 'Love Incense Arc',
+      show,
+      special: { titles: [], entry: { titles: ['Love Incense Arc'], episodes: 2, number: 2 } },
+    };
+    expect(matchChosenFile('Arc/Love Incense Arc S01E01.mkv', 0, 9, false, titles)).toBeNull();
+    expect(matchChosenFile('Arc/Love Incense Arc S01E02.mkv', 0, 9, false, titles)?.matchKind).toBe(
+      'single'
+    );
+  });
+
+  it('joins whole words only', () => {
+    expect(
+      matchChosenFile('[Group] Gintama LoveIncenseArchive.mkv', 0, 9, false, {
+        episode: 'Love Incense Arc',
+        show,
+      })
+    ).toBeNull();
+  });
+
+  it("doesn't let a release's name stand for its file naming another of the entry's episodes", () => {
+    const titles = {
+      episode: 'A Heart Without Love',
+      show,
+      special: { titles: [], entry: { titles: ['Love Incense Arc'], episodes: 2, number: 2 } },
+    };
+    expect(
+      matchEpisodeFile(
+        pack(['Love Incense Arc - 01.mkv'], 'Love Incense Arc - 02'),
+        0,
+        9,
+        false,
+        titles
+      )
+    ).toBeNull();
+    expect(
+      matchEpisodeFile(pack(['video.mkv'], 'Love Incense Arc - 02'), 0, 9, false, titles)?.matchKind
+    ).toBe('single');
+  });
+
   it('reads a one-word title spelled apart', () => {
     expect(
       matchChosenFile('[Group] Gintama Dai Hanseikai [DVD].mkv', 0, 3, false, {

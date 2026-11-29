@@ -47,4 +47,11 @@ it('takes an anime pack as enough only once it is known to hold the episode', ()
       anime
     )
   ).toBe(true);
+  // A file of another work numbered as the episode doesn't count.
+  const spinOff = (file: string) =>
+    candidate({ batch: true, files: [file], animeTitles: ['Gintama', "Gintama'"] });
+  expect(
+    isSufficient(request, [spinOff('Gintama - 3-nen Z-gumi Ginpachi-sensei - 03.mkv')], anime)
+  ).toBe(false);
+  expect(isSufficient(request, [spinOff('Gintama - 03.mkv')], anime)).toBe(true);
 });

@@ -94,6 +94,7 @@ export function isTorrentFile<T extends Uint8Array>(file: T | null | undefined):
     return end <= bytes.length ? { from: colon + 1, end } : null;
   };
   let info = false;
+  let seenInfo = false;
   /** Where the value starting at `at` ends; -1 when it is not valid bencode (or nested too deep). */
   const value = (at: number, depth: number): number => {
     if (at >= bytes.length || depth > 64) return -1;
@@ -114,7 +115,12 @@ export function isTorrentFile<T extends Uint8Array>(file: T | null | undefined):
             depth === 0 &&
             key.end - key.from === 4 &&
             String.fromCharCode(...bytes.subarray(key.from, key.end)) === 'info';
-          if (isInfo && bytes[key.end] === DICT) info = true;
+          // One `info`, a dictionary: a second makes the file ambiguous.
+          if (isInfo) {
+            if (seenInfo) return -1;
+            seenInfo = true;
+            if (bytes[key.end] === DICT) info = true;
+          }
           next = key.end;
         }
         next = value(next, depth + 1);

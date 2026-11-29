@@ -135,7 +135,10 @@ export function toCandidate(
     (special!.movie ||
       special!.entryEpisodes === 1 ||
       entryRelease.episode === special!.number ||
+      // Numbered within the entry "S01E02".
+      entryRelease.pairs.some(pair => pair.episode === special!.number) ||
       (entryRelease.episode === undefined &&
+        !entryRelease.pairs.length &&
         (entryRelease.pack ||
           (!!entryRelease.range &&
             special!.number !== undefined &&
@@ -144,6 +147,7 @@ export function toCandidate(
   if (
     namedEntry &&
     entryRelease!.episode === undefined &&
+    !entryRelease!.pairs.length &&
     !special!.movie &&
     special!.entryEpisodes !== 1
   )

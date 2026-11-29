@@ -130,10 +130,15 @@ const systemLoad: SystemLoad = {
  */
 export class ConversionBudget {
   private readonly running = new Map<symbol, { owner: string; cores: number; since: number }>();
+  /**
+   * Settled conversions stopped within `SETTLED_MS`, which the load average still shows: a seek's
+   * new conversion doesn't count its own stopped one again through the load.
+   */
+  private readonly stopped: { owner: string; cores: number; at: number }[] = [];
 
   constructor(private readonly system: SystemLoad = systemLoad) {}
 
-  /** Spare cores, not counting `replacing`'s conversion (a seek restarts it). */
+  /** Spare cores, not counting `replacing`'s conversion (a seek restarts it), running or just stopped. */
   spare(replacing?: string): number {
     let reserved = 0;
     let settled = 0;
@@ -142,6 +147,8 @@ export class ConversionBudget {
       if (now - job.since >= SETTLED_MS) settled += job.cores;
       if (job.owner !== replacing) reserved += job.cores;
     }
+    while (this.stopped.length && now - this.stopped[0]!.at >= SETTLED_MS) this.stopped.shift();
+    for (const job of this.stopped) if (job.owner === replacing) settled += job.cores;
     const others = Math.max(0, this.system.load() - settled);
     return this.system.cores() * CONVERSION_CPU_SHARE - others - reserved;
   }
@@ -159,7 +166,12 @@ export class ConversionBudget {
   /** Count a running conversion; the returned function releases it. */
   reserve(owner: string, cores: number): () => void {
     const key = Symbol(owner);
-    this.running.set(key, { owner, cores, since: this.system.now() });
-    return () => this.running.delete(key);
+    const since = this.system.now();
+    this.running.set(key, { owner, cores, since });
+    return () => {
+      if (!this.running.delete(key)) return;
+      const at = this.system.now();
+      if (at - since >= SETTLED_MS) this.stopped.push({ owner, cores, at });
+    };
   }
 }

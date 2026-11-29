@@ -138,6 +138,14 @@ describe('namesOtherTitle', () => {
     expect(other(name)).toBe(false);
   });
 
+  it('ends the lead at a bracketed SxxEyy marker', () => {
+    expect(other('[Group] Gintama [S01E01] - You Guys!!.mkv')).toBe(false);
+  });
+
+  it('reads the episode of a .ts file', () => {
+    expect(parseAnimeRelease('003.ts').episode).toBe(3);
+  });
+
   it('ends the lead at a "#01" episode marker', () => {
     expect(other('Gintama #01 - You Guys.mkv')).toBe(false);
   });

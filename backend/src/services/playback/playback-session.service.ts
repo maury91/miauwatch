@@ -922,17 +922,24 @@ export class PlaybackSessionService {
       for (let tries = 0; tries < MAX_CONVERSION_ALTERNATIVES; tries++) {
         const left = deadline - Date.now();
         if (left <= 0) return null;
-        const candidate = await this.preparation.prepare(playable, {
-          through: 'warm',
-          resolveOnly: true,
-          avoidSourceIds: avoided,
-          // Sources whose name already rules them out are not resolved at all.
-          acceptSource: source => namedStandIn(source, reference.source, languages),
-          // Ranked by what the client decodes: H.265 the server would convert is no stand-in.
-          preferences: { ...preferences, decodesHevc: reference.decodesHevc },
-          workClass,
-          signal: AbortSignal.timeout(left),
-        });
+        // Bounded by the deadline too, should a lookup inside not heed the signal.
+        const candidate = await beforeDeadline(
+          this.preparation.prepare(playable, {
+            through: 'warm',
+            resolveOnly: true,
+            avoidSourceIds: avoided,
+            // Sources whose name already rules them out are not resolved at all.
+            // The converted file's probed size, when known, is its quality ("1080p" at 704×480).
+            acceptSource: source =>
+              namedStandIn(source, reference.source, languages, referenceSize),
+            // Ranked by what the client decodes: H.265 the server would convert is no stand-in.
+            preferences: { ...preferences, decodesHevc: reference.decodesHevc },
+            workClass,
+            signal: AbortSignal.timeout(left),
+          }),
+          deadline
+        ).catch(() => null);
+        if (!candidate) return null;
         if (!candidate.source) return null;
         // Its file could not be resolved: the next source may still play as it is.
         if (!candidate.target) {

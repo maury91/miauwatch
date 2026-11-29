@@ -958,18 +958,25 @@ export class AudioPlaybackService {
       );
       if (controller.signal.aborted)
         throw new AudioPlaybackError('Audio preparation was cancelled.');
-      // The CPU planned for during inspection is checked again and counted in one step, so two
-      // streams starting at once can't both take the same spare CPU.
-      if (delivery.videoConversion) {
-        if (
-          this.videoConversionMode() === 'auto' &&
-          delivery.videoConversion.cores > this.budget.spare(owner)
-        )
+      // The conversion is planned again from the probed video and counted in one step (no await
+      // between), so two streams starting at once can't both take the same spare CPU; a plan that
+      // no longer fits at 1080p may still fit at 720p.
+      let conversion = delivery.videoConversion;
+      if (conversion && this.videoConversionMode() === 'auto') {
+        const video = (await this.knownProbe(target))?.streams?.find(
+          stream => stream.codec_type === 'video'
+        );
+        // A seek may have replaced this job meanwhile: nothing is reserved or started for it.
+        if (controller.signal.aborted)
+          throw new AudioPlaybackError('Audio preparation was cancelled.');
+        const plan = video ? this.budget.plan(video, owner) : null;
+        if (!plan)
           throw new AudioConversionRequiredError(
             'The server has no CPU to spare to convert this video right now.'
           );
-        releaseCpu = this.budget.reserve(owner, delivery.videoConversion.cores);
+        conversion = plan;
       }
+      if (conversion) releaseCpu = this.budget.reserve(owner, conversion.cores);
       const spawnStartedAt = performance.now();
       child = spawn(
         'ffmpeg',
@@ -979,7 +986,7 @@ export class AudioPlaybackService {
           selectedAudioTrack,
           copyAudio,
           delivery.transcodeVideo ? 'transcode' : delivery.videoCodec === 'hevc' ? 'hevc' : 'copy',
-          delivery.videoConversion
+          conversion
         ),
         {
           stdio: ['ignore', 'pipe', 'pipe'],

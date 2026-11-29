@@ -97,20 +97,21 @@ function holdsJoined(own: string[], words: string[]): boolean {
   const letters = words.filter(word => !isNumber(word));
   const joined = letters.join('');
   if (joined.length < 6 || !words.filter(isNumber).every(word => own.includes(word))) return false;
-  const ownLetters = own.filter(word => !isNumber(word));
-  return (
-    (letters.length > 1 && ownLetters.join('').includes(joined)) ||
-    (letters.length === 1 && spelledApart(ownLetters, joined))
+  // Whole words in a row, never part of one ("Love Incense Archive" is not "Love Incense Arc").
+  return spelledBy(
+    own.filter(word => !isNumber(word)),
+    joined,
+    letters.length > 1 ? 1 : 2
   );
 }
 
-/** Whether two or more of `words` in a row spell `joined`. */
-function spelledApart(words: readonly string[], joined: string): boolean {
+/** Whether `least` or more of `words` in a row, whole, spell `joined`. */
+function spelledBy(words: readonly string[], joined: string, least: number): boolean {
   for (let from = 0; from < words.length; from++) {
-    let spelled = words[from]!;
-    for (let to = from + 1; to < words.length && spelled.length < joined.length; to++) {
+    let spelled = '';
+    for (let to = from; to < words.length && spelled.length < joined.length; to++) {
       spelled += words[to];
-      if (spelled === joined) return true;
+      if (spelled === joined && to - from + 1 >= least) return true;
     }
   }
   return false;
@@ -126,8 +127,14 @@ function titleHolds(title: string, words: string[], show: Set<string>): boolean 
   const present = new Set(own);
   if (words.every(word => present.has(word))) return true;
   if (holdsJoined(own, words)) return true;
+  // The title the shorter one: its words all among the asked ones, and the asked numbers in it
+  // ("Monster Strike" is not "Monster Strike 2").
   const theirs = [...present].filter(word => !GENERIC_WORDS.has(word));
-  return theirs.length >= 2 && theirs.every(word => words.includes(word));
+  return (
+    theirs.length >= 2 &&
+    theirs.every(word => words.includes(word)) &&
+    words.filter(isNumber).every(word => present.has(word))
+  );
 }
 
 /** A special's words releases are searched by: its title without the show's names and filler. */

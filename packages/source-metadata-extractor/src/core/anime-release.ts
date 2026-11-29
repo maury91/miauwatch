@@ -43,7 +43,7 @@ const TECHNICAL =
  * 100", "86", "Kaiju No. 8") is not taken for an episode.
  */
 export function parseAnimeRelease(name: string, titles: readonly string[] = []): AnimeRelease {
-  const base = name.replace(/\.(?:mkv|mp4|avi|webm|m4v)$/i, '');
+  const base = name.replace(/\.(?:mkv|mp4|avi|webm|m4v|ts)$/i, '');
   const pairs = [...base.matchAll(/\bS(\d{1,2})[ ._-]?E(\d{1,4})(?!\d)/gi)].map(m => ({
     season: Number(m[1]),
     episode: Number(m[2]),
@@ -51,7 +51,11 @@ export function parseAnimeRelease(name: string, titles: readonly string[] = []):
   // Group tags, checksums and technical notes in brackets say nothing about the episode,
   // except a bracketed range ("[01-12]") which is read before they go.
   const bracketRange = base.match(/[[(]\s*(\d{1,4})\s*[-~]\s*(\d{1,4})\s*[\])]/);
-  let stripped = base;
+  // A bracketed episode marker ("[S01E01]") is kept, unbracketed, to end the lead at.
+  let stripped = base.replace(
+    /[[(]\s*(S\d{1,2}[ ._-]?E\d{1,4}(?:[ ._-]?E?\d{1,4})?)\s*[\])]/gi,
+    ' $1 '
+  );
   // Innermost first, so nested notes ("(Episodes 3,4 (Fixed),12)") go entirely.
   for (let previous = ''; previous !== stripped; ) {
     previous = stripped;

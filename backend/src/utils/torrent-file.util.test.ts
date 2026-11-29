@@ -33,3 +33,9 @@ describe('isTorrentFile, strictly', () => {
     if (isTorrentFile(plain)) expect(plain).toBeInstanceOf(Uint8Array);
   });
 });
+
+describe('isTorrentFile, one info', () => {
+  it('refuses a second top-level info key', () => {
+    expect(isTorrentFile(bytes('d4:infode4:infodee'))).toBe(false);
+  });
+});

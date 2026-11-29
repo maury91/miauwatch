@@ -59,6 +59,19 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
     - Season 0 matching: for an entry of several episodes, a file named for the entry with another number is refused whichever title rule found it. A one-word title matches a name spelling it apart ("Daihanseikai" for "Dai Hanseikai"), in the backend matcher and in `specials.ts`.
     - `namesOtherTitle`: a run of the lead's words spelling a run of a title's words, apart or together ("AttackOn Titan"), is the title's; the lead ends at a `#01` marker too.
     - Stremio: an addon that streams by Kitsu id alone gets `kitsuId` caps (series with `season`, `ep`, `idEp`) and is no longer refused as unusable.
+  - Third review round (PR 131):
+    - `stream()` plans the conversion again from the probed video right before reserving it (720p when 1080p no longer fits), with no await between the two. `ConversionBudget` remembers settled conversions stopped within the last minute, so a seek's new conversion doesn't count its own stopped one again through the load average.
+    - The stand-in search bounds the source preparation itself by its deadline too. `getSourcesForEpisodeWithOnDemandSearch`: only matches `acceptSource` keeps stop a search (stored and weak ones alike), and combined files are tried when no accepted match was found.
+    - Season 0: an entry's episode number is read from `SxxEyy` pairs too, both for the entry's own rule and for refusing its other episodes; the sources service accepts `S01E02` for a dedicated entry's episode 2. `parseAnimeRelease` strips a `.ts` extension.
+    - `isTorrentFile` refuses a second top-level `info` key.
+    - Kitsu: an entry's relations are read over every page (up to 5) before its sequel is followed, so a second sequel on a later page makes it ambiguous.
+    - `isSufficient`: a listed file that names another work (`namesOtherTitle` with the candidate's `animeTitles`) doesn't count for the episode.
+  - Fourth review round (PR 131):
+    - A converted stream replaced by a seek while its probe is read reserves no CPU and starts no FFmpeg.
+    - The stand-in search's name check uses the converted file's probed frame size when known: a source named 1080p but 704×480 accepts 480p stand-ins.
+    - Title words run together match whole words in a row only ("Love Incense Archive" is not "Love Incense Arc"), in the backend matcher and `specials.ts`. A one-video release's name no longer stands for its file when the file names another of the entry's episodes.
+    - `pickSpecial`: a candidate title shorter than the asked one must carry the asked numbers ("Monster Strike" is not "Monster Strike 2").
+    - `parseAnimeRelease` keeps a bracketed `[S01E01]` as the lead's end.
   - `toCandidate`: in season 0, a stream addon's pick (`streamFile` for the requested special) is kept even when its release name carries no season number. The backend's title check on the file decides.
 - Title searches for specials without an entry of their own (phase 3 of the anime sources plan).
   - Planner: in season 0, unless the special matched a dedicated entry, providers with an anime category get `<show title> <special words>` queries before the usual ones. The show titles are the request's and the anime context's. The special words come from TMDB's episode title and the `S<n>` special's ani.zip titles: their distinctive words from `specialSearchWords` (anime-mapping), e.g. `Gintama jump festa 2005`, `Gintama daihanseikai`.
