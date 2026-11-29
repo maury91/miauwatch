@@ -29,7 +29,7 @@ export class SourceRepository {
     const descriptor = this.encryption.encryptString(
       JSON.stringify({ hash: source.hash, magnetLink: source.magnetLink, size: source.size })
     );
-    const file = source.file ? this.encryption.encryptBuffer(source.file) : null;
+    const file = isTorrentFile(source.file) ? this.encryption.encryptBuffer(source.file) : null;
     this.db
       .query(
         `INSERT INTO source (id, descriptor, file, updatedAt) VALUES (?, ?, ?, ?)
@@ -55,13 +55,21 @@ export class SourceRepository {
       ContentSource,
       'file' | 'id'
     >;
+    const file = row.file ? this.encryption.decryptBuffer(row.file) : undefined;
     const source: ContentSource = {
       id: row.id,
       ...descriptor,
-      ...(row.file ? { file: this.encryption.decryptBuffer(row.file) } : {}),
+      // A file that is no torrent (one stored listing its bytes as text) counts as missing: the
+      // engine then fetches it from the swarm instead of failing on it.
+      ...(isTorrentFile(file) ? { file } : {}),
     };
     if (this.cache.size >= CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(id, source);
     return source;
   }
+}
+
+/** Whether bytes are a `.torrent` file: a bencoded dictionary with an `info` key. */
+export function isTorrentFile(file: Uint8Array | null | undefined): file is Buffer {
+  return !!file && file[0] === 0x64 && Buffer.from(file).includes('4:info');
 }

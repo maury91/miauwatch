@@ -18,7 +18,8 @@ const FAILED_MANIFEST_TTL_MS = 5 * 60_000;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_STREAMS_BYTES = 4 * 1024 * 1024;
 const MOVIE: Param[] = ['imdbid'];
-const SERIES: Param[] = ['imdbid', 'season', 'ep'];
+// `idEp`: the number IMDb gives a special, when it is not TMDB's.
+const SERIES: Param[] = ['imdbid', 'season', 'ep', 'idEp'];
 /** What an addon is assumed to offer until its manifest has been read: Torrentio's shape. */
 const DEFAULT_CAPS: ProviderCaps = { movie: MOVIE, tv: SERIES, anime: [] };
 
@@ -100,7 +101,7 @@ export function addonGuard(url: URL, trustedHosts: string[]) {
  * Whether an id prefix can match the ids Stremio asks streams for: `tt`, a narrower one such as
  * `tt123`, and for series one reaching into the episode (`tt0944947:1:`).
  */
-const imdbPrefix = (prefix: string, type: 'movie' | 'series') =>
+const imdbPrefix = (prefix: string, type: 'movie' | 'series' | 'anime') =>
   'tt'.startsWith(prefix) ||
   (type === 'movie' ? /^tt\d*$/ : /^tt(?:\d+(?::\d*){0,2}|\d*)$/).test(prefix);
 
@@ -110,7 +111,7 @@ const imdbPrefix = (prefix: string, type: 'movie' | 'series') =>
  */
 export function streamsFor(
   manifest: StremioManifest,
-  type: 'movie' | 'series',
+  type: 'movie' | 'series' | 'anime',
   id?: string
 ): boolean {
   return manifest.resources.some(entry => {
@@ -128,10 +129,16 @@ export function streamsFor(
   });
 }
 
+/** Whether the addon answers anime stream requests by Kitsu id (`kitsu:<id>:<episode>`). */
+export function streamsKitsu(manifest: StremioManifest): boolean {
+  return streamsFor(manifest, 'anime', 'kitsu:1:1');
+}
+
 export function capsOf(manifest: StremioManifest): ProviderCaps {
+  const kitsu: Param[] = streamsKitsu(manifest) ? ['kitsuId'] : [];
   return {
-    movie: streamsFor(manifest, 'movie') ? MOVIE : [],
-    tv: streamsFor(manifest, 'series') ? SERIES : [],
+    movie: streamsFor(manifest, 'movie') ? [...MOVIE, ...kitsu] : [],
+    tv: streamsFor(manifest, 'series') ? [...SERIES, ...kitsu] : [],
     anime: [],
   };
 }
@@ -304,14 +311,21 @@ export class StremioProvider implements Provider {
     query: ProviderQuery,
     ctx: { signal: AbortSignal; http: HttpClient }
   ): Promise<ProviderPage> {
-    if (!query.imdbid || query.kind === 'anime') return { results: [], hasMore: false };
-    const imdbid = `tt${query.imdbid.replace(/^tt/, '')}`;
+    if ((!query.imdbid && !query.kitsuId) || query.kind === 'anime')
+      return { results: [], hasMore: false };
+    const imdbid = query.imdbid ? `tt${query.imdbid.replace(/^tt/, '')}` : '';
     // Addons answer for one episode; packs holding it are among the results. Without an
     // episode (a season-pack search) the season's first episode finds the packs.
     // An addon serving only some IMDb ids (`tt123…`) is not asked about the others.
     // The id checked is the one requested: for series, the episode's (`tt…:season:episode`).
-    const type = query.kind === 'movie' ? 'movie' : 'series';
-    const id = type === 'movie' ? imdbid : `${imdbid}:${query.season ?? 1}:${query.ep ?? 1}`;
+    // A Kitsu entry is asked as anime (`kitsu:<id>:<episode>`, a movie as `kitsu:<id>`); its
+    // results carry the numbering the request used, like the IMDb ones.
+    const type = query.kitsuId ? 'anime' : query.kind === 'movie' ? 'movie' : 'series';
+    const id = query.kitsuId
+      ? `kitsu:${query.kitsuId}${query.idEp === undefined ? '' : `:${query.idEp}`}`
+      : type === 'movie'
+        ? imdbid
+        : `${imdbid}:${query.season ?? 1}:${query.idEp ?? query.ep ?? 1}`;
     if (this.state.manifest && !streamsFor(this.state.manifest, type, id))
       return { results: [], hasMore: false };
     const path = `${type}/${id}`;

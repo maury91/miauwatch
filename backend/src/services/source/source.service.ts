@@ -417,7 +417,13 @@ export class SourceService {
     const chosen = metadata.streamFile;
     if (chosen?.season !== seasonNumber || chosen.episode !== episodeNumber) return null;
     const path = this.torrentFileLists.get(metadata)?.[chosen.index];
-    return path ? matchChosenFile(path, seasonNumber, episodeNumber, allowCombined, titles) : null;
+    return path
+      ? matchChosenFile(path, seasonNumber, episodeNumber, allowCombined, {
+          ...titles,
+          special: titles.special ?? metadata.specialNames,
+          anime: titles.anime ?? metadata.animeTitles,
+        })
+      : null;
   }
 
   /** Search once per show, then associate exact torrent files with catalog episodes. */
@@ -638,6 +644,7 @@ export class SourceService {
       showYear?: number | null;
       seasonNumber: number;
       episodeNumber: number;
+      episodeTitle?: string | null;
       airDate?: string | null;
     },
     language?: string
@@ -663,6 +670,7 @@ export class SourceService {
           season: episode.seasonNumber,
           episode: episode.episodeNumber,
           airDate: episode.airDate,
+          ...(episode.episodeTitle ? { episodeTitle: episode.episodeTitle } : {}),
           purpose: 'interactive',
           ...(language ? searchScope([], language) : {}),
         },
