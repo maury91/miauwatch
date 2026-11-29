@@ -60,7 +60,7 @@ namespace Facebook.Yoga
 
         public static StyleSizeLength OfStretch()
         {
-            return new StyleSizeLength(default, Unit.Stretch);
+            return new StyleSizeLength(FloatOptional.Undefined, Unit.Stretch);
         }
 
         public static StyleSizeLength Undefined()
@@ -110,7 +110,7 @@ namespace Facebook.Yoga
 
         public FloatOptional Value()
         {
-            return _value;
+            return IsUndefined() || IsAuto() || IsFitContent() || IsMaxContent() ? FloatOptional.Undefined : _value;
         }
 
         public FloatOptional Resolve(float referenceLength)
@@ -120,7 +120,7 @@ namespace Facebook.Yoga
                 case Unit.Point:
                     return _value;
                 case Unit.Percent:
-                    return new FloatOptional(_value.Unwrap() * referenceLength * 0.01f);
+                    return new FloatOptional((float)((double)_value.Unwrap() * referenceLength / 100));
                 default:
                     return FloatOptional.Undefined;
             }
@@ -128,12 +128,12 @@ namespace Facebook.Yoga
 
         public YGValue ToYGValue()
         {
-            return new YGValue(_value.Unwrap(), _unit);
+            return new YGValue(Value().Unwrap(), _unit);
         }
 
         public bool Equals(StyleSizeLength other)
         {
-            return _value == other._value && _unit == other._unit;
+            return _unit == other._unit && Value() == other.Value();
         }
 
         public override bool Equals(object? obj)
@@ -143,7 +143,7 @@ namespace Facebook.Yoga
 
         public override int GetHashCode()
         {
-            return HashCode.Combine(_value, _unit);
+            return HashCode.Combine(Value(), _unit);
         }
 
         public static bool operator ==(StyleSizeLength left, StyleSizeLength right)

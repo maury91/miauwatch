@@ -15,7 +15,8 @@ namespace Facebook.Yoga
             Percent,
             Number,
             Auto,
-            Keyword
+            Keyword,
+            FractionalStretch
         }
 
         public enum KeywordEnum : byte

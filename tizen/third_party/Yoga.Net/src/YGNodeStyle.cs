@@ -69,7 +69,7 @@ namespace Facebook.Yoga
         {
             if (!dstNode.Style.Equals(srcNode.Style))
             {
-                dstNode.SetStyle(srcNode.Style);
+            dstNode.SetStyle(srcNode.Style.Clone());
             dstNode.MarkDirtyAndPropagate();
         }
     }

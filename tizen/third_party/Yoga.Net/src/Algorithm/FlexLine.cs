@@ -54,7 +54,7 @@ namespace Facebook.Yoga
             IEnumerator<Node> iterator,
             int lineCount)
         {
-            var itemsInFlow = new List<Node>((int)node.GetChildCount());
+            var itemsInFlow = new List<Node>();
 
             float sizeConsumed = 0.0f;
             float totalFlexGrowFactors = 0.0f;
@@ -82,17 +82,7 @@ namespace Facebook.Yoga
                     firstElementInLine = child;
                 }
 
-                if (child.Style.FlexStartMarginIsAuto(mainAxis, ownerDirection))
-                {
-                    numberOfAutoMargins++;
-                }
-                if (child.Style.FlexEndMarginIsAuto(mainAxis, ownerDirection))
-                {
-                    numberOfAutoMargins++;
-                }
-
-                child.SetLineIndex((nuint)lineCount);
-                float childMarginMainAxis = child.Style.ComputeMarginForAxis(mainAxis, availableInnerWidth);
+                float childMarginMainAxis = child.MarginForAxis(mainAxis, direction, availableInnerWidth);
                 float childLeadingGapMainAxis = child == firstElementInLine ? 0.0f : gap;
                 
                 float flexBasisWithMinAndMaxConstraints = BoundAxis.BoundAxisWithinMinAndMax(
@@ -110,6 +100,12 @@ namespace Facebook.Yoga
                 {
                     break;
                 }
+
+                if (child.Style.FlexStartMarginIsAuto(mainAxis, direction))
+                    numberOfAutoMargins++;
+                if (child.Style.FlexEndMarginIsAuto(mainAxis, direction))
+                    numberOfAutoMargins++;
+                child.SetLineIndex((nuint)lineCount);
 
                 sizeConsumedIncludingMinConstraint += flexBasisWithMinAndMaxConstraints +
                     childMarginMainAxis + childLeadingGapMainAxis;

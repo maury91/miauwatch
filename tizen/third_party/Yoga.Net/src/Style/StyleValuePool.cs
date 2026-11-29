@@ -41,7 +41,11 @@ namespace Facebook.Yoga
             }
             else if (sizeValue.IsStretch())
             {
-                StoreKeyword(ref handle, StyleValueHandle.KeywordEnum.Stretch);
+                var fraction = sizeValue.Value();
+                if (fraction.IsDefined())
+                    StoreValue(ref handle, fraction.Unwrap(), StyleValueHandle.HandleTypeEnum.FractionalStretch);
+                else
+                    StoreKeyword(ref handle, StyleValueHandle.KeywordEnum.Stretch);
             }
             else if (sizeValue.IsFitContent())
             {
@@ -102,31 +106,30 @@ namespace Facebook.Yoga
             {
                 return StyleSizeLength.OfAuto();
             }
-            else if (handle.IsKeyword(StyleValueHandle.KeywordEnum.MaxContent))
+            else if (handle.HandleType == StyleValueHandle.HandleTypeEnum.Keyword)
             {
-                return StyleSizeLength.OfMaxContent();
-            }
-            else if (handle.IsKeyword(StyleValueHandle.KeywordEnum.FitContent))
-            {
-                return StyleSizeLength.OfFitContent();
-            }
-            else if (handle.IsKeyword(StyleValueHandle.KeywordEnum.Stretch))
-            {
-                return StyleSizeLength.OfStretch();
+                var code = handle.IsValueIndexed() ? buffer_.Get32(handle.GetValue()) : handle.GetValue();
+                return (StyleValueHandle.KeywordEnum)code switch
+                {
+                    StyleValueHandle.KeywordEnum.MaxContent => StyleSizeLength.OfMaxContent(),
+                    StyleValueHandle.KeywordEnum.FitContent => StyleSizeLength.OfFitContent(),
+                    StyleValueHandle.KeywordEnum.Stretch => StyleSizeLength.OfStretch(),
+                    _ => throw new InvalidOperationException("Invalid size keyword"),
+                };
             }
             else
             {
-                System.Diagnostics.Debug.Assert(
-                    handle.HandleType == StyleValueHandle.HandleTypeEnum.Point ||
-                    handle.HandleType == StyleValueHandle.HandleTypeEnum.Percent);
-
                 float value = (handle.IsValueIndexed())
                     ? NetStandardShims.Int32BitsToSingle((int)buffer_.Get32(handle.GetValue()))
                     : UnpackInlineInteger(handle.GetValue());
 
-                return handle.HandleType == StyleValueHandle.HandleTypeEnum.Point
-                    ? StyleSizeLength.Points(value)
-                    : StyleSizeLength.Percent(value);
+                return handle.HandleType switch
+                {
+                    StyleValueHandle.HandleTypeEnum.Point => StyleSizeLength.Points(value),
+                    StyleValueHandle.HandleTypeEnum.Percent => StyleSizeLength.Percent(value),
+                    StyleValueHandle.HandleTypeEnum.FractionalStretch => StyleSizeLength.Stretch(value),
+                    _ => throw new InvalidOperationException("Invalid size type"),
+                };
             }
         }
 

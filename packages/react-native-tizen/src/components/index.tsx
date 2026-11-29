@@ -1,9 +1,10 @@
 // React Native's core components, drawn natively on the TV. View, Text and Image are host
 // components; the others are built from them, as React Native builds them from its host views.
 import {
+  type ComponentType,
   createElement,
   Fragment,
-  type ComponentType,
+  isValidElement,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -212,7 +213,7 @@ export function FlatList<T>({
   ...rest
 }: FlatListProps<T>) {
   const element = (component: ComponentType | ReactElement | undefined) =>
-    !component ? null : typeof component === 'function' ? createElement(component) : component;
+    !component ? null : isValidElement(component) ? component : createElement(component);
   return (
     <ScrollView {...rest}>
       {element(ListHeaderComponent)}

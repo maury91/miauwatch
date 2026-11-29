@@ -81,7 +81,7 @@ namespace Facebook.Yoga
 
             float childOuterSize =
                 child.Layout.MeasuredDimension(axis.Dimension()) +
-                child.Style.ComputeMarginForAxis(axis, containingBlockWidth);
+                child.MarginForAxis(axis, direction, containingBlockWidth);
 
             float position = (parentContentBoxSize - childOuterSize) / 2.0f +
                 parent.Layout.Border(axis.FlexStartEdge()) +
@@ -181,6 +181,14 @@ namespace Facebook.Yoga
             }
         }
 
+        private static bool HasInlineStartInset(Node child, FlexDirection axis, Direction direction) =>
+            child.Style.IsInlineStartPositionDefined(axis, direction) &&
+            !child.Style.IsInlineStartPositionAuto(axis, direction);
+
+        private static bool HasInlineEndInset(Node child, FlexDirection axis, Direction direction) =>
+            child.Style.IsInlineEndPositionDefined(axis, direction) &&
+            !child.Style.IsInlineEndPositionAuto(axis, direction);
+
         /*
          * Absolutely positioned nodes do not participate in flex layout and thus their
          * positions can be determined independently from the rest of their siblings.
@@ -211,15 +219,14 @@ namespace Facebook.Yoga
             float containingBlockSize =
                 isAxisRow ? containingBlockWidth : containingBlockHeight;
 
-            if (child.Style.IsInlineStartPositionDefined(axis, direction) &&
-                !child.Style.IsInlineStartPositionAuto(axis, direction))
+            if (HasInlineStartInset(child, axis, direction))
             {
                 float positionRelativeToInlineStart =
                     child.Style.ComputeInlineStartPosition(
                         axis, direction, containingBlockSize) +
                     containingNode.Style.ComputeInlineStartBorder(axis, direction) +
                     child.Style.ComputeInlineStartMargin(
-                        axis, direction, containingBlockSize);
+                        axis, direction, containingBlockWidth);
                 float positionRelativeToFlexStart =
                     axis.InlineStartEdge(direction) != axis.FlexStartEdge()
                     ? TrailingPosition.GetPositionOfOppositeEdge(
@@ -228,16 +235,14 @@ namespace Facebook.Yoga
 
                 child.SetLayoutPosition(positionRelativeToFlexStart, axis.FlexStartEdge());
             }
-            else if (
-                child.Style.IsInlineEndPositionDefined(axis, direction) &&
-                !child.Style.IsInlineEndPositionAuto(axis, direction))
+            else if (HasInlineEndInset(child, axis, direction))
             {
                 float positionRelativeToInlineStart =
                     containingNode.Layout.MeasuredDimension(axis.Dimension()) -
                     child.Layout.MeasuredDimension(axis.Dimension()) -
                     containingNode.Style.ComputeInlineEndBorder(axis, direction) -
                     child.Style.ComputeInlineEndMargin(
-                        axis, direction, containingBlockSize) -
+                        axis, direction, containingBlockWidth) -
                     child.Style.ComputeInlineEndPosition(
                         axis, direction, containingBlockSize);
                 float positionRelativeToFlexStart =
@@ -288,10 +293,8 @@ namespace Facebook.Yoga
             SizingMode childWidthSizingMode = SizingMode.MaxContent;
             SizingMode childHeightSizingMode = SizingMode.MaxContent;
 
-            float marginRow = child.Style.ComputeMarginForAxis(
-                FlexDirection.Row, containingBlockWidth);
-            float marginColumn = child.Style.ComputeMarginForAxis(
-                FlexDirection.Column, containingBlockWidth);
+            float marginRow = child.MarginForAxis(FlexDirection.Row, direction, containingBlockWidth);
+            float marginColumn = child.MarginForAxis(FlexDirection.Column, direction, containingBlockWidth);
 
             if (child.HasDefiniteLength(Dimension.Width, containingBlockWidth))
             {
@@ -425,12 +428,8 @@ namespace Facebook.Yoga
                     ref layoutMarkerData,
                     depth,
                     generationCount);
-                childWidth = child.Layout.MeasuredDimension(Dimension.Width) +
-                    child.Style.ComputeMarginForAxis(
-                        FlexDirection.Row, containingBlockWidth);
-                childHeight = child.Layout.MeasuredDimension(Dimension.Height) +
-                    child.Style.ComputeMarginForAxis(
-                        FlexDirection.Column, containingBlockWidth);
+                childWidth = child.Layout.MeasuredDimension(Dimension.Width) + marginRow;
+                childHeight = child.Layout.MeasuredDimension(Dimension.Height) + marginColumn;
             }
 
             LayoutAlgorithm.CalculateLayoutInternal(
@@ -492,15 +491,16 @@ namespace Facebook.Yoga
                 {
                     bool absoluteErrata =
                         currentNode.HasErrata(Errata.AbsolutePercentAgainstInnerSize);
+                    Direction containingDirection = containingNode.Layout.GetDirection();
                     float containingBlockWidth = absoluteErrata
                         ? containingNodeAvailableInnerWidth
                         : containingNode.Layout.MeasuredDimension(Dimension.Width) -
-                            containingNode.Style.ComputeBorderForAxis(FlexDirection.Row);
+                            containingNode.Style.ComputeBorderForAxis(FlexDirection.Row, containingDirection);
                     float containingBlockHeight = absoluteErrata
                         ? containingNodeAvailableInnerHeight
                         : containingNode.Layout.MeasuredDimension(Dimension.Height) -
                             containingNode.Style.ComputeBorderForAxis(
-                                FlexDirection.Column);
+                                FlexDirection.Column, containingDirection);
 
                     LayoutAbsoluteChild(
                         containingNode,
@@ -520,12 +520,18 @@ namespace Facebook.Yoga
                         currentNodeDirection);
                     FlexDirection parentCrossAxis =
                         parentMainAxis.ResolveCrossDirection(currentNodeDirection);
+                    bool hasHorizontalInset =
+                        HasInlineStartInset(child, FlexDirection.Row, currentNodeDirection) ||
+                        HasInlineEndInset(child, FlexDirection.Row, currentNodeDirection);
+                    bool hasVerticalInset =
+                        HasInlineStartInset(child, FlexDirection.Column, currentNodeDirection) ||
+                        HasInlineEndInset(child, FlexDirection.Column, currentNodeDirection);
 
                     if (TrailingPosition.NeedsTrailingPosition(parentMainAxis))
                     {
                         bool mainInsetsDefined = parentMainAxis.IsRow()
-                            ? child.Style.HorizontalInsetsDefined()
-                            : child.Style.VerticalInsetsDefined();
+                            ? hasHorizontalInset
+                            : hasVerticalInset;
                         TrailingPosition.SetChildTrailingPosition(
                             mainInsetsDefined ? containingNode : currentNode,
                             child,
@@ -534,8 +540,8 @@ namespace Facebook.Yoga
                     if (TrailingPosition.NeedsTrailingPosition(parentCrossAxis))
                     {
                         bool crossInsetsDefined = parentCrossAxis.IsRow()
-                            ? child.Style.HorizontalInsetsDefined()
-                            : child.Style.VerticalInsetsDefined();
+                            ? hasHorizontalInset
+                            : hasVerticalInset;
                         TrailingPosition.SetChildTrailingPosition(
                             crossInsetsDefined ? containingNode : currentNode,
                             child,
@@ -548,11 +554,11 @@ namespace Facebook.Yoga
                         child.Layout.Position(PhysicalEdge.Top);
 
                     float childLeftOffsetFromParent =
-                        child.Style.HorizontalInsetsDefined()
+                        hasHorizontalInset
                         ? (childLeftPosition - currentNodeLeftOffsetFromContainingBlock)
                         : childLeftPosition;
                     float childTopOffsetFromParent =
-                        child.Style.VerticalInsetsDefined()
+                        hasVerticalInset
                         ? (childTopPosition - currentNodeTopOffsetFromContainingBlock)
                         : childTopPosition;
 
@@ -573,7 +579,7 @@ namespace Facebook.Yoga
                         currentNodeTopOffsetFromContainingBlock +
                         child.Layout.Position(PhysicalEdge.Top);
 
-                    hasNewLayout = LayoutAbsoluteDescendants(
+                    bool subtreeHasNewLayout = LayoutAbsoluteDescendants(
                                        containingNode,
                                        child,
                                        widthSizingMode,
@@ -584,12 +590,12 @@ namespace Facebook.Yoga
                                        childLeftOffsetFromContainingBlock,
                                        childTopOffsetFromContainingBlock,
                                        containingNodeAvailableInnerWidth,
-                                       containingNodeAvailableInnerHeight) ||
-                        hasNewLayout;
+                                       containingNodeAvailableInnerHeight);
 
-                    if (hasNewLayout)
+                    if (subtreeHasNewLayout)
                     {
-                        child.HasNewLayout = hasNewLayout;
+                        child.HasNewLayout = true;
+                        hasNewLayout = true;
                     }
                 }
             }

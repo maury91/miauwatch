@@ -41,7 +41,8 @@ export class AnimatedValue extends AnimatedNode {
   private value: number;
   private id: number | undefined;
   private refs = 0;
-  private running: { animation: number; onStop: ((value: number) => void)[] } | undefined;
+  private revision = 0;
+  private running: { revision: number; onStop: ((value: number) => void)[] } | undefined;
 
   constructor(value: number) {
     super();
@@ -76,13 +77,14 @@ export class AnimatedValue extends AnimatedNode {
   }
 
   setValue(value: number) {
+    this.revision++;
     this.value = value;
     if (this.id !== undefined) enqueue(['x', this.id, value]);
   }
 
   /** Stops a running animation; `callback` gets the value it stopped at. */
   stopAnimation(callback?: (value: number) => void) {
-    if (!this.running || this.id === undefined) {
+    if (!this.running || this.running.revision !== this.revision || this.id === undefined) {
       callback?.(this.value);
       return;
     }
@@ -100,10 +102,10 @@ export class AnimatedValue extends AnimatedNode {
   ) {
     this.__attach();
     const animation = nextAnimationId++;
-    const running = { animation, onStop: [] as ((value: number) => void)[] };
+    const running = { revision: this.revision, onStop: [] as ((value: number) => void)[] };
     this.running = running;
     onAnimationEnd(animation, (finished, value) => {
-      this.value = value;
+      if (running.revision === this.revision) this.value = value;
       if (this.running === running) this.running = undefined;
       running.onStop.forEach(callback => callback(value));
       this.__detach();

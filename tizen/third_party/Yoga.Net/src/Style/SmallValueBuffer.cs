@@ -48,12 +48,12 @@ namespace Facebook.Yoga
 
         public ushort Push(uint value)
         {
-            var index = _count++;
-            if (index >= MaxBufferSize)
+            if (_count >= MaxBufferSize)
             {
                 throw new InvalidOperationException("SmallValueBuffer can only hold up to 4096 chunks");
             }
 
+            var index = _count++;
             if (index < BufferSizeValue)
             {
                 _buffer[index] = value;
@@ -69,17 +69,13 @@ namespace Facebook.Yoga
 
         public ushort Push(ulong value)
         {
-            var lsb = (uint)(value & 0xFFFFFFFF);
-            var msb = (uint)(value >> 32);
-
-            var lsbIndex = Push(lsb);
-            var msbIndex = Push(msb);
-
-            if (msbIndex >= MaxBufferSize)
+            if (_count > MaxBufferSize - 2)
             {
                 throw new InvalidOperationException("SmallValueBuffer can only hold up to 4096 chunks");
             }
 
+            var lsbIndex = Push((uint)value);
+            Push((uint)(value >> 32));
             if (lsbIndex < BufferSizeValue)
             {
                 _wideElements[lsbIndex] = true;

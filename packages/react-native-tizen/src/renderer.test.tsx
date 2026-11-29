@@ -1,27 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { normalizeColor } from './renderer/colors';
+import { encodeGradients } from './renderer/gradients';
+import { render } from './renderer/hostConfig';
 import {
   Animated,
   AppRegistry,
   BackHandler,
   Easing,
+  FlatList,
   Image,
   StyleSheet,
   Text,
   useTVEventHandler,
   View,
 } from './index';
-import { normalizeColor } from './renderer/colors';
-import { encodeGradients } from './renderer/gradients';
-import { render } from './renderer/hostConfig';
-import { flushQueued, type FakeHost, hostEvent, installFakeHost } from './testing';
+import { type FakeHost, flushQueued, hostEvent, installFakeHost } from './testing';
 
 let host: FakeHost;
 
 beforeEach(() => {
   host = installFakeHost();
   render(null);
+  flushQueued();
   host.reset();
 });
 
@@ -29,6 +31,19 @@ const created = (type: string) => host.ops.filter(op => op[0] === 'c' && op[2] =
 const propsOf = (op: unknown) => (op as [string, number, string, Record<string, unknown>])[3];
 
 describe('rendering', () => {
+  it('renders memoized list headers and element footers', () => {
+    const Header = memo(() => <Text>Header</Text>);
+    render(
+      <FlatList
+        data={['Item']}
+        renderItem={({ item }) => <Text>{item}</Text>}
+        ListHeaderComponent={Header}
+        ListFooterComponent={<Text>Footer</Text>}
+      />
+    );
+    expect(created('Text').map(op => propsOf(op).text)).toEqual(['Header', 'Item', 'Footer']);
+  });
+
   it('sends one batch per commit: create, props and the tree', () => {
     render(
       <View style={[{ width: 100, height: 50 }, { backgroundColor: 'white' }]}>
@@ -189,6 +204,28 @@ describe('Animated', () => {
     hostEvent('__hostAnimationEnd', timing[1], true, 1);
     expect(done).toHaveBeenCalledWith({ finished: true });
     expect(value.__getValue()).toBe(1);
+    flushQueued();
+    expect(host.ops).toContainEqual(['d', timing[2]]);
+  });
+
+  it('preserves an explicit value after an older native completion', () => {
+    const value = new Animated.Value(0);
+    const done = vi.fn();
+    const originalStop = vi.fn();
+    const stopAfterSet = vi.fn();
+    Animated.timing(value, { toValue: 50, duration: 100, useNativeDriver: true }).start(done);
+    flushQueued();
+    const timing = host.ops.find(op => op[0] === 't') as ['t', number, number, ...unknown[]];
+
+    value.stopAnimation(originalStop);
+    value.setValue(100);
+    value.stopAnimation(stopAfterSet);
+    expect(stopAfterSet).toHaveBeenCalledWith(100);
+
+    hostEvent('__hostAnimationEnd', timing[1], false, 20);
+    expect(originalStop).toHaveBeenCalledWith(20);
+    expect(done).toHaveBeenCalledWith({ finished: false });
+    expect(value.__getValue()).toBe(100);
     flushQueued();
     expect(host.ops).toContainEqual(['d', timing[2]]);
   });

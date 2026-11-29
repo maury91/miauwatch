@@ -12,6 +12,8 @@ namespace Facebook.Yoga
     {
         private uint _bits;
 
+        internal ExperimentalFeatureSet Snapshot() => new ExperimentalFeatureSet { _bits = _bits };
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Set(ExperimentalFeature feature, bool enabled)
         {
@@ -98,7 +100,7 @@ namespace Facebook.Yoga
 
         public ExperimentalFeatureSet GetEnabledExperiments()
         {
-            return _experimentalFeatures;
+            return _experimentalFeatures.Snapshot();
         }
 
         public void SetErrata(Errata errata)
@@ -112,11 +114,7 @@ namespace Facebook.Yoga
 
         public void AddErrata(Errata errata)
         {
-            if (!HasErrata(errata))
-            {
-                _errata |= errata;
-                _version++;
-            }
+            SetErrata(_errata | errata);
         }
 
         public void RemoveErrata(Errata errata)

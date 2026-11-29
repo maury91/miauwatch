@@ -15,4 +15,7 @@ netstandard2.0 (`tizen40`). Changes from upstream, all for netstandard2.0:
 - `src/NetStandardShims.cs` replaces `BitConverter.Int32BitsToSingle`/`SingleToInt32Bits`
   (`Style/StyleValuePool.cs`) and `BitOperations.LeadingZeroCount` (`Enums/YogaEnums.cs`).
 
-Nothing else is changed; to update, copy upstream's `src/Yoga.Net` over `src/` and redo the above.
+The vendored copy also fixes flex redistribution, measurement cache invalidation, RTL margin
+sizing, dimension bounds, indexed size keywords, and node and style ownership. When updating
+the vendor, retain fixes that upstream does not yet include and run the native regression tests
+with `dotnet test tizen/Miauwatch.Native.Tests`.

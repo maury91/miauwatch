@@ -1,4 +1,4 @@
-// The parts of react-reconciler 0.33 this renderer uses. Its host config is typed in hostConfig.ts.
+// The parts of react-reconciler 0.33 this renderer uses. hostConfig.ts defines the host callbacks.
 declare module 'react-reconciler' {
   import type { ReactNode } from 'react';
 

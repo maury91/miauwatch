@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Jint;
 using Jint.Native;
 
@@ -208,34 +209,36 @@ namespace Miauwatch.Native.Js
             timer.Dispose();
         }
 
-        void Fetch(int id, string method, string url, string headersJson, string body)
+        async Task FetchAsync(int id, string method, string url, string headersJson, string body)
         {
-            var request = new HttpRequestMessage(new HttpMethod(method), url);
-            string contentType = null;
-            foreach (var header in ParseFlatJson(headersJson))
+            try
             {
-                if (header.Key == "content-type") contentType = header.Value;
-                else request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-            if (body != null)
-            {
-                request.Content = new StringContent(body, Encoding.UTF8);
-                request.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType ?? "text/plain");
-            }
-            _http.SendAsync(request).ContinueWith(async task =>
-            {
-                if (task.IsFaulted || task.IsCanceled)
+                using var request = new HttpRequestMessage(new HttpMethod(method), url);
+                string contentType = null;
+                foreach (var header in ParseFlatJson(headersJson))
                 {
-                    var error = task.Exception?.GetBaseException().Message ?? "canceled";
-                    Run(() => Call("__hostFetchDone", id, 0, "{}", JsValue.Null, error));
-                    return;
+                    if (header.Key == "content-type") contentType = header.Value;
+                    else request.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
-                var response = task.Result;
-                var text = await response.Content.ReadAsStringAsync();
+                if (body != null)
+                {
+                    request.Content = new StringContent(body, Encoding.UTF8);
+                    request.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType ?? "text/plain");
+                }
+
+                using var response = await _http.SendAsync(request).ConfigureAwait(false);
+                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 var headers = response.Headers.Concat(response.Content.Headers)
-                    .ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(", ", h.Value));
-                Run(() => Call("__hostFetchDone", id, (int)response.StatusCode, ToFlatJson(headers), text, JsValue.Null));
-            });
+                    .GroupBy(h => h.Key.ToLowerInvariant())
+                    .ToDictionary(group => group.Key, group => string.Join(", ", group.SelectMany(h => h.Value)));
+                var headersJsonResult = ToFlatJson(headers);
+                var status = (int)response.StatusCode;
+                Run(() => Call("__hostFetchDone", id, status, headersJsonResult, text, JsValue.Null));
+            }
+            catch (Exception e)
+            {
+                Run(() => Call("__hostFetchDone", id, 0, "{}", JsValue.Null, e.GetBaseException().Message));
+            }
         }
 
         // --- Storage: localStorage as a JSON file in the app's data folder -------------------------
@@ -298,7 +301,7 @@ namespace Miauwatch.Native.Js
             public void log(string level, string message) => _host._log("console." + level + ": " + message);
             public void setTimer(double id, double ms, bool repeat) => _host.SetTimer((int)id, ms, repeat);
             public void clearTimer(double id) => _host.ClearTimer((int)id);
-            public void fetch(double id, string method, string url, string headersJson, string body) => _host.Fetch((int)id, method, url, headersJson, body);
+            public void fetch(double id, string method, string url, string headersJson, string body) => _ = _host.FetchAsync((int)id, method, url, headersJson, body);
             public string storageGet(string key) => _host._storage.TryGetValue(key, out var value) ? value : null;
 
             public void storageSet(string key, string value)

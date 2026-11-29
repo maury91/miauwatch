@@ -24,8 +24,10 @@ namespace Miauwatch.Native
         double _sessionStart, _lastTick, _maxGap, _tickWork;
         int _frames, _slow, _slowWithCommit, _sessions;
         bool _committedSinceTick;
-        readonly List<double> _allGaps = new List<double>();
-        int _allSlow, _allSlowWithCommit;
+        // Lifetime percentiles use 1 ms buckets, with >= 1000 ms grouped into the last bucket.
+        const int GapOverflow = 1000;
+        readonly long[] _gapHistogram = new long[GapOverflow + 1];
+        long _allFrames, _allSlow, _allSlowWithCommit;
 
         List<double> _window;
         double _windowStart, _windowLast;
@@ -56,7 +58,8 @@ namespace Miauwatch.Native
             _lastTick = now;
             _frames++;
             _tickWork += workMs;
-            _allGaps.Add(gap);
+            _allFrames++;
+            _gapHistogram[(int)Math.Min(GapOverflow, Math.Max(0, Math.Floor(gap)))]++;
             if (gap > _maxGap) _maxGap = gap;
             if (gap > 25)
             {
@@ -82,11 +85,19 @@ namespace Miauwatch.Native
 
         public string Summary()
         {
-            if (_allGaps.Count == 0) return "frames: none";
-            var gaps = _allGaps.OrderBy(g => g).ToList();
-            double At(double p) => gaps[Math.Min(gaps.Count - 1, (int)(p * gaps.Count))];
-            return "frames: " + gaps.Count + " in " + _sessions + " animations, gap median " + F1(At(0.5)) + " ms, p90 " + F1(At(0.9)) +
-                " ms, p99 " + F1(At(0.99)) + " ms, slow " + _allSlow + " (" + F1(100.0 * _allSlow / gaps.Count) + "%), " + _allSlowWithCommit + " of them with a commit";
+            if (_allFrames == 0) return "frames: none";
+            string At(double p)
+            {
+                long rank = (long)(p * _allFrames);
+                for (int i = 0; i < GapOverflow; i++)
+                {
+                    rank -= _gapHistogram[i];
+                    if (rank < 0) return F0(i);
+                }
+                return GapOverflow + "+";
+            }
+            return "frames: " + _allFrames + " in " + _sessions + " animations, gap median " + At(0.5) + " ms, p90 " + At(0.9) +
+                " ms, p99 " + At(0.99) + " ms, slow " + _allSlow + " (" + F1(100.0 * _allSlow / _allFrames) + "%), " + _allSlowWithCommit + " of them with a commit";
         }
 
         /// <summary>Starts recording every frame, like a requestAnimationFrame chain.</summary>

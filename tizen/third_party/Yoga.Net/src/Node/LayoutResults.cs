@@ -13,6 +13,8 @@ namespace Facebook.Yoga
         public uint GenerationCount = 0;
         public uint ConfigVersion = 0;
         public Direction LastOwnerDirection = Direction.Inherit;
+        public float LastOwnerWidth = YogaConstants.Undefined;
+        public float LastOwnerHeight = YogaConstants.Undefined;
 
         public uint NextCachedMeasurementsIndex = 0;
         public CachedMeasurement[] CachedMeasurements = new CachedMeasurement[MaxCachedMeasurements];
@@ -192,6 +194,8 @@ namespace Facebook.Yoga
                 GenerationCount = GenerationCount,
                 ConfigVersion = ConfigVersion,
                 LastOwnerDirection = LastOwnerDirection,
+                LastOwnerWidth = LastOwnerWidth,
+                LastOwnerHeight = LastOwnerHeight,
                 NextCachedMeasurementsIndex = NextCachedMeasurementsIndex,
                 CachedLayout = CachedLayout,
                 _direction = _direction,
@@ -251,6 +255,8 @@ namespace Facebook.Yoga
                 _direction == layout._direction &&
                 _hadOverflow == layout._hadOverflow &&
                 LastOwnerDirection == layout.LastOwnerDirection &&
+                LastOwnerWidth.Equals(layout.LastOwnerWidth) &&
+                LastOwnerHeight.Equals(layout.LastOwnerHeight) &&
                 ConfigVersion == layout.ConfigVersion &&
                 NextCachedMeasurementsIndex == layout.NextCachedMeasurementsIndex &&
                 CachedLayout.Equals(layout.CachedLayout) &&

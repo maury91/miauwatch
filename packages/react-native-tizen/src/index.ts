@@ -9,11 +9,11 @@ export { Dimensions, PixelRatio, useWindowDimensions } from './apis/Dimensions';
 export { Easing } from './apis/Easing';
 export { Platform } from './apis/Platform';
 export { StyleSheet } from './apis/StyleSheet';
-export { BackHandler, useTVEventHandler, type HWEvent } from './apis/TVEvents';
+export { BackHandler, type HWEvent, useTVEventHandler } from './apis/TVEvents';
 export * from './components';
-export { flushSync } from './renderer/hostConfig';
-export type { HostInstance } from './renderer/hostConfig';
 export type { GradientLayer } from './renderer/gradients';
+export type { HostInstance } from './renderer/hostConfig';
+export { flushSync } from './renderer/hostConfig';
 export * from './types';
 
 /** React Native's Animated, native-driven (see apis/Animated.ts for what animates). */

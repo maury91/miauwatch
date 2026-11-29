@@ -134,7 +134,7 @@ export interface ImageStyle extends ViewStyle {
 }
 
 type Falsy = undefined | null | false | '';
-export interface RecursiveArray<T> extends ReadonlyArray<T | RecursiveArray<T>> {}
+export type RecursiveArray<T> = readonly (T | RecursiveArray<T>)[];
 export type StyleProp<T> = T | RecursiveArray<T | Falsy> | Falsy;
 
 export interface LayoutRectangle {

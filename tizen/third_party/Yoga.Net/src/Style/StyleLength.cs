@@ -20,8 +20,8 @@ namespace Facebook.Yoga
 
             return Unit switch
             {
-                Unit.Undefined or Unit.Auto or Unit.FitContent or Unit.MaxContent or Unit.Stretch => true,
-                Unit.Point or Unit.Percent => Value == other.Value,
+                Unit.Undefined or Unit.Auto or Unit.FitContent or Unit.MaxContent => true,
+                Unit.Point or Unit.Percent or Unit.Stretch => Value.Equals(other.Value),
                 _ => false,
             };
         }
@@ -32,7 +32,7 @@ namespace Facebook.Yoga
         {
             return Unit switch
             {
-                Unit.Undefined or Unit.Auto or Unit.FitContent or Unit.MaxContent or Unit.Stretch
+                Unit.Undefined or Unit.Auto or Unit.FitContent or Unit.MaxContent
                     => HashCode.Combine(Unit),
                 _ => HashCode.Combine(Value, Unit),
             };
@@ -83,7 +83,7 @@ namespace Facebook.Yoga
                 case Unit.Point:
                     return _value;
                 case Unit.Percent:
-                    return new FloatOptional(_value.Unwrap() * referenceLength * 0.01f);
+                    return new FloatOptional((float)((double)_value.Unwrap() * referenceLength / 100));
                 default:
                     return FloatOptional.Undefined;
             }

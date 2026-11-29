@@ -83,10 +83,11 @@ function URLSearchParams(init) {
     var text = init.charAt(0) === '?' ? init.slice(1) : init;
     var parts = text ? text.split('&') : [];
     for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
       var kv = parts[i].split('=');
       this._pairs.push([
-        decodeURIComponent(kv[0]),
-        decodeURIComponent(kv.slice(1).join('=') || ''),
+        decodeURIComponent(kv[0].replace(/\+/g, ' ')),
+        decodeURIComponent(kv.slice(1).join('=').replace(/\+/g, ' ')),
       ]);
     }
   } else if (init && typeof init === 'object') {
@@ -97,12 +98,24 @@ function URLSearchParams(init) {
 }
 URLSearchParams.prototype.append = function (k, v) {
   this._pairs.push([String(k), String(v)]);
+  if (this._update) this._update();
 };
 URLSearchParams.prototype.set = function (k, v) {
-  this.delete(k);
-  this.append(k, v);
+  var name = String(k);
+  var value = String(v);
+  var found = false;
+  this._pairs = this._pairs.filter(function (p) {
+    if (p[0] !== name) return true;
+    if (found) return false;
+    p[1] = value;
+    found = true;
+    return true;
+  });
+  if (!found) this._pairs.push([name, value]);
+  if (this._update) this._update();
 };
 URLSearchParams.prototype.get = function (k) {
+  k = String(k);
   for (var i = 0; i < this._pairs.length; i++)
     if (this._pairs[i][0] === k) return this._pairs[i][1];
   return null;
@@ -111,9 +124,11 @@ URLSearchParams.prototype.has = function (k) {
   return this.get(k) !== null;
 };
 URLSearchParams.prototype.delete = function (k) {
+  k = String(k);
   this._pairs = this._pairs.filter(function (p) {
     return p[0] !== k;
   });
+  if (this._update) this._update();
 };
 URLSearchParams.prototype.forEach = function (fn) {
   var self = this;
@@ -122,9 +137,16 @@ URLSearchParams.prototype.forEach = function (fn) {
   });
 };
 URLSearchParams.prototype.toString = function () {
+  function encode(value) {
+    return encodeURIComponent(value)
+      .replace(/[!'()~]/g, function (character) {
+        return '%' + character.charCodeAt(0).toString(16).toUpperCase();
+      })
+      .replace(/%20/g, '+');
+  }
   return this._pairs
     .map(function (p) {
-      return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]);
+      return encode(p[0]) + '=' + encode(p[1]);
     })
     .join('&');
 };
@@ -148,9 +170,18 @@ function URL(input, base) {
   this.search = m[4] && m[4] !== '?' ? m[4] : '';
   this.hash = m[5] || '';
   this.origin = this.protocol + '//' + this.host;
-  this.href = this.origin + this.pathname + this.search + this.hash;
   this.searchParams = new URLSearchParams(this.search);
+  var self = this;
+  this.searchParams._update = function () {
+    var query = self.searchParams.toString();
+    self.search = query ? '?' + query : '';
+  };
 }
+Object.defineProperty(URL.prototype, 'href', {
+  get: function () {
+    return this.origin + this.pathname + this.search + this.hash;
+  },
+});
 URL.prototype.toString = function () {
   return this.href;
 };

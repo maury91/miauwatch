@@ -96,7 +96,7 @@ namespace Facebook.Yoga
                     widthMode,
                     availableWidth - marginRow,
                     lastWidthMode,
-                    lastAvailableWidth,
+                    lastAvailableWidth - marginRow,
                     lastComputedWidth);
 
             bool heightIsCompatible = hasSameHeightSpec ||
@@ -113,7 +113,7 @@ namespace Facebook.Yoga
                     heightMode,
                     availableHeight - marginColumn,
                     lastHeightMode,
-                    lastAvailableHeight,
+                    lastAvailableHeight - marginColumn,
                     lastComputedHeight);
 
             return widthIsCompatible && heightIsCompatible;

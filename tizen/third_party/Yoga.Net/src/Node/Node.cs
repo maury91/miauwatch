@@ -124,7 +124,12 @@ namespace Facebook.Yoga
         public float DimensionWithMargin(FlexDirection axis, float widthSize)
         {
             return _layout.MeasuredDimension(axis.Dimension()) +
-                _style.ComputeMarginForAxis(axis, widthSize);
+                _style.ComputeMarginForAxis(axis, _layout.GetDirection(), widthSize);
+        }
+
+        public float MarginForAxis(FlexDirection axis, Direction ownerDirection, float widthSize)
+        {
+            return _style.ComputeMarginForAxis(axis, ResolveDirection(ownerDirection), widthSize);
         }
 
         public bool IsLayoutDimensionDefined(FlexDirection axis)
@@ -382,10 +387,10 @@ namespace Facebook.Yoga
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void ProcessSingleDimension(Dimension dim)
         {
-            if (_style.MaxDimension(dim).IsDefined() &&
-                Comparison.InexactEquals(_style.MaxDimension(dim).Resolve(float.NaN).Unwrap(), _style.MinDimension(dim).Resolve(float.NaN).Unwrap()))
+            var max = _style.MaxDimension(dim);
+            if (max.IsDefined() && max == _style.MinDimension(dim))
             {
-                _processedDimensions[(int)dim] = _style.MaxDimension(dim);
+                _processedDimensions[(int)dim] = max;
             }
             else
             {
@@ -405,6 +410,7 @@ namespace Facebook.Yoga
         public void ClearChildren()
         {
             _children.Clear();
+            _contentsChildrenCount = 0;
             // _children.shrink_to_fit(); // Not available in standard C#
         }
 

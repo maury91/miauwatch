@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Facebook.Yoga
@@ -642,18 +643,16 @@ namespace Facebook.Yoga
                    ComputeFlexEndPaddingAndBorder(flexDirectionForDimension, direction, widthSize);
         }
 
-        public float ComputeBorderForAxis(FlexDirection axis)
+        public float ComputeBorderForAxis(FlexDirection axis, Direction direction)
         {
-            return ComputeInlineStartBorder(axis, Direction.LTR) +
-                   ComputeInlineEndBorder(axis, Direction.LTR);
+            return ComputeInlineStartBorder(axis, direction) +
+                   ComputeInlineEndBorder(axis, direction);
         }
 
-        public float ComputeMarginForAxis(FlexDirection axis, float widthSize)
+        public float ComputeMarginForAxis(FlexDirection axis, Direction direction, float widthSize)
         {
-            // The total margin for a given axis does not depend on the direction
-            // so hardcoding LTR here to avoid piping direction to this function
-            return ComputeInlineStartMargin(axis, Direction.LTR, widthSize) +
-                   ComputeInlineEndMargin(axis, Direction.LTR, widthSize);
+            return ComputeInlineStartMargin(axis, direction, widthSize) +
+                   ComputeInlineEndMargin(axis, direction, widthSize);
         }
 
         public float ComputeGapForAxis(FlexDirection axis, float ownerSize)
@@ -752,23 +751,27 @@ namespace Facebook.Yoga
                    _flexWrap == other._flexWrap &&
                    _overflow == other._overflow &&
                    _display == other._display &&
+                   _boxSizing == other._boxSizing &&
                    NumbersEqual(_flex, _pool, other._flex, other._pool) &&
                    NumbersEqual(_flexGrow, _pool, other._flexGrow, other._pool) &&
                    NumbersEqual(_flexShrink, _pool, other._flexShrink, other._pool) &&
-                   LengthsEqual(_flexBasis, _pool, other._flexBasis, other._pool) &&
+                   FlexBasis == other.FlexBasis &&
                    LengthsEqual(_margin, _pool, other._margin, other._pool) &&
                    LengthsEqual(_position, _pool, other._position, other._pool) &&
                    LengthsEqual(_padding, _pool, other._padding, other._pool) &&
                    LengthsEqual(_border, _pool, other._border, other._pool) &&
                    LengthsEqual(_gap, _pool, other._gap, other._pool) &&
-                   LengthsEqual(_dimensions, _pool, other._dimensions, other._pool) &&
-                   LengthsEqual(_minDimensions, _pool, other._minDimensions, other._pool) &&
-                   LengthsEqual(_maxDimensions, _pool, other._maxDimensions, other._pool) &&
+                   Dimension(Facebook.Yoga.Dimension.Width) == other.Dimension(Facebook.Yoga.Dimension.Width) &&
+                   Dimension(Facebook.Yoga.Dimension.Height) == other.Dimension(Facebook.Yoga.Dimension.Height) &&
+                   MinDimension(Facebook.Yoga.Dimension.Width) == other.MinDimension(Facebook.Yoga.Dimension.Width) &&
+                   MinDimension(Facebook.Yoga.Dimension.Height) == other.MinDimension(Facebook.Yoga.Dimension.Height) &&
+                   MaxDimension(Facebook.Yoga.Dimension.Width) == other.MaxDimension(Facebook.Yoga.Dimension.Width) &&
+                   MaxDimension(Facebook.Yoga.Dimension.Height) == other.MaxDimension(Facebook.Yoga.Dimension.Height) &&
                    NumbersEqual(_aspectRatio, _pool, other._aspectRatio, other._pool) &&
-                   _gridTemplateColumns.Equals(other._gridTemplateColumns) &&
-                   _gridTemplateRows.Equals(other._gridTemplateRows) &&
-                   _gridAutoColumns.Equals(other._gridAutoColumns) &&
-                   _gridAutoRows.Equals(other._gridAutoRows) &&
+                   _gridTemplateColumns.SequenceEqual(other._gridTemplateColumns) &&
+                   _gridTemplateRows.SequenceEqual(other._gridTemplateRows) &&
+                   _gridAutoColumns.SequenceEqual(other._gridAutoColumns) &&
+                   _gridAutoRows.SequenceEqual(other._gridAutoRows) &&
                    _gridColumnStart.Equals(other._gridColumnStart) &&
                    _gridColumnEnd.Equals(other._gridColumnEnd) &&
                    _gridRowStart.Equals(other._gridRowStart) &&

@@ -48,15 +48,15 @@ namespace Facebook.Yoga
             var owner = node.GetOwner();
             if (owner != null)
             {
-                owner.RemoveChild(node);
-                node.SetOwner(null);
+                YGNodeRemoveChild(owner, node);
             }
 
             nuint childCount = node.GetChildCount();
             for (nuint i = 0; i < childCount; i++)
             {
                 var child = node.GetChild(i);
-                child?.SetOwner(null);
+                if (child?.GetOwner() == node)
+                    child.SetOwner(null);
             }
 
             node.ClearChildren();
@@ -168,54 +168,31 @@ namespace Facebook.Yoga
                 return;
             }
 
-            var childOwner = excludedChild.GetOwner();
             if (owner.RemoveChild(excludedChild))
             {
-                if (owner == childOwner)
-                {
-                    excludedChild.SetLayout(new LayoutResults());
-                    excludedChild.SetOwner(null);
-
-                    var dirtiedFunc = excludedChild.GetDirtiedFunc();
-                    excludedChild.SetDirtiedFunc(null);
-                    excludedChild.SetDirty(true);
-                    excludedChild.SetDirtiedFunc(dirtiedFunc);
-                }
+                DetachOwnedChild(owner, excludedChild);
                 owner.MarkDirtyAndPropagate();
             }
         }
 
+        private static void DetachOwnedChild(Node owner, Node child)
+        {
+            if (child.GetOwner() != owner) return;
+            child.SetLayout(new LayoutResults());
+            child.SetOwner(null);
+
+            var dirtiedFunc = child.GetDirtiedFunc();
+            child.SetDirtiedFunc(null);
+            child.SetDirty(true);
+            child.SetDirtiedFunc(dirtiedFunc);
+        }
+
         public static void YGNodeRemoveAllChildren(Node owner)
         {
-            nuint childCount = owner.GetChildCount();
-            if (childCount == 0)
-            {
-                return;
-            }
-
-            var firstChild = owner.GetChild(0);
-            if (firstChild?.GetOwner() == owner)
-            {
-                for (nuint i = 0; i < childCount; i++)
-                {
-                    Node? oldChild = owner.GetChild(i);
-                    if (oldChild != null)
-                    {
-                        oldChild.SetLayout(new LayoutResults());
-                        oldChild.SetOwner(null);
-
-                        var dirtiedFunc = oldChild.GetDirtiedFunc();
-                        oldChild.SetDirtiedFunc(null);
-                        oldChild.SetDirty(true);
-                        oldChild.SetDirtiedFunc(dirtiedFunc);
-                    }
-                }
-                owner.ClearChildren();
-                owner.MarkDirtyAndPropagate();
-                return;
-            }
-
-            owner.SetChildren(new List<Node>());
+            if (owner.GetChildCount() == 0) return;
+            foreach (var child in owner.GetChildren())
+                DetachOwnedChild(owner, child);
+            owner.ClearChildren();
             owner.MarkDirtyAndPropagate();
         }
 
@@ -223,40 +200,24 @@ namespace Facebook.Yoga
         {
             if (children == null || children.Length == 0)
             {
-                if (owner.GetChildCount() > 0)
-                {
-                    foreach (var child in owner.GetChildren())
-                    {
-                        child.SetLayout(new LayoutResults());
-                        child.SetOwner(null);
-                    }
-                    owner.SetChildren(new List<Node>());
-                    owner.MarkDirtyAndPropagate();
-                }
+                YGNodeRemoveAllChildren(owner);
+                return;
             }
-            else
-            {
-                if (owner.GetChildCount() > 0)
-                {
-                    var childrenSet = new HashSet<Node>(children);
-                    foreach (var oldChild in owner.GetChildren())
-                    {
-                        if (!childrenSet.Contains(oldChild))
-                        {
-                            oldChild.SetLayout(new LayoutResults());
-                            oldChild.SetOwner(null);
-                        }
-                    }
-                }
 
-                var childrenList = new List<Node>(children);
-                owner.SetChildren(childrenList);
-                foreach (var child in childrenList)
-                {
-                    child.SetOwner(owner);
-                }
-                owner.MarkDirtyAndPropagate();
+            var childrenSet = new HashSet<Node>(children);
+            foreach (var oldChild in owner.GetChildren())
+            {
+                if (!childrenSet.Contains(oldChild))
+                    DetachOwnedChild(owner, oldChild);
             }
+
+            owner.SetChildren(children);
+            foreach (var child in children)
+            {
+                if (child.GetOwner() == null)
+                    child.SetOwner(owner);
+            }
+            owner.MarkDirtyAndPropagate();
         }
 
         public static Node? YGNodeGetChild(Node node, nuint index)
