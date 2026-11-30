@@ -132,6 +132,19 @@ namespace Miauwatch.Native.Tests
         }
 
         [Fact]
+        public void ShowsImagesAtOnceWithFadeDurationZero()
+        {
+            _tree.Apply(new List<NativeOp>
+            {
+                new NativeOp { Kind = 'c', Id = 1, Type = "Image", Props = new Dictionary<string, object> { ["width"] = 10.0, ["height"] = 10.0, ["fadeDuration"] = 0.0 } },
+                new NativeOp { Kind = 'a', Id = 0, A = 1 },
+            });
+            Assert.False(_tree.FadeInImage(_tree.Find(1)));
+            Assert.Equal(0, _loop.FrameCallbacks);
+            Assert.Equal(1, _tree.Find(1).ImageAlpha);
+        }
+
+        [Fact]
         public void ScalesAroundTheCentreWithChildren()
         {
             _tree.Apply(new List<NativeOp>

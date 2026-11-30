@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -16,6 +17,9 @@ namespace Miauwatch.Tv
         // A backdrop is a few hundred KB; anything this big isn't an image we want in memory.
         const long MaxBytes = 16 * 1024 * 1024;
         static readonly TimeSpan BodyTimeout = TimeSpan.FromSeconds(60);
+        // The folder is trimmed to this at startup, oldest files first (a backdrop is ~300 KB,
+        // so it holds about a thousand).
+        const long MaxCacheBytes = 300L * 1024 * 1024;
 
         readonly string _dir;
         readonly Action<string> _log;
@@ -25,6 +29,45 @@ namespace Miauwatch.Tv
             _dir = Path.Combine(dataDir, "images");
             Directory.CreateDirectory(_dir);
             _log = log;
+            Task.Run(Trim);
+        }
+
+        // Left-over .part files (the app was closed mid-download) go, then the oldest images
+        // until the folder is under MaxCacheBytes.
+        void Trim()
+        {
+            try
+            {
+                var files = new DirectoryInfo(_dir).GetFiles();
+                long total = 0;
+                var images = new List<FileInfo>();
+                foreach (var file in files)
+                {
+                    if (file.Name.EndsWith(".part", StringComparison.Ordinal))
+                    {
+                        if (DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(5)) TryDelete(file.FullName);
+                        continue;
+                    }
+                    images.Add(file);
+                    total += file.Length;
+                }
+                if (total <= MaxCacheBytes) return;
+                images.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+                var removed = 0;
+                foreach (var file in images)
+                {
+                    if (total <= MaxCacheBytes) break;
+                    // A file that won't go is skipped: the next oldest goes instead.
+                    if (!TryDelete(file.FullName)) continue;
+                    total -= file.Length;
+                    removed++;
+                }
+                _log("image cache trimmed: " + removed + " files");
+            }
+            catch (Exception e)
+            {
+                _log("image cache trim failed: " + e.Message);
+            }
         }
 
         /// <summary>The image's local path, or null if it couldn't be downloaded.</summary>
@@ -32,6 +75,22 @@ namespace Miauwatch.Tv
         {
             var path = Path.Combine(_dir, Hash(uri));
             if (File.Exists(path)) return Task.FromResult(path);
+            lock (_inFlight)
+            {
+                if (_inFlight.TryGetValue(path, out var running)) return running;
+                var task = Fetch(uri, path);
+                _inFlight[path] = task;
+                // Gone once done, failed or not, so a later Get downloads again if it must.
+                task.ContinueWith(_ =>
+                {
+                    lock (_inFlight) _inFlight.Remove(path);
+                }, TaskScheduler.Default);
+                return task;
+            }
+        }
+
+        Task<string> Fetch(string uri, string path)
+        {
             return Task.Run(async () =>
             {
                 await Downloads.WaitAsync();
@@ -67,6 +126,9 @@ namespace Miauwatch.Tv
         /// <summary>Drops a cached file the decoder rejected, so the next Get downloads it again.</summary>
         public void Forget(string path) => TryDelete(path);
 
+        // Downloads in flight by path: cards showing the same image share one.
+        readonly Dictionary<string, Task<string>> _inFlight = new Dictionary<string, Task<string>>();
+
         // Streamed to the file, up to MaxBytes, with a deadline for the body too (HttpClient's
         // Timeout ends with the headers here).
         static async Task Download(string uri, string temp)
@@ -92,17 +154,20 @@ namespace Miauwatch.Tv
             }
         }
 
-        static void TryDelete(string path)
+        static bool TryDelete(string path)
         {
             try
             {
                 File.Delete(path);
+                return true;
             }
             catch (IOException)
             {
+                return false;
             }
             catch (UnauthorizedAccessException)
             {
+                return false;
             }
         }
 

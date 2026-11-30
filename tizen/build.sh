@@ -54,7 +54,7 @@ if ! dotnet build "$app" -c Release >"$log" 2>&1; then
   cat "$log"
   exit 1
 fi
-grep -E ' error |Build succeeded' "$log" | sort -u
+grep -E ' error |Build succeeded' "$log" | sort -u || true
 tpk="$(ls -t "$app"/bin/Release/tizen40/*.tpk | head -1)"
 [ "${SIGN:-true}" = false ] || "$TIZEN" package -t tpk -s "$PROFILE" -- "$tpk" | tail -1
 echo "built $tpk"

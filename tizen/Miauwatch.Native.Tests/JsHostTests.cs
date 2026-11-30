@@ -53,11 +53,27 @@ namespace Miauwatch.Native.Tests
             start.ArgumentList.Add("tizen/js/build.mjs");
             start.ArgumentList.Add("tizen/Miauwatch.Native.Tests/js/sample.tsx");
             start.ArgumentList.Add(output);
-            var node = Process.Start(start);
-            var errors = node.StandardError.ReadToEnd();
-            node.WaitForExit();
-            if (node.ExitCode != 0) throw new Exception("bundle failed: " + errors);
-            return File.ReadAllText(output);
+            using (var node = Process.Start(start) ?? throw new InvalidOperationException("node didn't start"))
+            {
+                try
+                {
+                    // Both streams read at once, so neither pipe fills and blocks node.
+                    var stdout = node.StandardOutput.ReadToEndAsync();
+                    var stderr = node.StandardError.ReadToEndAsync();
+                    if (!node.WaitForExit(120_000))
+                    {
+                        node.Kill(true);
+                        throw new TimeoutException("bundling the sample took over 2 minutes");
+                    }
+                    node.WaitForExit();
+                    if (node.ExitCode != 0) throw new Exception("bundle failed: " + stderr.Result + stdout.Result);
+                    return File.ReadAllText(output);
+                }
+                finally
+                {
+                    if (File.Exists(output)) File.Delete(output);
+                }
+            }
         }
 
         void DrainUntil(Func<bool> done) => _loop.DrainUntil(() =>

@@ -125,9 +125,14 @@ namespace Miauwatch.Tv
         readonly List<EvasObject> _clipped = new List<EvasObject>();
         readonly List<(NodeView owner, EvasObject obj)> _clippedBy = new List<(NodeView, EvasObject)>();
         TextBlock _text;
+        EvasMap _textMap;
         Image _image;
         string _resizeMode;
-        string _drawnUri, _pendingUri, _failedUri;
+        // A failed uri or gradient key isn't asked for again on every repaint (each frame of a
+        // slide): an image waits for its retry timer, a gradient (rasterized here, so it would
+        // fail the same way) until its key changes.
+        string _drawnUri, _pendingUri, _failedUri, _failedGradient;
+        bool _retryDue;
         int _imageRequest, _gradientRequest, _imageRetries;
         const int ImageRetries = 3;
         double _opacity = 1;
@@ -351,6 +356,8 @@ namespace Miauwatch.Tv
             {
                 // A rasterization still running must not show itself when it lands.
                 _pendingGradient = null;
+                // Set again later, the gradient gets a new try.
+                _failedGradient = null;
                 _gradientRequest++;
                 _gradient?.Hide();
                 return;
@@ -363,7 +370,7 @@ namespace Miauwatch.Tv
             int w = Math.Max(1, (int)Math.Round(_node.Width)), h = Math.Max(1, (int)Math.Round(_node.Height));
             var key = spec + "@" + w + "x" + h;
             Show(image, visible && _drawnGradient == key);
-            if (_pendingGradient == key) return;
+            if (_pendingGradient == key || _failedGradient == key) return;
             if (_drawnGradient == key || f.Width <= 0 || f.Height <= 0)
             {
                 // Back to the drawn one (or nothing to draw): a rasterization still running for
@@ -373,6 +380,7 @@ namespace Miauwatch.Tv
                 return;
             }
             _pendingGradient = key;
+            _failedGradient = null;
             // Each request has its own number: a late result of an earlier one can't touch it.
             var request = ++_gradientRequest;
             var path = _views.GradientPath(key);
@@ -387,10 +395,7 @@ namespace Miauwatch.Tv
                 {
                     _views.Log("gradient failed: " + task.Exception?.GetBaseException().Message);
                     // Lets the next paint try this gradient again, unless a newer one is pending.
-                    EcoreMainloop.PostAndWakeUp(() =>
-                    {
-                        if (request == _gradientRequest) _pendingGradient = null;
-                    });
+                    EcoreMainloop.PostAndWakeUp(() => GradientFailed(request, key));
                     return;
                 }
                 EcoreMainloop.PostAndWakeUp(async () =>
@@ -398,7 +403,7 @@ namespace Miauwatch.Tv
                     if (_destroyed || request != _gradientRequest) return;
                     if (!await TryLoad(image, path))
                     {
-                        if (request == _gradientRequest) _pendingGradient = null;
+                        GradientFailed(request, key);
                         return;
                     }
                     if (_destroyed) return;
@@ -416,6 +421,13 @@ namespace Miauwatch.Tv
                     if (_visible) image.Show();
                 });
             });
+        }
+
+        void GradientFailed(int request, string key)
+        {
+            if (request != _gradientRequest) return;
+            _pendingGradient = null;
+            _failedGradient = key;
         }
 
         void DrawText(Frame f, double opacity, bool visible)
@@ -437,7 +449,8 @@ namespace Miauwatch.Tv
             var h = Math.Max(1, (int)Math.Round(_node.Height));
             _text.Move(f.X, f.Y);
             _text.Resize(w, h);
-            var map = new EvasMap(4);
+            // One map per text, filled again each time (Evas copies it on set).
+            var map = _textMap ?? (_textMap = new EvasMap(4));
             map.PopulatePoints(new Rect(f.X, f.Y, w, h), 0);
             map.Zoom(sx, sy, f.X, f.Y);
             _text.EvasMap = map;
@@ -460,7 +473,8 @@ namespace Miauwatch.Tv
             var uri = _node.Str("uri") ?? "";
             _image.Color = new Color(255, 255, 255, (int)Math.Round(255 * opacity * _node.ImageAlpha));
             Show(_image, visible && _drawnUri == uri);
-            if (_pendingUri == uri) return;
+            if (uri != _failedUri) _failedUri = null;
+            if (_pendingUri == uri || (_failedUri != null && !_retryDue)) return;
             if (_drawnUri == uri || uri.Length == 0)
             {
                 // A download still running for another uri must not replace this one.
@@ -472,19 +486,22 @@ namespace Miauwatch.Tv
             // earlier one (even for the same uri) can't touch it.
             _pendingUri = uri;
             var request = ++_imageRequest;
-            if (uri != _failedUri) _imageRetries = 0;
+            if (_failedUri == null) _imageRetries = 0;
+            _retryDue = false;
             var image = _image;
             void Failed()
             {
                 if (_destroyed || request != _imageRequest) return;
                 _pendingUri = null;
                 _failedUri = uri;
-                // Nothing repaints a still screen: try again after 2, 4 and 8 s while it's wanted.
+                // Nothing repaints a still screen: try again after 2, 4 and 8 s while it's wanted,
+                // then give up on this uri until it changes.
                 if (_imageRetries >= ImageRetries) return;
                 var delay = 2000 << _imageRetries++;
                 Task.Delay(delay).ContinueWith(_ => EcoreMainloop.PostAndWakeUp(() =>
                 {
-                    if (_destroyed || request != _imageRequest) return;
+                    if (_destroyed || request != _imageRequest || _failedUri != uri) return;
+                    _retryDue = true;
                     DrawImage(_frame, _opacity, _visible);
                 }));
             }

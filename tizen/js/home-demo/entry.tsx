@@ -399,7 +399,7 @@ type SetItems = (
 
 // A row's request, tried again on its own after a failure (2 s, then 4 s): up to this many times
 // in all. The slug stays requested meanwhile, so keys don't start a second one; after the last
-// try it's released, and the next focus move asks again.
+// try it's released, and the next focus move or OK asks again (with one row, only OK can).
 const LIST_ATTEMPTS = 3;
 function fetchList(session: string, slug: string, setItems: SetItems, attempt = 1) {
   const start = now();
@@ -432,11 +432,14 @@ const RowsTrack = memo(function RowsTrack({
   lists,
   items,
   setItems,
+  retry,
 }: {
   session: string;
   lists: ListDto[];
   items: Record<string, MediaDto[]>;
   setItems: SetItems;
+  /** Bumped by OK: rows that gave up are asked for again. */
+  retry: number;
 }) {
   const row = useFocus(() => focus.row);
   const translateY = useSlide(-row * ROW_HEIGHT, ROWS_MS);
@@ -461,7 +464,7 @@ const RowsTrack = memo(function RowsTrack({
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [row, items, lists, session, setItems]);
+  }, [row, items, lists, session, setItems, retry]);
 
   // Mounted: two rows above the window's row and three below; the first one's margin keeps every
   // row at its index's place in the track.
@@ -493,7 +496,11 @@ function Home({ session, lists }: { session: string; lists: ListDto[] }) {
   const [items, setItems] = useState<Record<string, MediaDto[]>>({});
   homeLists = lists;
   homeItems = items;
-  useTVEventHandler(event => handleKey(event.eventType));
+  const [retry, setRetry] = useState(0);
+  useTVEventHandler(event => {
+    if (event.eventType === 'select') setRetry(n => n + 1);
+    else handleKey(event.eventType);
+  });
   const reported = useRef(false);
   useEffect(() => {
     if (reported.current) return;
@@ -506,7 +513,13 @@ function Home({ session, lists }: { session: string; lists: ListDto[] }) {
     <View style={styles.page}>
       <HeroSlot lists={lists} items={items} />
       <View style={styles.viewport}>
-        <RowsTrack session={session} lists={lists} items={items} setItems={setItems} />
+        <RowsTrack
+          session={session}
+          lists={lists}
+          items={items}
+          setItems={setItems}
+          retry={retry}
+        />
         <View style={[styles.edge, { left: 0, experimental_gradients: EDGE_START }]} />
         <View style={[styles.edge, { right: 0, experimental_gradients: EDGE_END }]} />
         <Ring />

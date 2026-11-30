@@ -1,7 +1,7 @@
 // React Native's TextInput, without an on-screen keyboard yet: which keyboard the TV gets (Tizen's
 // IME or our own) is decided with Search in Phase 4. Until then it draws its value or placeholder,
 // and while focused (focus()) takes typed keys from a USB or Bluetooth keyboard.
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import { addKeyListener } from '../renderer/events';
 import type { HostInstance } from '../renderer/hostConfig';
@@ -69,7 +69,11 @@ export function TextInput({
   const text = value ?? own;
   const outer = useRef<HostInstance>(null);
   const latest = useRef({ value, text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur });
-  latest.current = { value, text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur };
+  // Updated on commit, so listeners only see props of renders that committed (keys arrive
+  // after the commit anyway).
+  useLayoutEffect(() => {
+    latest.current = { value, text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur };
+  });
 
   // Reads the props from latest: the key listener keeps the change of the render it started in.
   const change = (next: string) => {
@@ -96,7 +100,9 @@ export function TextInput({
   };
 
   const latestSetFocus = useRef(setFocus);
-  latestSetFocus.current = setFocus;
+  useLayoutEffect(() => {
+    latestSetFocus.current = setFocus;
+  });
 
   useEffect(() => {
     if (autoFocus) setFocus(true);

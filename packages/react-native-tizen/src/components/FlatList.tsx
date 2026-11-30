@@ -102,7 +102,13 @@ function spacer(length: number, horizontal: boolean, key: string) {
   ) : null;
 }
 
-export function FlatList<T>({
+/** Turning the list (horizontal changing) remounts it: its measured lengths, offset and
+ * viewport are all along the old axis. */
+export function FlatList<T>(props: FlatListProps<T>) {
+  return <List key={props.horizontal ? 'horizontal' : 'vertical'} {...props} />;
+}
+
+function List<T>({
   data,
   renderItem,
   keyExtractor,
@@ -139,16 +145,9 @@ export function FlatList<T>({
     if (typeof id === 'string' || typeof id === 'number') return String(id);
     return String(index);
   };
-  // Lengths measured along the other axis are dropped when the list turns. The cell listener is
-  // kept across renders, so it reads the axis from this ref.
-  const horizontalNow = useRef(horizontal);
-  if (horizontalNow.current !== horizontal) {
-    horizontalNow.current = horizontal;
-    measured.current.clear();
-    ends.current = { header: 0, footer: 0 };
-  }
+  // horizontal is fixed for a List's life (FlatList remounts it when it changes).
   const axis = (event: LayoutChangeEvent) =>
-    horizontalNow.current ? event.nativeEvent.layout.width : event.nativeEvent.layout.height;
+    horizontal ? event.nativeEvent.layout.width : event.nativeEvent.layout.height;
 
   // A removed header or footer takes no space (and is measured afresh if it comes back).
   const headerElement = element(ListHeaderComponent);
