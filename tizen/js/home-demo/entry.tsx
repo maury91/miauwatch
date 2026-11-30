@@ -398,7 +398,8 @@ type SetItems = (
 ) => void;
 
 // A row's request, tried again on its own after a failure (2 s, then 4 s): up to this many times
-// in all. The slug stays requested meanwhile, so keys don't start a second one.
+// in all. The slug stays requested meanwhile, so keys don't start a second one; after the last
+// try it's released, and the next focus move asks again.
 const LIST_ATTEMPTS = 3;
 function fetchList(session: string, slug: string, setItems: SetItems, attempt = 1) {
   const start = now();
@@ -406,6 +407,8 @@ function fetchList(session: string, slug: string, setItems: SetItems, attempt = 
     console.warn(`list ${slug} failed (${attempt}/${LIST_ATTEMPTS}): ${reason}`);
     if (attempt < LIST_ATTEMPTS) {
       setTimeout(() => fetchList(session, slug, setItems, attempt + 1), 2000 * attempt);
+    } else {
+      requested.delete(slug);
     }
   };
   getList(session, slug)

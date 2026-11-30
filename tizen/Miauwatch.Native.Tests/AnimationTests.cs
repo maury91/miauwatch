@@ -36,6 +36,23 @@ namespace Miauwatch.Native.Tests
             _tree.Apply(new List<NativeOp> { new NativeOp { Kind = 't', Id = animation, A = 1, Number = to, Number2 = duration, Frames = frames } });
 
         [Fact]
+        public void KeepsAOnePointDividerOnePixelWideAtHalfPixels()
+        {
+            _tree.Apply(new List<NativeOp>
+            {
+                new NativeOp { Kind = 'v', Id = 1, Number = 0 },
+                new NativeOp { Kind = 'c', Id = 1, Type = "View", Props = new Dictionary<string, object> { ["width"] = 1.0, ["height"] = 10.0, ["translateX"] = "@1" } },
+                new NativeOp { Kind = 'a', Id = 0, A = 1 },
+            });
+            foreach (var x in new[] { 0.5, 1.5, 2.5 })
+            {
+                _tree.Apply(new List<NativeOp> { new NativeOp { Kind = 'x', Id = 1, Number = x } });
+                _loop.Frame();
+                Assert.Equal(1, _views.Views[1].Frame.Width);
+            }
+        }
+
+        [Fact]
         public void AnimatesBoundPropsOnTheFrameClock()
         {
             Mount("@1");

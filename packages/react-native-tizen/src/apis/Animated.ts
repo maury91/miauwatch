@@ -220,8 +220,12 @@ function parallel(
   config?: { stopTogether?: boolean }
 ): CompositeAnimation {
   const stopTogether = config?.stopTogether ?? true;
+  // Bumped by each start: a child of an earlier start (ending late, after a restart) mustn't stop
+  // this start's children, whose values it shares.
+  let generation = 0;
   return {
     start(callback) {
+      const started = ++generation;
       if (!animations.length) {
         callback?.({ finished: true });
         return;
@@ -230,11 +234,14 @@ function parallel(
       let allFinished = true;
       animations.forEach(animation =>
         animation.start(({ finished }) => {
+          const current = started === generation;
           if (!finished) {
             allFinished = false;
-            if (stopTogether) animations.forEach(other => other !== animation && other.stop());
+            if (stopTogether && current) {
+              animations.forEach(other => other !== animation && other.stop());
+            }
           }
-          if (--remaining === 0) callback?.({ finished: allFinished });
+          if (--remaining === 0) callback?.({ finished: allFinished && current });
         })
       );
     },
@@ -245,9 +252,16 @@ function parallel(
 
 function sequence(animations: CompositeAnimation[]): CompositeAnimation {
   let current = 0;
+  // Bumped by each start: a child of an earlier start ends only that start, without advancing.
+  let generation = 0;
   return {
     start(callback) {
+      const started = ++generation;
       const next = (result: EndResult) => {
+        if (started !== generation) {
+          callback?.({ finished: false });
+          return;
+        }
         if (!result.finished || current >= animations.length) {
           callback?.(result);
           return;
@@ -320,8 +334,7 @@ function loop(animation: CompositeAnimation, config: LoopConfig = {}): Composite
       // An iteration that finished inside its own start() (an empty parallel, say) schedules the
       // next one instead of recursing, so the stack can't overflow.
       const next = () => {
-        if (started !== generation) return;
-        if (stopped) callback?.({ finished: false });
+        if (started !== generation || stopped) callback?.({ finished: false });
         else run();
       };
       const run = () => {

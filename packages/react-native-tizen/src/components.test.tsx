@@ -163,6 +163,45 @@ describe('Animated.loop restarts', () => {
     expect(second).not.toHaveBeenCalled();
     expect(timings()).toHaveLength(2);
   });
+
+  it('keeps a late child of an earlier parallel from stopping the restarted one', () => {
+    const a = new Animated.Value(0);
+    const b = new Animated.Value(0);
+    const loop = Animated.loop(
+      Animated.parallel([
+        Animated.timing(a, { toValue: 1, duration: 100, useNativeDriver: true }),
+        Animated.timing(b, { toValue: 1, duration: 100, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    flushQueued();
+    loop.stop();
+    loop.start();
+    flushQueued();
+    const oldA = timings()[0]![1];
+    host.reset();
+    // The first run's a lands as stopped after the restart: b's new timing keeps running.
+    hostEvent('__hostAnimationEnd', oldA, false, 0.5);
+    flushQueued();
+    expect(host.ops.filter(op => op[0] === 's')).toEqual([]);
+  });
+
+  it('ends a start whose next iteration was scheduled before a restart', () => {
+    vi.useFakeTimers();
+    try {
+      const loop = Animated.loop(Animated.parallel([]), { iterations: 2 });
+      const first = vi.fn();
+      const second = vi.fn();
+      loop.start(first);
+      loop.stop();
+      loop.start(second);
+      vi.runAllTimers();
+      expect(first).toHaveBeenCalledWith({ finished: false });
+      expect(second).toHaveBeenCalledWith({ finished: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('ActivityIndicator', () => {
@@ -336,6 +375,33 @@ describe('TextInput', () => {
     expect(blurA).toHaveBeenCalledTimes(1);
     event('__hostKey', 'q');
     expect(texts()).toEqual(['', 'q']);
+  });
+
+  it('leaves focus with an input focused from the onBlur of another', () => {
+    const a = createRef<TextInputHandle>();
+    const b = createRef<TextInputHandle>();
+    const c = createRef<TextInputHandle>();
+    render(
+      <View>
+        <TextInput ref={a} onBlur={() => c.current!.focus()} />
+        <TextInput ref={b} />
+        <TextInput ref={c} />
+      </View>
+    );
+    flushSync(() => a.current!.focus());
+    flushSync(() => b.current!.focus());
+    expect([a, b, c].map(r => r.current!.isFocused())).toEqual([false, false, true]);
+  });
+
+  it('types into its own value once it stops being controlled while focused', () => {
+    const ref = createRef<TextInputHandle>();
+    const changed = vi.fn();
+    render(<TextInput ref={ref} value="A" onChangeText={changed} />);
+    flushSync(() => ref.current!.focus());
+    render(<TextInput ref={ref} onChangeText={changed} />);
+    event('__hostKey', 'b');
+    expect(changed).toHaveBeenCalledWith('b');
+    expect(texts()).toEqual(['b']);
   });
 
   it('hides secure text', () => {

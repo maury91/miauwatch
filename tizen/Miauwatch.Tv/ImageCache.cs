@@ -13,6 +13,9 @@ namespace Miauwatch.Tv
     {
         static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         static readonly SemaphoreSlim Downloads = new SemaphoreSlim(6);
+        // A backdrop is a few hundred KB; anything this big isn't an image we want in memory.
+        const long MaxBytes = 16 * 1024 * 1024;
+        static readonly TimeSpan BodyTimeout = TimeSpan.FromSeconds(60);
 
         readonly string _dir;
         readonly Action<string> _log;
@@ -32,12 +35,11 @@ namespace Miauwatch.Tv
             return Task.Run(async () =>
             {
                 await Downloads.WaitAsync();
+                var temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
                 try
                 {
                     if (File.Exists(path)) return path;
-                    var bytes = await Http.GetByteArrayAsync(uri);
-                    var temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
-                    File.WriteAllBytes(temp, bytes);
+                    await Download(uri, temp);
                     try
                     {
                         File.Move(temp, path);
@@ -45,7 +47,6 @@ namespace Miauwatch.Tv
                     catch (IOException) when (File.Exists(path))
                     {
                         // Another download of the same image published it first.
-                        File.Delete(temp);
                     }
                     return path;
                 }
@@ -56,9 +57,53 @@ namespace Miauwatch.Tv
                 }
                 finally
                 {
+                    // Gone once published; left behind by a failed write or move otherwise.
+                    TryDelete(temp);
                     Downloads.Release();
                 }
             });
+        }
+
+        /// <summary>Drops a cached file the decoder rejected, so the next Get downloads it again.</summary>
+        public void Forget(string path) => TryDelete(path);
+
+        // Streamed to the file, up to MaxBytes, with a deadline for the body too (HttpClient's
+        // Timeout ends with the headers here).
+        static async Task Download(string uri, string temp)
+        {
+            using (var deadline = new CancellationTokenSource(BodyTimeout))
+            using (var response = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, deadline.Token))
+            {
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength > MaxBytes) throw new IOException("over " + MaxBytes + " bytes");
+                using (var body = await response.Content.ReadAsStreamAsync())
+                using (var file = File.Create(temp))
+                {
+                    var buffer = new byte[81920];
+                    long total = 0;
+                    int read;
+                    while ((read = await body.ReadAsync(buffer, 0, buffer.Length, deadline.Token)) > 0)
+                    {
+                        total += read;
+                        if (total > MaxBytes) throw new IOException("over " + MaxBytes + " bytes");
+                        await file.WriteAsync(buffer, 0, read, deadline.Token);
+                    }
+                }
+            }
+        }
+
+        static void TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         public static string Hash(string text)

@@ -34,6 +34,10 @@ BEACON=http://<this-mac>:8765/ tizen/build.sh run
 log to a listener, since TVs block `dlog`. `BENCH=true` replays the TV benchmark once Home
 renders, logs a summary per window and exits. `SERVER` sets the Miauwatch server.
 
+`TV` and `PROFILE` default to the maintainer's TV and Tizen Studio signing profile, so set both on
+your own setup. `TIZEN` is Tizen Studio's CLI (default `~/tizen-studio/tools/ide/bin/tizen`), and
+`SIGN=false` skips its signing (apps2samsung-cli re-signs for the TV anyway).
+
 The first launch shows a QR code: the app has its own data folder, so it signs in once.
 
 ## Tests

@@ -127,8 +127,11 @@ namespace Miauwatch.Tv
         TextBlock _text;
         Image _image;
         string _resizeMode;
-        string _drawnUri, _pendingUri;
+        string _drawnUri, _pendingUri, _failedUri;
+        int _imageRequest, _gradientRequest, _imageRetries;
+        const int ImageRetries = 3;
         double _opacity = 1;
+        Frame _frame;
         bool _visible;
         bool _destroyed;
 
@@ -242,6 +245,7 @@ namespace Miauwatch.Tv
             var visible = opacity > 0 && f.Width > 0 && f.Height > 0 && node.Str("display") != "none";
             _visible = visible;
             _opacity = opacity;
+            _frame = f;
 
             if (ClipsChildren)
             {
@@ -338,7 +342,8 @@ namespace Miauwatch.Tv
             Place(_cap, f, visible);
         }
 
-        // Rasterized off the main loop at half size and cached by spec and size; stretched back.
+        // Rasterized off the main loop at half size and cached by spec and layout size; stretched to
+        // the painted frame, so a scale animation doesn't rasterize it again at every size.
         void DrawGradient(Frame f, double opacity, bool visible)
         {
             var spec = _node.Str("gradients");
@@ -346,6 +351,7 @@ namespace Miauwatch.Tv
             {
                 // A rasterization still running must not show itself when it lands.
                 _pendingGradient = null;
+                _gradientRequest++;
                 _gradient?.Hide();
                 return;
             }
@@ -354,7 +360,8 @@ namespace Miauwatch.Tv
             image.Move(f.X, f.Y);
             image.Resize(f.Width, f.Height);
             image.Color = new Color(255, 255, 255, (int)Math.Round(255 * opacity));
-            var key = spec + "@" + f.Width + "x" + f.Height;
+            int w = Math.Max(1, (int)Math.Round(_node.Width)), h = Math.Max(1, (int)Math.Round(_node.Height));
+            var key = spec + "@" + w + "x" + h;
             Show(image, visible && _drawnGradient == key);
             if (_pendingGradient == key) return;
             if (_drawnGradient == key || f.Width <= 0 || f.Height <= 0)
@@ -362,11 +369,13 @@ namespace Miauwatch.Tv
                 // Back to the drawn one (or nothing to draw): a rasterization still running for
                 // another key must not replace it when it lands.
                 _pendingGradient = null;
+                _gradientRequest++;
                 return;
             }
             _pendingGradient = key;
+            // Each request has its own number: a late result of an earlier one can't touch it.
+            var request = ++_gradientRequest;
             var path = _views.GradientPath(key);
-            int w = f.Width, h = f.Height;
             Task.Run(() =>
             {
                 var started = Stopwatch.StartNew();
@@ -380,20 +389,29 @@ namespace Miauwatch.Tv
                     // Lets the next paint try this gradient again, unless a newer one is pending.
                     EcoreMainloop.PostAndWakeUp(() =>
                     {
-                        if (_pendingGradient == key) _pendingGradient = null;
+                        if (request == _gradientRequest) _pendingGradient = null;
                     });
                     return;
                 }
                 EcoreMainloop.PostAndWakeUp(async () =>
                 {
-                    if (_destroyed || _pendingGradient != key) return;
-                    if (!await image.LoadAsync(path))
+                    if (_destroyed || request != _gradientRequest) return;
+                    if (!await TryLoad(image, path))
                     {
-                        if (_pendingGradient == key) _pendingGradient = null;
+                        if (request == _gradientRequest) _pendingGradient = null;
                         return;
                     }
-                    if (_destroyed || _pendingGradient != key) return;
+                    if (_destroyed) return;
+                    // The image shows this key now, whatever was asked for meanwhile.
                     _drawnGradient = key;
+                    if (request != _gradientRequest)
+                    {
+                        // Superseded while loading (by going back to the drawn gradient, say):
+                        // draw again so the wanted one is hidden until it's loaded back.
+                        DrawGradient(_frame, _opacity, _visible);
+                        return;
+                    }
+                    _pendingGradient = null;
                     if (task.Result > 50) _views.Log("gradient " + w + "x" + h + " ready in " + task.Result.ToString("0") + " ms");
                     if (_visible) image.Show();
                 });
@@ -447,14 +465,28 @@ namespace Miauwatch.Tv
             {
                 // A download still running for another uri must not replace this one.
                 _pendingUri = null;
+                _imageRequest++;
                 return;
             }
-            // Drawn only once loaded; a failed download or load lets a later paint try again.
+            // Drawn only once loaded. Each request has its own number, so a late result of an
+            // earlier one (even for the same uri) can't touch it.
             _pendingUri = uri;
+            var request = ++_imageRequest;
+            if (uri != _failedUri) _imageRetries = 0;
             var image = _image;
             void Failed()
             {
-                if (_pendingUri == uri) _pendingUri = null;
+                if (_destroyed || request != _imageRequest) return;
+                _pendingUri = null;
+                _failedUri = uri;
+                // Nothing repaints a still screen: try again after 2, 4 and 8 s while it's wanted.
+                if (_imageRetries >= ImageRetries) return;
+                var delay = 2000 << _imageRetries++;
+                Task.Delay(delay).ContinueWith(_ => EcoreMainloop.PostAndWakeUp(() =>
+                {
+                    if (_destroyed || request != _imageRequest) return;
+                    DrawImage(_frame, _opacity, _visible);
+                }));
             }
             _views.Images.Get(uri).ContinueWith(task =>
             {
@@ -466,15 +498,26 @@ namespace Miauwatch.Tv
                 EcoreMainloop.PostAndWakeUp(async () =>
                 {
                     // The node may be gone, or showing another image by now.
-                    if (_destroyed || _image != image || _pendingUri != uri) return;
-                    if (!await image.LoadAsync(task.Result))
+                    if (_destroyed || request != _imageRequest) return;
+                    if (!await TryLoad(image, task.Result))
                     {
+                        // Not an image (an error page served as 200, say): download it afresh.
+                        _views.Images.Forget(task.Result);
                         Failed();
                         return;
                     }
-                    if (_destroyed || _image != image || _pendingUri != uri) return;
-                    _pendingUri = null;
+                    if (_destroyed) return;
+                    // The image shows this uri now, whatever was asked for meanwhile.
                     _drawnUri = uri;
+                    if (request != _imageRequest)
+                    {
+                        // Superseded while loading: draw again so the wanted one is hidden and
+                        // loaded back.
+                        DrawImage(_frame, _opacity, _visible);
+                        return;
+                    }
+                    _pendingUri = null;
+                    _failedUri = null;
                     // Faded in natively, or shown at once when fadeDuration is 0.
                     var alpha = _views.Tree.FadeInImage(_node) ? 0 : _opacity * _node.ImageAlpha;
                     image.Color = new Color(255, 255, 255, (int)Math.Round(255 * alpha));
@@ -497,6 +540,20 @@ namespace Miauwatch.Tv
             _border = null;
             _ring = _cap = null;
             _clipper = null;
+        }
+
+        // LoadAsync throws when Elementary refuses the file; here that's a failed load (an
+        // exception would end the main loop's posted callback, and the app).
+        static async Task<bool> TryLoad(Image image, string path)
+        {
+            try
+            {
+                return await image.LoadAsync(path);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
         }
 
         static void Place(EvasObject o, Frame f, bool visible)

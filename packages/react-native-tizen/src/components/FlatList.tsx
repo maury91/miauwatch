@@ -139,8 +139,16 @@ export function FlatList<T>({
     if (typeof id === 'string' || typeof id === 'number') return String(id);
     return String(index);
   };
+  // Lengths measured along the other axis are dropped when the list turns. The cell listener is
+  // kept across renders, so it reads the axis from this ref.
+  const horizontalNow = useRef(horizontal);
+  if (horizontalNow.current !== horizontal) {
+    horizontalNow.current = horizontal;
+    measured.current.clear();
+    ends.current = { header: 0, footer: 0 };
+  }
   const axis = (event: LayoutChangeEvent) =>
-    horizontal ? event.nativeEvent.layout.width : event.nativeEvent.layout.height;
+    horizontalNow.current ? event.nativeEvent.layout.width : event.nativeEvent.layout.height;
 
   // A removed header or footer takes no space (and is measured afresh if it comes back).
   const headerElement = element(ListHeaderComponent);

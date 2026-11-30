@@ -68,11 +68,12 @@ export function TextInput({
   const focusedNow = useRef(false);
   const text = value ?? own;
   const outer = useRef<HostInstance>(null);
-  const latest = useRef({ text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur });
-  latest.current = { text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur };
+  const latest = useRef({ value, text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur });
+  latest.current = { value, text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur };
 
+  // Reads the props from latest: the key listener keeps the change of the render it started in.
   const change = (next: string) => {
-    if (value === undefined) setOwn(next);
+    if (latest.current.value === undefined) setOwn(next);
     latest.current.onChangeText?.(next);
   };
 
@@ -84,6 +85,8 @@ export function TextInput({
       const previous = active;
       active = self.current;
       previous?.blur();
+      // The other input's onBlur focused a third one: that one keeps focus.
+      if (active !== self.current) return;
     } else if (active === self.current) {
       active = null;
     }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -67,7 +68,7 @@ namespace Miauwatch.Tv
             _style = IntPtr.Zero;
         }
 
-        static string Style(TextStyle s, string color, bool wrap)
+        internal static string Style(TextStyle s, string color, bool wrap)
         {
             var b = new StringBuilder();
             b.Append("font=").Append(FontName(s)).Append(" font_size=").Append(Num(s.FontSize));
@@ -102,10 +103,15 @@ namespace Miauwatch.Tv
     {
         const int Unbounded = 100000;
         readonly TextBlock _block;
+        // Line heights by style, from their own block: setting "Ag" unwrapped on _block would swap
+        // its Evas style back and forth on every measure of a numberOfLines text.
+        readonly TextBlock _lineBlock;
+        readonly Dictionary<string, int> _lineHeights = new Dictionary<string, int>();
 
         public TextMeasurer(EvasObject window)
         {
             _block = new TextBlock(window);
+            _lineBlock = new TextBlock(window);
         }
 
         public (double width, double height) Measure(string text, TextStyle style, double maxWidth)
@@ -118,11 +124,20 @@ namespace Miauwatch.Tv
             {
                 // Textblock has no line limit: cap the height at that many lines of this style
                 // (unwrapped text can still have line breaks).
-                _block.Set("Ag", style, null, false);
-                var (_, line) = _block.Formatted();
-                h = Math.Min(h, line * style.NumberOfLines);
+                h = Math.Min(h, LineHeight(style) * style.NumberOfLines);
             }
             return (w, h);
+        }
+
+        int LineHeight(TextStyle style)
+        {
+            var key = TextBlock.Style(style, null, false);
+            if (_lineHeights.TryGetValue(key, out var line)) return line;
+            _lineBlock.Set("Ag", style, null, false);
+            _lineBlock.Resize(Unbounded, Unbounded);
+            line = _lineBlock.Formatted().height;
+            _lineHeights[key] = line;
+            return line;
         }
     }
 }

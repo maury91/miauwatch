@@ -272,9 +272,9 @@ namespace Miauwatch.Native
             var scaleY = parentScaleY * ownY;
             if (ownX != 1) x += node.Width * parentScaleX * (1 - ownX) / 2;
             if (ownY != 1) y += node.Height * parentScaleY * (1 - ownY) / 2;
-            var left = (int)Math.Round(x);
-            var top = (int)Math.Round(y);
-            var frame = new Frame(left, top, (int)Math.Round(x + node.Width * scaleX) - left, (int)Math.Round(y + node.Height * scaleY) - top);
+            var left = Px(x);
+            var top = Px(y);
+            var frame = new Frame(left, top, Px(x + node.Width * scaleX) - left, Px(y + node.Height * scaleY) - top);
             var opacity = parentOpacity * node.Opacity.Value;
             var imageOpacity = node.ImageOpacity.Value;
             var changed = parentChanged || node.Dirty || !frame.Equals(node.PaintedFrame) || opacity != node.PaintedOpacity || imageOpacity != node.PaintedImageOpacity
@@ -293,6 +293,10 @@ namespace Miauwatch.Native
             }
             foreach (var child in node.Children) Paint(child, x, y, scaleX, scaleY, opacity, changed);
         }
+
+        // Edges round half up, always: Math.Round's ties to even would make a 1-point divider at
+        // x = 0.5 two pixels wide and at 1.5 none, so it would flicker while it moves.
+        static int Px(double v) => (int)Math.Floor(v + 0.5);
 
         void StartTicking()
         {
@@ -322,7 +326,12 @@ namespace Miauwatch.Native
         public bool FadeInImage(ShadowNode node)
         {
             var duration = node.Num("fadeDuration", ImageFadeMs);
-            if (duration <= 0) return false;
+            if (duration <= 0)
+            {
+                // Not left on a fade of the image this one replaces.
+                node.ImageOpacity = Animatable.Of(1);
+                return false;
+            }
             var value = Values.CreateInternal(0);
             node.ImageOpacity = Animatable.Parse("@" + value.Id, 1, Values);
             Values.Start(value.Id, value.Id, 1, duration, AnimatedValues.EaseOutCubic(duration), 0);
