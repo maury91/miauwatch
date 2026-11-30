@@ -66,7 +66,7 @@ export function SearchStatePanel({
               : t('search.noResults', { query: query.trim() })
           }
           actions={
-            <Button navId={SEARCH_NAV.panelAction} onClick={onClear}>
+            <Button navId={SEARCH_NAV.panelAction} onPress={onClear}>
               {t('search.clearSearch')}
             </Button>
           }
@@ -98,7 +98,7 @@ export function SearchStatePanel({
             ) : undefined
           }
           actions={
-            <Button navId={SEARCH_NAV.panelAction} onClick={onRetry}>
+            <Button navId={SEARCH_NAV.panelAction} onPress={onRetry}>
               {t('common.tryAgain')}
             </Button>
           }

@@ -315,7 +315,7 @@ function SourceOption({ kind, onOpen }: { kind: SourceKind; onOpen: () => void }
               icon={<InfoIcon />}
               aria-expanded={expanded}
               aria-controls={infoId}
-              onClick={() => setExpanded(!expanded)}
+              onPress={() => setExpanded(!expanded)}
             />
           </div>
         </div>
@@ -369,7 +369,7 @@ function YourSources({ providers }: { providers: ProvidersState }) {
         live="assertive"
         actions={
           <ActionGroup>
-            <Button navId={NAV.retry} onClick={() => void providers.refetch()}>
+            <Button navId={NAV.retry} onPress={() => void providers.refetch()}>
               {t('sources.tryAgain')}
             </Button>
           </ActionGroup>

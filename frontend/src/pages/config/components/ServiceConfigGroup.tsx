@@ -190,7 +190,7 @@ export const ServiceConfigGroup: FC<ServiceConfigGroupProps> = ({
           <ActionGroup navId={nav.actions} label={t('config.groupActions', { group: groupName })}>
             <Button
               navId={nav.save}
-              onClick={onSave}
+              onPress={onSave}
               loading={activeAction === 'saving'}
               disabled={
                 disabled ||
@@ -205,7 +205,7 @@ export const ServiceConfigGroup: FC<ServiceConfigGroupProps> = ({
             </Button>
             <Button
               navId={nav.test}
-              onClick={onTest}
+              onPress={onTest}
               loading={activeAction === 'testing'}
               disabled={disabled || (busy && activeAction !== 'testing')}
             >

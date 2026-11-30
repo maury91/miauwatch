@@ -85,6 +85,12 @@ describe('rem lengths', () => {
     const [text] = all().filter(n => n.type === 'Text');
     expect(text!.props).toMatchObject({ fontSize: 48, lineHeight: 57.6 });
   });
+
+  it('reads rems in exponent notation, as String(number) writes small and large ones', () => {
+    render(<View style={{ margin: '1e1rem', padding: '-5E-1rem', width: '.5rem' }} />);
+    const [view] = all().filter(n => n.type === 'View');
+    expect(view!.props).toEqual({ margin: 240, padding: -12, width: 12 });
+  });
 });
 
 describe('transforms', () => {

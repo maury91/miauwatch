@@ -29,7 +29,8 @@ export interface HostProps {
 /** Points per rem on the TV: its 1920×1080 surface at the design system's TV density (24px). */
 export const REM_POINTS = 24;
 
-const REM = /^(-?[\d.]+)rem$/;
+// A number as JavaScript writes one (`rem(1e-7)` is "1e-7rem"), in rems
+const REM = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)rem$/i;
 
 /** A style value with rems ("1.5rem", a Miauwatch extension) in points; anything else as it is. */
 export function resolveRem<T>(value: T): T | number {

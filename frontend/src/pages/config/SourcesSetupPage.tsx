@@ -20,7 +20,7 @@ const SourcesSetupPage: FC<Props> = ({ onDismiss }) => {
     <SourcesSetup
       actions={({ enabledCount }) => (
         <ActionGroup>
-          <Button navId={NAV.done} onClick={onDismiss}>
+          <Button navId={NAV.done} onPress={onDismiss}>
             {enabledCount === 0 ? t('config.sources.later') : t('config.sources.continue')}
           </Button>
         </ActionGroup>

@@ -17,7 +17,7 @@ export function NotFoundScreen() {
               heading={t('common.pageNotFound')}
               headingLevel={2}
               actions={
-                <Button navId="not-found-home" onClick={() => navigate({ type: 'home' })}>
+                <Button navId="not-found-home" onPress={() => navigate({ type: 'home' })}>
                   {t('common.home')}
                 </Button>
               }

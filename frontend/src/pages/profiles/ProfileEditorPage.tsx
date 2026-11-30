@@ -207,7 +207,7 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
                   </div>
                 </div>
               </div>
-              <Button navId={NAV.surprise} size="lg" onClick={surprise}>
+              <Button navId={NAV.surprise} size="lg" onPress={surprise}>
                 {t('profiles.surprise')}
               </Button>
             </div>
@@ -233,7 +233,7 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
                       <Button navId={NAV.save} type="submit" loading={busy} disabled={busy}>
                         {creating ? t('profiles.create') : t('profiles.saveChanges')}
                       </Button>
-                      <Button navId={NAV.cancel} onClick={onCancel}>
+                      <Button navId={NAV.cancel} onPress={onCancel}>
                         {t('common.cancel')}
                       </Button>
                     </>

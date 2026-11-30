@@ -4,7 +4,7 @@ import {
   type ReactNode,
   type Ref,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useRef,
 } from 'react';
 import {
@@ -30,7 +30,11 @@ import { touchTarget } from './touchTarget';
 export type ActionProps = ActionStateProps &
   NavigableProps &
   Omit<AccessibilityProps, 'aria-busy' | 'aria-label'> & {
-    /** Activates it (OK on the remote, Enter, a click or a tap). Ignored while loading. */
+    /**
+     * Activates it: Enter, Space, a click or a tap on the web. Ignored while loading. The TV's OK
+     * comes with its navigation layer (react-native-plan.md, Phase 3); until then nothing presses
+     * it there.
+     */
     onPress?: () => void;
     disabled?: boolean;
     /**
@@ -94,9 +98,9 @@ export function ActionBase({
 }: ActionBaseProps) {
   const surface = useSurfaceContext();
   const nav = useNavFocus(navId, { focused, disabled, selected }, forwardedRef);
-  // Busy, it submits nothing either
   const attributesRef = useWebAttributes({
-    type: loading ? 'button' : type,
+    type,
+    loading,
     // Announced as unavailable while it stays focusable, unlike `disabled`
     ariaDisabled: !disabled && ariaDisabled === true,
     disabled,
@@ -231,32 +235,72 @@ function lookOf({
 }
 
 /**
- * The attributes react-native-web won't write, set on the web's element: `type="submit"` (it
- * always renders `type="button"` and never writes it again, so the attribute set here stays; the
- * button submits its form natively, Enter in a field included, besides calling `onPress`), and
- * `aria-disabled` without `disabled` (it writes its own from `disabled`, and a disabled `<button>`
- * can't take the focus the remote moves through it). React removes `aria-disabled` when
- * `disabled` goes from true to false; this effect runs after and sets it again.
+ * What react-native-web won't do for the web's element:
+ * - `type="submit"`: it always renders `type="button"` and never writes it again, so the attribute
+ *   set here stays; the button submits its form natively, Enter in a field included, besides
+ *   calling `onPress`. Busy, it stays the form's submitter (or Enter in a lone field would submit
+ *   the form without it) and its clicks are cancelled.
+ * - `aria-disabled` without `disabled`: it writes its own from `disabled`, and a disabled
+ *   `<button>` can't take the focus the remote moves through it. React removes `aria-disabled`
+ *   when `disabled` goes from true to false; this effect runs after and sets it again.
+ * - Space on a host that isn't a `<button>` (a tab renders a `<div>`): it presses only on Enter
+ *   there. Inside the navigation layer Space never reaches it: the layer confirms with it first.
+ * Layout effects, so the attributes match the commit before anything can click.
  */
 function useWebAttributes({
   type,
+  loading,
   ariaDisabled,
   disabled,
 }: {
   type: 'button' | 'submit';
+  loading: boolean;
   ariaDisabled: boolean;
   disabled: boolean;
 }) {
   const element = useRef<HTMLElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = element.current;
     if (Platform.OS !== 'web' || !node) return;
-    // Other roles (tab) render a <div>, which has no type
     if (node instanceof HTMLButtonElement) node.setAttribute('type', type);
     if (ariaDisabled) node.setAttribute('aria-disabled', 'true');
     // Disabled, the attribute is react-native-web's
     else if (!disabled) node.removeAttribute('aria-disabled');
   }, [type, ariaDisabled, disabled]);
+
+  useLayoutEffect(() => {
+    const node = element.current;
+    if (Platform.OS !== 'web' || !node || !loading) return;
+    // Its form isn't submitted (`onPress` is already off)
+    const cancel = (event: Event) => event.preventDefault();
+    node.addEventListener('click', cancel);
+    return () => node.removeEventListener('click', cancel);
+  }, [loading]);
+
+  useLayoutEffect(() => {
+    const node = element.current;
+    if (Platform.OS !== 'web' || !node || node instanceof HTMLButtonElement || disabled) return;
+    let spaceDown = false;
+    const isSpace = (event: KeyboardEvent) => event.key === ' ' || event.key === 'Spacebar';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSpace(event) || event.target !== node || event.defaultPrevented) return;
+      // No page scroll; it presses on release, as a button does
+      event.preventDefault();
+      spaceDown = true;
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!isSpace(event) || !spaceDown) return;
+      spaceDown = false;
+      node.click();
+    };
+    node.addEventListener('keydown', onKeyDown);
+    node.addEventListener('keyup', onKeyUp);
+    return () => {
+      node.removeEventListener('keydown', onKeyDown);
+      node.removeEventListener('keyup', onKeyUp);
+    };
+  }, [disabled]);
+
   return useCallback((node: HTMLElement | null) => {
     element.current = node;
   }, []);

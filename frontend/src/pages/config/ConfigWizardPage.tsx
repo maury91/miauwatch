@@ -359,7 +359,7 @@ const ConfigWizardPage: FC<ConfigWizardPageProps> = ({ onDismiss, staticLogo }) 
         <ActionGroup navId={NAV.actions}>
           <Button
             navId={NAV.save}
-            onClick={handleSave}
+            onPress={handleSave}
             loading={isSaving}
             disabled={
               !isSaving && (dirtyServices.size === 0 || Object.keys(serviceActions).length > 0)
@@ -367,7 +367,7 @@ const ConfigWizardPage: FC<ConfigWizardPageProps> = ({ onDismiss, staticLogo }) 
           >
             {t('config.saveConfiguration')}
           </Button>
-          <Button navId={NAV.home} onClick={onDismiss}>
+          <Button navId={NAV.home} onPress={onDismiss}>
             {t('config.goHome')}
           </Button>
         </ActionGroup>

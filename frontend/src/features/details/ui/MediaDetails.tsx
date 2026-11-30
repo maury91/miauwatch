@@ -501,7 +501,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
       pressed: inWatchlist,
       // Busy, not disabled: disabling the focused button would drop focus
       loading: watchlistPending,
-      onClick: () => {
+      onPress: () => {
         const item = { mediaType: watchlistType, mediaId: media.mediaId } as const;
         void (inWatchlist ? removeFromWatchlist(item) : addToWatchlist(item));
       },
@@ -519,7 +519,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
       pressed: selectedRating === value,
       disabled: !savedRating.currentData,
       'aria-disabled': ratingPending || undefined,
-      onClick: () => changeRating(value),
+      onPress: () => changeRating(value),
     })),
   ];
 
@@ -534,7 +534,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
         aria-describedby={warmupId}
         // Stays focusable for remote navigation once the request is saved
         aria-disabled={notifyRequested || undefined}
-        onClick={() => {
+        onPress={() => {
           if (notifyRequested) return;
           void requestAvailability({ kind: 'movie', mediaId: media.mediaId });
         }}
@@ -546,7 +546,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
         navId={NAV.watch}
         size="lg"
         aria-describedby={warmupId}
-        onClick={() => onWatch({ kind: 'movie', mediaId: media.mediaId })}
+        onPress={() => onWatch({ kind: 'movie', mediaId: media.mediaId })}
       >
         {resumable ? t('details.resume') : t('details.watchNow')}
       </Button>
@@ -642,7 +642,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
                 toneLabel={t('common.error')}
                 live="assertive"
                 actions={
-                  <Button navId={NAV.ratingRetry} onClick={() => void savedRating.refetch()}>
+                  <Button navId={NAV.ratingRetry} onPress={() => void savedRating.refetch()}>
                     {t('common.retry')}
                   </Button>
                 }
@@ -709,7 +709,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
                           icon={selected ? <CheckIcon /> : undefined}
                           selected={selected}
                           aria-current={selected || undefined}
-                          onClick={() => selectSeason(item.seasonNumber)}
+                          onPress={() => selectSeason(item.seasonNumber)}
                         >
                           {item.name}
                         </Button>

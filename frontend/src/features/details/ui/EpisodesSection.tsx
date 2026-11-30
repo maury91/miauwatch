@@ -145,7 +145,7 @@ export function EpisodesSection({
                     actions={
                       <Button
                         navId={`season-retry:${item.seasonNumber}`}
-                        onClick={() => onRetrySeason(item.seasonNumber)}
+                        onPress={() => onRetrySeason(item.seasonNumber)}
                       >
                         {t('common.retry')}
                       </Button>

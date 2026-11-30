@@ -211,7 +211,7 @@ function ServerPickerContent({ lastServer }: ServerPickerProps) {
                     size="lg"
                     fullWidth
                     loading={connecting === url}
-                    onClick={() => void connect(url)}
+                    onPress={() => void connect(url)}
                   >
                     {displayServerAddress(url)}
                     {url === lastServer ? ` ${t('server.lastUsed')}` : ''}
@@ -227,7 +227,7 @@ function ServerPickerContent({ lastServer }: ServerPickerProps) {
                   : t('server.pick')}
             </Text>
             <ActionGroup align="center">
-              <Button navId={NAV.rescan} size="lg" loading={searching} onClick={rescan}>
+              <Button navId={NAV.rescan} size="lg" loading={searching} onPress={rescan}>
                 {t(searching ? 'search.searching' : 'server.searchAgain')}
               </Button>
             </ActionGroup>

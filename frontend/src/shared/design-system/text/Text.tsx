@@ -50,8 +50,9 @@ function textStyle(
     align === 'center' && styles.center,
     align === 'end' && styles.end,
     // react-native-web draws Text inline; outside a migrated (flex) parent a paragraph must still
-    // start its own line. Clamped to several lines it already does (a -webkit-box, kept).
-    !inline && !(maxLines && maxLines > 1) && styles.block,
+    // start its own line, and one line's ellipsis needs a block (inline text never overflows).
+    // Clamped to several lines it already is one (a -webkit-box, kept).
+    (maxLines === 1 || (!inline && !maxLines)) && styles.block,
   ];
 }
 
@@ -74,7 +75,7 @@ export function Text({
       {...props}
       role={role ?? roles[as]}
       numberOfLines={maxLines}
-      style={textStyle({ variant, tone, maxLines, align }, as === 'span')}
+      style={textStyle({ variant, tone, maxLines, align }, as !== 'p' && as !== 'div')}
     >
       {children}
     </NativeText>

@@ -37,7 +37,7 @@ export const WithCustomFallback: Story = {
       fallback={({ error, resetError }) => (
         <EmptyState
           heading="Custom Error Fallback"
-          actions={<Button onClick={resetError}>Reset</Button>}
+          actions={<Button onPress={resetError}>Reset</Button>}
         >
           Error: {error?.message}
         </EmptyState>

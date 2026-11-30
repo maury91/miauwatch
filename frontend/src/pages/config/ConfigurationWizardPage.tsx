@@ -353,7 +353,7 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
                 <Button
                   navId={NAV.previous}
                   icon={<ArrowLeftIcon />}
-                  onClick={() => setStep(step - 1)}
+                  onPress={() => setStep(step - 1)}
                 >
                   {t('config.previousStep')}
                 </Button>
@@ -362,7 +362,7 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
               )}
               <Button
                 navId={NAV.next}
-                onClick={() => {
+                onPress={() => {
                   onSourcesChosen?.();
                   setStep(step + 1);
                 }}
@@ -396,14 +396,14 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
             {t('config.requiredCompleteBody')}
           </Message>
           <ActionGroup navId={NAV.finishActions}>
-            <Button navId={NAV.finish} onClick={onDismiss}>
+            <Button navId={NAV.finish} onPress={onDismiss}>
               {t('config.finish')}
             </Button>
             {lastStepBeforeOptional >= 0 && (
               <Button
                 navId={NAV.previous}
                 icon={<ArrowLeftIcon />}
-                onClick={() => setStep(lastStepBeforeOptional)}
+                onPress={() => setStep(lastStepBeforeOptional)}
               >
                 {t('config.previousStep')}
               </Button>
@@ -472,7 +472,7 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
               <Button
                 navId={NAV.previous}
                 icon={<ArrowLeftIcon />}
-                onClick={() =>
+                onPress={() =>
                   isOptionalStep ? setOptionalService(null) : setStep(Math.max(0, step - 1))
                 }
               >
@@ -485,7 +485,7 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
               <Button
                 navId={NAV.next}
                 aria-describedby={nextStepHint ? 'next-step-hint' : undefined}
-                onClick={() => setStep(step + 1)}
+                onPress={() => setStep(step + 1)}
                 disabled={!canContinue}
               >
                 {t('config.nextStep')}

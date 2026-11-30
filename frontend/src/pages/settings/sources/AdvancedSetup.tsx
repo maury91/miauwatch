@@ -122,7 +122,7 @@ export function AdvancedSetup({ open, onOpenChange, onNotice, onError }: Advance
                             label={t('sources.refreshName', { name })}
                             tooltip={t('sources.refresh')}
                             icon={<RefreshIcon />}
-                            onClick={() =>
+                            onPress={() =>
                               void run(
                                 () => refreshRepository(repository.id).unwrap(),
                                 t('sources.repositoryRefreshed'),
@@ -135,7 +135,7 @@ export function AdvancedSetup({ open, onOpenChange, onNotice, onError }: Advance
                             label={t('sources.removeName', { name })}
                             tooltip={t('sources.remove')}
                             icon={<RemoveIcon />}
-                            onClick={() =>
+                            onPress={() =>
                               void run(
                                 () => removeRepository(repository.id).unwrap(),
                                 t('sources.repositoryRemoved'),

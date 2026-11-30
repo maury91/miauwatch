@@ -80,9 +80,13 @@ function StoryBook() {
 
   useEffect(() => {
     const timer = setTimeout(() => setPreview(focus), PREVIEW_DELAY_MS);
-    list.current?.scrollToIndex({ index: rowOf[focus] ?? 0, viewPosition: 0.5 });
     return () => clearTimeout(timer);
-  }, [focus, rowOf]);
+  }, [focus]);
+
+  // Also when the list comes back: after Back, or opened full screen by STORY from the start
+  useEffect(() => {
+    if (!open) list.current?.scrollToIndex({ index: rowOf[focus] ?? 0, viewPosition: 0.5 });
+  }, [focus, rowOf, open]);
 
   const shown = stories[open ? focus : preview];
   useEffect(() => {

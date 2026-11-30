@@ -133,11 +133,15 @@ namespace Miauwatch.Tv
             });
         }
 
-        /// <summary>Drops a cached file the decoder rejected, so the next Get downloads it again.</summary>
-        /// <summary>Drops a cached download that wasn't an image; the app's own files are kept.</summary>
+        /// <summary>
+        /// Drops a cached download the decoder rejected, so the next Get downloads it again. Only
+        /// files inside the cache folder go: the app's own files are kept.
+        /// </summary>
         public void Forget(string path)
         {
-            if (path.StartsWith(_dir, StringComparison.Ordinal)) TryDelete(path);
+            var full = Path.GetFullPath(path);
+            var dir = Path.GetFullPath(_dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (full.StartsWith(dir, StringComparison.Ordinal)) TryDelete(full);
         }
 
         // Downloads in flight by path: cards showing the same image share one.

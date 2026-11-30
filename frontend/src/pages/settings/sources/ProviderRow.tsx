@@ -112,7 +112,7 @@ export function ProviderRow(props: ProviderRowProps) {
               tooltip={t('sources.test')}
               icon={<PlayIcon />}
               loading={props.testing}
-              onClick={props.onTest}
+              onPress={props.onTest}
             />
             <Menu
               label={t('sources.options', { name: provider.name })}

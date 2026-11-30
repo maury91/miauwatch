@@ -228,7 +228,7 @@ export const NotificationsMenu: FC<NotificationsMenuProps> = ({
           {t('home.notifications')}
         </Heading>
         {unreadCount > 0 && (
-          <Button navId={nav(NOTIFICATIONS_NAV.markAll)} size="sm" onClick={onMarkAllRead}>
+          <Button navId={nav(NOTIFICATIONS_NAV.markAll)} size="sm" onPress={onMarkAllRead}>
             {t('notifications.markAll')}
           </Button>
         )}
@@ -237,7 +237,7 @@ export const NotificationsMenu: FC<NotificationsMenuProps> = ({
         {unread.failed ? (
           <div className={styles.message}>
             <Text tone="secondary">{t('notifications.loadFailed')}</Text>{' '}
-            <Button navId={nav(NOTIFICATIONS_NAV.retry)} size="sm" onClick={unread.retry}>
+            <Button navId={nav(NOTIFICATIONS_NAV.retry)} size="sm" onPress={unread.retry}>
               {t('common.retry')}
             </Button>
           </div>
@@ -276,7 +276,7 @@ export const NotificationsMenu: FC<NotificationsMenuProps> = ({
                   navId={nav(NOTIFICATIONS_NAV.showRead)}
                   size="sm"
                   aria-expanded={showRead}
-                  onClick={onToggleShowRead}
+                  onPress={onToggleShowRead}
                 >
                   {t(showRead ? 'notifications.hideRead' : 'notifications.showRead')}
                 </Button>

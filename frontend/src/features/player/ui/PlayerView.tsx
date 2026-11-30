@@ -423,17 +423,17 @@ function PlayerScreen({
                 <>
                   {prompts.inIntro && (
                     <PlayerPrompt layout="intro">
-                      <Button navId="player-skip-intro" onClick={prompts.skipIntro}>
+                      <Button navId="player-skip-intro" onPress={prompts.skipIntro}>
                         {t('player.skipIntro')}
                       </Button>
                     </PlayerPrompt>
                   )}
                   {prompts.skipCountdown !== null && (
                     <PlayerPrompt layout="group" label={t('player.credits')}>
-                      <Button navId="player-skip-credits" onClick={prompts.skipCredits}>
+                      <Button navId="player-skip-credits" onPress={prompts.skipCredits}>
                         {t('player.skipCredits', { seconds: prompts.skipCountdown })}
                       </Button>
-                      <Button navId="player-watch-credits" onClick={prompts.watchCredits}>
+                      <Button navId="player-watch-credits" onPress={prompts.watchCredits}>
                         {t('player.watchCredits')}
                       </Button>
                     </PlayerPrompt>
@@ -442,10 +442,10 @@ function PlayerScreen({
                     nextEpisode &&
                     prompts.nextCountdown !== null && (
                       <PlayerPrompt layout="group" label={t('player.nextEpisode')}>
-                        <Button navId="player-next-episode" onClick={prompts.playNextEpisode}>
+                        <Button navId="player-next-episode" onPress={prompts.playNextEpisode}>
                           {t('player.playNext', { seconds: prompts.nextCountdown })}
                         </Button>
-                        <Button navId="player-stay" onClick={prompts.stay}>
+                        <Button navId="player-stay" onPress={prompts.stay}>
                           {t('player.stay')}
                         </Button>
                       </PlayerPrompt>
@@ -535,7 +535,7 @@ function PlayerScreen({
                     navId={NAV.notify}
                     icon={<BellIcon />}
                     loading={availabilityRequest.isLoading}
-                    onClick={() => void requestAvailability(playable)}
+                    onPress={() => void requestAvailability(playable)}
                   >
                     {t('player.notifyMe')}
                   </Button>
@@ -548,7 +548,7 @@ function PlayerScreen({
               <span>{error ?? statusMessage}</span>
             )}
             {error && (
-              <Button navId={NAV.retry} onClick={source.retry}>
+              <Button navId={NAV.retry} onPress={source.retry}>
                 {t('common.retry')}
               </Button>
             )}

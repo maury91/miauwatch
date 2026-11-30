@@ -104,7 +104,9 @@ export function tvStories(files: readonly StoryFile[]): Story[] {
       if (matches(key, meta.includeStories) === false || matches(key, meta.excludeStories))
         continue;
       const story: Annotations & { name?: string; storyName?: string } =
-        typeof value === 'function' ? { render: value } : value;
+        // A CSF 2 function keeps its annotations (`Primary.args = …`); its own `name` (the
+        // function's, not enumerable) is never the story's
+        typeof value === 'function' ? { ...value, render: value } : value;
       if (!combinedTags(meta.tags, story.tags).has('tv')) continue;
       const id = `${sanitize(title)}--${sanitize(storyNameFromExport(key))}`;
       const name = story.name ?? story.storyName ?? storyNameFromExport(key);

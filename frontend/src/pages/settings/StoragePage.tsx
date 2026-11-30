@@ -135,7 +135,7 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
   const confirmedItem = data?.items.find(item => item.sourceId === confirmingId);
   const retry = (
     <ActionGroup>
-      <Button navId={STORAGE_NAV.retry} onClick={() => void refetch()}>
+      <Button navId={STORAGE_NAV.retry} onPress={() => void refetch()}>
         {t('common.tryAgain')}
       </Button>
     </ActionGroup>
@@ -164,14 +164,14 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
               <Button
                 navId={STORAGE_NAV.cancel}
                 disabled={removal.isLoading}
-                onClick={closeConfirmation}
+                onPress={closeConfirmation}
               >
                 {t('common.cancel')}
               </Button>
               <Button
                 navId={STORAGE_NAV.confirm}
                 loading={removal.isLoading}
-                onClick={() => confirmedItem && void confirmRemoval(confirmedItem)}
+                onPress={() => confirmedItem && void confirmRemoval(confirmedItem)}
               >
                 {t('storage.deleteDownload')}
               </Button>
@@ -253,7 +253,7 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
                       )}
                       icon={<DeleteIcon />}
                       disabled={item.activeStreams > 0 || removal.isLoading}
-                      onClick={() => openConfirmation(item)}
+                      onPress={() => openConfirmation(item)}
                     />
                   }
                 />

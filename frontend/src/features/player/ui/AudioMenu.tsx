@@ -280,7 +280,7 @@ export function AudioMenu({
           label={t('audio.trigger')}
           icon={<HeadphonesIcon />}
           selected={open}
-          onClick={() => setOpen(value => !value)}
+          onPress={() => setOpen(value => !value)}
         />
       )}
     >
@@ -350,7 +350,7 @@ export function AudioMenu({
               <Button
                 navId={NAV.search}
                 loading={searching}
-                onClick={() => {
+                onPress={() => {
                   if (searching) return;
                   setPicked(searchLanguage);
                   onSearch(searchLanguage);

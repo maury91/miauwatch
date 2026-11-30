@@ -42,7 +42,7 @@ export function LanguageButtons({
               navId={`player-language-${option.kind}`}
               selected={selected}
               aria-pressed={selected}
-              onClick={() => onChoose(option)}
+              onPress={() => onChoose(option)}
             >
               {t(LABELS[option.kind], { language: languageName(option.audioLanguage) })}
             </Button>

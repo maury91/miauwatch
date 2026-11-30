@@ -32,7 +32,7 @@ const DefaultErrorFallback: ComponentType<{ error?: Error; resetError: () => voi
             <EmptyState
               heading={t('common.somethingWrong')}
               actions={
-                <Button navId="error-boundary-retry" onClick={resetError}>
+                <Button navId="error-boundary-retry" onPress={resetError}>
                   {t('common.tryAgain')}
                 </Button>
               }

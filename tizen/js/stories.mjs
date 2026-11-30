@@ -42,7 +42,9 @@ export function tvStories({ root, repo }) {
         // namespace's keys are sorted, so the order comes from the source
         const list = files.map((file, i) => {
           const source = fs.readFileSync(path.join(repo, file), 'utf8');
-          const order = [...source.matchAll(/^export const (\w+)/gm)].map(match => match[1]);
+          const order = [
+            ...source.matchAll(/^export (?:const|let|var|(?:async )?function\*?) +(\w+)/gm),
+          ].map(match => match[1]);
           return `{ file: ${JSON.stringify(file)}, module: s${i}, order: ${JSON.stringify(order)} }`;
         });
         return {
