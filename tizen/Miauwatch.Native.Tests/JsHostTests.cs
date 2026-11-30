@@ -9,10 +9,13 @@ using Xunit;
 
 namespace Miauwatch.Native.Tests
 {
-    /// <summary>Bundles js/sample.tsx like the TV build and runs it in Jint against the tree.</summary>
+    /// <summary>Bundles js/*.tsx like the TV build and runs them in Jint against the tree.</summary>
     public class JsHostTests : IDisposable
     {
-        static readonly Lazy<string> Bundle = new Lazy<string>(BuildSample);
+        static readonly Lazy<string> Bundle = new Lazy<string>(() => BuildSample("sample.tsx"));
+        static readonly Lazy<string> FoundationsBundle = new Lazy<string>(() => BuildSample("foundations.tsx"));
+        // The TV's Storybook (tizen/js/storybook), with the frontend's stories tagged `tv`
+        static readonly Lazy<string> StorybookBundle = new Lazy<string>(() => BuildSample("../../js/storybook/entry.tsx"));
 
         readonly TestLoop _loop = new TestLoop();
         readonly ManualClock _clock = new ManualClock();
@@ -22,12 +25,18 @@ namespace Miauwatch.Native.Tests
         readonly JsHost _host;
         // Errors the worker thread logged; checked on the test thread while draining.
         readonly ConcurrentQueue<string> _errors = new ConcurrentQueue<string>();
+        // Everything the app logged, for tests that follow its console.
+        readonly ConcurrentQueue<string> _logs = new ConcurrentQueue<string>();
 
         public JsHostTests()
         {
             Directory.CreateDirectory(_data);
             _tree = new ShadowTree(_views, new FixedWidthText(), _loop, _clock, 1920, 1080, _ => { });
-            _host = new JsHost(_loop, _clock, () => _tree, _data, message => { if (message.Contains("error")) _errors.Enqueue(message); });
+            _host = new JsHost(_loop, _clock, () => _tree, _data, message =>
+            {
+                _logs.Enqueue(message);
+                if (message.Contains("error")) _errors.Enqueue(message);
+            });
             _tree.Events = _host;
         }
 
@@ -40,10 +49,12 @@ namespace Miauwatch.Native.Tests
             return dir?.FullName ?? throw new InvalidOperationException("repository not found");
         }
 
-        static string BuildSample()
+        static string BuildSample(string entry)
         {
             var root = RepoRoot();
-            var output = Path.Combine(Path.GetTempPath(), "miauwatch-sample-" + Guid.NewGuid().ToString("N") + ".js");
+            // Its own folder: the build writes icon masks beside the bundle.
+            var outDir = Path.Combine(Path.GetTempPath(), "miauwatch-sample-" + Guid.NewGuid().ToString("N"));
+            var output = Path.Combine(outDir, "app.js");
             var start = new ProcessStartInfo("node")
             {
                 WorkingDirectory = root,
@@ -51,7 +62,7 @@ namespace Miauwatch.Native.Tests
                 RedirectStandardOutput = true,
             };
             start.ArgumentList.Add("tizen/js/build.mjs");
-            start.ArgumentList.Add("tizen/Miauwatch.Native.Tests/js/sample.tsx");
+            start.ArgumentList.Add("tizen/Miauwatch.Native.Tests/js/" + entry);
             start.ArgumentList.Add(output);
             using (var node = Process.Start(start) ?? throw new InvalidOperationException("node didn't start"))
             {
@@ -67,11 +78,13 @@ namespace Miauwatch.Native.Tests
                     }
                     node.WaitForExit();
                     if (node.ExitCode != 0) throw new Exception("bundle failed: " + stderr.Result + stdout.Result);
+                    if (entry == "foundations.tsx" && !File.Exists(Path.Combine(outDir, "icons", "mdi-play@36.png")))
+                        throw new Exception("the build wrote no icon masks");
                     return File.ReadAllText(output);
                 }
                 finally
                 {
-                    if (File.Exists(output)) File.Delete(output);
+                    if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
                 }
             }
         }
@@ -106,6 +119,114 @@ namespace Miauwatch.Native.Tests
                 return _views.Views[bar.Id].Frame.X == target;
             });
             Assert.Equal(target, _views.Views[bar.Id].Frame.X);
+        }
+
+        [Fact]
+        public void DrawsTheDesignSystemFoundations()
+        {
+            _host.Start(FoundationsBundle.Value, "foundations.js", "main");
+            ShadowNode Node(Func<ShadowNode, bool> match) => _views.Keys().Select(_tree.Find).FirstOrDefault(n => n != null && match(n));
+            DrainUntil(() => Node(n => n.Type == "Image") != null);
+
+            // Type roles in TV points (a rem is 24): title is 2rem, weight 600; secondary is its tone.
+            var title = Node(n => n.IsText && n.Text == "Title");
+            Assert.Equal(48, title.Num("fontSize", 0));
+            Assert.Equal("600", title.Str("fontWeight"));
+            var helper = Node(n => n.IsText && n.Text == "Helper");
+            Assert.Equal("#a6adafff", helper.Str("color"));
+            Assert.Equal(2, helper.Num("numberOfLines", 0));
+
+            // The md icon (1.5rem) draws the 36 px mask, tinted.
+            var icon = Node(n => n.Type == "Image");
+            Assert.Equal("res:icons/mdi-play@36.png", icon.Str("uri"));
+            Assert.Equal("#ff0000ff", icon.Str("tintColor"));
+            Assert.Equal(36, _views.Views[icon.Id].Frame.Width);
+
+            // The outline: 3 pt wide, 3 pt out (focusRing 0.125rem each), corners following the radius.
+            var outline = Node(n => n.Type == "View" && n.Str("borderColor") == "#ffffffff");
+            var control = _views.Views[outline.Parent.Id].Frame;
+            var ring = _views.Views[outline.Id].Frame;
+            Assert.Equal(new Frame(control.X - 6, control.Y - 6, control.Width + 12, control.Height + 12), ring);
+            Assert.Equal(3, outline.Num("borderWidth", 0));
+            Assert.Equal(18, outline.Num("borderRadius", 0));
+
+            // Buttons: md is 2.5rem (60 pt) high, its label in the label role (1rem, 500); on a
+            // solid surface an edge in the control colour, a white fill and black label when focused.
+            Frame FrameOf(ShadowNode n) => _views.Views[n.Id].Frame;
+            var play = Node(n => n.IsText && n.Text == "Play");
+            var button = play.Parent;
+            Assert.Equal(60, FrameOf(button).Height);
+            Assert.Equal(24, play.Num("fontSize", 0));
+            Assert.Equal("500", play.Str("fontWeight"));
+            Assert.Equal("#ffffffff", play.Str("color"));
+            Assert.Equal("#70777aff", button.Str("borderColor"));
+            Assert.Equal(1, button.Num("borderWidth", 0));
+            // The icon slot (1.5rem) before the label, its mask tinted with the label's colour
+            var slot = button.Children[0];
+            Assert.Equal(36, FrameOf(slot).Width);
+            var mask = Node(n => n.Type == "Image" && n != icon && n.Str("tintColor") == "#ffffffff");
+            Assert.NotNull(mask);
+            var focusedLabel = Node(n => n.IsText && n.Text == "Focused");
+            Assert.Equal("#000000ff", focusedLabel.Str("color"));
+            Assert.Equal("#ffffffff", focusedLabel.Parent.Str("backgroundColor"));
+            Assert.Equal("#00000000", focusedLabel.Parent.Str("borderColor"));
+            // The circle: lg is 3rem (72 pt) across, and its tooltip adds nothing on the TV
+            Assert.Contains(_views.Keys().Select(_tree.Find), n => n?.Type == "View" && FrameOf(n).Width == 72 && FrameOf(n).Height == 72);
+        }
+        // The story the runner shows next ("console.log: story <id>"), or null if none within `wait`.
+        string NextStoryLog(TimeSpan wait)
+        {
+            var deadline = DateTime.UtcNow + wait;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (_errors.TryDequeue(out var error)) throw new Exception(error);
+                if (_logs.TryDequeue(out var message))
+                {
+                    const string prefix = "console.log: story ";
+                    if (message.StartsWith(prefix, StringComparison.Ordinal)) return message.Substring(prefix.Length);
+                    continue;
+                }
+                if (!_loop.Drain()) System.Threading.Thread.Sleep(5);
+            }
+            return null;
+        }
+
+        [Fact]
+        public void RendersEveryStoryTaggedForTheTv()
+        {
+            _host.Start(StorybookBundle.Value, "storybook.js", "main");
+            // Down through the list: each story previews once focus rests, and any that throws
+            // logs an error, which fails the test. At the last story Down changes nothing.
+            var shown = new System.Collections.Generic.List<string>();
+            for (var id = NextStoryLog(TimeSpan.FromSeconds(10)); id != null; id = NextStoryLog(TimeSpan.FromSeconds(2)))
+            {
+                shown.Add(id);
+                _host.Key("Down");
+            }
+            Assert.Contains("design-system-controls-button--states-on-solid", shown);
+            Assert.Contains("design-system-controls-iconbutton--sizes", shown);
+            Assert.Contains("design-system-foundations-text--roles", shown);
+            // Left out with `!tv`
+            Assert.DoesNotContain("design-system-controls-button--virtual-focus", shown);
+            Assert.Equal(shown.Count, shown.Distinct().Count());
+            // In each file's source order, as on the web
+            Assert.True(shown.IndexOf("design-system-controls-button--playground") < shown.IndexOf("design-system-controls-button--states-on-solid"));
+        }
+
+        [Fact]
+        public void OpensTheStoryNamedInTheConfig()
+        {
+            _host.Config["story"] = "design-system-controls-button--states-over-media";
+            _host.Start(StorybookBundle.Value, "storybook.js", "main");
+            Assert.Equal("design-system-controls-button--states-over-media (full screen)", NextStoryLog(TimeSpan.FromSeconds(10)));
+            ShadowNode Label(string text) => _views.Keys().Select(_tree.Find).FirstOrDefault(n => n?.IsText == true && n.Text == text);
+            DrainUntil(() => Label("Watch now") != null);
+            Assert.Null(Label("Stories"));
+            // Over media the stage is the artwork: a gradient behind the buttons
+            DrainUntil(() => _views.Keys().Select(_tree.Find).Any(n => n?.Props.ContainsKey("gradients") == true));
+
+            _host.Key("XF86Back");
+            DrainUntil(() => Label("Stories") != null);
         }
     }
 

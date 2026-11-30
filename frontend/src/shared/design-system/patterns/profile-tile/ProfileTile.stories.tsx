@@ -72,7 +72,7 @@ function Picker() {
           </div>
         </FocusGroup>
         <div>
-          <Button navId="manage" selected={editing} onClick={() => setEditing(value => !value)}>
+          <Button navId="manage" selected={editing} onPress={() => setEditing(value => !value)}>
             {editing ? 'Done' : 'Manage profiles'}
           </Button>
         </div>

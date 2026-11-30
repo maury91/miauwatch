@@ -3,6 +3,8 @@
 #
 #   tizen/build.sh [build|install|run] [entry.tsx]
 #
+# The entry defaults to the Home demo; tizen/js/storybook/entry.tsx is the TV's Storybook.
+#
 #   build    the JavaScript bundle, res/config.txt, the icon, the .tpk
 #   install  build, then install on the TV with apps2samsung-cli (it re-signs for the TV)
 #   run      install, then launch
@@ -11,6 +13,8 @@
 #   SERVER   the Miauwatch server            (default https://my.miauflix.cat)
 #   BEACON   URL the app sends its log to, e.g. http://192.168.31.22:8765/ (default: none)
 #   BENCH    true to replay the TV benchmark once Home renders, then exit (default false)
+#   STORY    with tizen/js/storybook/entry.tsx, the story to open (Storybook's id, as in the web's
+#            URL: design-system-controls-button--states-on-solid); the story list otherwise
 #   TV       the TV's address for install/run (default 192.168.31.154, the maintainer's TV)
 #   PROFILE  Tizen Studio signing profile     (default flutter-spike, the maintainer's profile)
 #   TIZEN    Tizen Studio's CLI               (default ~/tizen-studio/tools/ide/bin/tizen)
@@ -43,6 +47,7 @@ node "$here/js/build.mjs" "$entry" "$app/res/app.js" --minify
 {
   echo "server=${SERVER:-https://my.miauflix.cat}"
   [ -n "${BEACON:-}" ] && echo "beacon=$BEACON"
+  [ -n "${STORY:-}" ] && echo "story=$STORY"
   echo "bench=${BENCH:-false}"
 } > "$app/res/config.txt"
 [ -f "$app/shared/res/icon.png" ] || node "$repo/scripts/generate-tv-icons.mjs" "${app#$repo/}/shared/res"

@@ -66,7 +66,7 @@ function CountdownStage(props: React.ComponentProps<typeof ProgressButton>) {
           props.onAction();
         }}
       />{' '}
-      <Button navId="restart" size="lg" onClick={() => setRound(value => value + 1)}>
+      <Button navId="restart" size="lg" onPress={() => setRound(value => value + 1)}>
         Restart countdown
       </Button>
       <p style={{ color: '#a6adaf', fontFamily: "'Poppins', sans-serif" }}>

@@ -20,5 +20,5 @@ export const AppRegistry = {
   },
 };
 
-(globalThis as unknown as Record<string, unknown>).__hostRunApplication = (appKey: string) =>
+(globalThis as unknown as Record<string, unknown>)['__hostRunApplication'] = (appKey: string) =>
   AppRegistry.runApplication(appKey);

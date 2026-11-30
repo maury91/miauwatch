@@ -680,7 +680,7 @@ Legacy — deprecated mappings, removal criteria
 
 Every public component has anatomy, use/avoid guidance, props, supported size/state tables, real focus states (set through the navigation state with keys and pointer, not only forced with props), state combinations, four-direction rules, Enter/Back/Tab behavior, accessibility notes and copyable code using production components. Planned components are clearly marked and never presented as available.
 
-Toolbars: locale (including a pseudo-locale with expanded text), density (web / TV 720p / TV 1080p root size), input mode (desktop / TV navigation / TV editing), desktop/mobile viewports, `solid`/`overMedia` surface, RTL, reduced motion and the focus-tree inspector. Decorators clean up listeners and registry so multiple Canvas examples never share focus. Desktop simulation cannot certify Tizen IME or hardware rendering; hardware validation is labelled separately.
+Toolbars: locale (including a pseudo-locale with expanded text), density (web / TV 720p / TV 1080p root size), input mode (desktop / TV navigation / TV editing), desktop/mobile viewports, `solid`/`overMedia` surface, RTL, reduced motion and the focus-tree inspector. Decorators clean up listeners and registry so multiple Canvas examples never share focus. Desktop simulation cannot certify Tizen IME or hardware rendering; hardware validation is labelled separately: stories tagged `tv` also run in the TV's Storybook (tizen/README.md).
 
 Required reuse demonstrations:
 

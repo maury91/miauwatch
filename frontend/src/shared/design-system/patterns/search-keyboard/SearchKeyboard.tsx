@@ -108,7 +108,7 @@ function Key({
         nav.onMouseMove();
         onPointerFocus();
       }}
-      onClick={onPress}
+      onPress={onPress}
     >
       {key.kind === 'character' ? (
         key.value

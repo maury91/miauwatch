@@ -11,7 +11,7 @@ export interface MenuTriggerProps {
   'aria-haspopup': 'menu';
   'aria-expanded': boolean;
   'aria-controls': string | undefined;
-  onClick: () => void;
+  onPress: () => void;
 }
 
 export interface MenuProps {
@@ -186,7 +186,7 @@ export function Menu({
         'aria-haspopup': 'menu',
         'aria-expanded': open,
         'aria-controls': open ? menuId : undefined,
-        onClick: () => (open ? close() : openMenu()),
+        onPress: () => (open ? close() : openMenu()),
       })}
       {open && (
         <SurfaceContextProvider value="solid">

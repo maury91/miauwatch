@@ -149,7 +149,7 @@ function Servers() {
                 icon={<DeleteIcon />}
                 navId={`${id}:remove`}
                 // The navigation layer restores focus to the nearest row
-                onClick={() => setRemoved(list => [...list, id])}
+                onPress={() => setRemoved(list => [...list, id])}
               />
             }
           />

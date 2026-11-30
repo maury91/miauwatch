@@ -54,9 +54,9 @@ export const LevelsOverArtwork: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('button', { name: 'Solid action' })).toHaveAttribute(
-      'data-surface',
-      'solid'
-    );
+    // On a solid surface the action is transparent with an edge (over media it is translucent)
+    const action = getComputedStyle(canvas.getByRole('button', { name: 'Solid action' }));
+    await expect(action.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    await expect(action.boxShadow).toContain('inset');
   },
 };

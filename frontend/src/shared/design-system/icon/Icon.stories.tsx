@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { StyleSheet, View } from 'react-native';
 import { expect, within } from 'storybook/test';
 
-import { Inline } from '../layout/Inline';
+import { space } from '../foundations';
 import { SurfaceStage } from '../storyHelpers';
 import { Text } from '../text/Text';
 import { Icon } from './Icon';
@@ -11,7 +12,7 @@ import StarIcon from '~icons/mdi/star';
 
 const meta = {
   title: 'Design System/Foundations/Icon',
-  tags: ['autodocs'],
+  tags: ['autodocs', 'tv'],
   component: Icon,
   parameters: {
     layout: 'padded',
@@ -37,7 +38,7 @@ type Story = StoryObj<typeof Icon>;
 
 export const Sizes: Story = {
   render: () => (
-    <Inline gap="lg" align="center">
+    <View style={styles.row}>
       <Icon size="sm">
         <StarIcon />
       </Icon>
@@ -56,7 +57,7 @@ export const Sizes: Story = {
       <Icon size="md" label="Available">
         <CheckIcon />
       </Icon>
-    </Inline>
+    </View>
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -65,3 +66,7 @@ export const Sizes: Story = {
     await expect(canvas.getByRole('img', { name: 'Available' })).toBeInTheDocument();
   },
 };
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.lg },
+});

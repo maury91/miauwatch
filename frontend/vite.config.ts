@@ -282,6 +282,9 @@ export default defineConfig({
   },
   // Phase 0 Bootstrap: Add comprehensive resolve configuration
   resolve: {
+    // Platform files (docs/plans/react-native-plan.md): `Name.web.tsx` beside `Name.tsx` is the
+    // browsers' version; the TV build (tizen/js/build.mjs) takes `Name.tsx`
+    extensions: ['.web.tsx', '.web.ts', '.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'],
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@app': path.resolve(__dirname, './src/app'),

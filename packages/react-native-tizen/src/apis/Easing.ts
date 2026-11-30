@@ -61,7 +61,7 @@ export const Easing = {
       t < 0.5 ? easing(t * 2) / 2 : 1 - easing((1 - t) * 2) / 2,
 };
 
-const FRAME_MS = 1000 / 60;
+export const FRAME_MS = 1000 / 60;
 
 /** The easing's progress every 1/60 s from 0 to `duration`, both ends included. */
 export function sampleFrames(easing: EasingFunction, duration: number): number[] {

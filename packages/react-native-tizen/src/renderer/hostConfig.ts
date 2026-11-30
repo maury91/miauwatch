@@ -12,7 +12,7 @@ import type { AnimatedNode } from '../apis/Animated';
 import type { LayoutChangeEvent } from '../types';
 import { beginCommit, endCommit, enqueue, type NativeProps } from './bridge';
 import { onLayout, registerMeasure, setKeyDispatcher } from './events';
-import { type HostType, nativeProps, sameProps } from './props';
+import { type HostProps, type HostType, nativeProps, sameProps } from './props';
 
 const ROOT = 0;
 
@@ -20,14 +20,14 @@ const ROOT = 0;
 export class HostInstance {
   readonly _nativeTag: number;
   readonly type: HostType;
-  props: Record<string, unknown>;
+  props: HostProps;
   native: NativeProps;
   animated: Set<AnimatedNode>;
 
   constructor(
     id: number,
     type: HostType,
-    props: Record<string, unknown>,
+    props: HostProps,
     native: NativeProps,
     animated: Set<AnimatedNode>
   ) {
@@ -127,7 +127,7 @@ const hostConfig = {
   preparePortalMount: () => {},
   clearContainer: () => {},
 
-  createInstance(type: HostType, props: Record<string, unknown>): HostInstance {
+  createInstance(type: HostType, props: HostProps): HostInstance {
     const id = nextId++;
     const animated = new Set<AnimatedNode>();
     const native = nativeProps(type, props, animated);
@@ -155,12 +155,7 @@ const hostConfig = {
     enqueue(['r', parent._nativeTag, child._nativeTag]),
   removeChildFromContainer: (container: Container, child: HostInstance) =>
     enqueue(['r', container.id, child._nativeTag]),
-  commitUpdate(
-    instance: HostInstance,
-    type: HostType,
-    _oldProps: unknown,
-    newProps: Record<string, unknown>
-  ) {
+  commitUpdate(instance: HostInstance, type: HostType, _oldProps: unknown, newProps: HostProps) {
     const hadLayout = typeof instance.props.onLayout === 'function';
     instance.props = newProps;
     const animated = new Set<AnimatedNode>();

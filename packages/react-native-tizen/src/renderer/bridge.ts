@@ -13,7 +13,21 @@
 // A React commit sends its batch when it ends. Operations queued outside a commit (an animation
 // started from an effect or a key handler, a measure) go out in a microtask.
 
-export type NativeProps = Record<string, number | string | boolean>;
+type NativeValue = number | string | boolean;
+
+/** A node's props as the native side reads them: the flattened style plus these. */
+export interface NativeProps {
+  [key: string]: NativeValue | undefined;
+  text?: string;
+  numberOfLines?: number;
+  uri?: string;
+  resizeMode?: string;
+  fadeDuration?: number;
+  gradients?: string;
+  mask?: string;
+  cornerColor?: string;
+  onLayout?: boolean;
+}
 
 export type Operation =
   | ['c', number, string, NativeProps]

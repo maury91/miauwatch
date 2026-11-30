@@ -135,7 +135,7 @@ function SignInForm() {
           defaultValue="hunter2"
           navId="password"
         />
-        <Button fullWidth navId="continue" onClick={() => setSubmitted(count => count + 1)}>
+        <Button fullWidth navId="continue" onPress={() => setSubmitted(count => count + 1)}>
           Continue
         </Button>
         <p style={{ margin: 0, color: '#a6adaf' }}>Submitted: {submitted}</p>

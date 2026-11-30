@@ -21,11 +21,16 @@ namespace Miauwatch.Tv
         // so it holds about a thousand).
         const long MaxCacheBytes = 300L * 1024 * 1024;
 
+        /// <summary>Uris of files shipped in the app's res folder: "res:icons/mdi-play@36.png".</summary>
+        public const string ResourceScheme = "res:";
+
         readonly string _dir;
+        readonly string _resources;
         readonly Action<string> _log;
 
-        public ImageCache(string dataDir, Action<string> log)
+        public ImageCache(string dataDir, string resourceDir, Action<string> log)
         {
+            _resources = resourceDir;
             _dir = Path.Combine(dataDir, "images");
             Directory.CreateDirectory(_dir);
             _log = log;
@@ -73,6 +78,11 @@ namespace Miauwatch.Tv
         /// <summary>The image's local path, or null if it couldn't be downloaded.</summary>
         public Task<string> Get(string uri)
         {
+            if (uri.StartsWith(ResourceScheme, StringComparison.Ordinal))
+            {
+                var file = Path.Combine(_resources, uri.Substring(ResourceScheme.Length));
+                return Task.FromResult(File.Exists(file) ? file : null);
+            }
             var path = Path.Combine(_dir, Hash(uri));
             if (File.Exists(path)) return Task.FromResult(path);
             lock (_inFlight)
@@ -124,7 +134,11 @@ namespace Miauwatch.Tv
         }
 
         /// <summary>Drops a cached file the decoder rejected, so the next Get downloads it again.</summary>
-        public void Forget(string path) => TryDelete(path);
+        /// <summary>Drops a cached download that wasn't an image; the app's own files are kept.</summary>
+        public void Forget(string path)
+        {
+            if (path.StartsWith(_dir, StringComparison.Ordinal)) TryDelete(path);
+        }
 
         // Downloads in flight by path: cards showing the same image share one.
         readonly Dictionary<string, Task<string>> _inFlight = new Dictionary<string, Task<string>>();

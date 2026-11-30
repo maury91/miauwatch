@@ -158,7 +158,7 @@ export default function SourcesPage({ onDismiss }: SourcesPageProps) {
             <Badge>{t('sources.count', { count: ordered.length, enabled: enabledCount })}</Badge>
           )}
           <ActionGroup>
-            <Button navId={SOURCES_NAV.add} icon={<AddIcon />} onClick={openAdvanced}>
+            <Button navId={SOURCES_NAV.add} icon={<AddIcon />} onPress={openAdvanced}>
               {t('sources.add')}
             </Button>
           </ActionGroup>
@@ -180,7 +180,7 @@ export default function SourcesPage({ onDismiss }: SourcesPageProps) {
             live="assertive"
             actions={
               <ActionGroup>
-                <Button navId={SOURCES_NAV.retry} onClick={() => void providers.refetch()}>
+                <Button navId={SOURCES_NAV.retry} onPress={() => void providers.refetch()}>
                   {t('sources.tryAgain')}
                 </Button>
               </ActionGroup>
@@ -251,12 +251,12 @@ export default function SourcesPage({ onDismiss }: SourcesPageProps) {
             ))}
           </ul>
         )}
-        <p className={styles.hint}>
+        <div className={styles.hint}>
           <InfoIcon aria-hidden="true" />
-          <Text as="span" variant="caption" tone="secondary">
+          <Text variant="caption" tone="secondary">
             {t('sources.order')}
           </Text>
-        </p>
+        </div>
       </section>
 
       <div className={styles.block}>

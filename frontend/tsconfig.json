@@ -1,7 +1,7 @@
 {
   "compileOnSave": false,
   "compilerOptions": {
-    "rootDir": ".",
+    "rootDir": "..",
     "sourceMap": true,
     "declaration": false,
     "moduleResolution": "bundler",
@@ -64,7 +64,8 @@
     "e2e/**/*.ts",
     "global.d.ts",
     ".storybook/**/*.ts",
-    "build-ssr.ts"
+    "build-ssr.ts",
+    "../packages/react-native-tizen/src/renderer/react-reconciler.d.ts"
   ],
   "exclude": ["node_modules", "tmp", "dist"]
 }

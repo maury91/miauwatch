@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { StyleSheet, View } from 'react-native';
 import { expect, fn, userEvent, within } from 'storybook/test';
 
+import { rem } from '../foundations';
 import { NavigationStage, StateCell, SurfaceStage } from '../storyHelpers';
 import type { SurfaceContextValue } from '../surface';
 import { Button } from './Button';
@@ -11,7 +13,7 @@ import PlusIcon from '~icons/mdi/plus';
 
 const meta = {
   title: 'Design System/Controls/Button',
-  tags: ['autodocs'],
+  tags: ['autodocs', 'tv'],
   component: Button,
   parameters: {
     layout: 'padded',
@@ -25,7 +27,7 @@ const meta = {
   args: {
     children: 'Watch now',
     size: 'md',
-    onClick: fn(),
+    onPress: fn(),
   },
   argTypes: {
     size: { control: 'inline-radio', options: ['sm', 'md', 'lg'] },
@@ -115,11 +117,11 @@ export const Sizes: Story = {
 export const FullWidth: Story = {
   render: () => (
     <SurfaceStage surface="solid">
-      <div style={{ width: '20rem' }}>
+      <View style={styles.narrow}>
         <Button fullWidth focused>
           Continue
         </Button>
-      </div>
+      </View>
     </SurfaceStage>
   ),
 };
@@ -129,10 +131,10 @@ export const ActivatesOnce: Story = {
   play: async ({ args, canvasElement }) => {
     const button = within(canvasElement).getByRole('button', { name: 'Watch now' });
     await userEvent.click(button);
-    await expect(args.onClick).toHaveBeenCalledTimes(1);
+    await expect(args.onPress).toHaveBeenCalledTimes(1);
     button.focus();
     await userEvent.keyboard('{Enter}');
-    await expect(args.onClick).toHaveBeenCalledTimes(2);
+    await expect(args.onPress).toHaveBeenCalledTimes(2);
   },
 };
 
@@ -143,21 +145,21 @@ export const IgnoresActivationWhileLoading: Story = {
     await expect(button).toHaveAttribute('aria-busy', 'true');
     await expect(button).toBeEnabled();
     await userEvent.click(button);
-    await expect(args.onClick).not.toHaveBeenCalled();
+    await expect(args.onPress).not.toHaveBeenCalled();
   },
 };
 
-function VirtualFocusRow({ onClick }: { onClick: () => void }) {
+function VirtualFocusRow({ onPress }: { onPress: () => void }) {
   return (
     <NavigationStage layout="horizontal">
       <SurfaceStage surface="overMedia">
-        <Button navId="watch" size="lg" icon={<PlayIcon />} onClick={onClick}>
+        <Button navId="watch" size="lg" icon={<PlayIcon />} onPress={onPress}>
           Watch now
         </Button>{' '}
-        <Button navId="list" size="lg" icon={<PlusIcon />} onClick={onClick}>
+        <Button navId="list" size="lg" icon={<PlusIcon />} onPress={onPress}>
           My list
         </Button>{' '}
-        <Button navId="info" size="lg" icon={<InfoIcon />} onClick={onClick}>
+        <Button navId="info" size="lg" icon={<InfoIcon />} onPress={onPress}>
           More info
         </Button>
       </SurfaceStage>
@@ -170,7 +172,9 @@ function VirtualFocusRow({ onClick }: { onClick: () => void }) {
  * look), and Confirm activates the focused button through a click.
  */
 export const VirtualFocus: Story = {
-  render: args => <VirtualFocusRow onClick={args.onClick as () => void} />,
+  // Remote navigation on the TV comes with Phase 3 of the React Native plan
+  tags: ['!tv'],
+  render: args => <VirtualFocusRow onPress={args.onPress as () => void} />,
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     const watch = canvas.getByRole('button', { name: 'Watch now' });
@@ -180,9 +184,11 @@ export const VirtualFocus: Story = {
     await expect(info).toHaveAttribute('data-focused');
     await expect(watch).not.toHaveAttribute('data-focused');
     await userEvent.keyboard('{Enter}');
-    await expect(args.onClick).toHaveBeenCalledTimes(1);
+    await expect(args.onPress).toHaveBeenCalledTimes(1);
     await userEvent.hover(watch);
     await expect(watch).toHaveAttribute('data-focused');
     await expect(info).not.toHaveAttribute('data-focused');
   },
 };
+
+const styles = StyleSheet.create({ narrow: { width: rem(20) } });

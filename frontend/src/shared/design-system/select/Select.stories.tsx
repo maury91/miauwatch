@@ -119,7 +119,7 @@ function TvSelect() {
             navId="quality"
           />
           <p style={{ color: '#a6adaf' }}>Chosen: {value}</p>
-          <Button navId="save" onClick={() => setSaved(count => count + 1)}>
+          <Button navId="save" onPress={() => setSaved(count => count + 1)}>
             Save
           </Button>
           <p style={{ color: '#a6adaf' }}>Saved: {saved}</p>

@@ -65,7 +65,7 @@ import { SurfaceContextProvider } from './surface';
 const Icon = () => <svg data-testid="icon" />;
 
 describe('Button', () => {
-  it('is a non-submitting button with its state as static attributes', () => {
+  it('is a non-submitting button element, its ref the element, its state its look', () => {
     const ref = createRef<HTMLButtonElement>();
     render(
       <Button ref={ref} icon={<Icon />} size="lg" selected fullWidth>
@@ -73,13 +73,30 @@ describe('Button', () => {
       </Button>
     );
     const button = screen.getByRole('button', { name: 'Watch now' });
+    expect(button.tagName).toBe('BUTTON');
     expect(ref.current).toBe(button);
     expect(button).toHaveAttribute('type', 'button');
-    expect(button).toHaveAttribute('data-surface', 'solid');
-    expect(button).toHaveAttribute('data-size', 'lg');
-    expect(button).toHaveAttribute('data-selected');
-    expect(button).toHaveAttribute('data-full-width');
     expect(button).not.toHaveAttribute('aria-busy');
+    // Selected: the translucent fill; lg: 3rem high; full width
+    const look = getComputedStyle(button);
+    expect(look.backgroundColor).toBe('rgba(109, 109, 110, 0.8)');
+    expect(look.height).toBe('3rem');
+    expect(look.width).toBe('100%');
+  });
+
+  it('submits its form as type="submit", Enter in a field included', () => {
+    const submit = vi.fn((event: Event) => event.preventDefault());
+    render(
+      <form onSubmit={event => submit(event.nativeEvent)}>
+        <input aria-label="Email" />
+        <input aria-label="Password" />
+        <Button type="submit">Sign in</Button>
+      </form>
+    );
+    const button = screen.getByRole('button', { name: 'Sign in' });
+    expect(button).toHaveAttribute('type', 'submit');
+    fireEvent.click(button);
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 
   it('shows virtual focus as data-focused, whatever DOM focus does', () => {
@@ -91,15 +108,18 @@ describe('Button', () => {
     expect(button).toHaveAttribute('data-focused');
   });
 
-  it('keeps the same class whatever its props, so no new CSS is ever needed', () => {
-    const { rerender } = render(<Button>Play</Button>);
-    const initial = screen.getByRole('button').className;
+  it('styles every state with prebuilt classes: nothing inline, so no CSS is made at render', () => {
+    const { rerender } = render(<Button icon={<Icon />}>Play</Button>);
+    const button = screen.getByRole('button');
+    const inline = () =>
+      [button, ...button.querySelectorAll('*')].filter(e => e.hasAttribute('style'));
+    expect(inline()).toEqual([]);
     rerender(
-      <Button size="sm" selected loading fullWidth focused>
+      <Button size="sm" selected loading fullWidth focused icon={<Icon />}>
         Play
       </Button>
     );
-    expect(screen.getByRole('button').className).toBe(initial);
+    expect(inline()).toEqual([]);
   });
 
   it('reads the surface from its container', () => {
@@ -108,7 +128,10 @@ describe('Button', () => {
         <Button>More info</Button>
       </SurfaceContextProvider>
     );
-    expect(screen.getByRole('button')).toHaveAttribute('data-surface', 'overMedia');
+    // Over media an action is translucent at rest
+    expect(getComputedStyle(screen.getByRole('button')).backgroundColor).toBe(
+      'rgba(109, 109, 110, 0.8)'
+    );
   });
 
   it('shows a spinner instead of its icon, stays enabled and ignores activation while loading', () => {
@@ -116,7 +139,7 @@ describe('Button', () => {
     const submit = vi.fn();
     render(
       <form onSubmit={submit}>
-        <Button type="submit" icon={<Icon />} loading onClick={onClick}>
+        <Button type="submit" icon={<Icon />} loading onPress={onClick}>
           Save
         </Button>
       </form>
@@ -132,16 +155,17 @@ describe('Button', () => {
 
   it('hides its icon from assistive technology', () => {
     render(<Button icon={<Icon />}>Play</Button>);
-    expect(screen.getByTestId('icon').parentElement).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByTestId('icon').closest('[aria-hidden="true"]')).not.toBeNull();
   });
 });
 
 describe('IconButton', () => {
   it('is a labelled circle', () => {
     const onClick = vi.fn();
-    render(<IconButton label="Mute" icon={<Icon />} onClick={onClick} />);
+    render(<IconButton label="Mute" icon={<Icon />} onPress={onClick} />);
     const button = screen.getByRole('button', { name: 'Mute' });
-    expect(button).toHaveAttribute('data-shape', 'circle');
+    // A circle: as wide as it is high
+    expect(getComputedStyle(button).width).toBe(getComputedStyle(button).height);
     expect(button).not.toHaveAttribute('aria-pressed');
     fireEvent.click(button);
     expect(onClick).toHaveBeenCalledTimes(1);
@@ -150,11 +174,12 @@ describe('IconButton', () => {
   it('is a toggle when pressed is given, and shows "on" as selected', () => {
     const { rerender } = render(<IconButton label="Subtitles" icon={<Icon />} pressed={false} />);
     const button = screen.getByRole('button', { name: 'Subtitles' });
+    const fill = () => getComputedStyle(button).backgroundColor;
     expect(button).toHaveAttribute('aria-pressed', 'false');
-    expect(button).not.toHaveAttribute('data-selected');
+    expect(fill()).not.toBe('rgba(109, 109, 110, 0.8)');
     rerender(<IconButton label="Subtitles" icon={<Icon />} pressed />);
     expect(button).toHaveAttribute('aria-pressed', 'true');
-    expect(button).toHaveAttribute('data-selected');
+    expect(fill()).toBe('rgba(109, 109, 110, 0.8)');
   });
 
   it('is skipped by navigation when disabled', () => {
@@ -671,7 +696,7 @@ describe('Dialog', () => {
         <NavigationProvider>
           <FocusScope>
             <main>
-              <Button navId="card" onClick={() => setOpen(true)}>
+              <Button navId="card" onPress={() => setOpen(true)}>
                 Card
               </Button>
             </main>
@@ -891,7 +916,6 @@ describe('Tabs', () => {
     const profile = screen.getByRole('tab', { name: 'Profile' });
     const privacy = screen.getByRole('tab', { name: 'Privacy' });
     expect(profile).toHaveAttribute('aria-selected', 'true');
-    expect(profile).toHaveAttribute('data-selected');
     expect(profile).toHaveAttribute('tabindex', '0');
     expect(privacy).toHaveAttribute('tabindex', '-1');
     expect(privacy).toHaveAttribute('data-focused');
@@ -1547,11 +1571,7 @@ describe('Menu', () => {
         label="Profile actions"
         items={items}
         onAction={onAction}
-        trigger={props => (
-          <button type="button" {...props}>
-            More
-          </button>
-        )}
+        trigger={props => <Button {...props}>More</Button>}
       />
     );
     const trigger = screen.getByRole('button', { name: 'More' });

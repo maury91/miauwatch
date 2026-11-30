@@ -1,6 +1,6 @@
 # Plan: Miauwatch on React Native
 
-Status: Phase 1 in progress (2026-11-29). Follows the Tizen 5.5 native-runtime spike
+Status: Phase 2 in progress (2026-11-30); Phase 1's exit is met, with its TV-only checks left. Follows the Tizen 5.5 native-runtime spike
 (`~/projects/tizen55-webview-spike`, `SPIKE.md`, outside this repository). See
 [Progress](#progress).
 
@@ -128,8 +128,16 @@ Anything else is a lint error in migrated code: lowercase JSX intrinsics (`div`,
   become the spike's C# animator. On the web, react-native-web runs them with CSS and JavaScript.
 - **Icons: rasterized at build time for the TV.** The `~icons/...` SVG components become an
   `Icon` that draws an SVG on the web and, on the TV, an alpha mask tinted by its color (the
-  spike's 9-slice approach). The masks are made at 1×, 1.5× and 2× by the Tizen build. Avatars
-  (dicebear SVG) are rendered by the backend as PNG.
+  spike's 9-slice approach). The Tizen build makes each mask at 24, 36, 48 and 72 px, and the TV
+  draws the smallest one at least as large as the icon. Avatars (dicebear SVG) are rendered by
+  the backend as PNG.
+- **Units: rems, as an extension.** `tokens.ts` stays the one source. Styles take its lengths as
+  rem strings (`'1.5rem'`, typed `RemValue`): react-native-web passes them to the browser, so
+  migrated components follow the root font size as `*.css.ts` rules do (the TV density of the
+  `.wgt`, and the browser's font size setting), and the TV renderer turns them into points, 24
+  per rem on its 1920×1080 surface. Numbers alone would have fixed the web at 16px a rem: the
+  first try did, and the TV-density Search snapshots caught its smaller text. Stock React Native
+  takes no rems, so another platform would resolve them the way the TV does.
 - **Text: Evas Textblock.** Text is measured and wrapped by Evas, and Yoga asks for its size
   through a measure function. Poppins ships in the `.tpk`.
 - **The player: Tizen's native player.** On the TV, a native module wraps `Tizen.Multimedia.Player`,
@@ -341,8 +349,75 @@ run`, three cold launches):
   total, key-to-screen medians were 73–86 and 73–99 ms, and the other windows overlap. The rise
   comes from the TV or the network on that day, not from scale or the modal layer.
 
+- Done on 2026-11-30: `Animated.spring`, sampled in JavaScript like `timing` and played as a
+  native timing (no .NET change), with tests of the solver and of the op it sends. Not yet seen
+  on the TV.
 - Not done: scaled Text's Evas map and a shown `Modal` on the TV (the Home demo has only the
   empty modal layer), and signing in CI, which waits for the release workflow (Phase 5).
+
+Phase 2, 2026-11-30 (foundations):
+
+- Done: `design-system/foundations.ts` (tokens for `StyleSheet`: space, radius, type roles,
+  control sizes and focus ring as rems, durations in ms, easings as `Easing.bezier`); `Text` and `Heading` on
+  react-native's `Text` (roles: `paragraph`, `heading` with `aria-level`, `strong`, `emphasis`);
+  `Icon` on a `View` (SVG on the web; on the TV the build's masks, tinted with `tintColor`); a
+  `FocusOutline` component. The TV runtime gained rem lengths, `tintColor` on `Image` and `res:`
+  uris for the app's own files. `platform.ts` has `webStyle` for the CSS react-native-web needs around
+  not-yet-migrated parents (a paragraph's `display: block`, `textAlign: 'end'`, an icon's
+  `1em`).
+- Checked: the frontend's unit tests; the stories in a browser (sizes, weights, colours, clamping
+  and the outline as computed styles, at web and TV density); the Storybook play tests and
+  visual snapshots; a .NET test that runs the foundations in Jint and checks
+  the type sizes, the icon mask and the outline's frame.
+- Changed on the web: `Text` with `as="span"` outside another `Text` is an inline `div`, since
+  react-native-web only makes spans inside Text (one hint in Sources became a `div` around a
+  paragraph, not a `p` around it); text keeps newlines (react-native-web's `pre-wrap`); `as`
+  no longer takes `label` or `small` (unused).
+- Not done: the rest of Phase 2 (controls, browse pieces, layout), the TV story runner (done
+  later the same day, below), and seeing the foundations on the TV.
+
+Phase 2, 2026-11-30 (controls: Button and IconButton):
+
+- Done: `Button` and `IconButton` share `action/Action.tsx`'s `ActionBase`, a `Pressable` with
+  `StyleSheet` classes (sizes, fills, tones, the outlined edge: an inset shadow on the web, a
+  1-point border on the TV). They take `onPress` instead of `onClick` (a codemod renamed 122
+  callers; Menu's trigger props too). The spinner, the touch target and the tooltip are platform
+  files (`.web.tsx` / `.web.ts`, preferred by Vite; the TV's esbuild takes the base file):
+  `ProgressSpinner`, a CSS `::after` and the floating tooltip on the web; `ActivityIndicator`,
+  nothing and nothing yet on the TV.
+- Web details: react-native-web renders `role="button"` as a `<button>` but other roles (`tab`)
+  as a `<div>`, writes `type="button"` and its own `aria-disabled`; `Action.tsx` sets `type` and a
+  caller's `aria-disabled` (focusable but unavailable) on the element after render. `data-focused`
+  stays (as `dataSet`) for the DOM navigation layer until Phase 3.
+- Tests: react-native-web puts border longhands on every view, and jsdom validated each one with
+  css-tree on every computed style, building an error per miss; a page of buttons took 10 times
+  as long (Search's keyboard test: 0.4 s → 4.7 s). `setupTests.ts` caches that check per value
+  (1.6 s).
+- Checked: the frontend's unit tests, Storybook play tests and visual snapshots, the stories in a
+  browser, and a .NET test that runs Button and IconButton in Jint (sizes, type, colours, edge,
+  icon mask, focused fill).
+- Not done: chip, choice, field, menu, option-list and dialog; NavRail, ProgressButton, Select and
+  Badge still use `action.css`. Not yet seen on the TV.
+
+Phase 2, 2026-11-30 (the TV's Storybook):
+
+- Done: `tizen/js/storybook`, the story runner as a Storybook for the TV
+  (`tizen/build.sh run tizen/js/storybook/entry.tsx`). A list of stories driven by the remote,
+  the focused one rendered beside it, OK for full screen, Back to the list; `STORY=<id>` opens one
+  story by its Storybook id. It bundles the frontend's own story files: those whose meta or story
+  has the `tv` tag (`tizen/js/stories.mjs`, the `tv-stories` module), read as CSF (`csf.tsx`:
+  ids, names, args, `render`, decorators, `!tv` to leave a story out). `storybook/test` is a stub;
+  play functions stay web-only. Story helpers have a React Native version for the TV
+  (`storyHelpers.tsx`; the web's are `storyHelpers.web.tsx`, unchanged), with the over-media
+  artwork as an `experimental_gradients` layer; `NavigationStage` is a passthrough until this
+  plan's Phase 3.
+- Tagged: Text, Icon, FocusOutline, Button and IconButton (not Button's VirtualFocus or
+  IconButton's tooltip stories). Their stories lost their DOM wrappers (`div`, `Stack`, `Inline`)
+  for `View`s, unchanged on the web.
+- Checked: `JsHostTests` pages through every tagged story in Jint and fails on any error, and
+  opens one from the config; the `.tpk` builds with it. Not yet run on the TV.
+- Not done: TV screenshots (`ecore_evas` buffer capture), and a faster loop than reinstalling the
+  app for each change.
 
 ## Open questions
 

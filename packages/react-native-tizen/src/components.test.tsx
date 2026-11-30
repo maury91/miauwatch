@@ -73,6 +73,20 @@ const event = (name: string, ...args: unknown[]) => flushSync(() => hostEvent(na
 
 const timings = () => host.ops.filter(op => op[0] === 't') as ['t', number, number, ...unknown[]][];
 
+describe('rem lengths', () => {
+  it('sends rems as points (24 per rem), and other strings as they are', () => {
+    render(
+      <View style={{ padding: '1.5rem', width: '50%', borderRadius: '0.25rem' }}>
+        <Text style={{ fontSize: '2rem', lineHeight: '2.4rem' }}>Title</Text>
+      </View>
+    );
+    const [view] = all().filter(n => n.type === 'View');
+    expect(view!.props).toEqual({ padding: 36, width: '50%', borderRadius: 6 });
+    const [text] = all().filter(n => n.type === 'Text');
+    expect(text!.props).toMatchObject({ fontSize: 48, lineHeight: 57.6 });
+  });
+});
+
 describe('transforms', () => {
   it('sends scale as scaleX and scaleY, numbers or animated', () => {
     const value = new Animated.Value(1);
@@ -85,6 +99,25 @@ describe('transforms', () => {
     const [, fixed, animated] = all().filter(n => n.type === 'View');
     expect(fixed!.props).toEqual({ scaleX: 1.2, scaleY: 1.2, translateX: 4 });
     expect(animated!.props).toEqual({ scaleX: expect.stringMatching(/^@\d+$/), scaleY: 2 });
+  });
+});
+
+describe('Animated.spring', () => {
+  it('runs as a native timing that overshoots, and reports where it ended', () => {
+    const value = new Animated.Value(0);
+    const done = vi.fn();
+    Animated.spring(value, { toValue: 10, delay: 50, useNativeDriver: true }).start(done);
+    flushQueued();
+    const [op] = timings();
+    const [, animation, , to, duration, frames, delay] = op!;
+    expect(to).toBe(10);
+    expect(delay).toBe(50);
+    expect(duration).toBeGreaterThan(1000);
+    expect((frames as number[])[0]).toBe(0);
+    expect(Math.max(...(frames as number[]))).toBeGreaterThan(1);
+    hostEvent('__hostAnimationEnd', animation, true, 10);
+    expect(done).toHaveBeenCalledWith({ finished: true });
+    expect(value.__getValue()).toBe(10);
   });
 });
 

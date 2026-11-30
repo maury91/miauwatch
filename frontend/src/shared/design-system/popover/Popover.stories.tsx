@@ -112,7 +112,7 @@ function AudioPopover() {
                 label="Audio"
                 icon={<AudioIcon />}
                 navId="audio"
-                onClick={() => setOpen(value => !value)}
+                onPress={() => setOpen(value => !value)}
               />
             )}
           >
@@ -121,12 +121,12 @@ function AudioPopover() {
               <span id="audio-tracks-label" hidden>
                 Audio tracks
               </span>
-              <Button fullWidth navId="done" onClick={() => setOpen(false)}>
+              <Button fullWidth navId="done" onPress={() => setOpen(false)}>
                 Done
               </Button>
             </Stack>
           </Popover>
-          <Button navId="next" onClick={() => setNextPresses(count => count + 1)}>
+          <Button navId="next" onPress={() => setNextPresses(count => count + 1)}>
             Next episode
           </Button>
         </Stack>
@@ -196,7 +196,7 @@ function QuickSettings() {
   return (
     <div style={{ minHeight: '14rem' }}>
       <Stack direction="row" gap="sm" justify="between">
-        <Button onClick={() => setPresses(count => count + 1)}>{`Pressed ${presses}`}</Button>
+        <Button onPress={() => setPresses(count => count + 1)}>{`Pressed ${presses}`}</Button>
         <Popover
           open={open}
           onDismiss={() => setOpen(false)}
@@ -204,7 +204,7 @@ function QuickSettings() {
           title="Playback speed"
           align="end"
           trigger={triggerProps => (
-            <Button {...triggerProps} onClick={() => setOpen(value => !value)}>
+            <Button {...triggerProps} onPress={() => setOpen(value => !value)}>
               Speed
             </Button>
           )}

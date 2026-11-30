@@ -1,14 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { StyleSheet, View } from 'react-native';
 import { expect, within } from 'storybook/test';
 
-import { Stack } from '../layout/Stack';
+import { rem, space } from '../foundations';
 import { SurfaceStage } from '../storyHelpers';
 import { typeScale } from '../tokens';
 import { Heading, Text } from './Text';
 
 const meta = {
   title: 'Design System/Foundations/Text',
-  tags: ['autodocs'],
+  tags: ['autodocs', 'tv'],
   component: Text,
   parameters: {
     layout: 'padded',
@@ -37,13 +38,13 @@ const roles = Object.keys(typeScale) as (keyof typeof typeScale)[];
 /** Every role of the type scale. */
 export const Roles: Story = {
   render: () => (
-    <Stack gap="sm">
+    <View style={styles.roles}>
       {roles.map(role => (
         <Text key={role} variant={role}>
           {`${role} · The quick brown fox jumps over the lazy dog`}
         </Text>
       ))}
-    </Stack>
+    </View>
   ),
 };
 
@@ -53,21 +54,21 @@ const synopsis =
 /** Headings keep their level and pick a look; tones and truncation. */
 export const HeadingsTonesAndTruncation: Story = {
   // The disabled tone is for unavailable items, exempt from contrast (WCAG 1.4.3)
-  parameters: { a11y: { context: { exclude: ['[data-tone="disabled"]'] } } },
+  parameters: { a11y: { context: { exclude: ['#disabled-sample'] } } },
   render: () => (
-    <div style={{ maxWidth: '24rem' }}>
-      <Stack gap="md">
-        <Heading level={1}>Level 1, the title role</Heading>
-        <Heading level={2}>Level 2, the heading role</Heading>
-        <Heading level={2} variant="display">
-          Level 2 that looks like a display
-        </Heading>
-        <Text tone="secondary">Secondary: helper text, essential or not.</Text>
-        <Text tone="disabled">Disabled: an unavailable item.</Text>
-        <Text maxLines={1}>{synopsis}</Text>
-        <Text maxLines={2}>{synopsis}</Text>
-      </Stack>
-    </div>
+    <View style={styles.samples}>
+      <Heading level={1}>Level 1, the title role</Heading>
+      <Heading level={2}>Level 2, the heading role</Heading>
+      <Heading level={2} variant="display">
+        Level 2 that looks like a display
+      </Heading>
+      <Text tone="secondary">Secondary: helper text, essential or not.</Text>
+      <Text tone="disabled" id="disabled-sample">
+        Disabled: an unavailable item.
+      </Text>
+      <Text maxLines={1}>{synopsis}</Text>
+      <Text maxLines={2}>{synopsis}</Text>
+    </View>
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -82,3 +83,8 @@ export const HeadingsTonesAndTruncation: Story = {
     await expect(oneLine.scrollWidth).toBeGreaterThan(oneLine.clientWidth);
   },
 };
+
+const styles = StyleSheet.create({
+  roles: { gap: space.sm },
+  samples: { maxWidth: rem(24), gap: space.md },
+});

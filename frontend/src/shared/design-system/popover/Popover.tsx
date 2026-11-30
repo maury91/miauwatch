@@ -18,7 +18,7 @@ import { SurfaceContextProvider } from '../surface';
 import * as styles from './popover.css';
 import { isInNestedPopover, isTopPopover, pushPopover } from './popoverStack';
 
-/** Props for the element that opens the popover; the feature's own `onClick` toggles `open`. */
+/** Props for the element that opens the popover; the feature's own `onPress` toggles `open`. */
 export interface PopoverTriggerProps {
   ref: Ref<HTMLButtonElement>;
   'aria-haspopup': 'dialog';
@@ -27,7 +27,7 @@ export interface PopoverTriggerProps {
 }
 
 export interface PopoverProps {
-  /** Shown while true; the feature opens it from the trigger's `onClick` or anywhere else. */
+  /** Shown while true; the feature opens it from the trigger's `onPress` or anywhere else. */
   open: boolean;
   /** Back, a press outside or (non-modal) Tab leaving it ask to close; the feature sets `open`. */
   onDismiss: () => void;

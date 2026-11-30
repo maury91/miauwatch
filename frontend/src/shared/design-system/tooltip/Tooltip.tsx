@@ -1,6 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
-
-import * as styles from './tooltip.css';
+import type { ReactNode } from 'react';
 
 export interface TooltipProps {
   /** Short, non-essential description. Comes from the feature (translated there). */
@@ -18,51 +16,10 @@ export interface TooltipProps {
 }
 
 /**
- * A non-interactive description next to its anchor, shown while the anchor holds focus. It never
- * joins the focus tree. Escape hides it without moving focus or activating anything; it shows
- * again the next time the anchor is focused. Never the only way to learn what a critical action
- * does, including on touch.
+ * The TV's Tooltip, until the tooltip moves to React Native (Phase 2's browse pieces): the anchor
+ * alone. Browsers get Tooltip.web.tsx. A tooltip is never the only way to learn what an action
+ * does, so nothing is lost but the hint.
  */
-export function Tooltip({
-  content,
-  open,
-  placement = 'top',
-  align = 'center',
-  id,
-  children,
-}: TooltipProps) {
-  const [dismissed, setDismissed] = useState(false);
-  // Leaving the anchor resets the dismissal
-  if (!open && dismissed) setDismissed(false);
-  const shown = open && !dismissed;
-
-  useEffect(() => {
-    if (!shown) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      // Escape is spent on the tooltip, not on Back
-      event.preventDefault();
-      event.stopPropagation();
-      setDismissed(true);
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [shown]);
-
-  return (
-    <span
-      className={styles.anchor}
-      data-open={shown || undefined}
-      data-placement={placement}
-      data-align={align}
-    >
-      {children}
-      <span className={styles.rail} aria-hidden={!shown || undefined}>
-        <span id={id} role="tooltip" className={styles.bubble}>
-          {content}
-        </span>
-        <span className={styles.pointer} />
-      </span>
-    </span>
-  );
+export function Tooltip({ children }: TooltipProps) {
+  return <>{children}</>;
 }
