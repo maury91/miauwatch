@@ -39,6 +39,8 @@ export function ActivityIndicator({
 
   useEffect(() => {
     if (!animating) return;
+    // The timing resets to the value it was made from: after a stop part way, that's not 0.
+    value.setValue(0);
     const loop = Animated.loop(
       Animated.timing(value, {
         toValue: 1,

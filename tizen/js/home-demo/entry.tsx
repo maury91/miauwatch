@@ -584,7 +584,10 @@ function Login({ onSession }: { onSession: (session: string) => void }) {
     let retry: ReturnType<typeof setTimeout> | undefined;
     backendClient.api.auth.qr
       .$post()
-      .then(r => r.json() as Promise<QrLoginResponse>)
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json() as Promise<QrLoginResponse>;
+      })
       .then(data => {
         failures.current = 0;
         setCode({ data, url: qrApprovalUrl(data.approvalPath) });

@@ -356,7 +356,14 @@ namespace Miauwatch.Tv
             image.Color = new Color(255, 255, 255, (int)Math.Round(255 * opacity));
             var key = spec + "@" + f.Width + "x" + f.Height;
             Show(image, visible && _drawnGradient == key);
-            if (_drawnGradient == key || _pendingGradient == key || f.Width <= 0 || f.Height <= 0) return;
+            if (_pendingGradient == key) return;
+            if (_drawnGradient == key || f.Width <= 0 || f.Height <= 0)
+            {
+                // Back to the drawn one (or nothing to draw): a rasterization still running for
+                // another key must not replace it when it lands.
+                _pendingGradient = null;
+                return;
+            }
             _pendingGradient = key;
             var path = _views.GradientPath(key);
             int w = f.Width, h = f.Height;
@@ -380,7 +387,12 @@ namespace Miauwatch.Tv
                 EcoreMainloop.PostAndWakeUp(async () =>
                 {
                     if (_destroyed || _pendingGradient != key) return;
-                    if (!await image.LoadAsync(path) || _destroyed || _pendingGradient != key) return;
+                    if (!await image.LoadAsync(path))
+                    {
+                        if (_pendingGradient == key) _pendingGradient = null;
+                        return;
+                    }
+                    if (_destroyed || _pendingGradient != key) return;
                     _drawnGradient = key;
                     if (task.Result > 50) _views.Log("gradient " + w + "x" + h + " ready in " + task.Result.ToString("0") + " ms");
                     if (_visible) image.Show();
@@ -430,7 +442,13 @@ namespace Miauwatch.Tv
             var uri = _node.Str("uri") ?? "";
             _image.Color = new Color(255, 255, 255, (int)Math.Round(255 * opacity * _node.ImageAlpha));
             Show(_image, visible && _drawnUri == uri);
-            if (_drawnUri == uri || _pendingUri == uri || uri.Length == 0) return;
+            if (_pendingUri == uri) return;
+            if (_drawnUri == uri || uri.Length == 0)
+            {
+                // A download still running for another uri must not replace this one.
+                _pendingUri = null;
+                return;
+            }
             // Drawn only once loaded; a failed download or load lets a later paint try again.
             _pendingUri = uri;
             var image = _image;

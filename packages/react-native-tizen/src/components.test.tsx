@@ -142,6 +142,29 @@ describe('Animated.loop', () => {
   });
 });
 
+describe('Animated.loop restarts', () => {
+  it('lets a run from before a restart end only its own start', () => {
+    const value = new Animated.Value(0);
+    const loop = Animated.loop(
+      Animated.timing(value, { toValue: 1, duration: 100, useNativeDriver: true })
+    );
+    const first = vi.fn();
+    const second = vi.fn();
+    loop.start(first);
+    flushQueued();
+    loop.stop();
+    loop.start(second);
+    flushQueued();
+    expect(timings()).toHaveLength(2);
+    // The first run's timing lands as finished after the restart.
+    hostEvent('__hostAnimationEnd', timings()[0]![1], true, 1);
+    flushQueued();
+    expect(first).toHaveBeenCalledWith({ finished: false });
+    expect(second).not.toHaveBeenCalled();
+    expect(timings()).toHaveLength(2);
+  });
+});
+
 describe('ActivityIndicator', () => {
   it('draws eight dots driven by one native loop', () => {
     render(<ActivityIndicator size="large" color="red" />);
@@ -293,6 +316,28 @@ describe('TextInput', () => {
     expect(texts()).toEqual(['c x']);
   });
 
+  it('focuses one input at a time, autoFocus included', () => {
+    const a = createRef<TextInputHandle>();
+    const b = createRef<TextInputHandle>();
+    const focusA = vi.fn();
+    const blurA = vi.fn();
+    render(
+      <View>
+        <TextInput ref={a} autoFocus onFocus={focusA} onBlur={blurA} />
+        <TextInput ref={b} defaultValue="" placeholder="b" />
+      </View>
+    );
+    flushQueued();
+    expect(focusA).toHaveBeenCalledTimes(1);
+    expect(a.current!.isFocused()).toBe(true);
+
+    flushSync(() => b.current!.focus());
+    expect(a.current!.isFocused()).toBe(false);
+    expect(blurA).toHaveBeenCalledTimes(1);
+    event('__hostKey', 'q');
+    expect(texts()).toEqual(['', 'q']);
+  });
+
   it('hides secure text', () => {
     render(<TextInput defaultValue="1234" secureTextEntry />);
     expect(texts()).toEqual(['••••']);
@@ -389,5 +434,30 @@ describe('FlatList windowing', () => {
     // The end is now at 4920: items 49–59 are on screen.
     expect(texts().slice(-11)).toEqual(data.slice(49, 60));
     expect(host.ops).toContainEqual(['x', expect.any(Number), -(6000 - 1080)]);
+  });
+
+  it('stops counting a footer once it is removed', () => {
+    const ref = createRef<FlatListHandle>();
+    const element = (footer: boolean) => (
+      <FlatList
+        ref={ref}
+        data={data}
+        renderItem={({ item }) => <Text>{item}</Text>}
+        getItemLayout={(_, index) => ({ length: 100, offset: 100 * index, index })}
+        windowSize={1}
+        ListFooterComponent={footer ? <Text>Footer</Text> : null}
+      />
+    );
+    render(element(true));
+    flushSync(() => ref.current!.scrollToEnd({ animated: false }));
+    const footer = all().find(n => n.props.onLayout && n.children[0]?.props.text === 'Footer')!;
+    flushSync(() => hostEvent('__hostLayout', footer.id, 0, 0, 1920, 500));
+    flushSync(() => ref.current!.scrollToEnd({ animated: false }));
+    expect(host.ops).toContainEqual(['x', expect.any(Number), -(10500 - 1080)]);
+
+    render(element(false));
+    host.reset();
+    flushSync(() => ref.current!.scrollToEnd({ animated: false }));
+    expect(host.ops).toContainEqual(['x', expect.any(Number), -(10000 - 1080)]);
   });
 });

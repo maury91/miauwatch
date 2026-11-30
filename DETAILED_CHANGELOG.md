@@ -105,7 +105,8 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
   - a background or corner cap is remade when `borderRadius` changes;
   - a clipper that changes shape (a mask's size) moves every object it clipped to the new one, and hides once nothing it clips is left;
   - images and gradients that fail to download, load or rasterize are tried again on a later paint, and a gradient removed while rasterizing no longer shows when it lands;
-  - `resizeMode` changes apply to an existing image, and `fadeDuration: 0` shows an image at once (`ShadowTree.FadeInImage` returns whether it fades).
+  - `resizeMode` changes apply to an existing image, and `fadeDuration: 0` shows an image at once (`ShadowTree.FadeInImage` returns whether it fades);
+  - going back to the drawn image or gradient drops a pending one, so the superseded download or rasterization can't replace it when it lands.
 
   Also:
   - `numberOfLines` caps unwrapped text too;
@@ -121,9 +122,12 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
   - `FlatList` clamps its offset when the content shrinks, for both the window and the scroll view;
   - `Animated.loop` schedules an iteration that finished inside its own `start()` instead of recursing, so `loop(parallel([]))` can't overflow the stack;
   - a `Modal` keeps Back while it animates out, without calling `onRequestClose` again;
-  - portals into the modal layer share one container object, so a re-rendered `Modal` no longer remounts its content.
+  - portals into the modal layer share one container object, so a re-rendered `Modal` no longer remounts its content;
+  - a run of `Animated.loop` from before a restart ends only its own `start()`, and `ActivityIndicator` restarts its loop from 0;
+  - a removed `FlatList` header or footer no longer counts in the content's length;
+  - only one `TextInput` is focused at a time (focusing another blurs it), and `autoFocus` calls `onFocus`.
 
-  The demo retries a failed row on its own (2 s, then 4 s) and a failed QR request three times, then on OK.
+  The demo retries a failed row on its own (2 s, then 4 s) and a failed QR request (an error status included) three times, then on OK.
 
   The benchmark starts on the demo's `home ready` (the first three rows loaded) instead of its first render, and reports `bench: skipped` when Home has no rows.
 

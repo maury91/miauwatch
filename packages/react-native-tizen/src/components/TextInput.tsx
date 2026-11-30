@@ -33,6 +33,9 @@ export interface TextInputProps {
   testID?: string;
 }
 
+// The focused input, if any: only one takes keys. Focusing another blurs it.
+let active: { blur(): void } | null = null;
+
 const SUBMIT_KEYS = new Set(['Return', 'KP_Enter']);
 const NAMED_CHARACTERS: Record<string, string> = { space: ' ' };
 
@@ -60,8 +63,9 @@ export function TextInput({
   testID,
 }: TextInputProps) {
   const [own, setOwn] = useState(defaultValue);
-  const [focused, setFocused] = useState(autoFocus && editable);
-  const focusedNow = useRef(focused);
+  // autoFocus focuses on mount, through focus(), so onFocus runs and any other input blurs.
+  const [focused, setFocused] = useState(false);
+  const focusedNow = useRef(false);
   const text = value ?? own;
   const outer = useRef<HostInstance>(null);
   const latest = useRef({ text, onChangeText, onSubmitEditing, maxLength, onFocus, onBlur });
@@ -72,12 +76,31 @@ export function TextInput({
     latest.current.onChangeText?.(next);
   };
 
+  const self = useRef<{ blur(): void } | null>(null);
+  self.current ??= { blur: () => latestSetFocus.current(false) };
   const setFocus = (next: boolean) => {
     if ((next && !editable) || focusedNow.current === next) return;
+    if (next) {
+      const previous = active;
+      active = self.current;
+      previous?.blur();
+    } else if (active === self.current) {
+      active = null;
+    }
     focusedNow.current = next;
     setFocused(next);
     (next ? latest.current.onFocus : latest.current.onBlur)?.();
   };
+
+  const latestSetFocus = useRef(setFocus);
+  latestSetFocus.current = setFocus;
+
+  useEffect(() => {
+    if (autoFocus) setFocus(true);
+    return () => {
+      if (active === self.current) active = null;
+    };
+  }, []);
 
   useImperativeHandle(ref, () => ({
     measure: callback => outer.current?.measure(callback),

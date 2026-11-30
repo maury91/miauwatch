@@ -328,6 +328,11 @@ function loop(animation: CompositeAnimation, config: LoopConfig = {}): Composite
         if (resetBeforeIteration) animation.reset();
         let starting = true;
         animation.start(({ finished }) => {
+          // A run from before a restart ends only its own start().
+          if (started !== generation) {
+            callback?.({ finished: false });
+            return;
+          }
           if (!finished || stopped) {
             callback?.({ finished: false });
             return;

@@ -142,6 +142,12 @@ export function FlatList<T>({
   const axis = (event: LayoutChangeEvent) =>
     horizontal ? event.nativeEvent.layout.width : event.nativeEvent.layout.height;
 
+  // A removed header or footer takes no space (and is measured afresh if it comes back).
+  const headerElement = element(ListHeaderComponent);
+  const footerElement = element(ListFooterComponent);
+  if (!headerElement) ends.current.header = 0;
+  if (!footerElement) ends.current.footer = 0;
+
   // Each item's start (from the first item) and length.
   const starts: number[] = new Array(items.length);
   const lengths: number[] = new Array(items.length);
@@ -265,8 +271,6 @@ export function FlatList<T>({
     children.push(spacer(itemsLength - starts[next]!, horizontal, 'after'));
   }
 
-  const headerElement = element(ListHeaderComponent);
-  const footerElement = element(ListFooterComponent);
   const endListener = (end: 'header' | 'footer') => (event: LayoutChangeEvent) => {
     const length = axis(event);
     if (ends.current[end] === length) return;
