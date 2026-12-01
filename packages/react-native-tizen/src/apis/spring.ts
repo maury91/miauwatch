@@ -50,20 +50,27 @@ function fromBouncinessAndSpeed(bounciness: number, speed: number) {
   };
 }
 
-/** Stiffness, damping and mass from whichever of React Native's three forms the config uses. */
+/**
+ * Stiffness, damping and mass from whichever of React Native's three forms the config uses, in
+ * React Native's order: physical when any of stiffness, damping or mass is given, then bounciness
+ * and speed, else tension and friction (Origami's 40 and 7 when none is given).
+ */
 export function springParameters(config: SpringConfig) {
-  const mass = config.mass ?? 1;
-  if (config.bounciness !== undefined || config.speed !== undefined) {
-    return { ...fromBouncinessAndSpeed(config.bounciness ?? 8, config.speed ?? 12), mass };
-  }
-  if (config.tension !== undefined || config.friction !== undefined) {
+  if (config.stiffness !== undefined || config.damping !== undefined || config.mass !== undefined) {
     return {
-      stiffness: stiffnessFromOrigami(config.tension ?? 40),
-      damping: dampingFromOrigami(config.friction ?? 7),
-      mass,
+      stiffness: config.stiffness ?? 100,
+      damping: config.damping ?? 10,
+      mass: config.mass ?? 1,
     };
   }
-  return { stiffness: config.stiffness ?? 100, damping: config.damping ?? 10, mass };
+  if (config.bounciness !== undefined || config.speed !== undefined) {
+    return { ...fromBouncinessAndSpeed(config.bounciness ?? 8, config.speed ?? 12), mass: 1 };
+  }
+  return {
+    stiffness: stiffnessFromOrigami(config.tension ?? 40),
+    damping: dampingFromOrigami(config.friction ?? 7),
+    mass: 1,
+  };
 }
 
 /**

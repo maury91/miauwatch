@@ -31,6 +31,34 @@ describe('Action on the web', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps cancelling clicks while loading after a role change replaces its element', () => {
+    const onSubmit = vi.fn((event: Event) => event.preventDefault());
+    const form = (role: 'tab' | 'button') => (
+      <form onSubmit={event => onSubmit(event.nativeEvent)}>
+        <Button type="submit" role={role} loading>
+          Save
+        </Button>
+      </form>
+    );
+    const { rerender } = render(form('tab'));
+    expect(screen.getByRole('tab', { name: 'Save' }).tagName).toBe('DIV');
+    rerender(form('button'));
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(button.tagName).toBe('BUTTON');
+    expect(button).toHaveAttribute('type', 'submit');
+    fireEvent.click(button);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('shows a text-only spinner over its hidden label, so it keeps its size', () => {
+    render(<Button loading>Save</Button>);
+    const label = screen.getByText('Save');
+    expect(getComputedStyle(label).opacity).toBe('0');
+    const spinner = screen.getByRole('button', { name: 'Save' }).querySelector('[aria-hidden]');
+    expect(spinner).not.toBeNull();
+    expect(getComputedStyle(spinner!).position).toBe('absolute');
+  });
+
   it('presses a tab once on Space or Enter, outside a navigation layer', () => {
     const onPress = vi.fn();
     render(
@@ -51,6 +79,26 @@ describe('Action on the web', () => {
     fireEvent.keyDown(tab, { key: 'Enter' });
     fireEvent.keyUp(tab, { key: 'Enter' });
     expect(onPress).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels a Space press when focus leaves before the release', () => {
+    const onPress = vi.fn();
+    render(
+      <Button role="tab" tabIndex={-1} onPress={onPress}>
+        Seasons
+      </Button>
+    );
+    const tab = screen.getByRole('tab', { name: 'Seasons' });
+    fireEvent.keyDown(tab, { key: ' ' });
+    fireEvent.blur(tab);
+    fireEvent.focus(tab);
+    fireEvent.keyUp(tab, { key: ' ' });
+    expect(onPress).not.toHaveBeenCalled();
+
+    // The next uninterrupted press still counts, once
+    fireEvent.keyDown(tab, { key: ' ' });
+    fireEvent.keyUp(tab, { key: ' ' });
+    expect(onPress).toHaveBeenCalledTimes(1);
   });
 
   it('mirrors DOM focus onto a tab out of the Tab order, as onto a <button>', () => {

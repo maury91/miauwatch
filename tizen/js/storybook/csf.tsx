@@ -57,15 +57,22 @@ export function sanitize(text: string): string {
     .replace(/-+$/, '');
 }
 
-/** Storybook's export name → story name: `StatesOnSolid` → `States On Solid`. */
+/**
+ * Storybook's export name → story name (storybook/internal/csf `toStartCaseStr`):
+ * `StatesOnSolid` → `States On Solid`, `Size2xl` → `Size 2 Xl`.
+ */
 export function storyNameFromExport(key: string): string {
-  const words = key
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .replace(/([a-zA-Z])(\d)/g, '$1 $2')
-    .replace(/[_-]+/g, ' ')
+  return key
+    .replace(/_/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\./g, ' ')
+    .replace(/([^\n])([A-Z])([a-z])/g, '$1 $2$3')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([a-z])(\d)/gi, '$1 $2')
+    .replace(/(\d)([a-z])/gi, '$1 $2')
+    .replace(/(\s|^)(\w)/g, (_, space: string, letter: string) => space + letter.toUpperCase())
+    .replace(/ +/g, ' ')
     .trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 const matches = (name: string, pattern: string[] | RegExp | undefined) =>
@@ -73,7 +80,9 @@ const matches = (name: string, pattern: string[] | RegExp | undefined) =>
     ? undefined
     : Array.isArray(pattern)
       ? pattern.includes(name)
-      : pattern.test(name);
+      : // As Storybook does: `match` starts from the beginning even for a global expression,
+        // where `test` would carry on from the last match's end
+        name.match(pattern) !== null;
 
 const list = <T,>(value: T | T[] | undefined): T[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -122,6 +131,32 @@ export function tvStories(files: readonly StoryFile[]): Story[] {
   return stories;
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Parameters as Storybook combines them (`combineParameters`): plain objects merge key by key, so
+ * a story overriding one field keeps the meta's others; anything else (arrays included) replaces,
+ * and an undefined value leaves the inherited one.
+ */
+export function mergeParameters(
+  ...sets: (Record<string, unknown> | undefined)[]
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const set of sets)
+    for (const [key, value] of Object.entries(set ?? {})) {
+      if (value === undefined) continue;
+      const inherited = merged[key];
+      merged[key] =
+        isPlainObject(value) && isPlainObject(inherited)
+          ? mergeParameters(inherited, value)
+          : isPlainObject(value)
+            ? mergeParameters(value)
+            : value;
+    }
+  return merged;
+}
+
 function renderStory(
   meta: Meta,
   story: Annotations,
@@ -131,7 +166,7 @@ function renderStory(
   const context: Context = {
     ...names,
     args,
-    parameters: { ...meta.parameters, ...story.parameters },
+    parameters: mergeParameters(meta.parameters, story.parameters),
   };
   const render: Render =
     story.render ??

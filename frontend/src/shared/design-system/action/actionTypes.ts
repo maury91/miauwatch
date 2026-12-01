@@ -23,8 +23,8 @@ export interface ActionStateProps {
    */
   selected?: boolean;
   /**
-   * Busy: the icon slot shows a spinner, focus and size stay, and activation is ignored until it
-   * ends. Use `disabled` only for actions that are unavailable.
+   * Busy: the icon slot shows a spinner (text alone, in place of the label), focus and size stay,
+   * and activation is ignored until it ends. Use `disabled` only for actions that are unavailable.
    */
   loading?: boolean;
 }

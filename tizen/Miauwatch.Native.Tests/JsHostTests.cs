@@ -210,6 +210,7 @@ namespace Miauwatch.Native.Tests
             Assert.DoesNotContain("design-system-controls-button--virtual-focus", shown);
             Assert.Equal(shown.Count, shown.Distinct().Count());
             // In each file's source order, as on the web
+            Assert.Contains("design-system-controls-button--playground", shown);
             Assert.True(shown.IndexOf("design-system-controls-button--playground") < shown.IndexOf("design-system-controls-button--states-on-solid"));
         }
 

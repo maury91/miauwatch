@@ -118,7 +118,8 @@ describe('Animated.spring', () => {
     const [, animation, , to, duration, frames, delay] = op!;
     expect(to).toBe(10);
     expect(delay).toBe(50);
-    expect(duration).toBeGreaterThan(1000);
+    // React Native's default spring (Origami tension 40, friction 7) settles in under a second
+    expect(duration).toBeGreaterThan(500);
     expect((frames as number[])[0]).toBe(0);
     expect(Math.max(...(frames as number[]))).toBeGreaterThan(1);
     hostEvent('__hostAnimationEnd', animation, true, 10);

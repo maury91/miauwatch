@@ -153,9 +153,17 @@ export function ActionBase({
             ? 'onFocus'
             : 'rest';
         const content = toneColor[tone];
+        // Text alone: the spinner takes the label's place, which keeps its room (hidden), so the
+        // action doesn't change size
+        const spinnerOverLabel = loading && !icon && label !== undefined;
         return (
           <>
-            {(loading || icon) && (
+            {spinnerOverLabel && (
+              <View aria-hidden style={[styles.spinnerOverLabel, iconTones[tone]]}>
+                <ActionSpinner size={metrics.icon} color={content} />
+              </View>
+            )}
+            {(icon || (loading && label === undefined)) && (
               <View
                 aria-hidden
                 style={[
@@ -177,7 +185,12 @@ export function ActionBase({
             {label !== undefined && (
               <Text
                 numberOfLines={Platform.OS === 'web' ? undefined : 1}
-                style={[typeRoles[metrics.text], styles.label, labelTones[tone]]}
+                style={[
+                  typeRoles[metrics.text],
+                  styles.label,
+                  labelTones[tone],
+                  spinnerOverLabel && styles.hiddenLabel,
+                ]}
               >
                 {label}
               </Text>
@@ -245,45 +258,46 @@ function lookOf({
  *   when `disabled` goes from true to false; this effect runs after and sets it again.
  * - Space on a host that isn't a `<button>` (a tab renders a `<div>`): it presses only on Enter
  *   there. Inside the navigation layer Space never reaches it: the layer confirms with it first.
- * Layout effects, so the attributes match the commit before anything can click.
+ * All of it is attached from the ref callback, so it follows the host when React replaces it
+ * (a `role` change swaps a `<div>` for a `<button>`), and reads the latest props; a layout effect
+ * writes the attributes again when those change, before anything can click.
  */
-function useWebAttributes({
-  type,
-  loading,
-  ariaDisabled,
-  disabled,
-}: {
+function useWebAttributes(props: {
   type: 'button' | 'submit';
   loading: boolean;
   ariaDisabled: boolean;
   disabled: boolean;
 }) {
+  const latest = useRef(props);
+  latest.current = props;
   const element = useRef<HTMLElement | null>(null);
+  /** Takes the listeners off the host they were added to. */
+  const detach = useRef<(() => void) | null>(null);
+  const { type, ariaDisabled, disabled } = props;
+
   useLayoutEffect(() => {
-    const node = element.current;
-    if (Platform.OS !== 'web' || !node) return;
-    if (node instanceof HTMLButtonElement) node.setAttribute('type', type);
-    if (ariaDisabled) node.setAttribute('aria-disabled', 'true');
-    // Disabled, the attribute is react-native-web's
-    else if (!disabled) node.removeAttribute('aria-disabled');
+    if (Platform.OS === 'web' && element.current) writeAttributes(element.current, latest.current);
   }, [type, ariaDisabled, disabled]);
 
-  useLayoutEffect(() => {
-    const node = element.current;
-    if (Platform.OS !== 'web' || !node || !loading) return;
-    // Its form isn't submitted (`onPress` is already off)
-    const cancel = (event: Event) => event.preventDefault();
-    node.addEventListener('click', cancel);
-    return () => node.removeEventListener('click', cancel);
-  }, [loading]);
+  // Called with null, or straight with the next host: either way the last one is let go first
+  // (the merged ref drops a returned cleanup)
+  return useCallback((node: HTMLElement | null) => {
+    detach.current?.();
+    detach.current = null;
+    element.current = node;
+    if (Platform.OS !== 'web' || !node) return;
+    writeAttributes(node, latest.current);
 
-  useLayoutEffect(() => {
-    const node = element.current;
-    if (Platform.OS !== 'web' || !node || node instanceof HTMLButtonElement || disabled) return;
+    // Busy, its form isn't submitted (`onPress` is already off)
+    const onClick = (event: Event) => {
+      if (latest.current.loading) event.preventDefault();
+    };
     let spaceDown = false;
+    const spacePresses = () => !(node instanceof HTMLButtonElement) && !latest.current.disabled;
     const isSpace = (event: KeyboardEvent) => event.key === ' ' || event.key === 'Spacebar';
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isSpace(event) || event.target !== node || event.defaultPrevented) return;
+      if (!spacePresses() || !isSpace(event) || event.target !== node || event.defaultPrevented)
+        return;
       // No page scroll; it presses on release, as a button does
       event.preventDefault();
       spaceDown = true;
@@ -291,19 +305,33 @@ function useWebAttributes({
     const onKeyUp = (event: KeyboardEvent) => {
       if (!isSpace(event) || !spaceDown) return;
       spaceDown = false;
-      node.click();
+      if (spacePresses()) node.click();
     };
+    // Focus leaving cancels the press, as on a button, even if it comes back before the release
+    const onBlur = () => {
+      spaceDown = false;
+    };
+    node.addEventListener('click', onClick);
     node.addEventListener('keydown', onKeyDown);
     node.addEventListener('keyup', onKeyUp);
-    return () => {
+    node.addEventListener('blur', onBlur);
+    detach.current = () => {
+      node.removeEventListener('click', onClick);
       node.removeEventListener('keydown', onKeyDown);
       node.removeEventListener('keyup', onKeyUp);
+      node.removeEventListener('blur', onBlur);
     };
-  }, [disabled]);
-
-  return useCallback((node: HTMLElement | null) => {
-    element.current = node;
   }, []);
+}
+
+function writeAttributes(
+  node: HTMLElement,
+  { type, ariaDisabled, disabled }: { type: string; ariaDisabled: boolean; disabled: boolean }
+) {
+  if (node instanceof HTMLButtonElement) node.setAttribute('type', type);
+  if (ariaDisabled) node.setAttribute('aria-disabled', 'true');
+  // Disabled, the attribute is react-native-web's
+  else if (!disabled) node.removeAttribute('aria-disabled');
 }
 
 /**
@@ -342,6 +370,17 @@ const styles = StyleSheet.create({
   iconSlot: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   icon: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
   label: webStyle({ display: 'block', whiteSpace: 'nowrap' }),
+  // Still read out: `aria-busy` says what's happening, the name stays the label
+  hiddenLabel: { opacity: 0 },
+  spinnerOverLabel: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
 
 /** The control sizes: height, a minimum width of the height, padding and the label's type. */
