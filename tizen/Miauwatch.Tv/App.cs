@@ -56,7 +56,7 @@ namespace Miauwatch.Tv
 
             TextBlock.AddFontDirectory(Path.Combine(resource, "fonts"));
             _loop = new EcoreLoop();
-            var views = new EvasViews(_window, data, Log);
+            var views = new EvasViews(_window, data, resource, Log);
             _tree = new ShadowTree(views, new TextMeasurer(_window), _loop, clock, size.Width, size.Height, Log);
             views.Tree = _tree;
 

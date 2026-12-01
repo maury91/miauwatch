@@ -162,7 +162,7 @@ function WhosWatchingScreen({
                             navId={editNavId(userId)}
                             label={t('profiles.editName', { name })}
                             icon={<EditIcon />}
-                            onClick={() => onEdit(profile)}
+                            onPress={() => onEdit(profile)}
                           />
                         )}
                       </div>

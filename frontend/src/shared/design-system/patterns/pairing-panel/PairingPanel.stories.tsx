@@ -106,7 +106,7 @@ function Expiring() {
           message={expired ? <Message tone="warning">This code expired.</Message> : undefined}
           actions={
             expired ? (
-              <Button navId="new-code" onClick={() => setExpired(false)}>
+              <Button navId="new-code" onPress={() => setExpired(false)}>
                 Get a new code
               </Button>
             ) : undefined

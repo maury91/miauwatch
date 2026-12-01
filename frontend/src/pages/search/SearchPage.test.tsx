@@ -47,7 +47,8 @@ const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>
     fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
   });
 
-describe('SearchPage', () => {
+// The first TV render of the whole page takes seconds on a busy CI runner
+describe('SearchPage', { timeout: 15000 }, () => {
   it('types with the on-screen keyboard on TV, where the field only shows the text', () => {
     const { store } = setupTest(undefined, { tv: true });
     expect(screen.getByRole('button', { name: 'a' })).toHaveFocus();

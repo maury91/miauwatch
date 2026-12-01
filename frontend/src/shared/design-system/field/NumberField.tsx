@@ -3,7 +3,6 @@ import {
   forwardRef,
   type InputHTMLAttributes,
   type KeyboardEvent,
-  type MouseEvent,
   useState,
 } from 'react';
 
@@ -164,7 +163,7 @@ export const NumberField = forwardRef<HTMLInputElement, NumberFieldProps>(functi
   };
 
   // A press on a step keeps DOM focus (and edit mode) in the input
-  const keepEditing = (event: MouseEvent) => event.preventDefault();
+  const keepEditing = (event: { preventDefault(): void }) => event.preventDefault();
   const steppers = decrementLabel !== undefined;
   const stepDisabled = disabled || readOnly;
   const nav = useNavComposite<NumberFieldPart, HTMLDivElement>(
@@ -206,7 +205,7 @@ export const NumberField = forwardRef<HTMLInputElement, NumberFieldProps>(functi
                 aria-controls={control.id}
                 onMouseMove={() => onPointerFocus('decrement')}
                 onMouseDown={keepEditing}
-                onClick={() => stepBy(-1)}
+                onPress={() => stepBy(-1)}
               />
             )
           }
@@ -221,7 +220,7 @@ export const NumberField = forwardRef<HTMLInputElement, NumberFieldProps>(functi
                 aria-controls={control.id}
                 onMouseMove={() => onPointerFocus('increment')}
                 onMouseDown={keepEditing}
-                onClick={() => stepBy(1)}
+                onPress={() => stepBy(1)}
               />
             )
           }

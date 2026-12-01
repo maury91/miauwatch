@@ -120,7 +120,7 @@ export function StorageSettings({ form, capacityBytes }: StorageSettingsProps) {
                 navId={STORAGE_SETTINGS_NAV.save}
                 loading={form.saving}
                 disabled={!form.hasChanges}
-                onClick={() => void form.save()}
+                onPress={() => void form.save()}
               >
                 {form.saving ? t('common.saving') : t('common.save')}
               </Button>

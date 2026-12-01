@@ -1,7 +1,13 @@
-import { createElement, type HTMLAttributes, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import {
+  Platform,
+  StyleSheet,
+  Text as NativeText,
+  type TextProps as NativeTextProps,
+} from 'react-native';
 
-import type { TypeRole } from '../tokens';
-import * as styles from './text.css';
+import { color, type TypeRole, typeStyle } from '../foundations';
+import { webStyle } from '../platform';
 
 interface TypographyProps {
   /** A named role of the type scale; never a size of its own. */
@@ -13,29 +19,42 @@ interface TypographyProps {
    * text stays readable by assistive technology. Unset, text wraps.
    */
   maxLines?: 1 | 2 | 3 | 4 | 5 | 6;
-  /** Start by default (mirrored for right-to-left text). */
+  /** Start by default (mirrored for right-to-left text on the web). */
   align?: 'start' | 'center' | 'end';
   /** All text comes from the feature (i18n). */
   children: ReactNode;
 }
 
-type Attributes = Omit<HTMLAttributes<HTMLElement>, 'className' | 'style' | 'children'>;
+type Attributes = Pick<NativeTextProps, 'id' | 'role' | 'aria-live' | 'aria-label' | 'aria-hidden'>;
 
 export type TextProps = Attributes &
   TypographyProps & {
-    /** The element that keeps the text's meaning. */
-    as?: 'p' | 'span' | 'div' | 'strong' | 'em' | 'small' | 'label';
-    /** With `as="label"`: the control it names. */
-    htmlFor?: string;
+    /**
+     * The element that keeps the text's meaning on the web: a paragraph by default, `strong` or
+     * `em` for emphasis, `span` for text inside a line of other content, `div` for none.
+     */
+    as?: 'p' | 'span' | 'div' | 'strong' | 'em';
   };
 
-const attributes = ({ variant, tone, maxLines, align }: Omit<TypographyProps, 'children'>) => ({
-  className: styles.text,
-  'data-variant': variant,
-  'data-tone': tone === 'primary' ? undefined : tone,
-  'data-lines': maxLines,
-  'data-align': align === 'start' ? undefined : align,
-});
+const roles = { p: 'paragraph', strong: 'strong', em: 'emphasis', span: undefined, div: undefined };
+
+function textStyle(
+  { variant = 'body', tone, maxLines, align }: Omit<TypographyProps, 'children'>,
+  inline: boolean
+) {
+  return [
+    styles.text,
+    roleStyles[variant],
+    tone === 'secondary' && styles.secondary,
+    tone === 'disabled' && styles.disabled,
+    align === 'center' && styles.center,
+    align === 'end' && styles.end,
+    // react-native-web draws Text inline; outside a migrated (flex) parent a paragraph must still
+    // start its own line, and one line's ellipsis needs a block (inline text never overflows).
+    // Clamped to several lines it already is one (a -webkit-box, kept).
+    (maxLines === 1 || (!inline && !maxLines)) && styles.block,
+  ];
+}
 
 /**
  * Text in one of the type scale's roles. Passive: never a focus target. Features never set font
@@ -43,17 +62,23 @@ const attributes = ({ variant, tone, maxLines, align }: Omit<TypographyProps, 'c
  */
 export function Text({
   as = 'p',
-  variant = 'body',
+  variant,
   tone,
   maxLines,
   align,
   children,
+  role,
   ...props
 }: TextProps) {
-  return createElement(
-    as,
-    { ...props, ...attributes({ variant, tone, maxLines, align }) },
-    children
+  return (
+    <NativeText
+      {...props}
+      role={role ?? roles[as]}
+      numberOfLines={maxLines}
+      style={textStyle({ variant, tone, maxLines, align }, as !== 'p' && as !== 'div')}
+    >
+      {children}
+    </NativeText>
   );
 }
 
@@ -86,12 +111,34 @@ export function Heading({
   children,
   ...props
 }: HeadingProps) {
-  return createElement(
-    `h${level}`,
-    {
-      ...props,
-      ...attributes({ variant: variant ?? headingRole[level], tone, maxLines, align }),
-    },
-    children
+  return (
+    <NativeText
+      {...props}
+      role="heading"
+      aria-level={level}
+      numberOfLines={maxLines}
+      style={textStyle({ variant: variant ?? headingRole[level], tone, maxLines, align }, false)}
+    >
+      {children}
+    </NativeText>
   );
 }
+
+// One class per role on the web (react-native-web turns StyleSheet entries into classes)
+const roleStyles = StyleSheet.create(typeStyle);
+
+const styles = StyleSheet.create({
+  text: {
+    color: color.text,
+    minWidth: 0,
+    // The app's global heading rule uppercases and lightens h1–h6
+    fontStyle: 'normal',
+    textTransform: 'none',
+  },
+  secondary: { color: color.textSecondary },
+  disabled: { color: color.textDisabled },
+  center: { textAlign: 'center' },
+  // CSS's `end` follows the text direction; the TV has no right-to-left text.
+  end: Platform.OS === 'web' ? webStyle({ textAlign: 'end' }) : { textAlign: 'right' },
+  block: webStyle({ display: 'block' }),
+});

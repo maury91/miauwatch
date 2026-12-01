@@ -58,7 +58,7 @@ function NavButton({
 }) {
   const { ref, focused, onMouseMove } = useFocusable<HTMLButtonElement>(id);
   return (
-    <Button ref={ref} focused={focused} onMouseMove={onMouseMove} onClick={onClick}>
+    <Button ref={ref} focused={focused} onMouseMove={onMouseMove} onPress={onClick}>
       {children}
     </Button>
   );
@@ -220,7 +220,7 @@ function NavKey({
   const { ref, focused, onMouseMove } = useFocusable<HTMLButtonElement>(id, { span });
   return (
     <div style={{ gridColumn: `span ${span} / span ${span}` }}>
-      <Button ref={ref} focused={focused} onMouseMove={onMouseMove} onClick={onPress}>
+      <Button ref={ref} focused={focused} onMouseMove={onMouseMove} onPress={onPress}>
         {children}
       </Button>
     </div>

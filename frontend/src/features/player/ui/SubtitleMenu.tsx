@@ -404,7 +404,7 @@ export function SubtitleMenu({
             <Button
               navId={NAV.search}
               loading={loading}
-              onClick={() => onSearch(preferences.language, preferences.hearingImpaired)}
+              onPress={() => onSearch(preferences.language, preferences.hearingImpaired)}
             >
               {loading
                 ? t('subtitles.searching')
@@ -503,7 +503,7 @@ export function SubtitleMenu({
           size="lg"
           selected={open}
           aria-label={label}
-          onClick={() => setOpen(value => !value)}
+          onPress={() => setOpen(value => !value)}
         >
           {t('subtitles.trigger')}
         </Button>

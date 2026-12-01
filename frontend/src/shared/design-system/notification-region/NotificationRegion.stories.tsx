@@ -46,14 +46,14 @@ function Demo() {
     <>
       <Inline gap="sm">
         <Button
-          onClick={() =>
+          onPress={() =>
             add({ tone: 'success', body: 'Saved. The new server is in use.', duration: 1500 })
           }
         >
           Saved
         </Button>
         <Button
-          onClick={() =>
+          onPress={() =>
             add({
               tone: 'danger',
               toneLabel: 'Error',

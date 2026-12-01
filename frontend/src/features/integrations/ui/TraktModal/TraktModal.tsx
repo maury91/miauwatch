@@ -102,11 +102,11 @@ export function TraktModal({ sessionId, onConnected, onDismiss }: TraktConnectMo
             <Button
               navId={TRAKT_NAV.open}
               icon={<ExternalIcon />}
-              onClick={() => window.open(activationUrl, '_blank', 'noopener,noreferrer')}
+              onPress={() => window.open(activationUrl, '_blank', 'noopener,noreferrer')}
             >
               {t('integrations.openTrakt')}
             </Button>
-            <Button navId={TRAKT_NAV.copy} icon={<CopyIcon />} onClick={() => void copyCode()}>
+            <Button navId={TRAKT_NAV.copy} icon={<CopyIcon />} onPress={() => void copyCode()}>
               {t('integrations.copyCode')}
             </Button>
           </>
@@ -116,11 +116,11 @@ export function TraktModal({ sessionId, onConnected, onDismiss }: TraktConnectMo
               navId={TRAKT_NAV.begin}
               icon={<ExternalIcon />}
               loading={busy}
-              onClick={() => void begin()}
+              onPress={() => void begin()}
             >
               {t('integrations.letsGo')}
             </Button>
-            <Button navId={TRAKT_NAV.dismiss} onClick={() => onDismiss(true)}>
+            <Button navId={TRAKT_NAV.dismiss} onPress={() => onDismiss(true)}>
               {t('integrations.neverAsk')}
             </Button>
           </>

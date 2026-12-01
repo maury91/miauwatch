@@ -3,7 +3,15 @@ import type { AnimatedNode } from './apis/Animated';
 import type { GradientLayer } from './renderer/gradients';
 
 export type ColorValue = string;
-export type DimensionValue = number | `${number}%` | 'auto';
+/**
+ * Miauwatch: a length in rems, as CSS writes it. react-native-web passes it to the browser, so it
+ * follows the root font size (the web's density); the TV turns it into points, 24 per rem
+ * (REM_POINTS in renderer/props.ts). Not React Native: other platforms would need numbers.
+ */
+export type RemValue = `${number}rem`;
+/** A length that isn't a percentage: points, or rems. */
+export type LengthValue = number | RemValue;
+export type DimensionValue = LengthValue | `${number}%` | 'auto';
 type Animatable<T> = T | AnimatedNode;
 
 export type FlexAlignType = 'flex-start' | 'flex-end' | 'center' | 'stretch' | 'baseline';
@@ -71,14 +79,14 @@ export interface FlexStyle {
   paddingRight?: DimensionValue;
   paddingStart?: DimensionValue;
   paddingEnd?: DimensionValue;
-  borderWidth?: number;
-  borderTopWidth?: number;
-  borderBottomWidth?: number;
-  borderLeftWidth?: number;
-  borderRightWidth?: number;
-  gap?: number;
-  rowGap?: number;
-  columnGap?: number;
+  borderWidth?: LengthValue;
+  borderTopWidth?: LengthValue;
+  borderBottomWidth?: LengthValue;
+  borderLeftWidth?: LengthValue;
+  borderRightWidth?: LengthValue;
+  gap?: LengthValue;
+  rowGap?: LengthValue;
+  columnGap?: LengthValue;
   display?: 'flex' | 'none';
   overflow?: 'visible' | 'hidden' | 'scroll';
   direction?: 'inherit' | 'ltr' | 'rtl';
@@ -87,7 +95,7 @@ export interface FlexStyle {
 export interface ViewStyle extends FlexStyle {
   backgroundColor?: ColorValue;
   borderColor?: ColorValue;
-  borderRadius?: number;
+  borderRadius?: LengthValue;
   opacity?: Animatable<number>;
   transform?: readonly TransformItem[];
   zIndex?: number;
@@ -108,7 +116,7 @@ export interface ViewStyle extends FlexStyle {
 export interface TextStyle extends ViewStyle {
   color?: ColorValue;
   fontFamily?: string;
-  fontSize?: number;
+  fontSize?: LengthValue;
   fontStyle?: 'normal' | 'italic';
   fontWeight?:
     | 'normal'
@@ -123,9 +131,11 @@ export interface TextStyle extends ViewStyle {
     | '800'
     | '900'
     | number;
-  letterSpacing?: number;
-  lineHeight?: number;
+  letterSpacing?: LengthValue;
+  lineHeight?: LengthValue;
   textAlign?: 'auto' | 'left' | 'right' | 'center' | 'justify';
+  /** Not drawn on the TV (the text is shown as written). */
+  textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
 }
 
 export interface ImageStyle extends ViewStyle {

@@ -2,10 +2,13 @@
 // after 'tizen', then 'default'.
 import { getHost } from '../renderer/bridge';
 
+/** React Native's platforms, plus this one: shared code also runs on react-native-web ('web'). */
+export type PlatformOSType = 'tizen' | 'ios' | 'android' | 'macos' | 'windows' | 'web' | 'native';
+
 type Spec<T> = { tizen?: T; tv?: T; native?: T; default?: T } & Record<string, T | undefined>;
 
 export const Platform = {
-  OS: 'tizen' as const,
+  OS: 'tizen' as PlatformOSType,
   isTV: true,
   isTesting: false,
   get Version(): string {

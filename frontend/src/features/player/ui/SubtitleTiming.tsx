@@ -146,7 +146,7 @@ export function SubtitleTiming({
             navId={SUBTITLE_TIMING_NAV.earlier}
             label={t('subtitles.earlier')}
             icon={<MinusIcon />}
-            onClick={() => shift(-5)}
+            onPress={() => shift(-5)}
           />
           <div className={styles.slider}>
             <span id="subtitle-offset-name" className={visuallyHidden}>
@@ -176,7 +176,7 @@ export function SubtitleTiming({
             navId={SUBTITLE_TIMING_NAV.later}
             label={t('subtitles.later')}
             icon={<PlusIcon />}
-            onClick={() => shift(5)}
+            onPress={() => shift(5)}
           />
         </div>
         <div className={styles.range} aria-label={t('subtitles.range')}>

@@ -29,7 +29,7 @@ export function SheetHeader({
       <span className={styles.headerTitle} aria-hidden="true">
         {title}
       </span>
-      <IconButton navId={closeNavId} label={closeLabel} icon={<CloseIcon />} onClick={onClose} />
+      <IconButton navId={closeNavId} label={closeLabel} icon={<CloseIcon />} onPress={onClose} />
     </div>
   );
 }
@@ -48,7 +48,7 @@ export function ViewHeading({
 }) {
   return (
     <div className={styles.viewHeading}>
-      <IconButton navId={backNavId} label={backLabel} icon={<ArrowLeftIcon />} onClick={onBack} />
+      <IconButton navId={backNavId} label={backLabel} icon={<ArrowLeftIcon />} onPress={onBack} />
       <span className={styles.viewTitle}>{title}</span>
     </div>
   );

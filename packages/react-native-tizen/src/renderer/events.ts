@@ -56,12 +56,12 @@ export function dispatchKey(key: string) {
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
-globals.__hostKey = dispatchKey;
+globals['__hostKey'] = dispatchKey;
 
-globals.__hostLayout = (nodeId: number, x: number, y: number, width: number, height: number) =>
+globals['__hostLayout'] = (nodeId: number, x: number, y: number, width: number, height: number) =>
   layoutListeners.get(nodeId)?.(x, y, width, height);
 
-globals.__hostMeasure = (
+globals['__hostMeasure'] = (
   id: number,
   x: number,
   y: number,
@@ -75,7 +75,7 @@ globals.__hostMeasure = (
   callback?.(x, y, width, height, pageX, pageY);
 };
 
-globals.__hostAnimationEnd = (animation: number, finished: boolean, value: number) => {
+globals['__hostAnimationEnd'] = (animation: number, finished: boolean, value: number) => {
   const listener = animationEnds.get(animation);
   animationEnds.delete(animation);
   listener?.(finished, value);

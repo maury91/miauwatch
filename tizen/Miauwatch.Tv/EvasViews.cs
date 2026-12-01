@@ -39,12 +39,12 @@ namespace Miauwatch.Tv
         /// <summary>Objects were created since the last restack (Evas puts new objects on top).</summary>
         public bool WantsRestack { get; internal set; }
 
-        public EvasViews(Window window, string dataDir, Action<string> log)
+        public EvasViews(Window window, string dataDir, string resourceDir, Action<string> log)
         {
             Window = window;
             DataDir = dataDir;
             Log = log;
-            Images = new ImageCache(dataDir, log);
+            Images = new ImageCache(dataDir, resourceDir, log);
             Directory.CreateDirectory(Path.Combine(dataDir, "paint"));
         }
 
@@ -179,10 +179,19 @@ namespace Miauwatch.Tv
             return null;
         }
 
+        // The corner radius drawn: as in CSS and React Native, at most half the shorter side, so a
+        // pill's 999 is the height's half (and its 9-slice image stays that small).
+        int Radius()
+        {
+            var radius = (int)Math.Round(_node.Num("borderRadius", 0));
+            var half = (int)Math.Floor(Math.Min(_node.Width, _node.Height) / 2);
+            return Math.Max(0, Math.Min(radius, half));
+        }
+
         void EnsureClipper()
         {
             var mask = _node.Str("mask");
-            var radius = (int)Math.Round(_node.Num("borderRadius", 0));
+            var radius = Radius();
             var w = Math.Max(1, (int)Math.Round(_node.Width));
             var h = Math.Max(1, (int)Math.Round(_node.Height));
             var kind = mask != null ? "mask:" + mask + "@" + w + "x" + h : radius > 0 ? "round:" + radius : "rect";
@@ -272,7 +281,7 @@ namespace Miauwatch.Tv
         void DrawBackground(Frame f, double opacity, bool visible)
         {
             var color = _node.Str("backgroundColor");
-            var radius = (int)Math.Round(_node.Num("borderRadius", 0));
+            var radius = Radius();
             if (color == null || _node.Type == "Text")
             {
                 _fill?.Hide();
@@ -292,7 +301,7 @@ namespace Miauwatch.Tv
         {
             var width = (int)Math.Round(_node.Num("borderWidth", 0));
             var color = _node.Str("borderColor");
-            var radius = (int)Math.Round(_node.Num("borderRadius", 0));
+            var radius = Radius();
             if (width <= 0 || color == null)
             {
                 if (_border != null) foreach (var r in _border) r.Hide();
@@ -327,7 +336,7 @@ namespace Miauwatch.Tv
         void DrawCap(Frame f, double opacity, bool visible)
         {
             var color = _node.Str("cornerColor");
-            var radius = (int)Math.Round(_node.Num("borderRadius", 0));
+            var radius = Radius();
             if (color == null || radius <= 0)
             {
                 _cap?.Hide();
@@ -471,7 +480,7 @@ namespace Miauwatch.Tv
             _image.Move(f.X, f.Y);
             _image.Resize(f.Width, f.Height);
             var uri = _node.Str("uri") ?? "";
-            _image.Color = new Color(255, 255, 255, (int)Math.Round(255 * opacity * _node.ImageAlpha));
+            _image.Color = ImageColor(opacity * _node.ImageAlpha);
             Show(_image, visible && _drawnUri == uri);
             if (uri != _failedUri) _failedUri = null;
             if (_pendingUri == uri || (_failedUri != null && !_retryDue)) return;
@@ -537,7 +546,7 @@ namespace Miauwatch.Tv
                     _failedUri = null;
                     // Faded in natively, or shown at once when fadeDuration is 0.
                     var alpha = _views.Tree.FadeInImage(_node) ? 0 : _opacity * _node.ImageAlpha;
-                    image.Color = new Color(255, 255, 255, (int)Math.Round(255 * alpha));
+                    image.Color = ImageColor(alpha);
                     if (_visible) image.Show();
                 });
             });
@@ -590,6 +599,14 @@ namespace Miauwatch.Tv
         {
             if (visible) o.Show();
             else o.Hide();
+        }
+
+        // White (the picture as it is) or, with tintColor, the tint: a white mask (an icon) takes
+        // its colour, as the 9-slice backgrounds do.
+        Color ImageColor(double alpha)
+        {
+            var tint = _node.Str("tintColor");
+            return tint != null ? ColorOf(tint, alpha) : new Color(255, 255, 255, (int)Math.Round(255 * alpha));
         }
 
         // "#rrggbbaa" with the node's opacity applied.

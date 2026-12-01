@@ -1,0 +1,3 @@
+{
+  "storybook/test": "./stubs/storybook-test.ts"
+}

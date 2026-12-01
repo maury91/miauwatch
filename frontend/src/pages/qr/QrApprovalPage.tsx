@@ -258,7 +258,7 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
             {phase.message}
           </Message>
           <ActionGroup layout="column">
-            <Button navId={NAV.retry} fullWidth onClick={() => void inspect()}>
+            <Button navId={NAV.retry} fullWidth onPress={() => void inspect()}>
               {t('common.tryAgain')}
             </Button>
           </ActionGroup>
@@ -299,7 +299,7 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
                 key={profile.session}
                 navId={`qr-profile:${profile.user.id}`}
                 fullWidth
-                onClick={() => dispatch(setSession(profile.session))}
+                onPress={() => dispatch(setSession(profile.session))}
               >
                 {profile.user.displayName || profile.user.email}
               </Button>
@@ -343,7 +343,7 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
             fullWidth
             loading={busy === 'approve'}
             disabled={busy === 'reject'}
-            onClick={() => void decide('approve')}
+            onPress={() => void decide('approve')}
           >
             {t('auth.approve')}
           </Button>
@@ -352,7 +352,7 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
             fullWidth
             loading={busy === 'reject'}
             disabled={busy === 'approve'}
-            onClick={() => void decide('reject')}
+            onPress={() => void decide('reject')}
           >
             {t('auth.decline')}
           </Button>

@@ -97,7 +97,7 @@ function Season() {
                   label={`Mark “${episode.title}” watched`}
                   icon={watched[episode.id] ? <WatchedIcon /> : <UnwatchedIcon />}
                   pressed={watched[episode.id] ?? false}
-                  onClick={() =>
+                  onPress={() =>
                     setWatched(current => ({ ...current, [episode.id]: !current[episode.id] }))
                   }
                 />

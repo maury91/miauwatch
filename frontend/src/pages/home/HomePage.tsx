@@ -606,10 +606,10 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
                       }
                       actions={
                         <>
-                          <Button navId="title-retry" onClick={() => void routeQuery.refetch()}>
+                          <Button navId="title-retry" onPress={() => void routeQuery.refetch()}>
                             {t('common.retry')}
                           </Button>
-                          <Button navId="title-back" onClick={navigation.returnToBrowse}>
+                          <Button navId="title-back" onPress={navigation.returnToBrowse}>
                             {t('common.backToHome')}
                           </Button>
                         </>

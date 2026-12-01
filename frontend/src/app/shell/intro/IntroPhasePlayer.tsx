@@ -116,13 +116,13 @@ export const IntroPhasePlayer = ({
           zIndex: 3000,
         }}
       >
-        <Button size="sm" onClick={replay}>
+        <Button size="sm" onPress={replay}>
           Replay
         </Button>
-        <Button size="sm" onClick={pause}>
+        <Button size="sm" onPress={pause}>
           Pause
         </Button>
-        <Button size="sm" onClick={() => stageRef.current?.resume()}>
+        <Button size="sm" onPress={() => stageRef.current?.resume()}>
           Resume
         </Button>
         <div style={{ width: '280px' }}>

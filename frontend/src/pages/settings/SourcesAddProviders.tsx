@@ -325,7 +325,7 @@ export function IndexerCatalog({
                 navId={NAV.check}
                 size="sm"
                 disabled={sync.syncing || syncing.isLoading}
-                onClick={() => void checkNow()}
+                onPress={() => void checkNow()}
               >
                 {t('indexers.check')}
               </Button>
@@ -378,7 +378,7 @@ export function IndexerCatalog({
                           ? t('indexers.addFrom', { id: entry.id, source: entry.sourceLabel })
                           : t('indexers.addId', { id: entry.id })
                       }
-                      onClick={() => void install(entry)}
+                      onPress={() => void install(entry)}
                     >
                       {entry.installed ? t('indexers.addedButton') : t('indexers.add')}
                     </Button>
@@ -399,7 +399,7 @@ export function IndexerCatalog({
                     navId={NAV.more}
                     size="sm"
                     disabled={loading}
-                    onClick={() => void load(entries.length)}
+                    onPress={() => void load(entries.length)}
                   >
                     {t('indexers.more')}
                   </Button>
@@ -585,7 +585,7 @@ export default function SourcesAddProviders({ onNotice }: SourcesAddProvidersPro
         >
           {!browsing ? (
             <ActionGroup>
-              <Button navId={NAV.browse} onClick={() => setBrowsing(true)}>
+              <Button navId={NAV.browse} onPress={() => setBrowsing(true)}>
                 {t('indexers.browse')}
               </Button>
             </ActionGroup>

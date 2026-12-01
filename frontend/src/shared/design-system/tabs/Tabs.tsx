@@ -85,7 +85,7 @@ export function Tabs<Id extends string = string>({
               disabled={item.disabled}
               fullWidth={orientation === 'vertical'}
               onMouseMove={() => onPointerFocus?.(item.id)}
-              onClick={() => {
+              onPress={() => {
                 if (!selected) onSelect(item.id);
               }}
             >

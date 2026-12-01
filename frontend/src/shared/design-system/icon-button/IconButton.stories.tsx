@@ -15,7 +15,7 @@ import VolumeIcon from '~icons/mdi/volume-high';
 
 const meta = {
   title: 'Design System/Controls/IconButton',
-  tags: ['autodocs'],
+  tags: ['autodocs', 'tv'],
   component: IconButton,
   parameters: {
     layout: 'padded',
@@ -30,7 +30,7 @@ const meta = {
     label: 'Mute',
     icon: <VolumeIcon />,
     size: 'md',
-    onClick: fn(),
+    onPress: fn(),
   },
   argTypes: {
     size: { control: 'inline-radio', options: ['sm', 'md', 'lg'] },
@@ -107,7 +107,7 @@ function SubtitlesToggle() {
         label="Subtitles"
         icon={on ? <ClosedCaptionIcon /> : <ClosedCaptionOutlineIcon />}
         pressed={on}
-        onClick={() => setOn(value => !value)}
+        onPress={() => setOn(value => !value)}
       />
     </SurfaceStage>
   );
@@ -138,6 +138,8 @@ function TooltipCell({ name, children }: { name: string; children: React.ReactNo
  * buttons near an edge; the pointer always aims at the button.
  */
 export const TooltipStates: Story = {
+  // The tooltip is web-only so far
+  tags: ['!tv'],
   render: () => (
     <SurfaceStage surface="overMedia">
       <div>
@@ -205,6 +207,7 @@ function PlayerControls() {
 
 /** The tooltip follows virtual focus; Escape hides it without moving focus, until focus returns. */
 export const TooltipFollowsFocus: Story = {
+  tags: ['!tv'],
   render: () => <PlayerControls />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

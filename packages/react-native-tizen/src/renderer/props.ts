@@ -14,6 +14,32 @@ export type HostType = 'View' | 'Text' | 'Image';
 
 type AnyStyle = Record<string, unknown>;
 
+/** A host component's React props: any, of which these are read. */
+export interface HostProps {
+  [key: string]: unknown;
+  style?: unknown;
+  children?: unknown;
+  onLayout?: unknown;
+  numberOfLines?: unknown;
+  source?: unknown;
+  resizeMode?: unknown;
+  fadeDuration?: unknown;
+}
+
+/** Points per rem on the TV: its 1920×1080 surface at the design system's TV density (24px). */
+export const REM_POINTS = 24;
+
+// A number as JavaScript writes one (`rem(1e-7)` is "1e-7rem"), in rems
+const REM = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)rem$/i;
+
+/** A style value with rems ("1.5rem", a Miauwatch extension) in points; anything else as it is. */
+export function resolveRem<T>(value: T): T | number {
+  if (typeof value !== 'string') return value;
+  const match = REM.exec(value);
+  // Rounded to a thousandth of a point: 2.4rem is 57.6, not 57.599999999999994
+  return match ? Math.round(Number(match[1]) * REM_POINTS * 1000) / 1000 : value;
+}
+
 const COLOR_KEYS = new Set(['backgroundColor', 'borderColor', 'color', 'tintColor']);
 
 // Styles a React Native app may set that the TV doesn't draw; dropped without a warning.
@@ -69,7 +95,7 @@ export function textOf(children: ReactNode): string {
  */
 export function nativeProps(
   type: HostType,
-  props: Record<string, unknown>,
+  props: HostProps,
   animated: Set<AnimatedNode>
 ): NativeProps {
   const style = flattenStyle(props.style as StyleProp<object>);
@@ -99,7 +125,7 @@ export function nativeProps(
       typeof value === 'string' ||
       typeof value === 'boolean'
     ) {
-      if (!IGNORED_KEYS.has(key)) out[key] = value;
+      if (!IGNORED_KEYS.has(key)) out[key] = resolveRem(value);
     } else if (!IGNORED_KEYS.has(key)) {
       warnOnce(`unsupported style ${key}`);
     }

@@ -176,7 +176,7 @@ function Keyboard() {
                 setFocused(index);
                 setColumn(cells[index].column);
               }}
-              onClick={() => press(index)}
+              onPress={() => press(index)}
             >
               {key.label}
             </Button>

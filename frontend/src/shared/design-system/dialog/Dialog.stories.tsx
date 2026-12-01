@@ -45,7 +45,7 @@ function Confirmation() {
     <SurfaceStage surface="solid">
       <NavigationStage>
         <div style={page}>
-          <Button navId="open" onClick={() => setOpen(true)}>
+          <Button navId="open" onPress={() => setOpen(true)}>
             Remove server
           </Button>
           <p style={{ color: '#a6adaf' }}>{removed ? 'Removed' : 'Not removed'}</p>
@@ -58,12 +58,12 @@ function Confirmation() {
             closeLabel="Close"
             actions={
               <>
-                <Button navId="keep" onClick={close}>
+                <Button navId="keep" onPress={close}>
                   Keep it
                 </Button>
                 <Button
                   navId="remove"
-                  onClick={() => {
+                  onPress={() => {
                     setRemoved(true);
                     close();
                   }}
@@ -120,7 +120,7 @@ function FormDialog() {
     <SurfaceStage surface="solid">
       <NavigationStage>
         <div style={page}>
-          <Button navId="opener" onClick={() => setOpen(true)}>
+          <Button navId="opener" onPress={() => setOpen(true)}>
             Add server
           </Button>
           <Dialog
@@ -133,7 +133,7 @@ function FormDialog() {
               <>
                 <Button
                   navId="save"
-                  onClick={() => {
+                  onPress={() => {
                     if (!address.startsWith('http'))
                       setError('Start the address with http:// or https://.');
                     else close();
@@ -141,7 +141,7 @@ function FormDialog() {
                 >
                   Save
                 </Button>
-                <Button navId="cancel" onClick={close}>
+                <Button navId="cancel" onPress={close}>
                   Cancel
                 </Button>
               </>
@@ -221,7 +221,7 @@ function Nested() {
           open={outer}
           title="Outer dialog"
           onDismiss={() => setOuter(false)}
-          actions={<Button onClick={() => setInner(true)}>Open inner</Button>}
+          actions={<Button onPress={() => setInner(true)}>Open inner</Button>}
         />
         <Dialog
           open={outer && inner}

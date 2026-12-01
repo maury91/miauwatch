@@ -1,7 +1,6 @@
 import {
   forwardRef,
   type InputHTMLAttributes,
-  type MouseEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -93,7 +92,7 @@ export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
     }, [revealed]);
 
     // A press on the toggle keeps DOM focus (and edit mode) in the input
-    const keepEditing = (event: MouseEvent) => event.preventDefault();
+    const keepEditing = (event: { preventDefault(): void }) => event.preventDefault();
 
     return (
       <Field
@@ -122,10 +121,10 @@ export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
                 focused={focusedPart === 'reveal'}
                 disabled={disabled}
                 aria-controls={control.id}
-                data-nav-part="reveal"
+                dataSet={{ navPart: 'reveal' }}
                 onMouseMove={() => onPointerFocus('reveal')}
                 onMouseDown={keepEditing}
-                onClick={toggle}
+                onPress={toggle}
               />
             }
           >

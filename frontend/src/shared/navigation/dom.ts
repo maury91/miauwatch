@@ -21,10 +21,18 @@ export function isShown(element: HTMLElement): boolean {
   );
 }
 
+/**
+ * Controls react-native-web renders as a `<div>` (a tab): kept out of the Tab order with
+ * `tabindex="-1"`, still focusable like a `<button>` would be.
+ */
+const roleControl = '[tabindex][role="tab"], [tabindex][role="button"]';
+
 /** Elements DOM focus can mirror virtual focus onto without entering edit mode. */
 export function canMirror(element: HTMLElement): boolean {
   if (isEditable(element) || element instanceof HTMLSelectElement) return false;
-  return element.tabIndex >= 0 || element instanceof HTMLButtonElement;
+  return (
+    element.tabIndex >= 0 || element instanceof HTMLButtonElement || element.matches(roleControl)
+  );
 }
 
 /**

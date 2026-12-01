@@ -8,6 +8,7 @@
 import { enqueue } from '../renderer/bridge';
 import { onAnimationEnd } from '../renderer/events';
 import { Easing, type EasingFunction, sampleFrames } from './Easing';
+import { sampleSpring, type SpringConfig } from './spring';
 
 let nextValueId = 1;
 let nextAnimationId = 1;
@@ -215,6 +216,30 @@ function timing(value: AnimatedValue, config: TimingConfig): CompositeAnimation 
   };
 }
 
+/**
+ * React Native's spring, sampled once in JavaScript (as timing samples its easing) and run
+ * natively like a timing that lasts until the spring is at rest. The curve is the spring's
+ * progress from the value JavaScript knows to `toValue`; the TV scales it to the value on screen.
+ */
+function spring(value: AnimatedValue, config: SpringConfig): CompositeAnimation {
+  const start = value.__getValue();
+  return {
+    start(callback) {
+      const { duration, frames } = sampleSpring(value.__getValue(), config);
+      value.__animate(config.toValue, duration, frames, config.delay ?? 0, finished =>
+        callback?.({ finished })
+      );
+    },
+    stop() {
+      value.stopAnimation();
+    },
+    reset() {
+      value.stopAnimation();
+      value.setValue(start);
+    },
+  };
+}
+
 function parallel(
   animations: CompositeAnimation[],
   config?: { stopTogether?: boolean }
@@ -373,6 +398,7 @@ function loop(animation: CompositeAnimation, config: LoopConfig = {}): Composite
 export const Animated = {
   Value: AnimatedValue,
   timing,
+  spring,
   parallel,
   sequence,
   delay,

@@ -2,8 +2,10 @@
 //   node tizen/js/build.mjs <entry.tsx> <out.js> [--minify]
 //
 // 'react-native' resolves to packages/react-native-tizen, and the frontend's path aliases
-// (@shared, @features, @pages) work. Entries can map more modules with a `tizen.aliases.json`
-// beside them ({ "module": "./replacement.ts" }).
+// (@shared, @features, @pages) work. `~icons/...` imports become masks in the res folder beside
+// <out.js> (icons.mjs). Entries can map more modules with a `tizen.aliases.json`
+// beside them ({ "module": "./replacement.ts" }). `tv-stories` is the story files tagged `tv`
+// (stories.mjs), for the story runner.
 //
 // Jint 3 can't suspend on a promise only .NET settles: its `await` spins until the promise settles,
 // and its generators don't suspend inside try blocks. So the bundle goes through TypeScript's ES5
@@ -14,15 +16,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
+import { tvIcons } from './icons.mjs';
+import { tvStories } from './stories.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 
 export async function bundle(entry, outfile, { minify = false, quiet = false } = {}) {
   const entryDir = path.dirname(path.resolve(entry));
   const aliasFile = path.join(entryDir, 'tizen.aliases.json');
-  const entryAliases = fs.existsSync(aliasFile) ? JSON.parse(fs.readFileSync(aliasFile, 'utf8')) : {};
-  const replacements = Object.fromEntries(Object.entries(entryAliases).map(([module, file]) => [module, path.resolve(entryDir, file)]));
+  const entryAliases = fs.existsSync(aliasFile)
+    ? JSON.parse(fs.readFileSync(aliasFile, 'utf8'))
+    : {};
+  const replacements = Object.fromEntries(
+    Object.entries(entryAliases).map(([module, file]) => [module, path.resolve(entryDir, file)])
+  );
 
+  const nodePaths = [path.join(repo, 'node_modules'), path.join(repo, 'frontend/node_modules')];
   const result = await build({
     entryPoints: [path.resolve(entry)],
     bundle: true,
@@ -31,8 +41,11 @@ export async function bundle(entry, outfile, { minify = false, quiet = false } =
     outfile,
     write: false,
     jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': minify ? '"production"' : '"development"', __TIZEN_BUILD__: 'true' },
-    nodePaths: [path.join(repo, 'node_modules'), path.join(repo, 'frontend/node_modules')],
+    define: {
+      'process.env.NODE_ENV': minify ? '"production"' : '"development"',
+      __TIZEN_BUILD__: 'true',
+    },
+    nodePaths,
     alias: {
       'react-native': path.join(repo, 'packages/react-native-tizen/src/index.ts'),
       '@shared': path.join(repo, 'frontend/src/shared'),
@@ -41,12 +54,20 @@ export async function bundle(entry, outfile, { minify = false, quiet = false } =
       '@miauwatch/backend': path.join(repo, 'backend/src/client.ts'),
     },
     plugins: [
+      tvStories({ root: path.join(repo, 'frontend/src'), repo }),
+      tvIcons({
+        resDir: path.dirname(path.resolve(outfile)),
+        component: path.join(repo, 'frontend/src/shared/design-system/icon/tvIcon.tsx'),
+        nodePaths,
+      }),
       {
         name: 'entry-aliases',
         setup(b) {
           const names = Object.keys(replacements);
           if (!names.length) return;
-          const pattern = new RegExp(`^(${names.map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})$`);
+          const pattern = new RegExp(
+            `^(${names.map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})$`
+          );
           b.onResolve({ filter: pattern }, args => ({ path: replacements[args.path] }));
         },
       },
@@ -57,7 +78,12 @@ export async function bundle(entry, outfile, { minify = false, quiet = false } =
 
   const bundled = result.outputFiles[0].text;
   const es5 = ts.transpileModule(bundled, {
-    compilerOptions: { target: ts.ScriptTarget.ES5, downlevelIteration: true, allowJs: true, removeComments: true },
+    compilerOptions: {
+      target: ts.ScriptTarget.ES5,
+      downlevelIteration: true,
+      allowJs: true,
+      removeComments: true,
+    },
   }).outputText;
   // Jint parses all of it at start-up; smaller source parses faster.
   const code = minify ? (await transform(es5, { minify: true, target: 'es5' })).code : es5;
@@ -68,7 +94,9 @@ export async function bundle(entry, outfile, { minify = false, quiet = false } =
     const inputs = Object.entries(result.metafile.inputs)
       .map(([file, info]) => [file.replace(repo + '/', ''), info.bytes])
       .sort((a, b) => b[1] - a[1]);
-    console.log(`${path.relative(repo, outfile)}: ${code.length} bytes (bundle ${bundled.length}). Largest inputs:`);
+    console.log(
+      `${path.relative(repo, outfile)}: ${code.length} bytes (bundle ${bundled.length}). Largest inputs:`
+    );
     for (const [file, bytes] of inputs.slice(0, 6)) console.log(String(bytes).padStart(8), file);
   }
   return code.length;

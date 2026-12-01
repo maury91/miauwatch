@@ -46,7 +46,7 @@ function DetailsActions() {
       icon: liked ? <ThumbUpIcon /> : <ThumbUpOutlineIcon />,
       pressed: liked,
       description: liked ? 'Rated: I like this' : 'I like this',
-      onClick: () => setLiked(value => !value),
+      onPress: () => setLiked(value => !value),
     },
     { id: 'download', label: 'Download', icon: <DownloadIcon />, disabled: true },
   ];

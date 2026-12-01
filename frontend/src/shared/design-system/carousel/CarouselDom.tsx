@@ -72,7 +72,7 @@ export function CarouselDom(props: CarouselProps) {
                   icon={<ChevronLeftIcon />}
                   size="sm"
                   tabIndex={-1}
-                  onClick={() => pageButtons.onPage(-1)}
+                  onPress={() => pageButtons.onPage(-1)}
                 />
               </span>
             )}
@@ -83,7 +83,7 @@ export function CarouselDom(props: CarouselProps) {
                   icon={<ChevronRightIcon />}
                   size="sm"
                   tabIndex={-1}
-                  onClick={() => pageButtons.onPage(1)}
+                  onPress={() => pageButtons.onPage(1)}
                 />
               </span>
             )}

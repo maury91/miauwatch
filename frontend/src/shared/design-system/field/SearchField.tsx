@@ -1,4 +1,4 @@
-import { forwardRef, type InputHTMLAttributes, type KeyboardEvent, type MouseEvent } from 'react';
+import { forwardRef, type InputHTMLAttributes, type KeyboardEvent } from 'react';
 
 import { IconButton } from '../icon-button/IconButton';
 import { type NavigableProps, useNavComposite } from '../navFocus';
@@ -92,7 +92,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
   const { focusedPart, onPointerFocus } = nav;
 
   // A press on an action keeps DOM focus (and edit mode) in the input
-  const keepEditing = (event: MouseEvent) => event.preventDefault();
+  const keepEditing = (event: { preventDefault(): void }) => event.preventDefault();
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
@@ -115,7 +115,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
             disabled={!canClear}
             onMouseMove={() => onPointerFocus('clear')}
             onMouseDown={keepEditing}
-            onClick={onClear}
+            onPress={onClear}
           />
         </span>
       )}
@@ -128,7 +128,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
           disabled={disabled}
           onMouseMove={() => onPointerFocus('submit')}
           onMouseDown={keepEditing}
-          onClick={() => onSearch(value)}
+          onPress={() => onSearch(value)}
         />
       )}
     </>

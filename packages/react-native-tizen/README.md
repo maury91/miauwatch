@@ -12,17 +12,21 @@ Supported means it behaves like React Native. What differs is listed below.
 
 - **Components:** `View`, `Text` (nested `Text` flattens to one string with the outer style),
   `Image` (`source.uri`, `resizeMode` cover/contain/stretch, `fadeDuration`, default 250 ms,
-  native), `ImageBackground`, `ScrollView` (`scrollTo`, animated natively), `FlatList`
+  native; `tintColor` colours a white mask, and a `res:<path>` uri is a file in the app's `res`
+  folder), `ImageBackground`, `ScrollView` (`scrollTo`, animated natively), `FlatList`
   (windowed), `Pressable`, `Modal`, `ActivityIndicator`, `TextInput`.
 - **Styles:** Yoga's flexbox (sizes, `%`, `auto`, margins, padding, borders, `gap`, positions,
   `flexWrap`, `aspectRatio`, `display: none`), colors in every React Native form,
   `borderRadius`, `borderColor`/`borderWidth`, `opacity`, `overflow: hidden`, `transform` with
   `translateX`/`translateY` and `scale`/`scaleX`/`scaleY` (around the centre, children included), text styles (Poppins, weights 400–700, `lineHeight`,
   `letterSpacing`, `textAlign`, `numberOfLines`).
-- **APIs:** `StyleSheet`, `Animated` (`Value`, `interpolate`, `timing`, `parallel`, `sequence`,
-  `delay`, `loop`), `Easing`, `Platform` (`OS: 'tizen'`, `isTV`), `Dimensions`, `useWindowDimensions`,
+- **APIs:** `StyleSheet`, `Animated` (`Value`, `interpolate`, `timing`, `spring`, `parallel`, `sequence`,
+  `delay`, `loop`), `Easing`, `Platform` (`OS: 'tizen'`, typed as React Native's platforms plus `tizen` so shared code can test for `web`; `isTV`), `Dimensions`, `useWindowDimensions`,
   `PixelRatio`, `AppRegistry`, `useTVEventHandler`, `BackHandler`, `findNodeHandle`,
   `measure`/`measureInWindow` on refs, `onLayout`.
+- **Rem lengths** (an extension): a length style may be `'1.5rem'` (`RemValue`). The TV turns
+  it into points, 24 per rem; react-native-web passes it to the browser, which resolves it
+  against the root font size.
 - **Extensions** (react-native-web ignores them): `experimental_gradients` (linear and radial
   layers, rasterized natively), `experimental_mask` (a gradient alpha mask over the children),
   `experimental_cornerColor` (corner caps in a solid colour instead of clipping).
@@ -31,8 +35,11 @@ Supported means it behaves like React Native. What differs is listed below.
 
 - **Animated** always runs natively: JavaScript samples the easing at 60 fps once, and the TV
   interpolates the frames. Only `opacity`, `translateX`/`translateY` and `scale` take animated
-  values. `loop` restarts its animation from JavaScript once per iteration. `spring` and `decay`
-  are not there yet.
+  values. `loop` restarts its animation from JavaScript once per iteration. `spring` takes React
+  Native's three configs (stiffness/damping/mass, tension/friction, bounciness/speed), sampled the
+  same way until the spring is at rest (at most 10 s); its curve is the progress from the value
+  JavaScript last knew, so a spring started mid-animation keeps its shape but not the velocity on
+  screen, and one whose target equals its start ends at once. `decay` is not there yet.
 - **scale:** frames, images and square borders scale; Text is zoomed as drawn (an Evas map), not
   re-shaped; rounded corners and rounded borders keep their unscaled radius and width.
 - **Pressable** has no focus yet: focus is `shared/navigation`'s, wired in Phase 3.
@@ -51,6 +58,11 @@ Supported means it behaves like React Native. What differs is listed below.
   Bluetooth keyboard (Backspace deletes, Enter calls `onSubmitEditing`). No caret or selection.
 - **Remote keys:** `useTVEventHandler` gets key down only, with the Tizen key name in `key`.
   Back goes to `BackHandler`; with no handler taking it, the app exits.
+- **Accessibility props** (`role`, `aria-*`, `id`) are typed, for react-native-web, and not sent:
+  the TV has no screen reader.
+- **Web props** (`dataSet`, `tabIndex`, `onMouseMove`, `onMouseDown`) are typed for
+  react-native-web too, where the DOM-based navigation layer needs them until Phase 3; the TV
+  ignores them.
 - Not there yet: `rotate` transforms, shadows.
 
 ## Tests

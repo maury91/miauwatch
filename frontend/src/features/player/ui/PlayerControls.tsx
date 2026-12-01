@@ -79,7 +79,7 @@ export function PlayerHeader({
     <SurfaceContextProvider value="overMedia">
       <header className={styles.header} data-hidden={visible ? undefined : true}>
         <FocusGroup id={PLAYER_NAV.header} layout="horizontal">
-          <Button navId={PLAYER_NAV.back} icon={<ArrowLeftIcon />} onClick={onBack}>
+          <Button navId={PLAYER_NAV.back} icon={<ArrowLeftIcon />} onPress={onBack}>
             {t('player.backToDetails')}
           </Button>
         </FocusGroup>
@@ -703,7 +703,7 @@ export function PlayerControls({
                 size="lg"
                 label={paused ? t('player.play') : t('player.pause')}
                 icon={paused ? <PlayIcon /> : <PauseIcon />}
-                onClick={toggle}
+                onPress={toggle}
               />
             </div>
           }
@@ -754,7 +754,7 @@ export function PlayerControls({
                     size="lg"
                     label={t('player.fullscreen')}
                     icon={<FullscreenIcon />}
-                    onClick={() => {
+                    onPress={() => {
                       const request = document.fullscreenElement
                         ? document.exitFullscreen()
                         : videoRef.current?.parentElement?.requestFullscreen();
@@ -766,7 +766,7 @@ export function PlayerControls({
                     size="lg"
                     label={muted ? t('player.unmute') : t('player.mute')}
                     icon={muted ? <MutedIcon /> : <VolumeIcon />}
-                    onClick={() => {
+                    onPress={() => {
                       if (videoRef.current) videoRef.current.muted = !muted;
                     }}
                   />

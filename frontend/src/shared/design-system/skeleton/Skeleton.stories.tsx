@@ -128,7 +128,7 @@ function LoadingTile() {
           <TilePlaceholder />
         )}
       </div>
-      <Button onClick={() => setLoaded(value => !value)}>{loaded ? 'Reload' : 'Load'}</Button>
+      <Button onPress={() => setLoaded(value => !value)}>{loaded ? 'Reload' : 'Load'}</Button>
     </div>
   );
 }

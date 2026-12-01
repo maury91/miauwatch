@@ -163,6 +163,9 @@ export function Dialog({
       for (const element of [previous, fallback]) {
         if (!(element instanceof HTMLElement) || !element.isConnected) continue;
         if (nextRoot && !nextRoot.contains(element)) continue;
+        // Disabled never takes focus; said outright, since react-native-web gives disabled
+        // buttons a tabindex that some environments (jsdom) then focus
+        if (element.matches(':disabled')) continue;
         element.focus({ preventScroll: true });
         if (document.activeElement === element) break;
       }
@@ -209,7 +212,7 @@ export function Dialog({
                       focused={closeFocused}
                       navId={`${navBase}-close`}
                       onMouseMove={onCloseFocus}
-                      onClick={() => onDismissRef.current?.()}
+                      onPress={() => onDismissRef.current?.()}
                     />
                   </span>
                 )}

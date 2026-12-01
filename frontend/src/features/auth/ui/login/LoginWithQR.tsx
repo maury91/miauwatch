@@ -117,7 +117,7 @@ export const LoginWithQR: FC<{
       }
       actions={
         state === 'expired' ? (
-          <Button navId={LOGIN_NAV.qrNewCode} onClick={requestNewCode}>
+          <Button navId={LOGIN_NAV.qrNewCode} onPress={requestNewCode}>
             {t('auth.newCode')}
           </Button>
         ) : undefined

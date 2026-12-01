@@ -15,7 +15,47 @@ import { StyleSheet } from '../apis/StyleSheet';
 import type { HostInstance } from '../renderer/hostConfig';
 import type { ImageStyle, LayoutChangeEvent, StyleProp, TextStyle, ViewStyle } from '../types';
 
-export interface ViewProps {
+/**
+ * React Native's accessibility props (the `role` and `aria-*` forms). react-native-web turns them
+ * into DOM attributes and, for some roles, elements (`heading` with `aria-level` is an h1–h6); the
+ * TV has no screen reader, so they are accepted and not sent.
+ */
+export interface AccessibilityProps {
+  role?: string;
+  id?: string;
+  nativeID?: string;
+  accessible?: boolean;
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
+  'aria-describedby'?: string;
+  'aria-hidden'?: boolean;
+  'aria-level'?: number;
+  'aria-live'?: 'polite' | 'assertive' | 'off';
+  'aria-busy'?: boolean;
+  'aria-checked'?: boolean | 'mixed';
+  'aria-controls'?: string;
+  'aria-current'?: boolean | 'page' | 'step' | 'location' | 'date' | 'time';
+  'aria-disabled'?: boolean;
+  'aria-expanded'?: boolean;
+  'aria-haspopup'?: boolean | 'menu' | 'listbox' | 'dialog';
+  'aria-pressed'?: boolean;
+  'aria-selected'?: boolean;
+}
+
+/**
+ * Props only react-native-web uses, for components that still sit among DOM ones while the web
+ * migrates: `data-*` attributes (`dataSet`), the tab order, and mouse movement (pointer focus follows the mouse; the TV has no
+ * pointer). The TV ignores them.
+ */
+export interface WebProps {
+  dataSet?: Record<string, string | number | boolean | undefined>;
+  tabIndex?: 0 | -1;
+  onMouseMove?: () => void;
+  /** A field's buttons prevent its default, so the field keeps the DOM focus. */
+  onMouseDown?: (event: { preventDefault(): void }) => void;
+}
+
+export interface ViewProps extends AccessibilityProps, WebProps {
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
   onLayout?: (event: LayoutChangeEvent) => void;
@@ -24,7 +64,7 @@ export interface ViewProps {
   pointerEvents?: 'auto' | 'none' | 'box-none' | 'box-only';
 }
 
-export interface TextProps {
+export interface TextProps extends AccessibilityProps {
   style?: StyleProp<TextStyle>;
   children?: ReactNode;
   /** Wraps to at most this many lines and ends the last with an ellipsis; 0 means no limit. */
@@ -36,7 +76,7 @@ export interface TextProps {
 
 export type ImageSource = { uri: string } | readonly { uri: string }[];
 
-export interface ImageProps {
+export interface ImageProps extends AccessibilityProps {
   source: ImageSource;
   style?: StyleProp<ImageStyle>;
   resizeMode?: 'cover' | 'contain' | 'stretch' | 'center';

@@ -110,7 +110,7 @@ function PlayerBody() {
             size="lg"
             label={playing ? 'Pause' : 'Play'}
             icon={playing ? <PauseIcon /> : <PlayIcon />}
-            onClick={() => setPlaying(value => !value)}
+            onPress={() => setPlaying(value => !value)}
           />
         }
         end={
