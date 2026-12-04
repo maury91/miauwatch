@@ -6,6 +6,7 @@ import {
   selectPlaybackDelivered,
   selectPlaybackDelivery,
   selectServerNetworkProtected,
+  selectServerNetworkStatus,
   selectSourceAttempt,
   selectSourceAvailability,
 } from './realtime';
@@ -60,7 +61,7 @@ describe('realtime state', () => {
       playbackStages: {},
       availabilityByPlayable: {},
       sourceAttempts: {},
-      serverNetworkProtected: true,
+      serverNetworkProtected: null,
     });
   });
 
@@ -96,8 +97,17 @@ describe('realtime state', () => {
   it('tracks whether the server can reach peers, connected until told otherwise', () => {
     let state = realtimeSlice.reducer(undefined, { type: 'init' });
     expect(selectServerNetworkProtected({ realtime: state })).toBe(true);
+    expect(selectServerNetworkStatus({ realtime: state })).toBeNull();
     state = realtimeSlice.reducer(state, realtimeActions.serverNetworkChanged(false));
     expect(selectServerNetworkProtected({ realtime: state })).toBe(false);
+    expect(selectServerNetworkStatus({ realtime: state })).toBe(false);
+  });
+
+  it('keeps the confirmed server connection across a session reset', () => {
+    let state = realtimeSlice.reducer(undefined, { type: 'init' });
+    state = realtimeSlice.reducer(state, realtimeActions.serverNetworkChanged(false));
+    state = realtimeSlice.reducer(state, realtimeActions.resetRealtimeState());
+    expect(selectServerNetworkStatus({ realtime: state })).toBe(false);
   });
 
   it('keeps a playback delivery when a recreate follows it', () => {

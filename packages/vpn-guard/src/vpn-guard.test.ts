@@ -184,7 +184,7 @@ test('behind an unhealthy gluetun is unprotected without asking NordVPN', async 
   assert.equal(calls(), 0);
 });
 
-test('notices a short gluetun outage within five seconds', async () => {
+test('isProtected notices a short gluetun outage within five seconds', async () => {
   let health: GluetunState = 'healthy';
   const { guard, advance } = setup(
     () => ({ protected: false }),

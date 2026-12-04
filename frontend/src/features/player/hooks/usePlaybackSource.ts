@@ -17,7 +17,7 @@ import {
   selectPlaybackDelivery,
   selectPlaybackPieces,
   selectPlaybackStage,
-  selectServerNetworkProtected,
+  selectServerNetworkStatus,
   selectSourceAttempt,
 } from '@store/slices/realtime';
 import type { AppDispatch } from '@store/store';
@@ -112,8 +112,12 @@ export function usePlaybackSource({
   );
   /** The probe ended without a delivery: the direct stream is all there will be. */
   const probeGaveUp = deliveryUpdate?.type === 'unprobed';
-  /** The direct stream failed before the probe said how this file must be delivered. */
-  const directFailedWhilePending = useRef(false);
+  /**
+   * The direct stream failed before the probe said how this file must be delivered, and whether
+   * the server's connection was down then (a failure it explains rules out no source, even if the
+   * connection is back by the time the probe answers).
+   */
+  const directFailedWhilePending = useRef<{ networkDown: boolean } | null>(null);
   /**
    * Sources whose stream failed for this playable. The backend rules out fakes and stalled
    * swarms, so each new session normally brings the next candidate; a repeat ends the walk.
@@ -135,7 +139,8 @@ export function usePlaybackSource({
     seconds: 0,
   });
   const pushedAttempt = useSelector(selectSourceAttempt(playable));
-  const networkProtected = useSelector(selectServerNetworkProtected);
+  /** Null until the server says whether it can reach peers. */
+  const networkProtected = useSelector(selectServerNetworkStatus);
   const networkProtectedRef = useRef(networkProtected);
   networkProtectedRef.current = networkProtected;
   /** Playback stopped because the server's connection was down: it starts again once it's back. */
@@ -270,42 +275,67 @@ export function usePlaybackSource({
     current.lastTime = time;
   }, []);
 
-  const failSource = useCallback(() => {
-    if (!networkProtectedRef.current) {
-      // While the server can't reach peers every source fails alike (only downloaded parts
-      // play): moving on would rule out sources that work. Wait for the connection instead.
-      waitingForNetwork.current = true;
+  /**
+   * The connection is back after playback stopped for it: request again, keeping the viewer's
+   * chosen source and the sources that failed here (none failed for the outage itself), unlike a
+   * retry the viewer asks for.
+   */
+  const recoverFromNetwork = useCallback(() => {
+    waitingForNetwork.current = false;
+    setError(null);
+    setStatus('checking');
+    setAttempt(value => value + 1);
+  }, []);
+
+  /**
+   * The current source's stream failed. `networkDown` says whether the connection was down when
+   * it did (a deferred failure); otherwise it is read now.
+   */
+  const failSource = useCallback(
+    (networkDown = networkProtectedRef.current !== true) => {
+      if (networkDown) {
+        // It failed during an outage that is already over: try the same source again at once
+        if (networkProtectedRef.current === true) {
+          recoverFromNetwork();
+          return;
+        }
+        // While the server can't reach peers every source fails alike (only downloaded parts
+        // play): moving on would rule out sources that work. Wait for the connection instead,
+        // also before the server has said (it reports on connecting, and a true one retries).
+        waitingForNetwork.current = true;
+        resetSessionRequest();
+        setStatus('error');
+        setError(t('player.failure.serverOffline', { title }));
+        return;
+      }
+      const key = JSON.stringify(playable);
+      if (failedSources.current.key !== key) failedSources.current = { key, ids: new Set() };
+      const sourceId = sessionRequest.data?.source.id;
+      const proven =
+        played.current.playbackId === sessionRequest.data?.playbackId &&
+        played.current.seconds >= PROVEN_SOURCE_SECONDS;
+      if (sourceId !== undefined && proven) {
+        // It played: reload it where the viewer is. Failing again before it proves itself anew
+        // moves on to another source.
+        played.current = { playbackId: null, lastTime: null, seconds: 0 };
+        reloadSource.current = { key, sourceId };
+        restartSession(true);
+        return;
+      }
+      // A chosen source that fails isn't asked for again
+      if (chosenSource.current?.sourceId === sourceId) chosenSource.current = null;
+      if (sourceId !== undefined && !failedSources.current.ids.has(sourceId)) {
+        // The backend records a source that cannot play, so a new session picks the next one.
+        failedSources.current.ids.add(sourceId);
+        setAttempt(value => value + 1);
+        return;
+      }
       resetSessionRequest();
       setStatus('error');
-      setError(t('player.failure.serverOffline', { title }));
-      return;
-    }
-    const key = JSON.stringify(playable);
-    if (failedSources.current.key !== key) failedSources.current = { key, ids: new Set() };
-    const sourceId = sessionRequest.data?.source.id;
-    const proven =
-      played.current.playbackId === sessionRequest.data?.playbackId &&
-      played.current.seconds >= PROVEN_SOURCE_SECONDS;
-    if (sourceId !== undefined && proven) {
-      // It played: reload it where the viewer is. Failing again before it proves itself anew
-      // moves on to another source.
-      played.current = { playbackId: null, lastTime: null, seconds: 0 };
-      reloadSource.current = { key, sourceId };
-      restartSession(true);
-      return;
-    }
-    // A chosen source that fails isn't asked for again
-    if (chosenSource.current?.sourceId === sourceId) chosenSource.current = null;
-    if (sourceId !== undefined && !failedSources.current.ids.has(sourceId)) {
-      // The backend records a source that cannot play, so a new session picks the next one.
-      failedSources.current.ids.add(sourceId);
-      setAttempt(value => value + 1);
-      return;
-    }
-    resetSessionRequest();
-    setStatus('error');
-    setError(t('player.failure.selectedSource', { title }));
-  }, [playable, resetSessionRequest, restartSession, sessionRequest.data, title]);
+      setError(t('player.failure.selectedSource', { title }));
+    },
+    [playable, recoverFromNetwork, resetSessionRequest, restartSession, sessionRequest.data, title]
+  );
 
   /** The media element rejected the stream. */
   const handleMediaError = useCallback(() => {
@@ -318,7 +348,7 @@ export function usePlaybackSource({
     // the pending delivery decides whether that is a real failure. A probe that gave up
     // (`unprobed`) brings no delivery: nothing is pending any more.
     if (session?.deliveryPending && !probeGaveUp) {
-      directFailedWhilePending.current = true;
+      directFailedWhilePending.current = { networkDown: networkProtectedRef.current !== true };
       return;
     }
     failSource();
@@ -327,12 +357,9 @@ export function usePlaybackSource({
   /** The probe decided how the file is delivered: settle a direct-stream failure seen meanwhile. */
   const settlePendingFailure = useCallback(
     (mode: PlaybackDelivery['mode']) => {
-      if (mode === 'audio-transcode') {
-        directFailedWhilePending.current = false;
-      } else if (directFailedWhilePending.current) {
-        directFailedWhilePending.current = false;
-        failSource();
-      }
+      const failed = directFailedWhilePending.current;
+      directFailedWhilePending.current = null;
+      if (mode !== 'audio-transcode' && failed) failSource(failed.networkDown);
     },
     [failSource]
   );
@@ -349,8 +376,8 @@ export function usePlaybackSource({
   }, []);
 
   useEffect(() => {
-    if (networkProtected && waitingForNetwork.current) retry();
-  }, [networkProtected, retry]);
+    if (networkProtected === true && waitingForNetwork.current) recoverFromNetwork();
+  }, [networkProtected, recoverFromNetwork]);
 
   useEffect(() => {
     waitingForNetwork.current = false;
@@ -364,7 +391,7 @@ export function usePlaybackSource({
     }
     const currentRequest = ++requestId.current;
     const { onRequestStart, onSessionCreated, onTargetLeave } = handlers.current;
-    directFailedWhilePending.current = false;
+    directFailedWhilePending.current = null;
     sessionSubtitleKey.current = null;
     const sessionKey = JSON.stringify([playable, attempt]);
     if (sessionInFlight.current?.key !== sessionKey) {

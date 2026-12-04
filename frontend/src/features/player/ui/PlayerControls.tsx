@@ -566,13 +566,31 @@ export function PlayerControls({
       setPosition(0);
       onSeek(0, true);
     } else {
-      media.currentTime = 0;
-      if (media.paused) {
-        void media
-          .play()
-          .then(() => setNotice(''))
-          .catch(() => setNotice(t('player.playFailed')));
-      }
+      setPosition(0);
+      // After the next paint, like a strip's seek: AVPlay's seek blocks the page until the bytes
+      // there arrive. A strip opened before then starts from 0 and plays; leaving cancels it.
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const frame = requestAnimationFrame(() => {
+        timeout = setTimeout(() => {
+          pendingCommit.current = null;
+          const current = videoRef.current;
+          if (!current) return;
+          current.currentTime = 0;
+          if (current.paused) {
+            void current
+              .play()
+              .then(() => setNotice(''))
+              .catch(() => setNotice(t('player.playFailed')));
+          }
+        }, 0);
+      });
+      pendingCommit.current = {
+        at: 0,
+        cancel: () => {
+          cancelAnimationFrame(frame);
+          clearTimeout(timeout);
+        },
+      };
     }
     reveal();
   };

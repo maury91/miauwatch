@@ -26,7 +26,7 @@ import {
   RESUME_HEADER_BYTES,
   STREAM_SLICE_BYTES,
 } from './constants';
-import { assertFileInLayout, withSourceFilenameSalt } from './layout';
+import { assertFileInLayout, isFileStored, withSourceFilenameSalt } from './layout';
 import type { PlaybackBandwidth } from './playback-bandwidth';
 import type { PlaybackState } from './playback-state';
 import type { TorrentAttacher } from './torrent-attacher';
@@ -113,8 +113,8 @@ export class ReadaheadWindow {
     if (!torrent || torrent.destroyed || !online) {
       this.behind = true;
       if (!torrent || torrent.destroyed) {
-        this.range = null;
-        this.applied = null;
+        // Deselected from the torrent it was on, unless that one is gone
+        this.clear();
         return;
       }
     }
@@ -168,6 +168,8 @@ interface StreamContext {
   layout: EncryptedStorageLayout;
   /** Refreshed while no torrent is attached, so pieces verified meanwhile are seen. */
   storage: Storage;
+  /** The whole file was stored when the stream opened, so every piece of it reads from disk. */
+  fileStored: boolean;
   reader: EncryptedFileReader;
   firstByte: number;
   lastByte: number;
@@ -232,61 +234,109 @@ export class FileStreamer {
     const opened = speculative
       ? await this.resolveInspection(target)
       : await this.resolvePlayback(target);
-    const { storage, layout } = opened;
-    const selected = layout.files.find(file => file.path === target.filePath);
-    if (!selected) throw new Error('Requested torrent file is unavailable');
-    const file = { ...selected, name: selected.path.split('/').pop() || selected.path };
-    const range = parseRangeHeader(file.length, rangeHeader || '');
-    const firstByte = range?.start ?? 0;
-    const lastByte = range?.end ?? file.length - 1;
-    const firstPiece = Math.floor((file.offset + firstByte) / layout.pieceLength);
+    let { storage, layout } = opened;
+    const range = parseRangeHeader(this.fileOf(layout, target.filePath).length, rangeHeader || '');
+    const firstPieceOf = (file: StreamedFile) =>
+      Math.floor((file.offset + (range?.start ?? 0)) / layout.pieceLength);
     // Refuse an inspection read before responding if its first piece cannot be fetched.
     // Later missing pieces can still cut the body short after the headers are sent. A local-only
     // source is checked too: it only stores the files it was completed with.
     if (
       speculative &&
       !this.torrents.torrentAt(storage.location) &&
-      !isPieceInBitfield(storage.downloadedPieces, firstPiece)
+      !isPieceInBitfield(
+        storage.downloadedPieces,
+        firstPieceOf(this.fileOf(layout, target.filePath))
+      )
     ) {
       throw new ErrorWithStatus(
         'Requested range is not stored and the source is not downloading',
         'local_media_incomplete'
       );
     }
-    // A viewer starting on a missing piece waits for the claim and attach, so their failure is
-    // reported before any byte is sent, as it was when every open attached.
-    if (opened.fetch && !this.isStored(storage, firstPiece)) await opened.fetch.done;
+    let fileStored = await this.isFileStored(storage, layout, target.filePath);
+    if (!speculative) {
+      // Counted against removal under the admission lock, then read again: the record the
+      // stream opened from may have been removed, recreated or reclaimed meanwhile. Pieces it no
+      // longer has go through the missing-piece wait.
+      storage = await this.admitPlayback(sourceId, target.filePath);
+    }
+    const release = this.playbackRelease(sourceId, target.filePath, speculative);
+    try {
+      if (!speculative) {
+        if (storage.encryptedLayout)
+          layout = withSourceFilenameSalt(storage.encryptedLayout, target.source.hash);
+        assertFileInLayout(layout, target.filePath);
+        fileStored = await this.isFileStored(storage, layout, target.filePath);
+        // A viewer starting on a missing piece (by the admitted record: a reclaim may have just
+        // dropped it) waits for the claim and attach, so their failure is reported before any
+        // byte is sent, as it was when every open attached. A stored range doesn't wait.
+        const firstPiece = firstPieceOf(this.fileOf(layout, target.filePath));
+        if (opened.fetch && !this.isStored(storage, firstPiece, fileStored))
+          await this.ensureFetch(target).done;
+      }
+    } catch (error) {
+      await release.release();
+      throw error;
+    }
+    const file = this.fileOf(layout, target.filePath);
+    const firstByte = range?.start ?? 0;
+    const lastByte = range?.end ?? file.length - 1;
     const reader = new EncryptedFileReader(
       storage.location,
       layout,
-      selected.path,
+      file.path,
       this.config.getOrThrow('SOURCE_SECURITY_KEY')
     );
-    if (!speculative) await this.admitPlayback(sourceId, file.path);
 
     const { status, headers } = streamHeaders(file, range);
-    const body = this.createBody({
+    const stream: StreamContext = {
       target,
       sourceId,
       file,
       layout,
       storage,
+      fileStored,
       reader,
       firstByte,
       lastByte,
       speculative,
       // Viewers keep the next READAHEAD_SECONDS selected; inspection reads only want headers.
       readahead: new ReadaheadWindow(
-        () => this.torrents.torrentAt(storage.location) as StreamSelectingTorrent | undefined,
+        () => this.readyTorrent(stream.storage) as StreamSelectingTorrent | undefined,
         speculative
           ? 0
           : readaheadPieceCount(file.length, this.durationOf(target), layout.pieceLength),
         Math.floor((file.offset + file.length - 1) / layout.pieceLength),
         () => this.torrents.isNetworkAllowed
       ),
-      release: this.playbackRelease(sourceId, file.path, speculative),
-    });
-    return new Response(body, { status, headers });
+      release,
+    };
+    return new Response(this.createBody(stream), { status, headers });
+  }
+
+  /** The file a stream reads from `layout`, with its display name. */
+  private fileOf(layout: EncryptedStorageLayout, path: string): StreamedFile {
+    const selected = layout.files.find(file => file.path === path);
+    if (!selected) throw new Error('Requested torrent file is unavailable');
+    return { ...selected, name: selected.path.split('/').pop() || selected.path };
+  }
+
+  /**
+   * Whether the whole file is stored: complete in the bitfield, or recorded complete. A local-only
+   * pack keeps only the files it was completed with, so that alone says nothing about this one.
+   */
+  private async isFileStored(
+    storage: Storage,
+    layout: EncryptedStorageLayout,
+    path: string
+  ): Promise<boolean> {
+    return isFileStored(
+      storage,
+      layout,
+      path,
+      await this.storageService.getFiles(storage.sourceId)
+    );
   }
 
   /**
@@ -306,7 +356,8 @@ export class FileStreamer {
     }
     const layout = withSourceFilenameSalt(existing.encryptedLayout, target.source.hash);
     assertFileInLayout(layout, target.filePath);
-    return { storage: existing, layout, fetch: this.ensureFetch(target) };
+    // A new open retries a claim that failed; reads of an open stream keep its failure
+    return { storage: existing, layout, fetch: this.ensureFetch(target, true) };
   }
 
   /** An inspection read only looks at a source that is already warming, without claiming it. */
@@ -319,29 +370,48 @@ export class FileStreamer {
     return { storage: existing, layout: existing.encryptedLayout };
   }
 
-  /** Whether a piece can be read from disk now: verified by the torrent or recorded stored. */
-  private isStored(storage: Storage, pieceIndex: number): boolean {
+  /**
+   * Whether a piece can be read from disk now: its file is stored, or the piece is verified by the
+   * torrent or recorded stored.
+   */
+  private isStored(storage: Storage, pieceIndex: number, fileStored: boolean): boolean {
     return (
-      storage.localOnly ||
-      Boolean(this.torrents.torrentAt(storage.location)?.bitfield?.get(pieceIndex)) ||
+      fileStored ||
+      Boolean(this.readyTorrent(storage)?.bitfield?.get(pieceIndex)) ||
       isPieceInBitfield(storage.downloadedPieces, pieceIndex)
     );
+  }
+
+  /**
+   * The source's attached torrent once it is ready. One still starting has no pieces to select or
+   * verify yet: reads wait for the background claim meanwhile, which settles once it is ready.
+   */
+  private readyTorrent(storage: Storage): Torrent | undefined {
+    const torrent = this.torrents.torrentAt(storage.location);
+    return torrent?.ready && !torrent.destroyed ? torrent : undefined;
   }
 
   /**
    * The viewer's claim on the file and its torrent, made in the background and shared by every
    * stream of the file: AVPlay's many range requests join one instead of each claiming again.
    * It is made again once `FETCH_REFRESH_MS` old (renewing the claim), or as soon as the network
-   * is back when it ran fenced and attached nothing.
+   * is back when it ran fenced and attached nothing. With `retryFailed` (a new stream opening), a
+   * claim that failed is made again too, so a cleared failure doesn't outlive its request.
    */
-  private ensureFetch(target: PlaybackTarget): SourceFetch {
+  private ensureFetch(target: PlaybackTarget, retryFailed = false): SourceFetch {
     const key = fetchKey(target);
     const current = this.fetches.get(key);
     if (
       current &&
+      !(retryFailed && current.failure !== undefined) &&
       (!current.settled ||
         (Date.now() - current.startedAt < FETCH_REFRESH_MS &&
-          !(current.waitingForNetwork && this.torrents.isNetworkAllowed)))
+          !(
+            current.waitingForNetwork &&
+            this.torrents.isNetworkAllowed &&
+            // A claim fenced again while the network flaps is retried once a recheck, not in a loop
+            Date.now() - current.startedAt >= NO_TORRENT_RECHECK_MS
+          )))
     )
       return current;
     return this.recordFetch(target, this.startDownload(target, PLAYBACK_CLAIM));
@@ -349,7 +419,6 @@ export class FileStreamer {
 
   private recordFetch(target: PlaybackTarget, started: Promise<GreedyDownload>): SourceFetch {
     const key = fetchKey(target);
-    const networkAllowed = this.torrents.isNetworkAllowed;
     const fetch: SourceFetch = {
       startedAt: Date.now(),
       settled: false,
@@ -359,7 +428,9 @@ export class FileStreamer {
     fetch.done = started.then(
       start => {
         fetch.settled = true;
-        fetch.waitingForNetwork = !start.torrent && !networkAllowed;
+        // Only a claim the network fence kept from attaching is made again once it is back; one
+        // served from disk (the file is stored) needs no torrent.
+        fetch.waitingForNetwork = !start.torrent && Boolean(start.fenced);
       },
       (error: unknown) => {
         fetch.settled = true;
@@ -402,9 +473,10 @@ export class FileStreamer {
    * fails the stream is uncounted again before the error propagates, since it has no release
    * callback yet and leftover counts would wedge future playback.
    */
-  private async admitPlayback(sourceId: number, path: string): Promise<void> {
-    await this.storageService.withSourceLock(sourceId, async () => {
-      if (!(await this.storageService.setPlaybackActive(sourceId, true))) {
+  private async admitPlayback(sourceId: number, path: string): Promise<Storage> {
+    return this.storageService.withAdmissionLock(sourceId, async () => {
+      const current = await this.storageService.getStorageBySource(sourceId);
+      if (!current || !(await this.storageService.setPlaybackActive(sourceId, true))) {
         throw new ErrorWithStatus('Storage record is unavailable', 'local_media_unavailable');
       }
       this.playback.openStream(sourceId, path);
@@ -425,6 +497,7 @@ export class FileStreamer {
           throw error;
         }
       }
+      return current;
     });
   }
 
@@ -440,7 +513,7 @@ export class FileStreamer {
         this.playback.closeStream(sourceId, path);
         this.bandwidth.refreshTorrentPriorities();
         this.playback.notifyPlaybackChange();
-        releasePromise = this.storageService.withSourceLock(sourceId, async () => {
+        releasePromise = this.storageService.withAdmissionLock(sourceId, async () => {
           await this.storageService.setPlaybackActive(sourceId, false);
           if (this.playback.streamCount === 0) await this.bandwidth.resumeSpeculativeDownloads();
         });
@@ -548,7 +621,8 @@ export class FileStreamer {
     pieceIndex: number,
     signal: AbortSignal
   ): Promise<Buffer> {
-    if (this.isStored(stream.storage, pieceIndex)) return stream.reader.readPiece(pieceIndex);
+    if (this.isStored(stream.storage, pieceIndex, stream.fileStored))
+      return stream.reader.readPiece(pieceIndex);
     // Inspection reads are not playback; only viewers count toward source health.
     const playback = !stream.speculative;
     const { sourceId } = stream;
@@ -566,18 +640,23 @@ export class FileStreamer {
       : undefined;
     try {
       while (!signal.aborted) {
-        if (this.isStored(stream.storage, pieceIndex))
+        if (this.isStored(stream.storage, pieceIndex, stream.fileStored))
           return await stream.reader.readPiece(pieceIndex);
-        const torrent = this.torrents.torrentAt(stream.storage.location);
-        if (torrent && !torrent.destroyed) {
+        const torrent = this.readyTorrent(stream.storage);
+        if (torrent) {
           await this.waitForPiece(torrent, pieceIndex, signal);
           continue;
         }
-        if (!playback)
-          throw new ErrorWithStatus(
-            'Media piece is unavailable after torrent removal',
-            'local_media_incomplete'
-          );
+        if (!playback) {
+          if (!this.torrents.torrentAt(stream.storage.location))
+            throw new ErrorWithStatus(
+              'Media piece is unavailable after torrent removal',
+              'local_media_incomplete'
+            );
+          // Still starting: an inspection read claims nothing, it only waits for it
+          await waitFor(null, NO_TORRENT_RECHECK_MS, signal);
+          continue;
+        }
         const fetch = this.ensureFetch(stream.target);
         if (fetch.failure) throw fetch.failure;
         // A settled claim attached nothing yet (fenced, or a sibling source still attaching): look

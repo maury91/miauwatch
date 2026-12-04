@@ -94,6 +94,8 @@ function render(ui: ReactElement) {
   const store = configureStore({
     reducer: { auth: () => ({ currentUser: null }), realtime: realtimeSlice.reducer },
   });
+  // The server reports its connection as the realtime client connects
+  store.dispatch(realtimeActions.serverNetworkChanged(true));
   function Wrapper({ children }: PropsWithChildren) {
     return <Provider store={store}>{children}</Provider>;
   }
@@ -414,7 +416,9 @@ describe('PlayerView', () => {
     // No next episode: no button for it
     expect(screen.queryByRole('button', { name: /Next episode/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Play from beginning' }));
-    expect(video.currentTime).toBe(0);
+    // The seek waits for the next paint (AVPlay's blocks the page until its bytes arrive)
+    expect(video.currentTime).toBe(50);
+    await waitFor(() => expect(video.currentTime).toBe(0));
     expect(play).toHaveBeenCalledTimes(1);
   });
 
@@ -520,6 +524,33 @@ describe('PlayerView', () => {
     expect(playButton).toHaveFocus();
     expect(seek).not.toHaveFocus();
   });
+
+  it.each(['Subtitles', 'Audio'])(
+    'closes the %s panel on Back, staying in the player, and leaves on the next Back',
+    async name => {
+      createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+      const onBack = vi.fn();
+      render(<PlayerView playable={playable} title="Toy Story 5" onBack={onBack} />);
+      await screen.findByLabelText('Toy Story 5');
+      const trigger = screen.getByRole('button', { name });
+      fireEvent.click(trigger);
+      await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'));
+
+      // The remote's Back (Tizen Return), wherever the focus is in the panel
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: 'Unidentified',
+        keyCode: 10009,
+      });
+      await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+      expect(onBack).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: 'Unidentified',
+        keyCode: 10009,
+      });
+      expect(onBack).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('includes the seek bar in desktop Tab order and lets its arrows seek', async () => {
     createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });

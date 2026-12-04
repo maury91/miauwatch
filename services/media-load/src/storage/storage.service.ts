@@ -116,6 +116,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   private readonly deleteHandlers: Array<(storage: Storage) => Promise<void> | void> = [];
   private reclaimHandler: ReclaimHandler | null = null;
   private readonly sourceTails = new Map<number, Promise<void>>();
+  private readonly admissionTails = new Map<number, Promise<void>>();
 
   constructor(db: MediaLoadDatabase, config: EngineConfig) {
     super();
@@ -566,7 +567,9 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   }
 
   async removeStorageWithResult(sourceId: number): Promise<StorageRemovalResult> {
-    return this.withSourceLock(sourceId, () => this.removeStorageLocked(sourceId));
+    return this.withSourceLock(sourceId, () =>
+      this.withAdmissionLock(sourceId, () => this.removeStorageLocked(sourceId))
+    );
   }
 
   private async removeStorageLocked(sourceId: number): Promise<StorageRemovalResult> {
@@ -638,52 +641,55 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     allowRemoval: boolean
   ): Promise<{ result: StorageReclaimResult; reselect: Storage | null }> {
     let reselect: Storage | null = null;
-    const result = await this.withSourceLock<StorageReclaimResult>(sourceId, async () => {
-      const storage = await this.storageRepository.findBySourceIdWithRelation(sourceId);
-      if (!storage) return { status: 'not_found' };
-      if ((storage.activeStreams ?? 0) > 0) return { status: 'active_playback' };
+    const result = await this.withSourceLock<StorageReclaimResult>(sourceId, () =>
+      this.withAdmissionLock(sourceId, async () => {
+        const storage = await this.storageRepository.findBySourceIdWithRelation(sourceId);
+        if (!storage) return { status: 'not_found' };
+        if ((storage.activeStreams ?? 0) > 0) return { status: 'active_playback' };
 
-      const plan = await this.planReclaim(storage, maxClaimRank);
-      if (!plan.kept.length) {
-        if (!allowRemoval) return { status: 'kept_last' };
-        return this.removeStorageLocked(sourceId);
-      }
-      const handler = this.reclaimHandler;
-      if (!plan.reclaim.length || !handler) return { status: 'nothing' };
+        const plan = await this.planReclaim(storage, maxClaimRank);
+        if (!plan.kept.length) {
+          if (!allowRemoval) return { status: 'kept_last' };
+          return this.removeStorageLocked(sourceId);
+        }
+        const handler = this.reclaimHandler;
+        if (!plan.reclaim.length || !handler) return { status: 'nothing' };
 
-      const chargeBefore = chargeOf(storage);
-      let failed = false;
-      try {
-        // Drop the weak claims first so nothing reselects these files while they are removed.
-        for (const path of plan.reclaim) await this.storageFiles.deleteClaims(storage.id, { path });
-        const live = await handler.reclaim(storage, plan.reclaim, plan.pieces);
-        await this.commitReclaim(storage, plan, live ?? storage.downloadedPieces);
-      } catch (error) {
-        failed = true;
-        logger.warn(
-          'StorageService',
-          `Physical reclaim failed for source ${sourceId}; marking its files as possibly missing`,
-          error
-        );
-        await this.markReclaimUncertain(storage, plan).catch(markError =>
+        const chargeBefore = chargeOf(storage);
+        let failed = false;
+        try {
+          // Drop the weak claims first so nothing reselects these files while they are removed.
+          for (const path of plan.reclaim)
+            await this.storageFiles.deleteClaims(storage.id, { path });
+          const live = await handler.reclaim(storage, plan.reclaim, plan.pieces);
+          await this.commitReclaim(storage, plan, live ?? storage.downloadedPieces);
+        } catch (error) {
+          failed = true;
           logger.warn(
             'StorageService',
-            `Could not record the failed reclaim of source ${sourceId}`,
-            markError
-          )
-        );
-      }
+            `Physical reclaim failed for source ${sourceId}; marking its files as possibly missing`,
+            error
+          );
+          await this.markReclaimUncertain(storage, plan).catch(markError =>
+            logger.warn(
+              'StorageService',
+              `Could not record the failed reclaim of source ${sourceId}`,
+              markError
+            )
+          );
+        }
 
-      // Claimed files must be reselected whether or not the reclaim went through.
-      reselect = await this.storageRepository.findBySourceIdWithRelation(sourceId);
-      if (failed) return { status: 'cleanup_failed' };
-      const chargeAfter = reselect ? chargeOf(reselect) : 0;
-      logger.info(
-        'StorageService',
-        `Reclaimed ${plan.reclaim.length} file(s) of source ${sourceId}, kept ${plan.kept.length}`
-      );
-      return { status: 'reclaimed', bytes: Math.max(0, chargeBefore - chargeAfter) };
-    });
+        // Claimed files must be reselected whether or not the reclaim went through.
+        reselect = await this.storageRepository.findBySourceIdWithRelation(sourceId);
+        if (failed) return { status: 'cleanup_failed' };
+        const chargeAfter = reselect ? chargeOf(reselect) : 0;
+        logger.info(
+          'StorageService',
+          `Reclaimed ${plan.reclaim.length} file(s) of source ${sourceId}, kept ${plan.kept.length}`
+        );
+        return { status: 'reclaimed', bytes: Math.max(0, chargeBefore - chargeAfter) };
+      })
+    );
     return { result, reselect };
   }
 
@@ -925,18 +931,19 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   }
 
   /** Serialize a source's stream startup against cleanup and removal. */
-  async withSourceLock<T>(sourceId: number, operation: () => Promise<T>): Promise<T> {
-    const previous = this.sourceTails.get(sourceId) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>(resolve => (release = resolve));
-    this.sourceTails.set(sourceId, current);
-    await previous;
-    try {
-      return await operation();
-    } finally {
-      release();
-      if (this.sourceTails.get(sourceId) === current) this.sourceTails.delete(sourceId);
-    }
+  withSourceLock<T>(sourceId: number, operation: () => Promise<T>): Promise<T> {
+    return serialize(this.sourceTails, sourceId, operation);
+  }
+
+  /**
+   * Serialize counting a viewer's stream (`activeStreams`) against removing or reclaiming the
+   * source's files, which refuse while it counts one. Never held while waiting on peers, unlike
+   * the source lock (a torrent attach holds that until its metadata arrives), so a stream of
+   * stored pieces starts without waiting for an attach. Removal and reclaim take it inside the
+   * source lock; nothing takes the source lock inside it.
+   */
+  withAdmissionLock<T>(sourceId: number, operation: () => Promise<T>): Promise<T> {
+    return serialize(this.admissionTails, sourceId, operation);
   }
 
   /** Increase a row's reservation; speculative requests keep the playback reserve free. */
@@ -1395,3 +1402,22 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
 }
 
 export type AllocationMode = 'full' | 'sparse' | 'unknown';
+
+/** Run `operation` after every earlier one queued on `key` in `tails`. */
+async function serialize<T>(
+  tails: Map<number, Promise<void>>,
+  key: number,
+  operation: () => Promise<T>
+): Promise<T> {
+  const previous = tails.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => (release = resolve));
+  tails.set(key, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (tails.get(key) === current) tails.delete(key);
+  }
+}

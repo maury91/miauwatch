@@ -60,6 +60,7 @@ describe('DownloadService with a shared season pack', () => {
     const service = new DownloadService(storageService, config);
     (service.client as unknown as { ready: boolean }).ready = true;
     storageService.withSourceLock.mockImplementation(async (_id, operation) => operation());
+    storageService.withAdmissionLock.mockImplementation(async (_id, operation) => operation());
     storageService.setPlaybackActive.mockResolvedValue(true);
     storageService.getFiles.mockResolvedValue([]);
     storageService.getClaimedPaths.mockResolvedValue([]);

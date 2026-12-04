@@ -55,6 +55,23 @@ describe('ReadaheadWindow', () => {
     ]);
   });
 
+  it('deselects its window when the torrent stops being attached', () => {
+    const selecting = torrent();
+    let attached: typeof selecting | undefined = selecting;
+    const window = new ReadaheadWindow(
+      () => attached as unknown as StreamSelectingTorrent | undefined,
+      4,
+      10
+    );
+    window.move(2);
+    attached = undefined;
+    window.move(3);
+    expect(selecting._deselect.mock.calls).toEqual([[2, 5, true]]);
+    // Nothing is left to deselect afterwards
+    window.clear();
+    expect(selecting._deselect).toHaveBeenCalledTimes(1);
+  });
+
   it('selects nothing for an inspection read or a destroyed torrent', () => {
     const selecting = torrent();
     new ReadaheadWindow(selecting as unknown as StreamSelectingTorrent, 0, 10).move(1);

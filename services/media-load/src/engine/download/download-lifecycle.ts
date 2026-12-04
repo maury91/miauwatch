@@ -176,6 +176,9 @@ export class DownloadLifecycle {
 
     // A fully stored file is read from disk; the torrent stays as it is.
     if (stored && savedLayout) return this.useStoredFile(source, current, savedLayout);
+    // Claiming an incomplete file reopened the source; its seed window no longer applies, so a
+    // pending seed-stop retry must not detach the torrent the claim keeps or attaches later.
+    this.seeding.cancel(source.id);
     // Fenced off the network, no torrent can be attached, but what is stored can still be read.
     if (savedLayout && !this.torrents.isNetworkAllowed)
       return this.useFencedFile(source, current, savedLayout);
@@ -203,6 +206,7 @@ export class DownloadLifecycle {
       layout,
       shouldDetach: false,
       startTime: new Date(),
+      fenced: true,
     };
   }
 
@@ -237,9 +241,6 @@ export class DownloadLifecycle {
     speculative: boolean,
     current: Storage
   ): Promise<StartedDownload> {
-    // Claiming an incomplete file reopened the source; its seed window no longer applies.
-    this.seeding.cancel(source.id);
-
     // Serialize torrent startup against expiry detachment and storage deletion.
     const torrent = await this.torrents.addTorrentWithLock(
       source,

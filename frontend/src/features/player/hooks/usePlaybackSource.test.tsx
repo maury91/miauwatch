@@ -53,8 +53,10 @@ function sessionFor(sourceId: number): CreatePlaybackSessionResponse {
   };
 }
 
-function renderSource(handlers: PlaybackSessionHandlers) {
+function renderSource(handlers: PlaybackSessionHandlers, networkKnown = true) {
   const store = configureStore({ reducer: { realtime: realtimeSlice.reducer } });
+  // The server reports its connection on connecting; most tests start after it said it is up
+  if (networkKnown) store.dispatch(realtimeActions.serverNetworkChanged(true));
   const wrapper = ({ children }: PropsWithChildren) => (
     <Provider store={store}>{children}</Provider>
   );
@@ -248,6 +250,85 @@ describe('usePlaybackSource', () => {
     });
     await waitFor(() => expect(result.current.session?.source.id).toBe(1));
     expect(createSession).toHaveBeenCalledTimes(2);
+    expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('avoidSourceIds');
+  });
+
+  it('rules out no source for a deferred failure that happened during an outage', async () => {
+    createSession
+      .mockReturnValueOnce({
+        unwrap: () => Promise.resolve({ ...sessionFor(1), deliveryPending: true }),
+      })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) });
+    const { result, store } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(false));
+    });
+    // Deferred: the probe decides whether the browser's rejection was real
+    act(() => result.current.handleMediaError());
+    expect(createSession).toHaveBeenCalledTimes(1);
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(true));
+    });
+    // The probe says direct after the connection is back: the outage explains the failure
+    act(() => result.current.settlePendingFailure('direct'));
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('avoidSourceIds');
+  });
+
+  it('rules out a source whose deferred failure happened while connected', async () => {
+    createSession
+      .mockReturnValueOnce({
+        unwrap: () => Promise.resolve({ ...sessionFor(1), deliveryPending: true }),
+      })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(2)) });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    act(() => result.current.handleMediaError());
+    act(() => result.current.settlePendingFailure('direct'));
+    await waitFor(() => expect(result.current.session?.source.id).toBe(2));
+    expect(createSession.mock.lastCall?.[0]).toMatchObject({ avoidSourceIds: [1] });
+  });
+
+  it('keeps the chosen source when the connection comes back', async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(5)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(5)) });
+    const { result, store } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    act(() => result.current.chooseSource(5, 'lt'));
+    await waitFor(() => expect(result.current.session?.source.id).toBe(5));
+
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(false));
+    });
+    act(() => result.current.handleMediaError());
+    expect(result.current.status).toBe('error');
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(true));
+    });
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(3));
+    expect(createSession.mock.lastCall?.[0]).toMatchObject({ sourceId: 5 });
+  });
+
+  it('rules out no source before the server says whether it is connected', async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) });
+    const { result, store } = renderSource(handlers, false);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+
+    act(() => result.current.handleMediaError());
+    expect(result.current.status).toBe('error');
+    expect(createSession).toHaveBeenCalledTimes(1);
+
+    // It reports a working connection: the same source is tried again
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(true));
+    });
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
     expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('avoidSourceIds');
   });
 
