@@ -231,6 +231,7 @@ try {
     ),
     availability: sourceAvailabilityService,
     pieces: playbackPiecesService,
+    network: mediaLoadClient,
   });
   const subtitlesService = new SubtitlesService({
     config: configurationService,

@@ -29,7 +29,7 @@ vi.mock('@features/player/api/playback.api', async () => {
   };
 });
 
-import { realtimeSlice } from '@store/slices/realtime';
+import { realtimeActions, realtimeSlice } from '@store/slices/realtime';
 
 import { type PlaybackSessionHandlers, usePlaybackSource } from './usePlaybackSource';
 
@@ -58,7 +58,7 @@ function renderSource(handlers: PlaybackSessionHandlers) {
   const wrapper = ({ children }: PropsWithChildren) => (
     <Provider store={store}>{children}</Provider>
   );
-  return renderHook(
+  const rendered = renderHook(
     ({
       title,
       subtitleKey,
@@ -94,6 +94,7 @@ function renderSource(handlers: PlaybackSessionHandlers) {
       },
     }
   );
+  return Object.assign(rendered, { store });
 }
 
 describe('usePlaybackSource', () => {
@@ -224,6 +225,30 @@ describe('usePlaybackSource', () => {
     );
     expect(result.current.error).toContain('None of the sources for “Film” could be played');
     expect(result.current.session).toBeNull();
+  });
+
+  it('waits for the server connection instead of moving to another source', async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) });
+    const { result, store } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(false));
+    });
+    act(() => result.current.handleMediaError());
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toContain("The server's VPN connection is down");
+    expect(createSession).toHaveBeenCalledTimes(1);
+
+    // Back online: the same title starts again, with no source ruled out.
+    act(() => {
+      store.dispatch(realtimeActions.serverNetworkChanged(true));
+    });
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    expect(createSession).toHaveBeenCalledTimes(2);
+    expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('avoidSourceIds');
   });
 
   it('reloads a source that played for a while once before moving on', async () => {

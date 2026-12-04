@@ -17,6 +17,7 @@ import {
   selectPlaybackDelivery,
   selectPlaybackPieces,
   selectPlaybackStage,
+  selectServerNetworkProtected,
   selectSourceAttempt,
 } from '@store/slices/realtime';
 import type { AppDispatch } from '@store/store';
@@ -134,6 +135,11 @@ export function usePlaybackSource({
     seconds: 0,
   });
   const pushedAttempt = useSelector(selectSourceAttempt(playable));
+  const networkProtected = useSelector(selectServerNetworkProtected);
+  const networkProtectedRef = useRef(networkProtected);
+  networkProtectedRef.current = networkProtected;
+  /** Playback stopped because the server's connection was down: it starts again once it's back. */
+  const waitingForNetwork = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<PlaybackStatus>('checking');
   const [attempt, setAttempt] = useState(0);
@@ -265,6 +271,15 @@ export function usePlaybackSource({
   }, []);
 
   const failSource = useCallback(() => {
+    if (!networkProtectedRef.current) {
+      // While the server can't reach peers every source fails alike (only downloaded parts
+      // play): moving on would rule out sources that work. Wait for the connection instead.
+      waitingForNetwork.current = true;
+      resetSessionRequest();
+      setStatus('error');
+      setError(t('player.failure.serverOffline', { title }));
+      return;
+    }
     const key = JSON.stringify(playable);
     if (failedSources.current.key !== key) failedSources.current = { key, ids: new Set() };
     const sourceId = sessionRequest.data?.source.id;
@@ -324,6 +339,7 @@ export function usePlaybackSource({
 
   /** Start over from the first source, after a failure. */
   const retry = useCallback(() => {
+    waitingForNetwork.current = false;
     failedSources.current = { key: '', ids: new Set() };
     chosenSource.current = null;
     reloadSource.current = null;
@@ -333,6 +349,11 @@ export function usePlaybackSource({
   }, []);
 
   useEffect(() => {
+    if (networkProtected && waitingForNetwork.current) retry();
+  }, [networkProtected, retry]);
+
+  useEffect(() => {
+    waitingForNetwork.current = false;
     if (!canRequest) {
       // Another target's session (or its request) doesn't stay on while this one waits
       requestId.current += 1;

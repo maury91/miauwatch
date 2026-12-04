@@ -176,7 +176,34 @@ export class DownloadLifecycle {
 
     // A fully stored file is read from disk; the torrent stays as it is.
     if (stored && savedLayout) return this.useStoredFile(source, current, savedLayout);
+    // Fenced off the network, no torrent can be attached, but what is stored can still be read.
+    if (savedLayout && !this.torrents.isNetworkAllowed)
+      return this.useFencedFile(source, current, savedLayout);
     return this.attachForClaim(target, claim, speculative, current);
+  }
+
+  /**
+   * A partly stored file while the network is fenced: its stored pieces are read from disk. A
+   * torrent already attached is kept, so a read waits for a missing piece until the connection
+   * is back; without one, a missing piece ends the read.
+   */
+  private async useFencedFile(
+    source: ContentSource,
+    current: Storage,
+    savedLayout: EncryptedStorageLayout
+  ): Promise<StartedDownload> {
+    const layout = withSourceFilenameSalt(savedLayout, source.hash);
+    if (layout.filenameSalt !== current.encryptedLayout?.filenameSalt) {
+      await this.storageService.updateEncryptedLayout(source.id, layout);
+    }
+    return {
+      sourceId: source.id,
+      torrent: this.torrents.torrentAt(current.location) ?? null,
+      storage: current,
+      layout,
+      shouldDetach: false,
+      startTime: new Date(),
+    };
   }
 
   /** A stored file needs no torrent; its seeding may still have to stop. */
