@@ -6,6 +6,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Playback
 
+- The seek bar's light grey downloaded part now reaches the end of the bar when the whole video is downloaded.
 - In the player, Back with the audio or subtitle menu open closes the menu and stays on the video. Before, it left the player.
 - Videos start faster and keep playing what's already downloaded, even while the server is still connecting to a source or its VPN is down. The parts still missing download in the background as soon as playback starts, with the next minute or so first, and short VPN drops are noticed within seconds.
 - The server's log now notes when a video waits for a part that hasn't downloaded yet, and for how long, so a pause in playback can be traced to its cause.

@@ -1988,6 +1988,40 @@ describe('DownloadService', () => {
         expect((await stored.arrayBuffer()).byteLength).toBe(4);
       });
 
+      it('claims again instead of refusing when the network came back after a fenced claim', async () => {
+        const { service, webtorrent, storage, startDownload, claim, movie } = setup(
+          Uint8Array.of(0b10000000)
+        );
+        await service.setNetworkAllowed(false);
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent: null,
+          storage,
+          layout,
+          startTime: new Date(),
+          fenced: true,
+        });
+        // Fenced while the open starts; the network is back before it decides
+        const opening = service.streamFile(movie, 'bytes=4-7');
+        await service.setNetworkAllowed(true);
+        const torrent = Object.assign(new EventEmitter(), {
+          path: storage.location,
+          pieces: new Array(2),
+          bitfield: { get: () => true },
+          destroyed: false,
+          ready: true,
+          _select: jest.fn(),
+          _deselect: jest.fn(),
+          critical: jest.fn(),
+        }) as unknown as Torrent;
+        startDownload.mockImplementation(async () => {
+          webtorrent.torrents = [torrent];
+          return { sourceId: storage.sourceId, torrent, storage, layout, startTime: new Date() };
+        });
+        expect((await (await opening).arrayBuffer()).byteLength).toBe(4);
+        expect(startDownload).toHaveBeenCalledTimes(2);
+      });
+
       it('keeps a pending claim joinable past the delay that forgets settled ones', async () => {
         const { service, startDownload, movie } = setup(Uint8Array.of(0b11000000));
         jest.useFakeTimers();

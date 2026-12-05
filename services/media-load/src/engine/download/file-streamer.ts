@@ -273,8 +273,13 @@ export class FileStreamer {
         // byte is sent, as it was when every open attached. A stored range doesn't wait.
         const firstPiece = firstPieceOf(this.fileOf(layout, target.filePath));
         if (!this.isStored(storage, firstPiece, fileStored)) {
-          const fetch = this.ensureFetch(target);
+          let fetch = this.ensureFetch(target);
           await fetch.done;
+          // It ran fenced but the network is back now: wait for a claim made since instead
+          if (fetch.waitingForNetwork && this.torrents.isNetworkAllowed) {
+            fetch = this.ensureFetch(target, false, true);
+            await fetch.done;
+          }
           // Fenced off the network with no torrent to wait on: refused like an attach, rather
           // than headers followed by a body that stalls until the connection is back.
           if (fetch.waitingForNetwork && !this.isStored(storage, firstPiece, fileStored))
@@ -407,9 +412,15 @@ export class FileStreamer {
    * It is made again once `FETCH_REFRESH_MS` old (renewing the claim), or as soon as the network
    * is back when it ran fenced and attached nothing. A claim that failed stays, whatever its age,
    * so the streams reading meanwhile report its failure; only a new stream opening
-   * (`retryFailed`) makes it again, so a cleared failure doesn't outlive its request.
+   * (`retryFailed`) makes it again, so a cleared failure doesn't outlive its request. With
+   * `networkBack` (a stream about to be refused for the fence), a fenced claim is made again as
+   * soon as the network is allowed, without the recheck delay.
    */
-  private ensureFetch(target: PlaybackTarget, retryFailed = false): SourceFetch {
+  private ensureFetch(
+    target: PlaybackTarget,
+    retryFailed = false,
+    networkBack = false
+  ): SourceFetch {
     const key = fetchKey(target);
     const current = this.fetches.get(key);
     if (current?.failure !== undefined) {
@@ -422,7 +433,7 @@ export class FileStreamer {
             current.waitingForNetwork &&
             this.torrents.isNetworkAllowed &&
             // A claim fenced again while the network flaps is retried once a recheck, not in a loop
-            Date.now() - current.startedAt >= NO_TORRENT_RECHECK_MS
+            (networkBack || Date.now() - current.startedAt >= NO_TORRENT_RECHECK_MS)
           )))
     )
       return current;
