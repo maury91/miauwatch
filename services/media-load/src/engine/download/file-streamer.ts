@@ -272,8 +272,17 @@ export class FileStreamer {
         // dropped it) waits for the claim and attach, so their failure is reported before any
         // byte is sent, as it was when every open attached. A stored range doesn't wait.
         const firstPiece = firstPieceOf(this.fileOf(layout, target.filePath));
-        if (opened.fetch && !this.isStored(storage, firstPiece, fileStored))
-          await this.ensureFetch(target).done;
+        if (!this.isStored(storage, firstPiece, fileStored)) {
+          const fetch = this.ensureFetch(target);
+          await fetch.done;
+          // Fenced off the network with no torrent to wait on: refused like an attach, rather
+          // than headers followed by a body that stalls until the connection is back.
+          if (fetch.waitingForNetwork && !this.isStored(storage, firstPiece, fileStored))
+            throw new ErrorWithStatus(
+              'Requested range is not stored and the connection is not protected',
+              'vpn_required'
+            );
+        }
       }
     } catch (error) {
       await release.release();
@@ -347,7 +356,7 @@ export class FileStreamer {
    */
   private async resolvePlayback(
     target: PlaybackTarget
-  ): Promise<{ storage: Storage; layout: EncryptedStorageLayout; fetch?: SourceFetch }> {
+  ): Promise<{ storage: Storage; layout: EncryptedStorageLayout }> {
     const existing = await this.storageService.getStorageBySource(target.source.id);
     if (!existing?.encryptedLayout) {
       const started = await this.startDownload(target, PLAYBACK_CLAIM);
@@ -357,13 +366,14 @@ export class FileStreamer {
     const layout = withSourceFilenameSalt(existing.encryptedLayout, target.source.hash);
     assertFileInLayout(layout, target.filePath);
     // A new open retries a claim that failed; reads of an open stream keep its failure
-    return { storage: existing, layout, fetch: this.ensureFetch(target, true) };
+    this.ensureFetch(target, true);
+    return { storage: existing, layout };
   }
 
   /** An inspection read only looks at a source that is already warming, without claiming it. */
   private async resolveInspection(
     target: PlaybackTarget
-  ): Promise<{ storage: Storage; layout: EncryptedStorageLayout; fetch?: undefined }> {
+  ): Promise<{ storage: Storage; layout: EncryptedStorageLayout }> {
     const existing = await this.storageService.getStorageBySource(target.source.id);
     if (!existing?.encryptedLayout)
       throw new Error('Speculative media source is no longer available');
@@ -395,15 +405,17 @@ export class FileStreamer {
    * The viewer's claim on the file and its torrent, made in the background and shared by every
    * stream of the file: AVPlay's many range requests join one instead of each claiming again.
    * It is made again once `FETCH_REFRESH_MS` old (renewing the claim), or as soon as the network
-   * is back when it ran fenced and attached nothing. With `retryFailed` (a new stream opening), a
-   * claim that failed is made again too, so a cleared failure doesn't outlive its request.
+   * is back when it ran fenced and attached nothing. A claim that failed stays, whatever its age,
+   * so the streams reading meanwhile report its failure; only a new stream opening
+   * (`retryFailed`) makes it again, so a cleared failure doesn't outlive its request.
    */
   private ensureFetch(target: PlaybackTarget, retryFailed = false): SourceFetch {
     const key = fetchKey(target);
     const current = this.fetches.get(key);
-    if (
+    if (current?.failure !== undefined) {
+      if (!retryFailed) return current;
+    } else if (
       current &&
-      !(retryFailed && current.failure !== undefined) &&
       (!current.settled ||
         (Date.now() - current.startedAt < FETCH_REFRESH_MS &&
           !(
@@ -425,15 +437,24 @@ export class FileStreamer {
       waitingForNetwork: false,
       done: Promise.resolve(),
     };
+    // Forgotten a while after it settles: a pending claim stays joinable however long it takes.
+    const forgetLater = () => {
+      const forget = setTimeout(() => {
+        if (this.fetches.get(key) === fetch) this.fetches.delete(key);
+      }, FETCH_REFRESH_MS * 2);
+      (forget as { unref?: () => void }).unref?.();
+    };
     fetch.done = started.then(
       start => {
         fetch.settled = true;
+        forgetLater();
         // Only a claim the network fence kept from attaching is made again once it is back; one
         // served from disk (the file is stored) needs no torrent.
         fetch.waitingForNetwork = !start.torrent && Boolean(start.fenced);
       },
       (error: unknown) => {
         fetch.settled = true;
+        forgetLater();
         // Fenced off the network: tried again once it is back, like an attach that never ran.
         if (error instanceof ErrorWithStatus && error.status === 'vpn_required') {
           fetch.waitingForNetwork = true;
@@ -452,10 +473,6 @@ export class FileStreamer {
       )
     );
     this.fetches.set(key, fetch);
-    const forget = setTimeout(() => {
-      if (this.fetches.get(key) === fetch) this.fetches.delete(key);
-    }, FETCH_REFRESH_MS * 2);
-    (forget as { unref?: () => void }).unref?.();
     return fetch;
   }
 

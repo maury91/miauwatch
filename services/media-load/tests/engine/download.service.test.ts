@@ -1944,6 +1944,63 @@ describe('DownloadService', () => {
         expect(startDownload).toHaveBeenCalledTimes(2);
       });
 
+      it('reports a failed claim to the read waiting on it, however old the claim is', async () => {
+        const { service, startDownload, movie } = setup(Uint8Array.of(0b10000000));
+        let fail!: (error: Error) => void;
+        startDownload.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+        // Any claim made after this one would wait forever
+        startDownload.mockReturnValue(new Promise(() => undefined));
+        const response = await service.streamFile(movie);
+        const body = response.arrayBuffer();
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+        try {
+          // Past the age a claim is renewed at, it fails
+          fail(new ErrorWithStatus('Timeout adding download', 'add_torrent_timeout'));
+          await expect(body).rejects.toThrow('Timeout adding');
+          expect(startDownload).toHaveBeenCalledTimes(1);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it('refuses a stream starting on a missing piece while fenced with nothing attached', async () => {
+        const { service, mockStorageService, storage, claim, movie } = setup(
+          Uint8Array.of(0b10000000)
+        );
+        await service.setNetworkAllowed(false);
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent: null,
+          storage,
+          layout,
+          startTime: new Date(),
+          fenced: true,
+        });
+        await expect(service.streamFile(movie, 'bytes=4-7')).rejects.toMatchObject({
+          status: 'vpn_required',
+        });
+        expect(mockStorageService.setPlaybackActive).toHaveBeenLastCalledWith(
+          storage.sourceId,
+          false
+        );
+        // A stored range still plays
+        const stored = await service.streamFile(movie, 'bytes=0-3');
+        expect((await stored.arrayBuffer()).byteLength).toBe(4);
+      });
+
+      it('keeps a pending claim joinable past the delay that forgets settled ones', async () => {
+        const { service, startDownload, movie } = setup(Uint8Array.of(0b11000000));
+        jest.useFakeTimers();
+        try {
+          await (await service.streamFile(movie, 'bytes=0-3')).arrayBuffer();
+          jest.advanceTimersByTime(61_000);
+          await (await service.streamFile(movie, 'bytes=4-7')).arrayBuffer();
+          expect(startDownload).toHaveBeenCalledTimes(1);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it('checks the first piece again on the record it admitted the stream with', async () => {
         const { service, mockStorageService, storage, startDownload, movie } = setup(
           Uint8Array.of(0b11000000)
@@ -2475,6 +2532,34 @@ describe('DownloadService', () => {
       expect(service.client.remove).toHaveBeenCalledWith(torrent, { destroyStore: false });
       // Nothing grows it any more: it stops reserving its full size.
       expect(mockStorageService.releaseReservation).toHaveBeenCalledWith(7);
+    });
+
+    it('admits a viewer arriving while it saves the progress only once the torrent is off', async () => {
+      const { service, mockStorageService, torrent } = setupSelection();
+      mockStorageService.deleteClaims.mockResolvedValue([7]);
+      Object.assign(torrent, { bitfield: { buffer: new ArrayBuffer(1) } });
+      // The admission lock serializes for real here
+      const tails = new Map<number, Promise<unknown>>();
+      mockStorageService.withAdmissionLock.mockImplementation(async (id, operation) => {
+        const run = (tails.get(id) ?? Promise.resolve()).then(operation, operation);
+        tails.set(
+          id,
+          run.catch(() => undefined)
+        );
+        return run;
+      });
+      const remove = service.client.remove as unknown as { mock: { calls: unknown[] } };
+      let admitted: Promise<number> | undefined;
+      mockStorageService.updateDownloadProgress.mockImplementation(async () => {
+        // A viewer is admitted after the detach found no activity, while it saves the progress
+        admitted = mockStorageService.withAdmissionLock(7, async () => remove.mock.calls.length);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      });
+
+      await service.sweepExpiredClaims();
+
+      // It waited: its stream claims and attaches the torrent again, instead of losing it mid-read
+      expect(await admitted).toBe(1);
     });
 
     it('releases remaining shared reservations and logs detachment when one release fails', async () => {

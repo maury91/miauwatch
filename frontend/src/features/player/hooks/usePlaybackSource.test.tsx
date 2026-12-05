@@ -244,13 +244,15 @@ describe('usePlaybackSource', () => {
     expect(result.current.error).toContain("The server's VPN connection is down");
     expect(createSession).toHaveBeenCalledTimes(1);
 
-    // Back online: the same title starts again, with no source ruled out.
+    // Back online: the same title starts again, with no source ruled out, asking for the
+    // source that was playing rather than whatever ranks first by then.
     act(() => {
       store.dispatch(realtimeActions.serverNetworkChanged(true));
     });
     await waitFor(() => expect(result.current.session?.source.id).toBe(1));
     expect(createSession).toHaveBeenCalledTimes(2);
     expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('avoidSourceIds');
+    expect(createSession.mock.lastCall?.[0]).toMatchObject({ sourceId: 1 });
   });
 
   it('rules out no source for a deferred failure that happened during an outage', async () => {

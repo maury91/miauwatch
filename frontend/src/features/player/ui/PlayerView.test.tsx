@@ -422,6 +422,36 @@ describe('PlayerView', () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
+  it('lets a seek made before a restart runs replace it', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    render(
+      <PlayerView
+        playable={playable}
+        title="Severance S1 E3 · In Perpetuity"
+        onBack={vi.fn()}
+        nextEpisode={null}
+        onPlayNext={vi.fn()}
+      />
+    );
+    const video = (await screen.findByLabelText(
+      'Severance S1 E3 · In Perpetuity'
+    )) as HTMLVideoElement;
+    const play = vi.fn().mockResolvedValue(undefined);
+    video.play = play;
+    Object.defineProperty(video, 'duration', { configurable: true, value: 120 });
+    fireEvent.durationChange(video);
+    video.currentTime = 50;
+    fireEvent.timeUpdate(video);
+    fireEvent.click(screen.getByRole('button', { name: 'Play from beginning' }));
+    // Before the restart's deferred seek runs
+    fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '90' } });
+    expect(video.currentTime).toBe(90);
+    // The restart doesn't run after it; the seek plays, as the restart would have
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(video.currentTime).toBe(90);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
   it('moves along the header with the remote and plays the next episode from it', async () => {
     createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
     const onPlayNext = vi.fn();

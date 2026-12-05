@@ -294,6 +294,11 @@ export function usePlaybackSource({
   const failSource = useCallback(
     (networkDown = networkProtectedRef.current !== true) => {
       if (networkDown) {
+        // The outage isn't the source's fault: the request after it asks for the same source
+        // again, rather than whatever ranks first by then.
+        const sourceId = sessionRequest.data?.source.id;
+        if (sourceId !== undefined)
+          reloadSource.current = { key: JSON.stringify(playable), sourceId };
         // It failed during an outage that is already over: try the same source again at once
         if (networkProtectedRef.current === true) {
           recoverFromNetwork();

@@ -429,11 +429,25 @@ export function PlayerControls({
     const media = videoRef.current;
     if (media && duration > 0) {
       const target = Math.min(Math.max(0, duration - 0.1), Math.max(0, value));
+      // A restart or strip seek not run yet would land after this one: this replaces it, and
+      // plays as it would have
+      const superseded = pendingCommit.current;
+      superseded?.cancel();
+      pendingCommit.current = null;
       if (onSeek) {
         requestedPosition.current = target;
         setPosition(target);
-        onSeek(target);
-      } else media.currentTime = target;
+        if (superseded) onSeek(target, true);
+        else onSeek(target);
+      } else {
+        media.currentTime = target;
+        if (superseded && media.paused) {
+          void media
+            .play()
+            .then(() => setNotice(''))
+            .catch(() => setNotice(t('player.playFailed')));
+        }
+      }
     }
     reveal();
   };
@@ -451,7 +465,8 @@ export function PlayerControls({
   const seekBy = (delta: number) => {
     // A converted stream restarts asynchronously. Native media exposes its seek target immediately.
     const requested = onSeek ? requestedPosition.current : undefined;
-    const base = requested ?? videoRef.current?.currentTime ?? 0;
+    // From a moment chosen but not sought yet (a restart, a strip's seek), like a strip step
+    const base = pendingCommit.current?.at ?? requested ?? videoRef.current?.currentTime ?? 0;
     seek(base + delta);
   };
   /** One remote step: along the strip (TV), else a seek by SEEK_STEP_SECONDS. */

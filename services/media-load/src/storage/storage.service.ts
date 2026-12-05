@@ -110,6 +110,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   private readonly config: EngineConfig;
   private admissionTail: Promise<void> = Promise.resolve();
   private allocationMode: AllocationMode = 'unknown';
+  /** The running or last check of the allocation mode; it never rejects. */
+  private allocationProbe: Promise<void>;
   private readonly layoutListeners = new Set<
     (sourceId: number, layout: EncryptedStorageLayout) => void
   >();
@@ -128,13 +130,16 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     this.databaseFile = filename && filename !== ':memory:' ? resolve(filename) : '';
     this.maxStorageBytes = config.getOrThrow('STORAGE_THRESHOLD');
     this.playbackReserveBytes = config.get('STORAGE_PLAYBACK_RESERVE') ?? 0n;
-    void this.probeAllocationMode();
+    this.allocationProbe = this.probeAllocationMode();
   }
 
   async reload(): Promise<void> {
     this.maxStorageBytes = this.config.getOrThrow('STORAGE_THRESHOLD');
     this.playbackReserveBytes = this.config.get('STORAGE_PLAYBACK_RESERVE') ?? 0n;
-    await this.probeAllocationMode();
+    // One probe at a time: the constructor's may still be writing its file
+    const previous = this.allocationProbe;
+    this.allocationProbe = previous.then(() => this.probeAllocationMode());
+    await this.allocationProbe;
   }
 
   /**

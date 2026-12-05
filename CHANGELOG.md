@@ -14,7 +14,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - The player names the episode playing: messages such as Preparing “Severance S1 E3 · In Perpetuity” for playback say the episode's number and name, and the player's top bar shows them too.
 - The player's top bar has icon buttons for Back, Play from beginning and, when there is one, Next episode. Their names show under them while one is focused with the remote or under the mouse.
 - Hover over the seek bar to preview the frame at that point. On Samsung TVs, Left and Right pause the video and show a strip of frames 10 seconds apart. OK or Play jumps to the selected frame, and Back returns to where you were.
-- When the server's VPN is down, the app says so: titles show a "Server offline" badge, and the player explains why a video stopped instead of trying every source. Playback starts again by itself once the connection is back, on the source you picked.
+- When the server's VPN is down, the app says so: titles show a "Server offline" badge, and the player explains why a video stopped instead of trying every source. Playback starts again by itself once the connection is back, on the source that was playing.
 - While the server's VPN is down, the part of a video already downloaded still plays, instead of every source failing to start.
 - When the server's VPN drops, sources that were playing or starting are no longer marked as broken. Once the connection is back, they play again instead of being skipped for half an hour.
 - A short buffering pause no longer makes the player switch sources in a loop. A source that has been playing reloads where you are instead of being dropped, and a new source is no longer marked as failed just because the server took a while to start it.
