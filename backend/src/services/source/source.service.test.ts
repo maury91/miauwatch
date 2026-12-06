@@ -699,11 +699,51 @@ describe('SourceService', () => {
         releaseLanguages,
       });
 
-      expect(await service.estimateMissingLanguages()).toBe(2);
+      expect(await service.estimateMissingLanguages(200, 0)).toEqual({ estimated: 2, lastId: 3 });
+      expect(mocks.mockContentSourceRepository.findWithoutLanguageEstimate).toHaveBeenCalledWith(
+        200,
+        0
+      );
       expect(mocks.mockContentSourceRepository.updateLanguageEstimate.mock.calls).toEqual([
         [1, { audioLangEstimate: ['ko', 'en'], subLangEstimate: [] }],
         [2, { audioLangEstimate: ['ja', 'en'], subLangEstimate: ['en'] }],
       ]);
+
+      mocks.mockContentSourceRepository.findWithoutLanguageEstimate.mockResolvedValue([]);
+      expect(await service.estimateMissingLanguages(200, 3)).toEqual({
+        estimated: 0,
+        lastId: null,
+      });
+    });
+
+    it('starts a search without the title context when the catalog is slow to give it', async () => {
+      jest.useFakeTimers();
+      try {
+        const mocks = setupTest();
+        const releaseLanguages = new ReleaseLanguageService({} as never);
+        const slow = jest
+          .spyOn(releaseLanguages, 'tryContextFor')
+          .mockReturnValue(new Promise(() => undefined));
+        const service = new SourceService({
+          db: mocks.mockDatabase,
+          peers: mocks.mockPeers,
+          sourcesClient: mocks.mockSourcesClient as never,
+          magnetService: mocks.mockSourceMetadataFileService,
+          config: mocks.mockConfigService,
+          ...sourceServiceDependencies(),
+          releaseLanguages,
+        });
+        const context = (
+          service as unknown as {
+            languageContext(kind: 'movie', mediaId: number): Promise<unknown>;
+          }
+        ).languageContext('movie', 10);
+        jest.advanceTimersByTime(2_000);
+        expect(await context).toBeNull();
+        expect(slow).toHaveBeenCalledWith('movie', 10);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

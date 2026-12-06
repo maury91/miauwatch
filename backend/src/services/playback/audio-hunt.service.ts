@@ -77,7 +77,7 @@ export interface AudioHuntRequest {
 
 export interface AudioHuntDependencies {
   preparation: Pick<PlayablePreparationService, 'prepare'>;
-  audio: Pick<AudioPlaybackService, 'probeFile'>;
+  audio: Pick<AudioPlaybackService, 'knownProbe' | 'probeFile'>;
   mediaLoad: Pick<MediaLoadClientService, 'predownload' | 'releaseClaims'>;
   /** False while sources can't be reached from peers (the VPN is down). */
   canReachPeers?: () => Promise<boolean>;
@@ -162,13 +162,16 @@ export class AudioHuntService {
           return;
         }
         const { source, target } = candidate;
-        if (audioVerdict(source.audioLangProbed, language) === 'has') {
-          inspected--;
-          take(source);
-          return;
-        }
         if (!target) {
           inspected--;
+          continue;
+        }
+        // The file's own probe decides; the source's (a pack's files merged) only ranked it.
+        const known = await this.deps.audio.knownProbe(target).catch(() => null);
+        if (known) {
+          inspected--;
+          if (audioVerdict(probedLanguages(known).audio, language) === 'has' && keepGoing())
+            take(source);
           continue;
         }
         const probed = await this.inspect(target, key, stop.signal);
@@ -191,9 +194,15 @@ export class AudioHuntService {
       clearTimeout(timer);
       stop.abort();
     });
-    // A confirmed source settles the hunt at once; the aborted probes finish in the background.
+    // A confirmed source settles the hunt at once, and so does its deadline: a worker may still be
+    // waiting for a source lookup, which takes no signal. What is left finishes in the background,
+    // each probe releasing its claim.
     workers.catch(() => undefined);
-    await Promise.race([workers, confirmed]);
+    const stopped = new Promise<void>(resolve => {
+      if (stop.signal.aborted) resolve();
+      else stop.signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    await Promise.race([workers, confirmed, stopped]);
     logger.info(
       'AudioHunt',
       found
@@ -214,9 +223,6 @@ export class AudioHuntService {
       through: 'warm',
       resolveOnly: true,
       avoidSourceIds: [...taken],
-      // Sources whose files are known to lack the language are not resolved at all.
-      acceptSource: source =>
-        audioVerdict(source.audioLangProbed, preferences.audioLanguage) !== 'lacks',
       preferences,
       workClass: 'background',
       signal,
@@ -238,22 +244,37 @@ export class AudioHuntService {
     const ownerKey = `audio-hunt:${key}`;
     const signal = AbortSignal.any([hunt, AbortSignal.timeout(SOURCE_TIMEOUT_MS)]);
     try {
-      await this.deps.mediaLoad.predownload(target, {
-        kind: 'warmup',
-        ownerKey,
-        rangeStart: 0,
-        rangeEnd: HEAD_BYTES,
-        ttlMs: 2 * SOURCE_TIMEOUT_MS,
-      });
+      // media-load calls take no signal: the hunt stops waiting for them instead.
+      await untilAborted(
+        this.deps.mediaLoad.predownload(target, {
+          kind: 'warmup',
+          ownerKey,
+          rangeStart: 0,
+          rangeEnd: HEAD_BYTES,
+          ttlMs: 2 * SOURCE_TIMEOUT_MS,
+        }),
+        signal
+      );
       return probedLanguages(await this.deps.audio.probeFile(target, signal)).audio;
     } catch (error) {
       if (!hunt.aborted)
         logger.debug('AudioHunt', `${key}: source ${target.source.id} not inspected`, error);
       return null;
     } finally {
-      await this.deps.mediaLoad
+      // Not waited for: the claim expires by itself (`ttlMs`) should the release not get through.
+      void this.deps.mediaLoad
         .releaseClaims(target.source.id, ownerKey, 'warmup')
         .catch(() => undefined);
     }
   }
+}
+
+/** `promise`, or a rejection once `signal` aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }

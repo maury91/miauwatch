@@ -4,7 +4,8 @@ export const subtitleSearchRequestSchema = z
   .object({
     streamingKey: z.string().min(10).max(256),
     language: z.string().regex(/^[a-z]{2,3}$/i),
-    hearingImpaired: z.boolean().default(false),
+    /** Ignored: searches list SDH tracks with the others. Accepted from older clients. */
+    hearingImpaired: z.boolean().optional(),
     refresh: z.boolean().default(false),
     localOnly: z.boolean().optional(),
   })

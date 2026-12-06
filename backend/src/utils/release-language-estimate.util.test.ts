@@ -108,6 +108,11 @@ describe('estimateReleaseLanguages', () => {
     ).toEqual({ audio: ['te', 'ta', 'hi', 'ml', 'kn'], subtitles: ['en'] });
   });
 
+  it('keeps the Japanese of anime made for a dub-only market', () => {
+    expect(estimateReleaseLanguages('Movie.2026.1080p.HIN', anime).audio).toEqual(['hi', 'ja']);
+    expect(estimateReleaseLanguages('Movie.2026.1080p.HIN', english).audio).toEqual(['hi']);
+  });
+
   it('reads a title given in another language as made for that market', () => {
     const context = {
       ...english,
@@ -136,6 +141,33 @@ describe('estimateReleaseLanguages', () => {
     expect(
       estimateReleaseLanguages('The.French.Dispatch.2021.FRENCH.1080p.WEB', dispatch).audio
     ).toEqual(['fr', 'en']);
+  });
+
+  it("keeps a bracketed list's role word to that list", () => {
+    expect(estimateReleaseLanguages('Movie.2026.1080p.[JPN Audio][ENG Sub]', english)).toEqual({
+      audio: ['ja', 'en'],
+      subtitles: ['en'],
+    });
+    // Reversed: the label first in each bracket.
+    expect(estimateReleaseLanguages('Movie.2026.1080p.[Audio JPN][Sub ENG]', english)).toEqual({
+      audio: ['ja', 'en'],
+      subtitles: ['en'],
+    });
+    expect(estimateReleaseLanguages('Movie.2026.1080p.ITA.ENG.Sub', english).subtitles).toEqual([
+      'it',
+      'en',
+    ]);
+  });
+
+  it('reads no dual or multi audio in the title itself', () => {
+    const dual = {
+      anime: false,
+      originalLanguage: 'ko',
+      titles: [{ language: 'en', title: 'Dual' }],
+    };
+    expect(estimateReleaseLanguages('Dual.2022.1080p.WEB', dual).audio).toEqual(['ko']);
+    // A marker after the title still counts.
+    expect(estimateReleaseLanguages('Dual.2022.1080p.DUAL.WEB', dual).audio).toEqual(['ko', 'en']);
   });
 
   it('reads French next to a subtitle word as subtitles, and VF as a dub', () => {

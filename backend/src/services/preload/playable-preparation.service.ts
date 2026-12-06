@@ -647,28 +647,29 @@ export class PlayablePreparationService {
     const compatible = this.sortCandidates(sources, preferences, requireFile, bitrate);
     if (!compatible.length) return null;
     if (preferences.quality === 'auto') return compatible[0];
-    // The bitrate cap outranks the requested quality: an over-cap match would stall playback.
+    // As `sortCandidates` ranks them: the chosen audio language first of all, even in a release
+    // made for another market, then the bitrate cap (an over-cap match would stall playback),
+    // then releases in the viewer's language. The requested quality is looked for in what's left.
+    const { audioLanguage } = preferences;
+    const wanted = audioLanguage
+      ? compatible.filter(source => likelyHasAudio(source, audioLanguage))
+      : [];
+    const group = wanted.length ? wanted : compatible;
     const maxBitrateKbps = preferences.maxBitrateKbps;
     const withinCap =
       maxBitrateKbps && bitrate
-        ? compatible.filter(source =>
+        ? group.filter(source =>
             fitsBitrate(source, maxBitrateKbps, bitrate.runtimeSeconds, bitrate.sizeOf)
           )
         : [];
-    const capped = withinCap.length ? withinCap : compatible;
-    // The requested quality is looked for among releases in the viewer's language first.
+    const capped = withinCap.length ? withinCap : group;
     const understood = capped.filter(
       source => !madeForOtherLanguage(source, viewerLanguages(preferences))
     );
     const pool = understood.length ? understood : capped;
-    // The chosen audio language outranks the requested quality.
-    const { audioLanguage } = preferences;
-    const wanted = audioLanguage
-      ? pool.filter(source => likelyHasAudio(source, audioLanguage))
-      : [];
     const matchesQuality = (source: ContentSource) =>
       source.quality?.toLowerCase() === preferences.quality.toLowerCase();
-    return wanted.find(matchesQuality) ?? wanted[0] ?? pool.find(matchesQuality) ?? compatible[0];
+    return pool.find(matchesQuality) ?? pool[0]!;
   }
 
   private sortCandidates(

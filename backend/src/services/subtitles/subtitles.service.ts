@@ -178,16 +178,15 @@ export class SubtitlesService {
       type: 'movie',
       order_by: 'download_count',
       order_direction: 'desc',
-      hearing_impaired: 'exclude',
+      hearing_impaired: 'include',
     });
-    await this.searchResults(imdbId, language, false, params, apiKey, false);
+    await this.searchResults(imdbId, language, params, apiKey, false);
   }
 
   async search(
     streamingKey: string,
     userId: string,
     language: string,
-    hearingImpaired: boolean,
     refresh = false,
     localOnly = false
   ): Promise<SubtitleSearchResult> {
@@ -250,18 +249,12 @@ export class SubtitlesService {
       type: 'movie',
       order_by: 'download_count',
       order_direction: 'desc',
-      hearing_impaired: hearingImpaired ? 'include' : 'exclude',
+      // Tracks for the deaf and hard of hearing are listed with the others, marked SDH
+      hearing_impaired: 'include',
     });
 
     try {
-      const results = await this.searchResults(
-        movie.imdbId,
-        language,
-        hearingImpaired,
-        params,
-        apiKey,
-        refresh
-      );
+      const results = await this.searchResults(movie.imdbId, language, params, apiKey, refresh);
       if (!results) return { configured: true, available: local.length > 0, candidates: local };
       const videoFilename = await this.getSelectedVideoFilename(source.file);
       const ranked = results
@@ -281,13 +274,15 @@ export class SubtitlesService {
               : 'title';
           return { result, candidate, match, release, score };
         })
-        .filter(item => !hearingImpaired || item.candidate.hearing_impaired)
         .sort(
           (left, right) =>
             Number(right.match === 'file') - Number(left.match === 'file') ||
             (right.score ?? -1) - (left.score ?? -1) ||
             Number(right.candidate.from_trusted ?? false) -
-              Number(left.candidate.from_trusted ?? false)
+              Number(left.candidate.from_trusted ?? false) ||
+            // Of two equal matches, the plain one first: it is the one turned on by itself
+            Number(left.candidate.hearing_impaired ?? false) -
+              Number(right.candidate.hearing_impaired ?? false)
         )
         .slice(0, 30);
 
@@ -334,22 +329,14 @@ export class SubtitlesService {
   private async searchResults(
     imdbId: string,
     language: string,
-    hearingImpaired: boolean,
     params: URLSearchParams,
     apiKey: string,
     refresh: boolean
   ): Promise<OpenSubtitlesResult[] | null> {
-    const key = `${imdbId}:${language.toLowerCase()}:${hearingImpaired}`;
+    const key = `${imdbId}:${language.toLowerCase()}`;
     const pending = this.pendingSearches.get(key);
     if (pending) return pending;
-    const result = this.fetchSearchResults(
-      imdbId,
-      language,
-      hearingImpaired,
-      params,
-      apiKey,
-      refresh
-    );
+    const result = this.fetchSearchResults(imdbId, language, params, apiKey, refresh);
     this.pendingSearches.set(key, result);
     try {
       return await result;
@@ -361,7 +348,6 @@ export class SubtitlesService {
   private async fetchSearchResults(
     imdbId: string,
     language: string,
-    hearingImpaired: boolean,
     params: URLSearchParams,
     apiKey: string,
     refresh: boolean
@@ -369,7 +355,8 @@ export class SubtitlesService {
     const directory = resolve(this.config.getOrThrow('DATA_DIR'), 'subtitles', 'searches');
     const filename = resolve(
       directory,
-      `${imdbId}-${language.toLowerCase()}-${hearingImpaired ? 'sdh' : 'standard'}.json`
+      // Lists stored before SDH tracks were included (`-standard`, `-sdh`) are not read
+      `${imdbId}-${language.toLowerCase()}-all.json`
     );
     if (!refresh) {
       try {

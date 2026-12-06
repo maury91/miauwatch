@@ -18,6 +18,7 @@ import type { NotificationService } from '@services/notifications/notification.s
 import type { SourceMetadata } from '@services/sources-client/source-candidate';
 import { fromCandidate } from '@services/sources-client/source-candidate';
 import type { SourcesClientService } from '@services/sources-client/sources-client.service';
+import type { ReleaseLanguageContext } from '@utils/release-language-estimate.util';
 import { scheduleNextCheck } from '@utils/scheduling.util';
 import { SingleFlight } from '@utils/singleflight.util';
 import { sleep } from '@utils/time';
@@ -44,6 +45,12 @@ const UNRESOLVED_RETRY_MS = 60 * 60_000;
 const WEAK_SWARM_BROADCASTERS = 10;
 /** How long an episode whose matches are all weak waits before another search. */
 const WEAK_RESEARCH_MS = 6 * 60 * 60_000;
+/**
+ * How long a search waits for its title's language context before it starts without one. The
+ * lookup goes on and is cached; sources stored meanwhile are estimated by the `source.languages`
+ * backfill.
+ */
+const LANGUAGE_CONTEXT_WAIT_MS = 2_000;
 
 interface TVRelease {
   metadata: SourceMetadata;
@@ -267,8 +274,7 @@ export class SourceService {
       let pending: SourceMetadata[] = [];
       let write = Promise.resolve();
       let trailerSaved = false;
-      const languageContext =
-        (await this.releaseLanguages?.tryContextFor('movie', movie.mediaId)) ?? null;
+      const languageContext = await this.languageContext('movie', movie.mediaId);
       const flush = (): Promise<void> => {
         const batch = pending;
         pending = [];
@@ -651,6 +657,26 @@ export class SourceService {
     }
   }
 
+  /** The title's language context, or null when it isn't had within `LANGUAGE_CONTEXT_WAIT_MS`. */
+  private async languageContext(
+    kind: 'movie' | 'show',
+    mediaId: number
+  ): Promise<ReleaseLanguageContext | null> {
+    const lookup = this.releaseLanguages?.tryContextFor(kind, mediaId);
+    if (!lookup) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        lookup,
+        new Promise<null>(resolve => {
+          timer = setTimeout(() => resolve(null), LANGUAGE_CONTEXT_WAIT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Unknown air dates preserve on-demand behavior; known upcoming episodes wait for the configured window. */
   public isEpisodeWithinLeakTolerance(airDate?: string | null, now = Date.now()): boolean {
     if (!airDate) return true;
@@ -681,7 +707,7 @@ export class SourceService {
         ? await this.localizedTitles('show', episode.showTmdbId, episode.showTitle ?? '', language)
         : [];
       const languageContext = episode.showTmdbId
-        ? ((await this.releaseLanguages?.tryContextFor('show', episode.showTmdbId)) ?? null)
+        ? await this.languageContext('show', episode.showTmdbId)
         : null;
       for await (const item of this.sourcesClient.search(
         {
@@ -741,13 +767,17 @@ export class SourceService {
   /**
    * Estimate the languages of stored sources that have none yet (stored before estimates were
    * recorded, or while the catalog couldn't be reached), from their stored release name and their
-   * title's context. A title whose context can't be had now is left for a later run. Returns how
-   * many sources were estimated.
+   * title's context. Reads the `limit` sources after `afterId`; a title whose context can't be had
+   * now is left for a later sweep. Returns how many sources were estimated, and the last source
+   * read (where the next batch starts), null when none was left.
    */
-  public async estimateMissingLanguages(limit = 200): Promise<number> {
+  public async estimateMissingLanguages(
+    limit = 200,
+    afterId = 0
+  ): Promise<{ estimated: number; lastId: number | null }> {
     const releaseLanguages = this.releaseLanguages;
-    if (!releaseLanguages) return 0;
-    const sources = await this.contentSourceRepository.findWithoutLanguageEstimate(limit);
+    if (!releaseLanguages) return { estimated: 0, lastId: null };
+    const sources = await this.contentSourceRepository.findWithoutLanguageEstimate(limit, afterId);
     let estimated = 0;
     for (const source of sources) {
       const title = source.movies?.[0]?.movie
@@ -766,7 +796,7 @@ export class SourceService {
       );
       estimated++;
     }
-    return estimated;
+    return { estimated, lastId: sources.at(-1)?.id ?? null };
   }
 
   public async seedSourceMetadataJobs(): Promise<void> {

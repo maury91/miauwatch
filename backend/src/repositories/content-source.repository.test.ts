@@ -335,6 +335,23 @@ describe('ContentSourceRepository', () => {
     expect((await repository.findWithoutLanguageEstimate(10)).map(source => source.id)).toEqual([
       forEpisode.id,
     ]);
+    // A sweep goes on after the sources it already read.
+    expect(await repository.findWithoutLanguageEstimate(10, forEpisode.id)).toEqual([]);
+
+    // An estimate refreshed meanwhile (the provider reported the source again) is kept.
+    await repository.upsertByHash(
+      sourceInput({
+        hash: '0000000000000000000000000000000000000002',
+        audioLangEstimate: ['fr'],
+        subLangEstimate: [],
+      })
+    );
+    await repository.updateLanguageEstimate(forEpisode.id, {
+      audioLangEstimate: ['en'],
+      subLangEstimate: [],
+    });
+    const kept = await database.getRepository(ContentSource).findOneByOrFail({ id: forEpisode.id });
+    expect(kept.audioLangEstimate).toEqual(['fr']);
   });
 
   it('refreshes the language estimate when a provider reports the source again', async () => {

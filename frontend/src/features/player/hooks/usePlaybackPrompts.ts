@@ -71,6 +71,11 @@ export function usePlaybackPrompts({
   const nextRequestedWithAudio = useRef<string | null>(null);
   const nextRefreshedAtPrefetch = useRef<string | null>(null);
   const nextDownloadStarted = useRef<string | null>(null);
+  /**
+   * Bumped when the next episode changes or the player closes: a request answered after that
+   * starts no download for the episode it was made for.
+   */
+  const nextGeneration = useRef(0);
   const [nextSearchReached, setNextSearchReached] = useState(false);
   const nextDismissed = useRef<string | null>(null);
   const nextTransitioned = useRef<string | null>(null);
@@ -91,12 +96,17 @@ export function usePlaybackPrompts({
   audioLanguageRef.current = audioLanguage;
 
   const prepareNextEpisode = useCallback(
-    (atPrefetchPoint = false) => {
+    (atPrefetchPoint = false): Promise<void> => {
       const target = nextEpisodeRef.current;
       const key = nextEpisodeKeyRef.current;
       if (!target || !key) return Promise.resolve();
-      // A request for an earlier next episode does not stand in for this one's.
-      if (nextRequestInFlight.current?.key === key) return nextRequestInFlight.current.promise;
+      // A request for an earlier next episode does not stand in for this one's. One made before the
+      // prefetch point is looked at again once answered: it may still owe its refresh.
+      const inFlight = nextRequestInFlight.current;
+      if (inFlight?.key === key)
+        return atPrefetchPoint
+          ? inFlight.promise.then(() => prepareNextEpisodeRef.current(true))
+          : inFlight.promise;
       const prepared = prefetchedNextRef.current && nextEpisodeKeyRef.current === key;
       if (prepared) {
         // Once, before the download starts: the source with the audio may be known by now.
@@ -146,6 +156,8 @@ export function usePlaybackPrompts({
     },
     [avplay, createNextSession]
   );
+  const prepareNextEpisodeRef = useRef(prepareNextEpisode);
+  prepareNextEpisodeRef.current = prepareNextEpisode;
 
   const startNextEpisodeDownload = useCallback(() => {
     if (
@@ -153,7 +165,10 @@ export function usePlaybackPrompts({
       !prefetchedNextRef.current ||
       nextDownloadStarted.current === nextEpisodeKey ||
       // The session is being asked for again: its download waits for the answer.
-      nextRequestInFlight.current?.key === nextEpisodeKey
+      nextRequestInFlight.current?.key === nextEpisodeKey ||
+      // Asked for with an audio language before the prefetch point: it is asked for again first.
+      (nextRequestedWithAudio.current === nextEpisodeKey &&
+        nextRefreshedAtPrefetch.current !== nextEpisodeKey)
     )
       return;
     nextDownloadStarted.current = nextEpisodeKey;
@@ -235,11 +250,17 @@ export function usePlaybackPrompts({
     if (remaining <= 0) playNextEpisode();
   }, [nextEpisodeKey, playNextEpisode, session, videoRef]);
 
+  useEffect(() => () => void nextGeneration.current++, []);
+
   useEffect(() => {
+    nextGeneration.current++;
     prefetchedNextRef.current = null;
     setPrefetchedNextSession(null);
     nextDownloadStarted.current = null;
     nextRetriedAtPrefetch.current = null;
+    // Once per playback: coming back to an episode refreshes its next one again
+    nextRequestedWithAudio.current = null;
+    nextRefreshedAtPrefetch.current = null;
     setNextSearchReached(false);
     nextDismissed.current = null;
     nextTransitioned.current = null;
@@ -255,8 +276,14 @@ export function usePlaybackPrompts({
   }, [session?.streamingKey, nextEpisodeKey, prepareNextEpisode]);
 
   useEffect(() => {
-    if (nextSearchReached && prefetchedNextSession) startNextEpisodeDownload();
-  }, [nextSearchReached, prefetchedNextSession, startNextEpisodeDownload]);
+    // The ref, not the state: a render left from the previous next episode still holds its session
+    if (!nextSearchReached || !prefetchedNextSession || !prefetchedNextRef.current) return;
+    // Through the prefetch point's preparation: a session it still has to refresh waits for it
+    const generation = nextGeneration.current;
+    void prepareNextEpisode(true).then(() => {
+      if (nextGeneration.current === generation) startNextEpisodeDownload();
+    });
+  }, [nextSearchReached, prefetchedNextSession, prepareNextEpisode, startNextEpisodeDownload]);
 
   const skipCredits = useCallback(() => {
     const creditsEnd = session?.delivery?.creditsEndSeconds;
@@ -350,7 +377,10 @@ export function usePlaybackPrompts({
         media.currentTime / duration >= 0.7
       ) {
         if (!nextSearchReached) setNextSearchReached(true);
-        void prepareNextEpisode(true).then(startNextEpisodeDownload);
+        const generation = nextGeneration.current;
+        void prepareNextEpisode(true).then(() => {
+          if (nextGeneration.current === generation) startNextEpisodeDownload();
+        });
         startNextEpisodeDownload();
       }
     },

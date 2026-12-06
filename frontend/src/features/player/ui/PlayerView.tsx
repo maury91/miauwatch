@@ -503,12 +503,12 @@ function PlayerScreen({
               subtitleConfigured={subtitles.configured}
               subtitleAvailable={subtitles.available}
               subtitleLoading={subtitles.loading}
+              subtitleSearchingLanguage={subtitles.browsingLanguage}
               subtitleMessage={subtitles.message}
               selectedSubtitleId={subtitles.selectedId}
               subtitleOffset={subtitles.offset}
-              onSearchSubtitles={subtitles.search}
+              onSearchSubtitles={subtitles.browse}
               onSelectSubtitle={subtitles.select}
-              onShowSubtitleLanguage={showSubtitleLanguage}
               onSubtitleOffsetChange={subtitles.changeOffset}
               subtitlePreferencesKey={currentUser?.id ?? null}
               subtitleDefaultLanguage={mediaLanguage(languages.subtitles)}
@@ -533,6 +533,9 @@ function PlayerScreen({
               selectedAudioTrackIndex={audio.audioTrackIndex}
               onSelectAudioTrack={audio.selectAudioTrack}
               audioMenu={{
+                // The tracks remembered per language belong to this file: the title (an
+                // episode of a season pack has its own) from this source
+                fileKey: `${subtitleStorageKey}:${session.source.id}`,
                 originalLanguage,
                 defaultLanguage: mediaLanguage(
                   preferredAudioLanguage(languages, originalLanguage) ?? navigator.language

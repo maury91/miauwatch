@@ -6,6 +6,9 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Playback
 
+- The closed-captions menu is simpler. It lists Off and each language that has subtitles, with how many tracks it has. Choosing a language shows its last used track (or its first). Press Right on a language to see all its tracks and search online for more. More languages lists the other languages: choose one to search for its subtitles, and it joins the list once some are found. Searching never turns off the subtitles you're watching.
+- The audio menu works the same way as the closed-captions menu. It lists every language you can listen in, counting the video's own tracks and the other sources. Choosing a language switches to its track, or to another source when the video doesn't have it. Press Right on a language to see its tracks and other sources and to search for more sources. More languages searches sources in the languages that have none yet.
+- Online subtitle searches now list tracks for the deaf and hard of hearing (marked SDH) next to the others, so there's no SDH switch anymore. A language you choose starts on a plain track.
 - Subtitles built into the video file no longer blink off and back on every minute. A line on screen as playback passed a full minute (for example, right after an anime's opening) used to vanish for a moment and then come back.
 - The seek bar's light grey downloaded part now reaches the end of the bar when the whole video is downloaded.
 - In the player, Back with the audio or subtitle menu open closes the menu and stays on the video. Before, it left the player.

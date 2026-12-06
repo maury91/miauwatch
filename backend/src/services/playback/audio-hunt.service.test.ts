@@ -14,10 +14,14 @@ const episode = {
 type Candidate = Pick<ContentSource, 'audioLangEstimate' | 'audioLangProbed' | 'id'>;
 
 /** Sources the preparation offers in order; each file's probed audio by source id. */
+/** `known`: each file's stored probe (its audio), by source id. */
 function huntWith(
   candidates: Candidate[],
   tracks: Record<number, Error | string[]>,
-  canReachPeers?: () => Promise<boolean>
+  {
+    canReachPeers,
+    known = {},
+  }: { canReachPeers?: () => Promise<boolean>; known?: Record<number, string[]> } = {}
 ) {
   const prepare = jest.fn(
     async (
@@ -42,13 +46,19 @@ function huntWith(
       streams: (languages ?? []).map(language => ({ codec_type: 'audio', tags: { language } })),
     };
   });
+  const knownProbe = jest.fn(async (target: { source: { id: number } }) => {
+    const languages = known[target.source.id];
+    return languages
+      ? { streams: languages.map(language => ({ codec_type: 'audio', tags: { language } })) }
+      : null;
+  });
   const mediaLoad = {
     predownload: jest.fn().mockResolvedValue(true),
     releaseClaims: jest.fn().mockResolvedValue(undefined),
   };
   const service = new AudioHuntService({
     preparation: { prepare } as never,
-    audio: { probeFile } as never,
+    audio: { knownProbe, probeFile } as never,
     mediaLoad: mediaLoad as never,
     canReachPeers,
   });
@@ -95,19 +105,21 @@ describe('AudioHuntService', () => {
     expect(mediaLoad.releaseClaims).toHaveBeenCalledWith(2, 'audio-hunt:e:1:1:2:en', 'warmup');
   });
 
-  it('skips excluded sources and those known to lack the language, and takes a known one as is', async () => {
+  it("decides by the file's own probe when it is known, not by the source's", async () => {
     const { service, probeFile } = huntWith(
       [
-        { id: 1, audioLangProbed: ['ja'] },
-        { id: 2, audioLangEstimate: ['en'] },
-        { id: 3, audioLangProbed: ['ja'] },
-        { id: 4, audioLangProbed: ['ja', 'en'] },
+        { id: 1 },
+        // A pack: another of its files has English, this episode's doesn't.
+        { id: 2, audioLangProbed: ['ja', 'en'] },
+        { id: 3, audioLangEstimate: ['en'] },
+        { id: 4, audioLangProbed: ['ja'] },
       ],
-      { 2: ['ja'] }
+      { 3: ['ja'] },
+      { known: { 2: ['ja'], 4: ['ja', 'en'] } }
     );
     const found = await service.hunt(request({ exclude: [1] }));
     expect(found?.id).toBe(4);
-    expect(probeFile.mock.calls.map(([target]) => target.source.id)).toEqual([2]);
+    expect(probeFile.mock.calls.map(([target]) => target.source.id)).toEqual([3]);
   });
 
   it('moves on from sources that cannot be reached, and stops at its budget', async () => {
@@ -125,7 +137,7 @@ describe('AudioHuntService', () => {
   });
 
   it('shares one hunt between requests for the same playable and language', async () => {
-    const { service, prepare } = huntWith([{ id: 1, audioLangProbed: ['en'] }], {});
+    const { service, prepare } = huntWith([{ id: 1 }], {}, { known: { 1: ['en'] } });
     const [first, second] = await Promise.all([service.hunt(request()), service.hunt(request())]);
     expect(first?.id).toBe(1);
     expect(second?.id).toBe(1);
@@ -147,7 +159,7 @@ describe('AudioHuntService', () => {
     const { service, probeFile } = huntWith(
       [{ id: 1 }, { id: 2 }, { id: 3 }],
       { 1: ['ja'], 2: ['ja'], 3: ['ja'] },
-      () => new Promise(resolve => setTimeout(() => resolve(true), 5))
+      { canReachPeers: () => new Promise(resolve => setTimeout(() => resolve(true), 5)) }
     );
     await service.hunt(request({ budget: { concurrency: 3, maxSources: 1, timeoutMs: 60_000 } }));
     expect(probeFile).toHaveBeenCalledTimes(1);
@@ -172,6 +184,29 @@ describe('AudioHuntService', () => {
     expect(slowAborted).toBe(true);
     await Bun.sleep(0);
     expect(mediaLoad.releaseClaims).toHaveBeenCalledWith(1, 'audio-hunt:e:1:1:2:en', 'warmup');
+  });
+
+  it('stops waiting for media-load once the hunt runs out of time', async () => {
+    const { service, mediaLoad } = huntWith([{ id: 1 }], { 1: ['en'] });
+    mediaLoad.predownload.mockReturnValue(new Promise(() => undefined));
+    const found = await service.hunt(
+      request({ budget: { concurrency: 1, maxSources: 10, timeoutMs: 20 } })
+    );
+    expect(found).toBeNull();
+    expect(mediaLoad.releaseClaims).toHaveBeenCalledWith(1, 'audio-hunt:e:1:1:2:en', 'warmup');
+  });
+
+  it('answers by its deadline while a source lookup is still pending', async () => {
+    const { service, prepare } = huntWith([{ id: 1 }], { 1: ['en'] });
+    prepare.mockReturnValue(new Promise(() => undefined));
+    const found = await service.hunt(
+      request({ budget: { concurrency: 1, maxSources: 10, timeoutMs: 20 } })
+    );
+    expect(found).toBeNull();
+    // A later request starts a hunt of its own instead of joining the stuck one
+    prepare.mockClear();
+    await service.hunt(request({ budget: { concurrency: 1, maxSources: 10, timeoutMs: 20 } }));
+    expect(prepare).toHaveBeenCalled();
   });
 
   it('stops when the viewer is gone', async () => {

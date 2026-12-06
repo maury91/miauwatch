@@ -100,6 +100,9 @@ const AUDIO_WORD = word('dub(?:bed)?|audio|original|voice|lektor');
 const LIST_GAP = /^[\s+/,&._\-()]*$/u;
 /** What may stand between a list and the word naming its role ("Sub (Rus Eng)", "ENG Sub"). */
 const ROLE_GAP = /^[\s+/,&._\-()[\]{}:]*$/u;
+/** A gap that closes one bracket and opens another ("Audio][ENG"): the word is another list's. */
+const OTHER_GROUP = /[)\]}].*[([{]/u;
+const ownsRole = (gap: string) => ROLE_GAP.test(gap) && !OTHER_GROUP.test(gap);
 
 /** Releases with more than one audio track, languages unnamed. */
 const DUAL_AUDIO = word('dual(?:[ ._-]?audio)?|(?<=(?:german|ger|deutsch)[ ._-])dl');
@@ -191,9 +194,9 @@ function lists(name: string, found: Mention[]): Mention[][] {
 /** Whether a role word sits right before or after the text from `start` to `end`. */
 function nextTo(name: string, start: number, end: number, role: RegExp) {
   const before = [...name.slice(0, start).matchAll(role)].at(-1);
-  if (before && ROLE_GAP.test(name.slice(before.index + before[0].length, start))) return 'before';
+  if (before && ownsRole(name.slice(before.index + before[0].length, start))) return 'before';
   const after = [...name.slice(end).matchAll(role)][0];
-  if (after && ROLE_GAP.test(name.slice(end, end + after.index))) return 'after';
+  if (after && ownsRole(name.slice(end, end + after.index))) return 'after';
   return null;
 }
 
@@ -273,11 +276,16 @@ export function estimateReleaseLanguages(
 ): ReleaseLanguages {
   // TMDB gives Cantonese titles `cn`; their tracks are tagged Chinese.
   const original = context.originalLanguage === 'cn' ? 'zh' : (context.originalLanguage ?? null);
-  const named = namedLanguages(name, titleSpans(name, context.titles));
+  const spans = titleSpans(name, context.titles);
+  const named = namedLanguages(name, spans);
   const has = (pattern: RegExp) => name.search(pattern) >= 0;
+  // The name with the title's own words blanked: "Dual" or "Multi" there marks no audio.
+  let untitled = name;
+  for (const [from, to] of spans)
+    untitled = untitled.slice(0, from) + ' '.repeat(to - from) + untitled.slice(to);
   const russian = has(CYRILLIC) || has(RUSSIAN_VOICE);
-  const dual = has(DUAL_AUDIO);
-  const multi = has(MULTI_AUDIO);
+  const dual = untitled.search(DUAL_AUDIO) >= 0;
+  const multi = untitled.search(MULTI_AUDIO) >= 0;
   const marketTitle = context.anime ? [] : titleLanguages(name, context);
 
   let audio: string[];
@@ -295,9 +303,10 @@ export function estimateReleaseLanguages(
     ]);
   } else if (named.audio.length || russian) {
     // A dub keeps the original beside it, except in the markets that name all they have: the
-    // Indian ones, and the Czech and Slovak ("Pravda nebo lež / Verity (CZ)").
+    // Indian ones, and the Czech and Slovak ("Pravda nebo lež / Verity (CZ)"). Japanese animation
+    // keeps its Japanese there too.
     const local = unique([...(russian ? ['ru'] : []), ...named.audio]);
-    const dubOnly = local.some(code => DUB_ONLY_MARKETS.has(code));
+    const dubOnly = !context.anime && local.some(code => DUB_ONLY_MARKETS.has(code));
     audio = unique([...local, ...(dubOnly ? [] : [original])]);
   } else if (marketTitle.length) {
     audio = unique([...marketTitle, original]);

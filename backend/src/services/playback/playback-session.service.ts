@@ -705,7 +705,12 @@ export class PlaybackSessionService {
     });
     // The remux may have progressed while the session was set up, with no event left to hear.
     if (awaitingRemux) void this.recheckRemux(playbackId);
-    if (options.deferDownload) this.huntAudioAhead(playable, prepared.source, preferences);
+    if (options.deferDownload)
+      void this.huntAudioAhead(playable, prepared.target ?? null, {
+        ...preferences,
+        allowHevc,
+        decodesHevc,
+      });
     else if (delivery && !pendingTarget) this.huntAudio(playbackId, delivery);
     if (pendingTarget) {
       this.deliverWhenProbed(pendingTarget, preferences, {
@@ -1210,7 +1215,7 @@ export class PlaybackSessionService {
     const current = () => this.liveSessions.get(playbackId) === live && !live.retiring;
     void this.audioHunt
       .hunt({
-        key: `${this.playableKey(live.playable)}:${language}`,
+        key: this.huntKey(live.playable, live.preferences, language),
         playable: live.playable,
         preferences: { ...live.preferences, audioLanguage: language },
         exclude: [live.sourceId],
@@ -1230,24 +1235,35 @@ export class PlaybackSessionService {
   }
 
   /**
-   * A playable prepared ahead (the next episode) whose source isn't known to have the viewer's
+   * A playable prepared ahead (the next episode) whose file isn't known to have the viewer's
    * audio language: look for one that has it in the background. What is found is stored, so the
    * playable's next session (and its download) ranks that source first.
    */
-  private huntAudioAhead(
+  private async huntAudioAhead(
     playable: PlayableRef,
-    source: ContentSource | null,
+    target: PlaybackTarget | null,
     preferences: PlaybackPreferences
-  ): void {
+  ): Promise<void> {
     const language = preferences.audioLanguage;
-    if (!this.audioHunt || !language || !source) return;
-    if (audioVerdict(source.audioLangProbed, language) === 'has') return;
+    if (!this.audioHunt || !language || !target) return;
+    // The prepared file's own probe decides: a season pack's languages (`audioLangProbed`) merge
+    // every episode's, so another episode's track would hide this one lacking it
+    const known = await this.audioPlaybackService?.knownProbe(target).catch(() => null);
+    if (known && audioVerdict(probedLanguages(known).audio, language) === 'has') return;
     void this.audioHunt.hunt({
-      key: `${this.playableKey(playable)}:${language}`,
+      key: this.huntKey(playable, preferences, language),
       playable,
       preferences: { ...preferences, audioLanguage: language },
       budget: PRELOAD_HUNT,
     });
+  }
+
+  /**
+   * Hunts are shared by playable and language, and by what the hunt may pick: a session that
+   * can't play H.265 must not be offered one found for a session that can.
+   */
+  private huntKey(playable: PlayableRef, preferences: PlaybackPreferences, language: string) {
+    return `${this.playableKey(playable)}:${language}:${preferences.allowHevc ? 'hevc' : 'avc'}`;
   }
 
   private deliverWhenProbed(

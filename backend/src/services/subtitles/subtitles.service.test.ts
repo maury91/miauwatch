@@ -56,7 +56,7 @@ const setupTest = (directory: string) => {
   });
   const search = (results: unknown[]) => {
     request.mockResolvedValueOnce({ ok: true, body: { data: results } });
-    return service.search('streaming-key', 'user', 'en', false, true);
+    return service.search('streaming-key', 'user', 'en', true);
   };
   return { service, request, verify, source, search, config, sourceSubtitles, streamService };
 };
@@ -82,7 +82,7 @@ describe('subtitle ranking and durable downloads', () => {
     const { service, request } = setupTest(directory);
     request.mockResolvedValueOnce({ ok: true, body: { data: [entry(1, video)] } });
     await service.warmSearch('tt123', 'en');
-    const result = await service.search('streaming-key', 'user', 'en', false);
+    const result = await service.search('streaming-key', 'user', 'en');
     expect(result.candidates).toHaveLength(1);
     expect(request).toHaveBeenCalledTimes(1);
   });
@@ -100,8 +100,8 @@ describe('subtitle ranking and durable downloads', () => {
         path: 'Movie.en.srt',
       },
     ]);
-    const first = await service.search('streaming-key', 'user', 'en', false, false, true);
-    const second = await service.search('streaming-key', 'user', 'en', false, false, true);
+    const first = await service.search('streaming-key', 'user', 'en', false, true);
+    const second = await service.search('streaming-key', 'user', 'en', false, true);
     expect(first).toMatchObject({
       configured: false,
       available: true,
@@ -138,7 +138,7 @@ describe('subtitle ranking and durable downloads', () => {
       },
     ]);
     request.mockRejectedValue(new Error('Offline provider'));
-    const result = await service.search('streaming-key', 'user', 'en', false, true);
+    const result = await service.search('streaming-key', 'user', 'en', true);
     expect(result).toMatchObject({ available: true, candidates: [{ provider: 'embedded' }] });
     const candidate = result.candidates[0];
     await service.getTrack(candidate.id, 'streaming-key', 61);
@@ -182,7 +182,7 @@ describe('subtitle ranking and durable downloads', () => {
         path: 'Movie.en.srt',
       },
     ]);
-    const { candidates } = await service.search('streaming-key', 'user', 'en', false, false, true);
+    const { candidates } = await service.search('streaming-key', 'user', 'en', false, true);
     expect(candidates.map(candidate => candidate.styled)).toEqual([true, undefined]);
     const [styled, plain] = candidates;
 
@@ -235,7 +235,7 @@ describe('subtitle ranking and durable downloads', () => {
         fonts: [{ streamIndex: 4, filename: 'Sign.ttf' }],
       },
     ]);
-    const { candidates } = await service.search('streaming-key', 'user', 'en', false, false, true);
+    const { candidates } = await service.search('streaming-key', 'user', 'en', false, true);
     const id = candidates[0].id;
     now.mockReturnValue(1_000);
     expect(await service.getFonts(id, 'streaming-key')).toEqual([
@@ -330,27 +330,40 @@ describe('subtitle ranking and durable downloads', () => {
     const original = setupTest(directory);
     const first = (await original.search([entry(42, 'Movie Title')])).candidates[0];
     const restarted = setupTest(directory);
-    const restored = await restarted.service.search('new-streaming-key', 'user', 'en', false);
+    const restored = await restarted.service.search('new-streaming-key', 'user', 'en');
     expect(restarted.request).not.toHaveBeenCalled();
     expect(restored.candidates[0]).toMatchObject({ fileId: 42, release: 'Movie Title' });
     expect(restored.candidates[0].id).toBe(first.id);
     restarted.verify.mockResolvedValue(null);
-    await expect(restarted.service.search('expired-key', 'user', 'en', false)).rejects.toThrow(
+    await expect(restarted.service.search('expired-key', 'user', 'en')).rejects.toThrow(
       'Playback is unavailable'
     );
     expect(restarted.request).not.toHaveBeenCalled();
   });
 
-  it('keeps remembered lists separate by language and hearing-impaired preference', async () => {
+  it('lists SDH tracks with the others, the plain one first of two equal matches', async () => {
+    const { request, search } = setupTest(directory);
+    const { candidates } = await search([
+      entry(51, 'Movie Title', { hearing_impaired: true }),
+      entry(52, 'Movie Title'),
+    ]);
+    expect(candidates.map(({ fileId, hearingImpaired }) => [fileId, hearingImpaired])).toEqual([
+      [52, false],
+      [51, true],
+    ]);
+    expect(String(request.mock.calls[0][0])).toContain('hearing_impaired=include');
+  });
+
+  it('keeps remembered lists separate by language', async () => {
     const { service, request, search } = setupTest(directory);
     await search([entry(42, 'English')]);
     request.mockResolvedValueOnce({
       ok: true,
       body: { data: [entry(43, 'French', { language: 'fr' })] },
     });
-    expect((await service.search('key', 'user', 'fr', false)).candidates[0].fileId).toBe(43);
+    expect((await service.search('key', 'user', 'fr')).candidates[0].fileId).toBe(43);
     request.mockClear();
-    expect((await service.search('key', 'user', 'en', false)).candidates[0].fileId).toBe(42);
+    expect((await service.search('key', 'user', 'en')).candidates[0].fileId).toBe(42);
     expect(request).not.toHaveBeenCalled();
   });
 

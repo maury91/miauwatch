@@ -11,7 +11,7 @@ import { mergeCues, parseVtt, type SubtitleCue } from '@features/player/lib/vtt'
 import type { SubtitleTimingCue } from '@features/player/ui/SubtitleTiming';
 import type { SubtitleCandidateDto } from '@miauwatch/backend';
 import { API_CREDENTIALS, API_URL } from '@shared/config/constants';
-import { t } from '@shared/i18n';
+import { mediaLanguage, t } from '@shared/i18n';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ResumePoint } from './usePlaybackProgress';
@@ -29,6 +29,39 @@ function cueText(cue: TextTrackCue): string {
 }
 
 const NO_CUES: SubtitleCue[] = [];
+
+const isLocal = (candidate: SubtitleCandidateDto) =>
+  candidate.provider === 'embedded' || candidate.provider === 'torrent';
+
+/**
+ * A search's tracks in place of the ones it answers for: the tracks at hand and the language's
+ * online ones are replaced, online tracks of other languages found earlier stay.
+ */
+export function replaceLanguageCandidates(
+  current: readonly SubtitleCandidateDto[],
+  found: readonly SubtitleCandidateDto[],
+  language: string
+): SubtitleCandidateDto[] {
+  const searched = mediaLanguage(language);
+  const ids = new Set(found.map(candidate => candidate.id));
+  const kept = current.filter(
+    candidate =>
+      !isLocal(candidate) &&
+      mediaLanguage(candidate.language) !== searched &&
+      !ids.has(candidate.id)
+  );
+  return [...found, ...kept];
+}
+
+/** A search's tracks added to the ones already found, none of which is dropped. */
+export function addCandidates(
+  current: readonly SubtitleCandidateDto[],
+  found: readonly SubtitleCandidateDto[]
+): SubtitleCandidateDto[] {
+  const ids = new Set(current.map(candidate => candidate.id));
+  const added = found.filter(candidate => !ids.has(candidate.id));
+  return added.length ? [...current, ...added] : (current as SubtitleCandidateDto[]);
+}
 
 /**
  * The one text track the player fills for a video element. Created once and reused: a media
@@ -96,13 +129,13 @@ export function useSubtitles({
 }: SubtitlesOptions) {
   const [searchSubtitles] = useSearchSubtitlesMutation();
   const rememberedSubtitles = useRef<MediaSubtitles | null>(readMediaSubtitles(storageKey));
-  const [searchPreferences, setSearchPreferences] = useState<
-    { language: string; hearingImpaired: boolean } | undefined
-  >();
+  const [searchPreferences, setSearchPreferences] = useState<{ language: string } | undefined>();
   const [candidates, setCandidates] = useState<SubtitleCandidateDto[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
+  /** The language looked up online without changing what shows (the panel's search). */
+  const [browsingLanguage, setBrowsingLanguage] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
@@ -129,6 +162,7 @@ export function useSubtitles({
   const textTrackRef = useRef<TextTrack | null>(null);
   textTrackRef.current = textTrack;
   const requestId = useRef(0);
+  const browseRequestId = useRef(0);
   const currentStreamingKey = useRef<string | null>(null);
   const cueTimes = useRef(new WeakMap<TextTrackCue, { start: number; end: number }>());
   const offsetRef = useRef(0);
@@ -137,6 +171,8 @@ export function useSubtitles({
 
   useEffect(() => {
     requestId.current += 1;
+    browseRequestId.current += 1;
+    setBrowsingLanguage(null);
     setCandidates([]);
     setConfigured(null);
     setAvailable(null);
@@ -148,6 +184,7 @@ export function useSubtitles({
     cueTimes.current = new WeakMap();
     return () => {
       requestId.current += 1;
+      browseRequestId.current += 1;
     };
   }, [session?.streamingKey]);
 
@@ -179,7 +216,6 @@ export function useSubtitles({
   const search = useCallback(
     async (
       language: string,
-      hearingImpaired: boolean,
       {
         restoring = false,
         localOnly = false,
@@ -195,22 +231,18 @@ export function useSubtitles({
       setSelectedId(null);
       setCues([]);
       setOffset(0);
-      setSearchPreferences({ language, hearingImpaired });
+      setSearchPreferences({ language });
       const saved = rememberedSubtitles.current;
-      const remembered =
-        restoring || (saved?.language === language && saved?.hearingImpaired === hearingImpaired)
-          ? saved
-          : null;
+      const remembered = restoring || saved?.language === language ? saved : null;
       try {
         const result = await searchSubtitles({
           streamingKey,
           language,
-          hearingImpaired,
           refresh: !restoring,
           ...(localOnly ? { localOnly: true } : {}),
         }).unwrap();
         if (requestId.current !== request || currentStreamingKey.current !== streamingKey) return;
-        setCandidates(result.candidates);
+        setCandidates(current => replaceLanguageCandidates(current, result.candidates, language));
         setConfigured(result.configured);
         setAvailable(result.available);
         if (result.available && (result.configured || result.candidates.length > 0)) {
@@ -225,7 +257,6 @@ export function useSubtitles({
             selected !== undefined && selected.fileId === remembered?.selectedFileId;
           const preferences: MediaSubtitles = {
             language,
-            hearingImpaired,
             selectedFileId: selected?.fileId ?? null,
             offset: keepsOffset ? remembered.offset : 0,
           };
@@ -251,6 +282,41 @@ export function useSubtitles({
     [searchSubtitles, session, sessionStorageKey, storageKey]
   );
 
+  /**
+   * Looks a language's tracks up online and adds them to the ones found, leaving what shows (and
+   * the remembered choice) as it is: the panel's search for more tracks. True once a provider
+   * answered (whatever it found); false when it couldn't search, failed or was superseded.
+   */
+  const browse = useCallback(
+    async (language: string): Promise<boolean> => {
+      if (!session || sessionStorageKey.current !== storageKey) return false;
+      const request = ++browseRequestId.current;
+      const streamingKey = session.streamingKey;
+      setBrowsingLanguage(language);
+      setMessage('');
+      try {
+        const result = await searchSubtitles({
+          streamingKey,
+          language,
+          refresh: true,
+        }).unwrap();
+        if (browseRequestId.current !== request || currentStreamingKey.current !== streamingKey)
+          return false;
+        setCandidates(current => addCandidates(current, result.candidates));
+        setConfigured(result.configured);
+        setAvailable(result.available);
+        return result.configured && result.available;
+      } catch {
+        if (browseRequestId.current === request && currentStreamingKey.current === streamingKey)
+          setMessage(t('subtitles.searchFailed'));
+        return false;
+      } finally {
+        if (browseRequestId.current === request) setBrowsingLanguage(null);
+      }
+    },
+    [searchSubtitles, session, sessionStorageKey, storageKey]
+  );
+
   // Read when a session starts, not a dependency: the title's details can arrive later
   const preferredLanguageRef = useRef('en');
   preferredLanguageRef.current = preferredLanguage ?? (navigator.language.split('-')[0] || 'en');
@@ -264,16 +330,15 @@ export function useSubtitles({
     const saved = resumeRef.current;
     if (remembered && saved && saved.state !== 'completed' && saved.positionSeconds > 5)
       setSubtitleWindow(minuteWindow(saved.positionSeconds));
-    if (remembered)
-      void search(remembered.language, remembered.hearingImpaired, { restoring: true });
+    if (remembered) void search(remembered.language, { restoring: true });
     else if (autoEnableRef.current)
       // Any provider may have the track; the choice is remembered only once the viewer makes one
-      void search(preferredLanguageRef.current, false, {
+      void search(preferredLanguageRef.current, {
         restoring: true,
         autoSelect: true,
         persist: false,
       });
-    else void search(preferredLanguageRef.current, false, { restoring: true, localOnly: true });
+    else void search(preferredLanguageRef.current, { restoring: true, localOnly: true });
   }, [session, storageKey, search, sessionStorageKey, sessionKeyVersion, resumeRef]);
 
   /** A search still running won't apply its result: a later choice of the viewer's replaced it. */
@@ -292,10 +357,25 @@ export function useSubtitles({
       setMessage('');
       cueTimes.current = new WeakMap();
       const remembered = rememberedSubtitles.current;
+      const chosen = candidates.find(candidate => candidate.id === id);
+      // A track is looked for again in its own language: one found by searching another language
+      // than the remembered one is remembered with its language
+      const chosenLanguage = chosen ? mediaLanguage(chosen.language) : undefined;
+      const language =
+        chosenLanguage && /^[a-z]{2,3}$/.test(chosenLanguage) ? chosenLanguage : undefined;
       if (remembered) {
         const next = {
           ...remembered,
-          selectedFileId: candidates.find(candidate => candidate.id === id)?.fileId ?? null,
+          ...(language ? { language } : {}),
+          selectedFileId: chosen?.fileId ?? null,
+          offset: 0,
+        };
+        rememberedSubtitles.current = next;
+        saveMediaSubtitles(storageKey, next);
+      } else if (chosen && language) {
+        const next: MediaSubtitles = {
+          language,
+          selectedFileId: chosen.fileId,
           offset: 0,
         };
         rememberedSubtitles.current = next;
@@ -304,7 +384,6 @@ export function useSubtitles({
         // Off before the first automatic search settled: remembered, so it isn't turned on again
         const next: MediaSubtitles = {
           language: searchPreferences?.language ?? preferredLanguageRef.current,
-          hearingImpaired: searchPreferences?.hearingImpaired ?? false,
           selectedFileId: null,
           offset: 0,
         };
@@ -471,6 +550,7 @@ export function useSubtitles({
     configured,
     available,
     loading,
+    browsingLanguage,
     message,
     selectedId,
     selected,
@@ -486,6 +566,7 @@ export function useSubtitles({
     setControlsInset,
     setHeaderInset,
     search,
+    browse,
     cancelSearch,
     select,
     changeOffset,

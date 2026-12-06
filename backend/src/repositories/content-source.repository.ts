@@ -177,14 +177,16 @@ export class ContentSourceRepository {
   }
 
   /**
-   * Sources linked to a movie or an episode whose languages haven't been estimated, oldest first,
-   * with the movie or the episode's show and what their release name is read from.
+   * Sources linked to a movie or an episode whose languages haven't been estimated, oldest first
+   * from after `afterId` (where a sweep got to), with the movie or the episode's show and what
+   * their release name is read from.
    */
-  async findWithoutLanguageEstimate(limit: number): Promise<ContentSource[]> {
+  async findWithoutLanguageEstimate(limit: number, afterId = 0): Promise<ContentSource[]> {
     const rows: Array<{ id: number }> = await this.repository
       .createQueryBuilder('cs')
       .select('cs.id', 'id')
       .where('cs.audio_lang_estimate IS NULL')
+      .andWhere('cs.id > :afterId', { afterId })
       .andWhere(
         '(EXISTS (SELECT 1 FROM movie_source ms WHERE ms.sourceId = cs.id) OR ' +
           'EXISTS (SELECT 1 FROM episode_source es WHERE es.sourceId = cs.id))'
@@ -200,13 +202,22 @@ export class ContentSourceRepository {
     });
   }
 
-  /** Record a source's estimated languages. */
+  /**
+   * Record a source's estimated languages, unless it has some by now: a provider reporting the
+   * source again while the estimate was made refreshes them with its current release name.
+   */
   async updateLanguageEstimate(
     sourceId: number,
     estimate: Pick<ContentSource, 'audioLangEstimate' | 'subLangEstimate'>
   ): Promise<void> {
-    // The repository proxy serializes the update with the other writes.
-    await this.repository.update(sourceId, estimate);
+    await this.db.write(() =>
+      this.repository
+        .createQueryBuilder()
+        .update(ContentSource)
+        .set(estimate)
+        .where('id = :sourceId AND audio_lang_estimate IS NULL', { sourceId })
+        .execute()
+    );
   }
 
   /** Sources with their linked movies, for labelling stored downloads. */

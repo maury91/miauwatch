@@ -1289,8 +1289,8 @@ describe('PlayerView', () => {
     act(() => startAudioPlayback.mock.lastCall?.[0].onReady());
     fireEvent.timeUpdate(video);
     fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
-    expect(screen.getByRole('radio', { name: 'French (5.1)' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: 'English (5.1)' }));
+    expect(screen.getByRole('radio', { name: 'French' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
     expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
       startSeconds: 45,
       audioTrackIndex: 1,
@@ -1414,11 +1414,7 @@ describe('PlayerView', () => {
           )
         );
         fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
-        fireEvent.click(
-          await screen.findByRole('button', {
-            name: provider === 'embedded' ? /^Embedded/ : /^From files/,
-          })
-        );
+        fireEvent.click(await screen.findByRole('button', { name: 'English tracks' }));
         fireEvent.click(await screen.findByRole('radio', { description: /Local English/ }));
         await waitFor(() => expect(subtitles.subtitleRequests()).toHaveLength(1));
         expect(subtitles.subtitleRequests()[0]).toContain('local-candidate');
@@ -1471,10 +1467,9 @@ describe('PlayerView', () => {
     );
     await screen.findByLabelText('Subtitles fixture');
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Online/ }));
-    const search = await screen.findByRole('button', { name: /Search in/ });
-    await waitFor(() => expect(search).not.toBeDisabled());
-    fireEvent.click(search);
+    // A language's tracks, where more are searched for online
+    fireEvent.click(await screen.findByRole('button', { name: 'English tracks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search online' }));
     const select = await screen.findByRole('radio', { description: /A long release/ });
     expect(screen.queryByText(/Filename match/)).not.toBeInTheDocument();
     try {
@@ -1492,6 +1487,7 @@ describe('PlayerView', () => {
       subtitles.textTrack.activeCues = [];
       subtitles.cueChange();
       expect(screen.queryByTestId('subtitle-caption')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
       fireEvent.click(screen.getByRole('button', { name: /Synchronize subtitles/ }));
       expect(screen.getByText('Preview word')).toBeInTheDocument();
       expect(screen.getByLabelText('Now')).toBeInTheDocument();
@@ -1555,7 +1551,6 @@ describe('PlayerView', () => {
       expect(searchSubtitles).toHaveBeenCalledWith({
         streamingKey: session.streamingKey,
         language: 'en',
-        hearingImpaired: false,
         refresh: false,
       });
       fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
@@ -1604,7 +1599,6 @@ describe('PlayerView', () => {
     expect(searchSubtitles).toHaveBeenCalledWith({
       streamingKey: 'second-media-key',
       language: 'fr',
-      hearingImpaired: false,
       refresh: false,
     });
   });

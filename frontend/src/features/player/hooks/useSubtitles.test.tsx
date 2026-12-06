@@ -85,7 +85,6 @@ function rememberEmbeddedTrack() {
   });
   saveMediaSubtitles(storageKey, {
     language: 'it',
-    hearingImpaired: false,
     selectedFileId: embeddedCandidate.fileId,
     offset: 0,
   });
@@ -146,7 +145,6 @@ describe('useSubtitles', () => {
   it('keeps subtitles the viewer turned off for the title, even with automatic subtitles', async () => {
     saveMediaSubtitles(storageKey, {
       language: 'it',
-      hearingImpaired: false,
       selectedFileId: null,
       offset: 0,
     });
@@ -158,7 +156,6 @@ describe('useSubtitles', () => {
   it('restores the remembered track and offset, and remembers changes', async () => {
     saveMediaSubtitles(storageKey, {
       language: 'it',
-      hearingImpaired: false,
       selectedFileId: 11,
       offset: 1.5,
     });
@@ -178,16 +175,67 @@ describe('useSubtitles', () => {
   it('starts an auto-selected track that is not the remembered one at no offset', async () => {
     saveMediaSubtitles(storageKey, {
       language: 'it',
-      hearingImpaired: false,
       selectedFileId: 99,
       offset: 3,
     });
     const { result } = renderSubtitles();
     await waitFor(() => expect(result.current.loading).toBe(false));
-    await act(() => result.current.search('it', false, { autoSelect: true }));
+    await act(() => result.current.search('it', { autoSelect: true }));
     expect(result.current.selectedId).toBe('track-1');
     expect(result.current.offset).toBe(0);
     expect(readMediaSubtitles(storageKey)).toMatchObject({ selectedFileId: 11, offset: 0 });
+  });
+
+  it('adds the tracks a browse finds, keeping the one showing and those found before', async () => {
+    const spanish = {
+      ...candidate,
+      id: 'track-es',
+      fileId: 12,
+      language: 'es',
+      languageLabel: 'Spanish',
+      hearingImpaired: true,
+    } as SubtitleCandidateDto;
+    const { result } = renderSubtitles();
+    await waitFor(() => expect(result.current.candidates).toEqual([candidate]));
+    act(() => result.current.select('track-1'));
+
+    let finish!: (value: unknown) => void;
+    searchSubtitles.mockReturnValue({ unwrap: () => new Promise(resolve => (finish = resolve)) });
+    let browsing: unknown;
+    act(() => {
+      browsing = result.current.browse('es');
+    });
+    expect(result.current.browsingLanguage).toBe('es');
+    expect(searchSubtitles).toHaveBeenLastCalledWith(
+      expect.objectContaining({ language: 'es', refresh: true })
+    );
+    await act(async () => {
+      finish({ configured: true, available: true, candidates: [embeddedCandidate, spanish] });
+      await browsing;
+    });
+    expect(result.current.browsingLanguage).toBeNull();
+    // A provider answered: the panel may say what it found, or that nothing was
+    expect(await browsing).toBe(true);
+    expect(result.current.selectedId).toBe('track-1');
+    expect(result.current.candidates.map(item => item.id)).toEqual([
+      'track-1',
+      'embedded-1',
+      'track-es',
+    ]);
+
+    // A track of the browsed language is remembered in its language, to be found again there
+    act(() => result.current.select('track-es'));
+    expect(readMediaSubtitles(storageKey)).toMatchObject({
+      language: 'es',
+      selectedFileId: 12,
+    });
+
+    // A later search answers for its own language only: Spanish found online stays
+    searchSubtitles.mockReturnValue({
+      unwrap: () => Promise.resolve({ configured: true, available: true, candidates: [candidate] }),
+    });
+    await act(() => result.current.search('it'));
+    expect(result.current.candidates.map(item => item.id)).toEqual(['track-1', 'track-es']);
   });
 
   it('lets a later choice cancel a search that would turn a track on', async () => {
@@ -202,7 +250,7 @@ describe('useSubtitles', () => {
     });
     let searching: unknown;
     act(() => {
-      searching = result.current.search('it', false, { autoSelect: true });
+      searching = result.current.search('it', { autoSelect: true });
     });
     expect(result.current.loading).toBe(true);
     act(() => result.current.select(null));

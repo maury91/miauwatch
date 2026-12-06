@@ -809,6 +809,38 @@ describe('PlayablePreparationService', () => {
     expect((await prepare('auto', 'ja')).source).toBe(japanese);
   });
 
+  it('keeps the chosen audio first with a requested quality, even in a release for another market', async () => {
+    // Its file has French audio; the viewer, whose device is English, chose French.
+    const french = {
+      ...candidate(1, 3_000),
+      quality: Quality.HD,
+      languages: [Language.FRENCH],
+      audioLangProbed: ['fr'],
+    };
+    const english = { ...candidate(2, 9_000), quality: Quality.FHD, audioLangProbed: ['en'] };
+    const source = await new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: jest.fn().mockResolvedValue({ local: { id: 7 } }),
+      } as never,
+      sourceService: movieService([french, english]) as never,
+    })
+      .prepare(
+        { kind: 'movie', mediaId: 42 },
+        {
+          ...warmOptions(),
+          through: 'sources',
+          preferences: {
+            quality: Quality.FHD,
+            allowHevc: true,
+            audioLanguages: ['en-US'],
+            audioLanguage: 'fr',
+          },
+        }
+      )
+      .then(result => result.source);
+    expect(source).toBe(french);
+  });
+
   it('plays releases named as needing video conversion after the rest', async () => {
     const hi10p = { ...candidate(1, 9_000), videoCodec: VideoCodec.X264_10BIT };
     const hevc = { ...candidate(2, 6_000), videoCodec: VideoCodec.X265 };
