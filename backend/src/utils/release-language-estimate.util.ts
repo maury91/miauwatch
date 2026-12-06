@@ -156,8 +156,20 @@ function titleSpans(
     const match = pattern.exec(folded);
     if (match) spans.push([match.index, match.index + match[0].length]);
   }
-  return spans;
+  if (!spans.length) return spans;
+  // The title comes before the release's year, resolution or episode: a name matched after them
+  // is a marker that happens to share an alias's letters ("듀얼.2022.1080p.DUAL.WEB").
+  const [first] = spans.reduce((earliest, span) => (span[0] < earliest[0] ? span : earliest));
+  const firstEnd = spans.find(([start]) => start === first)![1];
+  const marker = [...name.matchAll(RELEASE_MARKER)].find(
+    ({ index }) => index < first || index >= firstEnd
+  );
+  return marker ? spans.filter(([start]) => start < marker.index) : spans;
 }
+
+/** What follows a release's title: its year, resolution, or season and episode. */
+const RELEASE_MARKER =
+  /(?<![\p{L}\p{N}])(?:(?:19|20)\d{2}|\d{3,4}[pi]|S\d{1,2}(?:E\d{1,3})?)(?![\p{L}\p{N}])/giu;
 
 /** The language tags in the name, outside the title's names ("The French Dispatch"). */
 function mentions(name: string, titles: Array<[number, number]> = []): Mention[] {

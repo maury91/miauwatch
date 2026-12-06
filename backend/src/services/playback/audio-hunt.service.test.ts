@@ -62,7 +62,7 @@ function huntWith(
     mediaLoad: mediaLoad as never,
     canReachPeers,
   });
-  return { service, prepare, probeFile, mediaLoad };
+  return { service, prepare, probeFile, knownProbe, mediaLoad };
 }
 
 const request = (overrides: Partial<Parameters<AudioHuntService['hunt']>[0]> = {}) => ({
@@ -207,6 +207,20 @@ describe('AudioHuntService', () => {
     prepare.mockClear();
     await service.hunt(request({ budget: { concurrency: 1, maxSources: 10, timeoutMs: 20 } }));
     expect(prepare).toHaveBeenCalled();
+  });
+
+  it('claims nothing for a source whose probe lookup outlasted the hunt', async () => {
+    const { service, mediaLoad, probeFile, knownProbe } = huntWith([{ id: 1 }], { 1: ['en'] });
+    let lookedUp!: () => void;
+    knownProbe.mockReturnValue(new Promise(resolve => (lookedUp = () => resolve(null))));
+    const found = await service.hunt(
+      request({ budget: { concurrency: 1, maxSources: 10, timeoutMs: 20 } })
+    );
+    expect(found).toBeNull();
+    lookedUp();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(mediaLoad.predownload).not.toHaveBeenCalled();
+    expect(probeFile).not.toHaveBeenCalled();
   });
 
   it('stops when the viewer is gone', async () => {

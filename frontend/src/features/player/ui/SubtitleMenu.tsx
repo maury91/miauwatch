@@ -196,7 +196,7 @@ export function SubtitleMenu({
   offset: number;
   /**
    * Looks a language's tracks up online, adding them to `candidates`; what shows stays. Resolves
-   * true once a provider answered.
+   * true once the online provider answered (not when it wasn't asked, or failed).
    */
   onSearch: (language: string) => Promise<boolean> | void;
   onSelect: (id: string | null) => void;
@@ -349,9 +349,8 @@ export function SubtitleMenu({
               kind="radio"
               label={t('subtitles.off')}
               checked={selectedId === null}
-              onActivate={() => {
-                if (selectedId !== null) onSelect(null);
-              }}
+              // Always passed on: turning off also cancels a search that would pick a track
+              onActivate={() => onSelect(null)}
             />
             {languages.map(language => trackedRow(language, languageRow(language)))}
           </SplitRows>

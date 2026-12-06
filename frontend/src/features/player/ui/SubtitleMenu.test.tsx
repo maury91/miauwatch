@@ -142,6 +142,7 @@ describe('SubtitleMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More languages' }));
     const more = screen.getByRole('group', { name: 'More languages' });
     expect(within(more).queryByRole('button', { name: 'English' })).toBeNull();
+    expect(within(more).queryByRole('radio', { name: 'English' })).toBeNull();
     const spanish = within(more).getByRole('button', { name: 'Spanish' });
     fireEvent.click(spanish);
     expect(onSearch).toHaveBeenCalledWith('es');

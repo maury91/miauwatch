@@ -287,6 +287,25 @@ describe('usePlaybackPrompts', () => {
     fetchMock.mockRestore();
   });
 
+  it('refreshes no next episode once the player closed while its request was pending', async () => {
+    let answer!: (session: { streamUrl: string }) => void;
+    createNextSession.mockReturnValue({
+      unwrap: () => new Promise(resolve => (answer = resolve)),
+    });
+    const { result, unmount } = renderPrompts(sessionWith({}), 100, nextEpisode, 'en');
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    // Reached 70% while the first request (made with the audio language) is pending
+    act(() => result.current.handleTimeUpdate({ currentTime: 720, duration: 1000 } as PlayerMedia));
+    expect(createNextSession).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      answer({ streamUrl: '/api/stream/late' });
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(createNextSession).toHaveBeenCalledTimes(1);
+  });
+
   it('prepares the next episode, counts down near the end and plays it', async () => {
     createNextSession.mockReturnValue({
       unwrap: () => Promise.resolve({ streamUrl: '/api/stream/next' }),

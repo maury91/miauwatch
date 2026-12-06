@@ -284,8 +284,9 @@ export function useSubtitles({
 
   /**
    * Looks a language's tracks up online and adds them to the ones found, leaving what shows (and
-   * the remembered choice) as it is: the panel's search for more tracks. True once a provider
-   * answered (whatever it found); false when it couldn't search, failed or was superseded.
+   * the remembered choice) as it is: the panel's search for more tracks. True once the online
+   * provider answered (whatever it found); false when it wasn't asked (not set up, or an episode),
+   * failed or was superseded. The tracks at hand are kept either way.
    */
   const browse = useCallback(
     async (language: string): Promise<boolean> => {
@@ -305,7 +306,7 @@ export function useSubtitles({
         setCandidates(current => addCandidates(current, result.candidates));
         setConfigured(result.configured);
         setAvailable(result.available);
-        return result.configured && result.available;
+        return result.searchedOnline === true;
       } catch {
         if (browseRequestId.current === request && currentStreamingKey.current === streamingKey)
           setMessage(t('subtitles.searchFailed'));

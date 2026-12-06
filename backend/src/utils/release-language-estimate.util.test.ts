@@ -168,6 +168,13 @@ describe('estimateReleaseLanguages', () => {
     expect(estimateReleaseLanguages('Dual.2022.1080p.WEB', dual).audio).toEqual(['ko']);
     // A marker after the title still counts.
     expect(estimateReleaseLanguages('Dual.2022.1080p.DUAL.WEB', dual).audio).toEqual(['ko', 'en']);
+    // A marker matching an alias of a title named in another script is still a marker
+    const korean = { ...dual, titles: [{ language: 'ko', title: '듀얼' }, ...dual.titles] };
+    expect(estimateReleaseLanguages('듀얼.2022.1080p.DUAL.WEB', korean).audio).toEqual([
+      'ko',
+      'en',
+    ]);
+    expect(estimateReleaseLanguages('듀얼.2022.1080p.DUAL.WEB', dual).audio).toEqual(['ko', 'en']);
   });
 
   it('reads French next to a subtitle word as subtitles, and VF as a dub', () => {

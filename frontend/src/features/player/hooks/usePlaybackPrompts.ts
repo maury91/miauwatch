@@ -103,10 +103,14 @@ export function usePlaybackPrompts({
       // A request for an earlier next episode does not stand in for this one's. One made before the
       // prefetch point is looked at again once answered: it may still owe its refresh.
       const inFlight = nextRequestInFlight.current;
-      if (inFlight?.key === key)
-        return atPrefetchPoint
-          ? inFlight.promise.then(() => prepareNextEpisodeRef.current(true))
-          : inFlight.promise;
+      if (inFlight?.key === key) {
+        if (!atPrefetchPoint) return inFlight.promise;
+        // Not for another next episode, or after the player closed
+        const generation = nextGeneration.current;
+        return inFlight.promise.then(() =>
+          nextGeneration.current === generation ? prepareNextEpisodeRef.current(true) : undefined
+        );
+      }
       const prepared = prefetchedNextRef.current && nextEpisodeKeyRef.current === key;
       if (prepared) {
         // Once, before the download starts: the source with the audio may be known by now.

@@ -18,6 +18,14 @@ const entry = (fileId: number, release: string, extra = {}) => ({
     ...extra,
   },
 });
+/** Answers a search's two provider requests: its plain tracks, then its SDH ones. */
+const answerSearch = (request: jest.Mock, results: unknown[]) => {
+  const sdh = (result: unknown) =>
+    (result as { attributes: { hearing_impaired?: boolean } }).attributes.hearing_impaired === true;
+  request.mockResolvedValueOnce({ ok: true, body: { data: results.filter(item => !sdh(item)) } });
+  request.mockResolvedValueOnce({ ok: true, body: { data: results.filter(sdh) } });
+};
+
 const setupTest = (directory: string) => {
   const grant = {
     sourceId: 9,
@@ -55,7 +63,7 @@ const setupTest = (directory: string) => {
     sourceSubtitles: sourceSubtitles as never,
   });
   const search = (results: unknown[]) => {
-    request.mockResolvedValueOnce({ ok: true, body: { data: results } });
+    answerSearch(request, results);
     return service.search('streaming-key', 'user', 'en', true);
   };
   return { service, request, verify, source, search, config, sourceSubtitles, streamService };
@@ -80,11 +88,12 @@ describe('subtitle ranking and durable downloads', () => {
 
   it('reuses details warm-up search results without another provider request', async () => {
     const { service, request } = setupTest(directory);
-    request.mockResolvedValueOnce({ ok: true, body: { data: [entry(1, video)] } });
+    answerSearch(request, [entry(1, video)]);
     await service.warmSearch('tt123', 'en');
     const result = await service.search('streaming-key', 'user', 'en');
     expect(result.candidates).toHaveLength(1);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.searchedOnline).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('discovers local subtitles without provider configuration and shares authorized cached content', async () => {
@@ -351,16 +360,57 @@ describe('subtitle ranking and durable downloads', () => {
       [52, false],
       [51, true],
     ]);
-    expect(String(request.mock.calls[0][0])).toContain('hearing_impaired=include');
+    // Each kind is asked for apart, so neither's first page crowds out the other
+    expect(
+      request.mock.calls.map(([url]) => new URL(String(url)).searchParams.get('hearing_impaired'))
+    ).toEqual(['exclude', 'only']);
+  });
+
+  it('keeps up to 30 tracks of each kind, so SDH ones are not pushed out', async () => {
+    const { search } = setupTest(directory);
+    const plain = Array.from({ length: 40 }, (_, index) => entry(100 + index, 'Movie Title'));
+    const sdh = Array.from({ length: 5 }, (_, index) =>
+      entry(200 + index, 'Movie Title', { hearing_impaired: true })
+    );
+    const { candidates } = await search([...plain, ...sdh]);
+    expect(candidates.filter(item => !item.hearingImpaired)).toHaveLength(30);
+    expect(candidates.filter(item => item.hearingImpaired)).toHaveLength(5);
+  });
+
+  it('says whether OpenSubtitles answered', async () => {
+    const { service, request, verify, search } = setupTest(directory);
+    expect((await search([])).searchedOnline).toBe(true);
+    request.mockResolvedValue({ ok: false });
+    const failed = await service.search('key', 'user', 'fr', true);
+    expect(failed).toMatchObject({ configured: true, searchedOnline: false });
+    // Episodes aren't searched online, however the provider is set up
+    verify.mockResolvedValue({
+      sourceId: 9,
+      userId: 'user',
+      playableKey: 'e:1:1:1',
+      playableKind: 'episode',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const episode = await service.search('key', 'user', 'de', true);
+    expect(episode).toMatchObject({ configured: true, available: true, searchedOnline: false });
+  });
+
+  it('does not let a refresh join a search reading the stored list', async () => {
+    const original = setupTest(directory);
+    await original.search([entry(42, 'Stored')]);
+    const { service, request } = setupTest(directory);
+    const warming = service.warmSearch('tt123', 'en');
+    answerSearch(request, [entry(43, 'Fresh')]);
+    const refreshed = await service.search('streaming-key', 'user', 'en', true);
+    await warming;
+    expect(refreshed.candidates.map(item => item.fileId)).toEqual([43]);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('keeps remembered lists separate by language', async () => {
     const { service, request, search } = setupTest(directory);
     await search([entry(42, 'English')]);
-    request.mockResolvedValueOnce({
-      ok: true,
-      body: { data: [entry(43, 'French', { language: 'fr' })] },
-    });
+    answerSearch(request, [entry(43, 'French', { language: 'fr' })]);
     expect((await service.search('key', 'user', 'fr')).candidates[0].fileId).toBe(43);
     request.mockClear();
     expect((await service.search('key', 'user', 'en')).candidates[0].fileId).toBe(42);

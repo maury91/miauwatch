@@ -39,5 +39,7 @@ export interface SubtitleFontListResponse {
 export interface SubtitleSearchResponse {
   configured: boolean;
   available: boolean;
+  /** OpenSubtitles answered for the language: only then can it be said to have nothing. */
+  searchedOnline: boolean;
   candidates: SubtitleCandidateDto[];
 }

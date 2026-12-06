@@ -113,6 +113,20 @@ describe('AudioMenu', () => {
     expect(lithuanian).toHaveTextContent('Switching source…');
   });
 
+  it('switches a source again for another of its languages, not for the same one', () => {
+    const multi = source(5, { releaseLanguages: ['de', 'es'] });
+    const { onPlaySource } = renderMenu({
+      tracks: [track(0, 'eng')],
+      sources: [...sources, multi],
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'German' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'German' }));
+    expect(onPlaySource).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('radio', { name: 'Spanish' }));
+    expect(onPlaySource).toHaveBeenLastCalledWith(5, 'es');
+    expect(onPlaySource).toHaveBeenCalledTimes(2);
+  });
+
   it("opens a language's tracks and sources, where more are searched for", () => {
     const { onPlaySource, onSelectTrack, onSearch, rerender } = renderMenu();
     fireEvent.click(screen.getByRole('button', { name: 'Lithuanian tracks and sources' }));

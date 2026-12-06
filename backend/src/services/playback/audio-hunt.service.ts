@@ -174,6 +174,11 @@ export class AudioHuntService {
             take(source);
           continue;
         }
+        // The hunt may have ended while the probe was looked up: nothing more is claimed for it.
+        if (!keepGoing()) {
+          inspected--;
+          return;
+        }
         const probed = await this.inspect(target, key, stop.signal);
         if (!probed) continue;
         const verdict = audioVerdict(probed, language);
@@ -271,7 +276,11 @@ export class AudioHuntService {
 
 /** `promise`, or a rejection once `signal` aborts. */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    // Not waited for, but observed: its later rejection is not left unhandled.
+    promise.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });

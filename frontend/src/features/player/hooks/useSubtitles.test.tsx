@@ -210,7 +210,12 @@ describe('useSubtitles', () => {
       expect.objectContaining({ language: 'es', refresh: true })
     );
     await act(async () => {
-      finish({ configured: true, available: true, candidates: [embeddedCandidate, spanish] });
+      finish({
+        configured: true,
+        available: true,
+        searchedOnline: true,
+        candidates: [embeddedCandidate, spanish],
+      });
       await browsing;
     });
     expect(result.current.browsingLanguage).toBeNull();
@@ -222,6 +227,23 @@ describe('useSubtitles', () => {
       'embedded-1',
       'track-es',
     ]);
+
+    // Local tracks alone (the provider not asked, or failing) don't say nothing is online
+    searchSubtitles.mockReturnValue({
+      unwrap: () =>
+        Promise.resolve({
+          configured: true,
+          available: true,
+          searchedOnline: false,
+          candidates: [embeddedCandidate],
+        }),
+    });
+    let skipped: unknown;
+    await act(async () => {
+      skipped = await result.current.browse('de');
+    });
+    expect(skipped).toBe(false);
+    expect(result.current.candidates.map(item => item.id)).toContain('embedded-1');
 
     // A track of the browsed language is remembered in its language, to be found again there
     act(() => result.current.select('track-es'));

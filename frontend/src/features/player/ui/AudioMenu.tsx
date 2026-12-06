@@ -225,7 +225,7 @@ export function AudioMenu({
     if (switching && switching.from !== currentSourceId) setSwitching(null);
   }, [currentSourceId, switching]);
   const playSource = (source: AudioSourceDto, language: string) => {
-    if (switching?.to === source.id) return;
+    if (switching?.to === source.id && switching.language === language) return;
     setSwitching({ to: source.id, language, from: currentSourceId });
     onPlaySource(source.id, language);
   };
