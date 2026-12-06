@@ -2114,3 +2114,79 @@ describe('PlaybackSessionService', () => {
     });
   });
 });
+
+describe('PlaybackSessionService audio language hunt', () => {
+  const japanese = {
+    mode: 'direct',
+    durationSeconds: 1400,
+    audioTracks: [{ index: 1, language: 'jpn', title: null }],
+  };
+  const setup = (delivery: object, found: { id: number } | null = { id: 7 }) => {
+    const audioHunt = { hunt: jest.fn().mockResolvedValue(found) };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+      preparation: {
+        prepare: async () => ({ source: { id: 1 }, target: movie({ id: 1 }), state: 'cold' }),
+      } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      audioPlaybackService: { knownDelivery: jest.fn().mockResolvedValue(delivery) } as never,
+      audioHunt,
+    });
+    const listener = jest.fn();
+    service.onDeliveryUpdate(listener);
+    return { service, audioHunt, listener };
+  };
+  const episode = { kind: 'episode' as const, showMediaId: 5, seasonNumber: 1, episodeNumber: 3 };
+  const english = { quality: 'auto' as const, allowHevc: false, audioLanguage: 'en' };
+
+  it('offers a source with the viewer audio when the playing file lacks it', async () => {
+    const { service, audioHunt, listener } = setup(japanese);
+    const session = await service.create('user', episode, english);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(audioHunt.hunt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playable: episode,
+        exclude: [1],
+        preferences: expect.objectContaining({ audioLanguage: 'en' }),
+      })
+    );
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playbackId: session?.playbackId,
+        update: { type: 'audio-found', sourceId: 7, language: 'en' },
+      })
+    );
+  });
+
+  it('does not hunt for a file with the language, an untagged one, or a source the viewer chose', async () => {
+    for (const tracks of [
+      [
+        { index: 1, language: 'jpn' },
+        { index: 2, language: 'eng' },
+      ],
+      [{ index: 1, language: null }],
+    ]) {
+      const { service, audioHunt } = setup({ ...japanese, audioTracks: tracks });
+      await service.create('user', episode, english);
+      expect(audioHunt.hunt).not.toHaveBeenCalled();
+    }
+    const { service, audioHunt } = setup(japanese);
+    await service.create('user', episode, english, { sourceId: 1 });
+    expect(audioHunt.hunt).not.toHaveBeenCalled();
+  });
+
+  it('hunts ahead for an episode prepared before it plays', async () => {
+    const { service, audioHunt, listener } = setup(japanese);
+    await service.create('user', episode, english, { deferDownload: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(audioHunt.hunt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playable: episode,
+        budget: expect.objectContaining({ concurrency: 3 }),
+      })
+    );
+    expect(audioHunt.hunt.mock.calls[0]![0]).not.toHaveProperty('exclude');
+    // Nothing plays yet: what is found is ranked first by the episode's next session.
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

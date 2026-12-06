@@ -104,6 +104,63 @@ function render(ui: ReactElement) {
 }
 
 const playable = { kind: 'movie' as const, mediaId: 123 };
+
+/**
+ * The video element's script-created subtitle track and the subtitle windows it is filled from:
+ * `fetch` answers every subtitle request with `vtt`.
+ */
+function stubSubtitleTrack(vtt = 'WEBVTT\n') {
+  const cueListeners = new Set<() => void>();
+  const cues: { startTime: number; endTime: number; text: string }[] = [];
+  const textTrack = {
+    mode: 'disabled' as TextTrackMode,
+    get cues() {
+      return textTrack.mode === 'disabled' ? null : cues;
+    },
+    activeCues: [] as { text: string }[],
+    addCue: (cue: (typeof cues)[number]) => cues.push(cue),
+    removeCue: (cue: (typeof cues)[number]) => cues.splice(cues.indexOf(cue), 1),
+    addEventListener: (_type: string, listener: () => void) => cueListeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => cueListeners.delete(listener),
+  };
+  const prototype = window.HTMLMediaElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'addTextTrack');
+  Object.defineProperty(prototype, 'addTextTrack', {
+    configurable: true,
+    value: () => textTrack,
+  });
+  vi.stubGlobal(
+    'VTTCue',
+    class {
+      constructor(
+        public startTime: number,
+        public endTime: number,
+        public text: string
+      ) {}
+    }
+  );
+  const fetchMock = vi.fn((url: string) =>
+    Promise.resolve(
+      url.includes('/api/subtitles/tracks/')
+        ? { ok: true, text: () => Promise.resolve(vtt) }
+        : { ok: true, body: { cancel: vi.fn() } }
+    )
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const subtitleRequests = () =>
+    fetchMock.mock.calls.map(([url]) => url).filter(url => url.includes('/api/subtitles/tracks/'));
+  return {
+    textTrack,
+    cues,
+    subtitleRequests,
+    cueChange: () => act(() => cueListeners.forEach(listener => listener())),
+    restore: () => {
+      if (descriptor) Object.defineProperty(prototype, 'addTextTrack', descriptor);
+      else Reflect.deleteProperty(prototype, 'addTextTrack');
+      vi.unstubAllGlobals();
+    },
+  };
+}
 const session: CreatePlaybackSessionResponse = {
   playbackId: 'playback-1',
   streamingKey: 'streaming-key',
@@ -1110,6 +1167,50 @@ describe('PlayerView', () => {
     expect(createSession.mock.lastCall?.[0].avoidSourceIds).toEqual([session.source.id]);
   });
 
+  it('offers a source found with the viewer audio, and plays it when chosen', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    const { store } = render(
+      <PlayerView playable={playable} title="Audio offer fixture" onBack={vi.fn()} />
+    );
+    const video = (await screen.findByLabelText('Audio offer fixture')) as HTMLVideoElement;
+    await waitFor(() => expect(video.getAttribute('src')).toBe('/api/stream/streaming-key'));
+    act(() => {
+      store.dispatch(
+        realtimeActions.playbackDeliveryReceived({
+          type: 'playback-delivery',
+          playbackId: session.playbackId,
+          update: { type: 'audio-found', sourceId: 7, language: 'en' },
+        })
+      );
+    });
+    // An offer, not a delivery: the stream plays on
+    expect(video.getAttribute('src')).toBe('/api/stream/streaming-key');
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to English audio' }));
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    expect(createSession.mock.lastCall?.[0].sourceId).toBe(7);
+    expect(screen.queryByRole('button', { name: 'Switch to English audio' })).toBeNull();
+  });
+
+  it('puts away the audio offer when the viewer keeps the audio', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    const { store } = render(
+      <PlayerView playable={playable} title="Audio offer fixture" onBack={vi.fn()} />
+    );
+    await screen.findByLabelText('Audio offer fixture');
+    act(() => {
+      store.dispatch(
+        realtimeActions.playbackDeliveryReceived({
+          type: 'playback-delivery',
+          playbackId: session.playbackId,
+          update: { type: 'audio-found', sourceId: 7, language: 'en' },
+        })
+      );
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep this audio' }));
+    expect(screen.queryByRole('button', { name: 'Switch to English audio' })).toBeNull();
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
   it('resumes converted audio on the full movie timeline and reports original progress', async () => {
     resumeEntry.current = {
       playable,
@@ -1301,12 +1402,7 @@ describe('PlayerView', () => {
             ],
           }),
       });
-      const prototype = window.HTMLTrackElement.prototype;
-      const descriptor = Object.getOwnPropertyDescriptor(prototype, 'track');
-      Object.defineProperty(prototype, 'track', {
-        configurable: true,
-        get: () => ({ mode: 'disabled', cues: [] }),
-      });
+      const subtitles = stubSubtitleTrack();
       try {
         const view = render(
           <PlayerView playable={playable} title="Local subtitles" onBack={vi.fn()} />
@@ -1324,21 +1420,25 @@ describe('PlayerView', () => {
           })
         );
         fireEvent.click(await screen.findByRole('radio', { description: /Local English/ }));
-        expect(view.container.querySelector('track')?.getAttribute('src')).toContain(
-          'local-candidate'
-        );
+        await waitFor(() => expect(subtitles.subtitleRequests()).toHaveLength(1));
+        expect(subtitles.subtitleRequests()[0]).toContain('local-candidate');
         video.currentTime = 70;
         fireEvent.seeked(video);
-        const src = view.container.querySelector('track')?.getAttribute('src');
-        if (provider === 'embedded') expect(src).toContain('&start=60');
-        else expect(src).not.toContain('?start=');
+        if (provider === 'embedded') {
+          // The next window is added to the cues already loaded
+          await waitFor(() => expect(subtitles.subtitleRequests()).toHaveLength(2));
+          expect(subtitles.subtitleRequests()[1]).toContain('&start=60');
+        } else {
+          // A sidecar arrives whole, once
+          expect(subtitles.subtitleRequests()).toHaveLength(1);
+          expect(subtitles.subtitleRequests()[0]).not.toContain('start=');
+        }
         expect(
           JSON.parse(window.localStorage.getItem('miauwatch.media-subtitles.anonymous.m:123')!)
         ).toMatchObject({ selectedFileId: `9:${provider}:2` });
         view.unmount();
       } finally {
-        if (descriptor) Object.defineProperty(prototype, 'track', descriptor);
-        else Reflect.deleteProperty(prototype, 'track');
+        subtitles.restore();
       }
     }
   );
@@ -1365,6 +1465,7 @@ describe('PlayerView', () => {
           ],
         }),
     });
+    const subtitles = stubSubtitleTrack('WEBVTT\n\n00:10.000 --> 00:12.000\nPreview word\n');
     const view = render(
       <PlayerView playable={playable} title="Subtitles fixture" onBack={vi.fn()} />
     );
@@ -1376,39 +1477,27 @@ describe('PlayerView', () => {
     fireEvent.click(search);
     const select = await screen.findByRole('radio', { description: /A long release/ });
     expect(screen.queryByText(/Filename match/)).not.toBeInTheDocument();
-    const prototype = window.HTMLTrackElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'track');
-    const cueListeners = new Set<() => void>();
-    const textTrack = {
-      mode: 'disabled',
-      cues: [{ startTime: 10, endTime: 12, text: 'Preview word' }],
-      activeCues: [] as { text: string }[],
-      addEventListener: (_type: string, listener: () => void) => cueListeners.add(listener),
-      removeEventListener: (_type: string, listener: () => void) => cueListeners.delete(listener),
-    };
-    Object.defineProperty(prototype, 'track', { configurable: true, get: () => textTrack });
     try {
       fireEvent.click(select);
-      const track = view.container.querySelector('track');
-      expect(track?.getAttribute('src')).toMatch(
+      await waitFor(() => expect(subtitles.cues).toHaveLength(1));
+      expect(subtitles.subtitleRequests()[0]).toMatch(
         /\/api\/subtitles\/tracks\/candidate-1\?streamingKey=streaming-key$/
       );
       // The player draws the cues itself, so the browser's renderer stays hidden
-      expect(textTrack.mode).toBe('hidden');
-      fireEvent.load(track!);
+      expect(subtitles.textTrack.mode).toBe('hidden');
       expect(screen.queryByTestId('subtitle-caption')).toBeNull();
-      textTrack.activeCues = [textTrack.cues[0]];
-      act(() => cueListeners.forEach(listener => listener()));
+      subtitles.textTrack.activeCues = [subtitles.cues[0]];
+      subtitles.cueChange();
       expect(screen.getByTestId('subtitle-caption')).toHaveTextContent('Preview word');
-      textTrack.activeCues = [];
-      act(() => cueListeners.forEach(listener => listener()));
+      subtitles.textTrack.activeCues = [];
+      subtitles.cueChange();
       expect(screen.queryByTestId('subtitle-caption')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: /Synchronize subtitles/ }));
       expect(screen.getByText('Preview word')).toBeInTheDocument();
       expect(screen.getByLabelText('Now')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Subtitles 5 seconds later' }));
-      expect(textTrack.cues[0].startTime).toBe(15);
-      expect(textTrack.cues[0].endTime).toBe(17);
+      expect(subtitles.cues[0].startTime).toBe(15);
+      expect(subtitles.cues[0].endTime).toBe(17);
       expect(screen.getByText('Timing adjustment: +5s')).toBeInTheDocument();
       expect(
         JSON.parse(window.localStorage.getItem('miauwatch.media-subtitles.anonymous.m:123')!)
@@ -1419,8 +1508,7 @@ describe('PlayerView', () => {
       });
       view.unmount();
     } finally {
-      if (descriptor) Object.defineProperty(prototype, 'track', descriptor);
-      else Reflect.deleteProperty(prototype, 'track');
+      subtitles.restore();
     }
   });
 
@@ -1454,19 +1542,13 @@ describe('PlayerView', () => {
           ],
         }),
     });
-    const prototype = window.HTMLTrackElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'track');
-    Object.defineProperty(prototype, 'track', {
-      configurable: true,
-      get: () => ({ mode: 'disabled', cues: [] }),
-    });
+    const subtitles = stubSubtitleTrack();
     try {
       const view = render(
         <PlayerView playable={playable} title="Remembered media" onBack={vi.fn()} />
       );
       await waitFor(() =>
-        expect(view.container.querySelector('track')).toHaveAttribute(
-          'src',
+        expect(subtitles.subtitleRequests()).toContainEqual(
           expect.stringContaining('fresh-candidate')
         )
       );
@@ -1482,8 +1564,7 @@ describe('PlayerView', () => {
       );
       view.unmount();
     } finally {
-      if (descriptor) Object.defineProperty(prototype, 'track', descriptor);
-      else Reflect.deleteProperty(prototype, 'track');
+      subtitles.restore();
     }
   });
 

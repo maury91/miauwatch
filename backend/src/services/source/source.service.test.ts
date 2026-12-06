@@ -22,6 +22,7 @@ import { ErrorWithStatus } from '@errors/error-with-status.error';
 import { ContentSourceRepository } from '@repositories/content-source.repository';
 import { MovieRepository } from '@repositories/movie.repository';
 import { ConfigurationService } from '@services/configuration/configuration.service';
+import { ReleaseLanguageService } from '@services/source/release-language.service';
 import { SourceService } from '@services/source/source.service';
 import { SourceMetadataFileService } from '@services/source/source-metadata-file.service';
 
@@ -656,6 +657,56 @@ describe('SourceService', () => {
     service.stop();
     expect(signal.aborted).toBe(true);
   });
+  describe('estimateMissingLanguages', () => {
+    it('estimates stored sources from their release name and their title context', async () => {
+      const mocks = setupTest();
+      const movieSource = createMockContentSource({
+        id: 1,
+        magnetLink: 'magnet:?xt=urn:btih:a&dn=Movie.2026.MULTi.1080p.WEB',
+        movies: [{ movie: { mediaId: 10 } }] as never,
+      });
+      const showSource = createMockContentSource({
+        id: 2,
+        magnetLink: 'magnet:?xt=urn:btih:b&dn=%5BAnoZu%5D%20Show%20S01E01%20Dual-Audio',
+        episodes: [{ episode: { season: { tvShow: { mediaId: 20 } } } }] as never,
+      });
+      const unreachable = createMockContentSource({
+        id: 3,
+        movies: [{ movie: { mediaId: 30 } }] as never,
+      });
+      mocks.mockContentSourceRepository.findWithoutLanguageEstimate.mockResolvedValue([
+        movieSource,
+        showSource,
+        unreachable,
+      ]);
+      mocks.mockContentSourceRepository.updateLanguageEstimate.mockResolvedValue(undefined);
+      const contexts: Record<string, { anime: boolean; originalLanguage: string } | null> = {
+        'movie:10': { anime: false, originalLanguage: 'ko' },
+        'show:20': { anime: true, originalLanguage: 'ja' },
+        'movie:30': null,
+      };
+      const releaseLanguages = new ReleaseLanguageService({} as never);
+      jest
+        .spyOn(releaseLanguages, 'tryContextFor')
+        .mockImplementation(async (kind, mediaId) => contexts[`${kind}:${mediaId}`] ?? null);
+      const service = new SourceService({
+        db: mocks.mockDatabase,
+        peers: mocks.mockPeers,
+        sourcesClient: mocks.mockSourcesClient as never,
+        magnetService: mocks.mockSourceMetadataFileService,
+        config: mocks.mockConfigService,
+        ...sourceServiceDependencies(),
+        releaseLanguages,
+      });
+
+      expect(await service.estimateMissingLanguages()).toBe(2);
+      expect(mocks.mockContentSourceRepository.updateLanguageEstimate.mock.calls).toEqual([
+        [1, { audioLangEstimate: ['ko', 'en'], subLangEstimate: [] }],
+        [2, { audioLangEstimate: ['ja', 'en'], subLangEstimate: ['en'] }],
+      ]);
+    });
+  });
+
   describe('syncStatsForSources', () => {
     it('should update stats for sources that need updates', async () => {
       const { service, mockSource1, mockContentSourceRepository, mockSourceMetadataFileService } =

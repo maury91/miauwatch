@@ -140,6 +140,15 @@ export function registerBackgroundJobHandlers({
       else await sourceService.seedSourceStatsJobs();
     },
   });
+  worker.register('source.languages', {
+    concurrency: 1,
+    leaseMs: 5 * 60 * 1000,
+    run: async () => {
+      // Batches until none are left (or only titles the catalog can't give now), at most 20.
+      for (let batch = 0; batch < 20; batch++)
+        if (!(await sourceService.estimateMissingLanguages())) return;
+    },
+  });
   worker.register('source.verify', {
     concurrency: 1,
     leaseMs: 5 * 60 * 1000,

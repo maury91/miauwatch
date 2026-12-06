@@ -1,7 +1,7 @@
 import { readMediaSubtitles, saveMediaSubtitles } from '@features/player/lib/media-subtitles';
 import type { SubtitleCandidateDto } from '@miauwatch/backend';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { searchSubtitles } = vi.hoisted(() => ({ searchSubtitles: vi.fn() }));
 
@@ -28,10 +28,24 @@ const candidate = {
   provider: 'opensubtitles',
 } as unknown as SubtitleCandidateDto;
 
-function renderSubtitles(options: { preferredLanguage?: string; autoEnable?: boolean } = {}) {
+const embeddedCandidate = {
+  ...candidate,
+  id: 'embedded-1',
+  fileId: 'source:file.mkv:embedded:2',
+  provider: 'embedded',
+} as unknown as SubtitleCandidateDto;
+
+function renderSubtitles(
+  options: {
+    preferredLanguage?: string;
+    autoEnable?: boolean;
+    mediaElement?: HTMLVideoElement | null;
+    playsInAvplay?: boolean;
+  } = {}
+) {
   // Refs keep their identity across renders, as they do in the player.
   const sessionStorageKey = { current: storageKey };
-  const videoRef = { current: null };
+  const videoRef = { current: options.mediaElement ?? null };
   const resumeRef = { current: undefined };
   return renderHook(() =>
     useSubtitles({
@@ -49,7 +63,58 @@ function renderSubtitles(options: { preferredLanguage?: string; autoEnable?: boo
   );
 }
 
+/** Two overlapping windows of an embedded track; one line spans the minute between them. */
+const windows: Record<string, string> = {
+  '0': 'WEBVTT\n\n00:10.000 --> 00:12.000\nFirst\n\n01:57.900 --> 02:00.870\nBoundary\n',
+  '60': 'WEBVTT\n\n01:57.900 --> 02:00.870\nBoundary\n\n02:01.000 --> 02:03.000\nNext\n',
+};
+
+function stubWindowFetch() {
+  const fetchMock = vi.fn((url: string) => {
+    const start = /[?&]start=(\d+)/.exec(url)?.[1] ?? '0';
+    return Promise.resolve({ ok: true, text: () => Promise.resolve(windows[start] ?? 'WEBVTT') });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function rememberEmbeddedTrack() {
+  searchSubtitles.mockReturnValue({
+    unwrap: () =>
+      Promise.resolve({ configured: true, available: true, candidates: [embeddedCandidate] }),
+  });
+  saveMediaSubtitles(storageKey, {
+    language: 'it',
+    hearingImpaired: false,
+    selectedFileId: embeddedCandidate.fileId,
+    offset: 0,
+  });
+}
+
+/** A video element with a text track that keeps its cues, as a browser's does. */
+function videoWithTextTrack() {
+  const cues: { startTime: number; endTime: number; text: string }[] = [];
+  const track = {
+    mode: 'disabled' as TextTrackMode,
+    get cues() {
+      return track.mode === 'disabled' ? null : cues;
+    },
+    activeCues: [],
+    addCue: vi.fn((cue: (typeof cues)[number]) => cues.push(cue)),
+    removeCue: vi.fn((cue: (typeof cues)[number]) => cues.splice(cues.indexOf(cue), 1)),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  };
+  const video = document.createElement('video');
+  video.addTextTrack = vi.fn(() => track as unknown as TextTrack);
+  return { video, track, cues };
+}
+
 describe('useSubtitles', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     window.localStorage.clear();
     searchSubtitles.mockReset().mockReturnValue({
@@ -100,7 +165,7 @@ describe('useSubtitles', () => {
     const { result } = renderSubtitles();
     await waitFor(() => expect(result.current.selectedId).toBe('track-1'));
     expect(result.current.offset).toBe(1.5);
-    expect(result.current.url).toContain('/api/subtitles/tracks/track-1?streamingKey=key');
+    expect(result.current.url).toMatch(/\/api\/subtitles\/tracks\/track-1\?streamingKey=key$/);
 
     act(() => result.current.changeOffset(-2));
     expect(readMediaSubtitles(storageKey)?.offset).toBe(-2);
@@ -147,6 +212,56 @@ describe('useSubtitles', () => {
       await searching;
     });
     expect(result.current.selectedId).toBeNull();
+  });
+
+  it('adds the next window of an embedded track to the video track, keeping the line on screen', async () => {
+    const fetchMock = stubWindowFetch();
+    vi.stubGlobal(
+      'VTTCue',
+      class {
+        constructor(
+          public startTime: number,
+          public endTime: number,
+          public text: string
+        ) {}
+      }
+    );
+    rememberEmbeddedTrack();
+    const { video, track, cues } = videoWithTextTrack();
+    const { result } = renderSubtitles({ mediaElement: video });
+    await waitFor(() => expect(cues.map(cue => cue.text)).toEqual(['First', 'Boundary']));
+    expect(track.mode).toBe('hidden');
+
+    act(() => result.current.followPlayhead(61));
+    await waitFor(() => expect(cues.map(cue => cue.text)).toEqual(['First', 'Boundary', 'Next']));
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining('&start=60'),
+      expect.anything()
+    );
+    // Crossing into the next window never takes a cue down
+    expect(track.removeCue).not.toHaveBeenCalled();
+    expect(result.current.cues.map(cue => cue.text)).toEqual(['First', 'Boundary', 'Next']);
+
+    // A window already loaded is not requested again
+    act(() => result.current.followPlayhead(5));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    act(() => result.current.select(null));
+    expect(cues).toHaveLength(0);
+    expect(track.mode).toBe('disabled');
+  });
+
+  it('merges the windows of an embedded track drawn over AVPlay', async () => {
+    stubWindowFetch();
+    rememberEmbeddedTrack();
+    const { result } = renderSubtitles({ playsInAvplay: true });
+    await waitFor(() =>
+      expect(result.current.avplayCues.map(cue => cue.text)).toEqual(['First', 'Boundary'])
+    );
+    act(() => result.current.followPlayhead(61));
+    await waitFor(() =>
+      expect(result.current.avplayCues.map(cue => cue.text)).toEqual(['First', 'Boundary', 'Next'])
+    );
   });
 
   it('reports a failed search without stopping playback', async () => {

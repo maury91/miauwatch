@@ -1,5 +1,5 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
-import type { PlaybackDelivery } from '@miauwatch/backend';
+import type { PlayableRef, PlaybackDelivery } from '@miauwatch/backend';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,7 +33,8 @@ function sessionWith(delivery: Partial<PlaybackDelivery>) {
 function renderPrompts(
   session: PlaybackSource['session'],
   currentTime: number,
-  next: typeof nextEpisode | null = null
+  next: { playable: PlayableRef; title: string } | null = null,
+  audioLanguage?: string
 ) {
   const videoRef = { current: { currentTime, duration: 1000 } as PlayerMedia };
   const seekTo = vi.fn();
@@ -45,6 +46,7 @@ function renderPrompts(
       nextEpisode: next,
       session,
       avplay: false,
+      audioLanguage,
       videoRef,
       seekTo,
       completeOnce,
@@ -114,6 +116,73 @@ describe('usePlaybackPrompts', () => {
     videoRef.current.currentTime = 902;
     act(() => result.current.updatePrompts());
     expect(result.current.skipCountdown).toBe(3);
+  });
+
+  it("prepares the next episode of the same show in the viewer's audio language", async () => {
+    renderPrompts(sessionWith({}), 950, nextEpisode, 'en');
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    expect(createNextSession.mock.calls[0]![0].preferences.audioLanguage).toBe('en');
+
+    createNextSession.mockClear();
+    // Another show's choice may differ: the next one follows its device languages.
+    renderPrompts(
+      sessionWith({}),
+      950,
+      { playable: { ...nextEpisode.playable, showMediaId: 2 }, title: 'Other' },
+      'en'
+    );
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    expect(createNextSession.mock.calls[0]![0].preferences).not.toHaveProperty('audioLanguage');
+  });
+
+  it('asks again for a next episode prepared in an audio language before downloading it', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    createNextSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve({ streamUrl: '/api/stream/first' }) })
+      .mockReturnValue({ unwrap: () => Promise.resolve({ streamUrl: '/api/stream/found' }) });
+    const { result } = renderPrompts(sessionWith({}), 100, nextEpisode, 'en');
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Past 70%: the server may have found a source with the audio meanwhile.
+    act(() => result.current.handleTimeUpdate({ currentTime: 720, duration: 1000 } as PlayerMedia));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(createNextSession).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/stream/found/prefetch');
+
+    // Once only.
+    act(() => result.current.handleTimeUpdate({ currentTime: 730, duration: 1000 } as PlayerMedia));
+    expect(createNextSession).toHaveBeenCalledTimes(2);
+    fetchMock.mockRestore();
+  });
+
+  it('takes a retry at 70% as the refresh, and never asks again once downloading', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    createNextSession
+      .mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('no source yet')) })
+      .mockReturnValue({ unwrap: () => Promise.resolve({ streamUrl: '/api/stream/retried' }) });
+    const { result } = renderPrompts(sessionWith({}), 100, nextEpisode, 'en');
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => result.current.handleTimeUpdate({ currentTime: 720, duration: 1000 } as PlayerMedia));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/stream/retried/prefetch');
+
+    act(() => result.current.handleTimeUpdate({ currentTime: 730, duration: 1000 } as PlayerMedia));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(createNextSession).toHaveBeenCalledTimes(2);
+    fetchMock.mockRestore();
   });
 
   it('prepares the next episode, counts down near the end and plays it', async () => {
