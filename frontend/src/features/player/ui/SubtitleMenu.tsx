@@ -216,9 +216,12 @@ export function SubtitleMenu({
   const [searched, setSearched] = useState<ReadonlySet<string>>(new Set());
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
+  /** Bumped as the panel closes: a search answered after that is not this opening's. */
+  const opening = useRef(0);
   useEffect(() => {
     onOpenChangeRef.current?.(open);
     if (!open) {
+      opening.current++;
       setScreens([]);
       setSearched(new Set());
     }
@@ -297,9 +300,14 @@ export function SubtitleMenu({
   const search = (language: string) => {
     if (searchingLanguage === language) return;
     setSearched(current => without(current, language));
-    void Promise.resolve(onSearch(language)).then(answered => {
-      if (answered) setSearched(current => new Set(current).add(language));
-    });
+    const current = opening.current;
+    // A search that throws or rejects failed: it stays one to try again
+    void new Promise<boolean | void>(resolve => resolve(onSearch(language)))
+      .catch(() => false)
+      .then(answered => {
+        if (answered && opening.current === current)
+          setSearched(searched => new Set(searched).add(language));
+      });
   };
 
   const countText = (language: string) => {
@@ -429,7 +437,11 @@ export function SubtitleMenu({
   const moreScreen = (moreLanguages: readonly string[]) => (
     <>
       <FocusGroup id={NAV.allLanguages} layout="vertical">
-        <SplitRows label={t('subtitles.moreLanguages')}>
+        {/* A choice once a language has tracks; only searches before that */}
+        <SplitRows
+          radio={moreLanguages.some(language => byLanguage.has(language))}
+          label={t('subtitles.moreLanguages')}
+        >
           {moreLanguages.map(language => {
             const rowId = moreRow(language);
             if (byLanguage.has(language)) return trackedRow(language, rowId);

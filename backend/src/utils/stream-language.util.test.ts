@@ -20,10 +20,18 @@ describe('streamLanguageCode', () => {
     expect(streamLanguageCode('')).toBe('und');
     expect(streamLanguageCode('und')).toBe('und');
     expect(streamLanguageCode('zxx')).toBe('und');
+    // Separators only: no primary subtag, so no language
+    expect(streamLanguageCode('_')).toBe('und');
+    expect(streamLanguageCode('-')).toBe('und');
+    expect(streamLanguageCode('ja_JP')).toBe('ja');
   });
 
   it('keeps a code it has no two-letter form for', () => {
     expect(streamLanguageCode('fil')).toBe('fil');
+  });
+
+  it("keeps tags named like Object's own properties as written", () => {
+    expect(streamLanguageCode('constructor')).toBe('constructor');
   });
 });
 
@@ -37,6 +45,8 @@ describe('probedLanguages', () => {
           { codec_type: 'audio', tags: { language: 'eng' } },
           { codec_type: 'audio', tags: { language: 'eng', title: "Director's Commentary" } },
           { codec_type: 'audio', tags: { language: 'jpn', title: '5.1' } },
+          // A commentary marked by its disposition only
+          { codec_type: 'audio', tags: { language: 'fin' }, disposition: { comment: 1 } },
           { codec_type: 'subtitle', tags: { language: 'eng', title: 'Signs' } },
           { codec_type: 'subtitle', tags: { language: 'eng' } },
           { codec_type: 'subtitle', tags: { language: 'spa' } },

@@ -154,7 +154,8 @@ describe('SubtitleMenu', () => {
     );
     const found = [...candidates, candidate('online-es', 'es', 'opensubtitles')];
     rerender({ searchingLanguage: null, candidates: found });
-    // Still here, now a language with tracks
+    // Still here, now a language with tracks: the rows are a choice
+    expect(more).toHaveAttribute('role', 'radiogroup');
     const tracked = within(more).getByRole('radio', { name: 'Spanish' });
     expect(tracked).toHaveTextContent('Spanish (1)');
     fireEvent.click(tracked);
@@ -162,7 +163,7 @@ describe('SubtitleMenu', () => {
     fireEvent.click(within(more).getByRole('button', { name: 'Spanish tracks' }));
     expect(screen.getByRole('radio', { name: 'Track 1' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByRole('group', { name: 'More languages' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'More languages' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(rowNames(screen.getByRole('radiogroup', { name: 'Subtitle language' }))).toContain(
@@ -178,6 +179,36 @@ describe('SubtitleMenu', () => {
     rerender({ searchingLanguage: null });
     expect(await screen.findByRole('button', { name: 'German' })).toHaveAccessibleDescription(
       'No subtitles found for this language.'
+    );
+  });
+
+  it('forgets a search answered after the panel closed', async () => {
+    let answer!: (answered: boolean) => void;
+    const { onSearch, rerender } = renderMenu();
+    onSearch.mockReturnValue(new Promise(resolve => (answer = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: 'More languages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'German' }));
+    rerender({ searchingLanguage: 'de' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await act(async () => answer(true));
+    rerender({ searchingLanguage: null });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'More languages' }));
+    expect(screen.getByRole('button', { name: 'German' })).toHaveAccessibleDescription(
+      'Search online'
+    );
+  });
+
+  it('keeps a search that rejected one to try again', async () => {
+    const { onSearch, rerender } = renderMenu();
+    onSearch.mockRejectedValue(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: 'More languages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'German' }));
+    rerender({ searchingLanguage: 'de' });
+    await act(async () => rerender({ searchingLanguage: null }));
+    expect(screen.getByRole('button', { name: 'German' })).toHaveAccessibleDescription(
+      'Search online'
     );
   });
 

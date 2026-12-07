@@ -716,34 +716,32 @@ describe('SourceService', () => {
       });
     });
 
-    it('starts a search without the title context when the catalog is slow to give it', async () => {
-      jest.useFakeTimers();
-      try {
-        const mocks = setupTest();
-        const releaseLanguages = new ReleaseLanguageService({} as never);
-        const slow = jest
-          .spyOn(releaseLanguages, 'tryContextFor')
-          .mockReturnValue(new Promise(() => undefined));
-        const service = new SourceService({
-          db: mocks.mockDatabase,
-          peers: mocks.mockPeers,
-          sourcesClient: mocks.mockSourcesClient as never,
-          magnetService: mocks.mockSourceMetadataFileService,
-          config: mocks.mockConfigService,
-          ...sourceServiceDependencies(),
-          releaseLanguages,
-        });
-        const context = (
-          service as unknown as {
-            languageContext(kind: 'movie', mediaId: number): Promise<unknown>;
-          }
-        ).languageContext('movie', 10);
-        jest.advanceTimersByTime(2_000);
-        expect(await context).toBeNull();
-        expect(slow).toHaveBeenCalledWith('movie', 10);
-      } finally {
-        jest.useRealTimers();
-      }
+    it('starts a search without waiting for the title context, using it once it is had', async () => {
+      const mocks = setupTest();
+      const releaseLanguages = new ReleaseLanguageService({} as never);
+      let give!: (context: { anime: boolean; originalLanguage: string }) => void;
+      const slow = jest
+        .spyOn(releaseLanguages, 'tryContextFor')
+        .mockReturnValue(new Promise(resolve => (give = resolve)) as never);
+      const service = new SourceService({
+        db: mocks.mockDatabase,
+        peers: mocks.mockPeers,
+        sourcesClient: mocks.mockSourcesClient as never,
+        magnetService: mocks.mockSourceMetadataFileService,
+        config: mocks.mockConfigService,
+        ...sourceServiceDependencies(),
+        releaseLanguages,
+      });
+      const context = (
+        service as unknown as {
+          languageContextWhenReady(kind: 'movie', mediaId: number): () => unknown;
+        }
+      ).languageContextWhenReady('movie', 10);
+      expect(context()).toBeNull();
+      expect(slow).toHaveBeenCalledWith('movie', 10);
+      give({ anime: false, originalLanguage: 'ko' });
+      await Promise.resolve();
+      expect(context()).toEqual({ anime: false, originalLanguage: 'ko' });
     });
   });
 

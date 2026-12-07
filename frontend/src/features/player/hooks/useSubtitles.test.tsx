@@ -15,7 +15,7 @@ vi.mock('@features/player/lib/ass-subtitles', () => ({
 vi.mock('@features/player/lib/subtitle-font', () => ({ useSubtitleFont: () => undefined }));
 
 import type { PlaybackSource } from './usePlaybackSource';
-import { useSubtitles } from './useSubtitles';
+import { replaceLanguageCandidates, useSubtitles } from './useSubtitles';
 
 const storageKey = 'subtitles:test';
 const session = { streamingKey: 'key' } as PlaybackSource['session'];
@@ -108,6 +108,26 @@ function videoWithTextTrack() {
   video.addTextTrack = vi.fn(() => track as unknown as TextTrack);
   return { video, track, cues };
 }
+
+describe('replaceLanguageCandidates', () => {
+  const online = (id: string, language: string) =>
+    ({ ...candidate, id, language, provider: 'opensubtitles' }) as SubtitleCandidateDto;
+  const local = { ...embeddedCandidate, language: 'es' } as SubtitleCandidateDto;
+
+  it("replaces the language's online tracks only when the search answered for them", () => {
+    const current = [online('found-es', 'es'), online('found-fr', 'fr')];
+    // A search of the tracks at hand, finishing after a browse found Spanish online tracks
+    expect(replaceLanguageCandidates(current, [local], 'es', false).map(item => item.id)).toEqual([
+      local.id,
+      'found-es',
+      'found-fr',
+    ]);
+    expect(replaceLanguageCandidates(current, [local], 'es').map(item => item.id)).toEqual([
+      local.id,
+      'found-fr',
+    ]);
+  });
+});
 
 describe('useSubtitles', () => {
   afterEach(() => {
@@ -319,6 +339,32 @@ describe('useSubtitles', () => {
     act(() => result.current.select(null));
     expect(cues).toHaveLength(0);
     expect(track.mode).toBe('disabled');
+  });
+
+  it('reports no failure of a window the playhead left, once the next one loaded', async () => {
+    let failFirst!: () => void;
+    const fetchMock = vi.fn((url: string) => {
+      const start = /[?&]start=(\d+)/.exec(url)?.[1] ?? '0';
+      if (start === '0')
+        return new Promise((_, reject) => (failFirst = () => reject(new Error('timed out'))));
+      return Promise.resolve({ ok: true, text: () => Promise.resolve(windows[start]!) });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    rememberEmbeddedTrack();
+    const { result } = renderSubtitles({ playsInAvplay: true });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    act(() => result.current.followPlayhead(61));
+    await waitFor(() =>
+      expect(result.current.avplayCues.map(cue => cue.text)).toEqual(['Boundary', 'Next'])
+    );
+    await act(async () => failFirst());
+    expect(result.current.message).toBe('');
+
+    // The window it left is tried again when the playhead comes back, and its failure then shows
+    act(() => result.current.followPlayhead(5));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await act(async () => failFirst());
+    expect(result.current.message).not.toBe('');
   });
 
   it('merges the windows of an embedded track drawn over AVPlay', async () => {

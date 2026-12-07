@@ -1098,9 +1098,15 @@ describe('PlayerView', () => {
   });
 
   it('requests a new session when the optimistic source cannot play here', async () => {
-    createSession.mockReturnValue({
-      unwrap: () => Promise.resolve({ ...session, deliveryPending: true }),
-    });
+    // The new session is another playback: the recreate update was for the first one only
+    createSession
+      .mockReturnValueOnce({
+        unwrap: () => Promise.resolve({ ...session, deliveryPending: true }),
+      })
+      .mockReturnValue({
+        unwrap: () =>
+          Promise.resolve({ ...session, playbackId: 'playback-2', deliveryPending: true }),
+      });
     const { store } = render(
       <PlayerView playable={playable} title="Recreate fixture" onBack={vi.fn()} />
     );
@@ -1116,6 +1122,10 @@ describe('PlayerView', () => {
       );
     });
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(createSession).toHaveBeenCalledTimes(2);
   });
 
   it('moves to the next source when a held stream failure is settled by a probe that gave up', async () => {

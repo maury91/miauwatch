@@ -62,13 +62,19 @@ export function streamLanguageCode(tag: string | null | undefined): string {
   } catch {
     primary = code.split('-')[0]!;
   }
-  if (NO_LANGUAGE.has(primary)) return 'und';
-  return ISO_639_2[primary] ?? primary;
+  // A tag of only separators (`_`, `-`) has no primary subtag either
+  if (!primary || NO_LANGUAGE.has(primary)) return 'und';
+  // Own codes only: a tag like `constructor` isn't looked up on Object's prototype
+  return Object.hasOwn(ISO_639_2, primary) ? ISO_639_2[primary]! : primary;
 }
 
 /** The parts of an ffprobe result that languages are read from. */
 export interface ProbedStreams {
-  streams?: Array<{ codec_type?: string; tags?: { language?: string; title?: string } }>;
+  streams?: Array<{
+    codec_type?: string;
+    tags?: { language?: string; title?: string };
+    disposition?: { comment?: number };
+  }>;
 }
 
 /** Commentary tracks speak the title's language but are not a way to watch it. */
@@ -83,7 +89,7 @@ export function probedLanguages(probe: ProbedStreams): { audio: string[]; subtit
   const subtitles = new Set<string>();
   for (const stream of probe.streams ?? []) {
     if (stream.codec_type === 'audio') {
-      if (COMMENTARY.test(stream.tags?.title ?? '')) continue;
+      if (stream.disposition?.comment === 1 || COMMENTARY.test(stream.tags?.title ?? '')) continue;
       audio.add(streamLanguageCode(stream.tags?.language));
     } else if (stream.codec_type === 'subtitle') {
       subtitles.add(streamLanguageCode(stream.tags?.language));

@@ -175,6 +175,12 @@ describe('estimateReleaseLanguages', () => {
       'en',
     ]);
     expect(estimateReleaseLanguages('듀얼.2022.1080p.DUAL.WEB', dual).audio).toEqual(['ko', 'en']);
+    // A marker leading the name doesn't end the title before it starts
+    expect(estimateReleaseLanguages('[1080p] Dual 2022 WEB', dual).audio).toEqual(['ko']);
+    expect(estimateReleaseLanguages('[1080p] Dual 2022 DUAL WEB', dual).audio).toEqual([
+      'ko',
+      'en',
+    ]);
   });
 
   it('reads French next to a subtitle word as subtitles, and VF as a dub', () => {

@@ -12,7 +12,15 @@ import type { SubtitleTimingCue } from '@features/player/ui/SubtitleTiming';
 import type { SubtitleCandidateDto } from '@miauwatch/backend';
 import { API_CREDENTIALS, API_URL } from '@shared/config/constants';
 import { mediaLanguage, t } from '@shared/i18n';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { ResumePoint } from './usePlaybackProgress';
 import type { PlaybackSource } from './usePlaybackSource';
@@ -34,20 +42,23 @@ const isLocal = (candidate: SubtitleCandidateDto) =>
   candidate.provider === 'embedded' || candidate.provider === 'torrent';
 
 /**
- * A search's tracks in place of the ones it answers for: the tracks at hand and the language's
- * online ones are replaced, online tracks of other languages found earlier stay.
+ * A search's tracks in place of the ones it answers for: the tracks at hand, and the language's
+ * online ones when the search answered for them (`online`: OpenSubtitles answered). Online tracks
+ * of other languages found earlier stay, and all of them after a search of the tracks at hand
+ * only (one that may finish after a browse found online tracks).
  */
 export function replaceLanguageCandidates(
   current: readonly SubtitleCandidateDto[],
   found: readonly SubtitleCandidateDto[],
-  language: string
+  language: string,
+  online = true
 ): SubtitleCandidateDto[] {
   const searched = mediaLanguage(language);
   const ids = new Set(found.map(candidate => candidate.id));
   const kept = current.filter(
     candidate =>
       !isLocal(candidate) &&
-      mediaLanguage(candidate.language) !== searched &&
+      (!online || mediaLanguage(candidate.language) !== searched) &&
       !ids.has(candidate.id)
   );
   return [...found, ...kept];
@@ -152,13 +163,15 @@ export function useSubtitles({
     [headerInset, controlsInset]
   );
   /** The video element's track the cues are added to; null for AVPlay, which draws them itself. */
-  const textTrack = useMemo(
-    () =>
+  const [textTrack, setTextTrack] = useState<TextTrack | null>(null);
+  // Added once the render is committed: a render React drops leaves the video untouched
+  useLayoutEffect(() => {
+    setTextTrack(
       mediaElement instanceof HTMLVideoElement && !playsInAvplay
         ? videoTextTrack(mediaElement)
-        : null,
-    [mediaElement, playsInAvplay]
-  );
+        : null
+    );
+  }, [mediaElement, playsInAvplay]);
   const textTrackRef = useRef<TextTrack | null>(null);
   textTrackRef.current = textTrack;
   const requestId = useRef(0);
@@ -242,7 +255,14 @@ export function useSubtitles({
           ...(localOnly ? { localOnly: true } : {}),
         }).unwrap();
         if (requestId.current !== request || currentStreamingKey.current !== streamingKey) return;
-        setCandidates(current => replaceLanguageCandidates(current, result.candidates, language));
+        setCandidates(current =>
+          replaceLanguageCandidates(
+            current,
+            result.candidates,
+            language,
+            !localOnly && result.searchedOnline === true
+          )
+        );
         setConfigured(result.configured);
         setAvailable(result.available);
         if (result.available && (result.configured || result.candidates.length > 0)) {
@@ -458,6 +478,9 @@ export function useSubtitles({
   });
   const plainCues = loaded.url === url ? loaded.cues : NO_CUES;
   const loadedWindows = useRef(new Set<number>());
+  /** The window the playhead is in: a failure of one it left shows no error. */
+  const currentWindow = useRef(subtitleWindow);
+  currentWindow.current = subtitleWindow;
   const loadController = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -495,7 +518,8 @@ export function useSubtitles({
       .catch(() => {
         // The next visit to this window tries again; the cues already in stay up.
         windows.delete(start);
-        if (!controller.signal.aborted) setMessage(t('subtitles.loadFailed'));
+        if (!controller.signal.aborted && (!windowed || currentWindow.current === start))
+          setMessage(t('subtitles.loadFailed'));
       });
   }, [url, windowed, subtitleWindow]);
 

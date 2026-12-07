@@ -50,7 +50,6 @@ const WEAK_RESEARCH_MS = 6 * 60 * 60_000;
  * lookup goes on and is cached; sources stored meanwhile are estimated by the `source.languages`
  * backfill.
  */
-const LANGUAGE_CONTEXT_WAIT_MS = 2_000;
 
 interface TVRelease {
   metadata: SourceMetadata;
@@ -274,13 +273,13 @@ export class SourceService {
       let pending: SourceMetadata[] = [];
       let write = Promise.resolve();
       let trailerSaved = false;
-      const languageContext = await this.languageContext('movie', movie.mediaId);
+      const languageContext = this.languageContextWhenReady('movie', movie.mediaId);
       const flush = (): Promise<void> => {
         const batch = pending;
         pending = [];
         if (batch.length) {
           write = write.then(async () => {
-            const rows = providerSourcesToEntities(batch, undefined, languageContext);
+            const rows = providerSourcesToEntities(batch, undefined, languageContext());
             createdSources.push(
               ...(await this.contentSourceRepository.upsertForMovie(movie.id, rows))
             );
@@ -657,24 +656,21 @@ export class SourceService {
     }
   }
 
-  /** The title's language context, or null when it isn't had within `LANGUAGE_CONTEXT_WAIT_MS`. */
-  private async languageContext(
+  /**
+   * Looks the title's language context up alongside a search, which doesn't wait for it: the
+   * getter gives the context once it is had, else null. Sources stored without it are estimated
+   * later (`estimateMissingLanguages`).
+   */
+  private languageContextWhenReady(
     kind: 'movie' | 'show',
     mediaId: number
-  ): Promise<ReleaseLanguageContext | null> {
-    const lookup = this.releaseLanguages?.tryContextFor(kind, mediaId);
-    if (!lookup) return null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        lookup,
-        new Promise<null>(resolve => {
-          timer = setTimeout(() => resolve(null), LANGUAGE_CONTEXT_WAIT_MS);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+  ): () => ReleaseLanguageContext | null {
+    let context: ReleaseLanguageContext | null = null;
+    void this.releaseLanguages?.tryContextFor(kind, mediaId).then(
+      found => (context = found),
+      () => undefined
+    );
+    return () => context;
   }
 
   /** Unknown air dates preserve on-demand behavior; known upcoming episodes wait for the configured window. */
@@ -707,8 +703,8 @@ export class SourceService {
         ? await this.localizedTitles('show', episode.showTmdbId, episode.showTitle ?? '', language)
         : [];
       const languageContext = episode.showTmdbId
-        ? await this.languageContext('show', episode.showTmdbId)
-        : null;
+        ? this.languageContextWhenReady('show', episode.showTmdbId)
+        : () => null;
       for await (const item of this.sourcesClient.search(
         {
           media: {
@@ -730,7 +726,7 @@ export class SourceService {
       )) {
         if (item.type !== 'candidate') continue;
         const metadata = fromCandidate(item.candidate);
-        const row = providerSourcesToEntities([metadata], undefined, languageContext)[0];
+        const row = providerSourcesToEntities([metadata], undefined, languageContext())[0];
         const source = await this.contentSourceRepository.upsertByHash(row);
         releases.set(source.hash, { metadata, source });
         this.backgroundJobs.enqueueBestEffort({

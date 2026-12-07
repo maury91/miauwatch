@@ -168,7 +168,8 @@ describe('AudioMenu', () => {
       'true'
     );
     rerender({ searching: false, sources: [...sources, source(5, { releaseLanguages: ['de'] })] });
-    // Still here, now a language that plays
+    // Still here, now a language that plays: the rows are a choice
+    expect(more).toHaveAttribute('role', 'radiogroup');
     const german = within(more).getByRole('radio', { name: 'German' });
     expect(german).toHaveTextContent('German (1)');
     fireEvent.click(german);
@@ -200,6 +201,18 @@ describe('AudioMenu', () => {
     );
   });
 
+  it('keeps a search that rejected one to try again', async () => {
+    const { onSearch, rerender } = renderMenu();
+    onSearch.mockRejectedValue(new Error('discovery failed'));
+    fireEvent.click(screen.getByRole('button', { name: 'More languages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'German' }));
+    rerender({ searching: true });
+    await act(async () => rerender({ searching: false }));
+    expect(screen.getByRole('button', { name: 'German' })).toHaveAccessibleDescription(
+      'Search for sources'
+    );
+  });
+
   it("remembers each file's own last track in a language", () => {
     const { onSelectTrack, rerender } = renderMenu();
     rerender({ selectedTrackIndex: 1 });
@@ -207,6 +220,15 @@ describe('AudioMenu', () => {
     rerender({ fileKey: 'file-b', selectedTrackIndex: 4 });
     fireEvent.click(screen.getByRole('radio', { name: 'English' }));
     expect(onSelectTrack).toHaveBeenLastCalledWith(0);
+  });
+
+  it('remembers the track playing as a new file starts, though it is the same one', () => {
+    const { onSelectTrack, rerender } = renderMenu({ selectedTrackIndex: 1 });
+    // Another file, its English track 1 still playing: it is that file's last English track
+    rerender({ fileKey: 'file-b' });
+    rerender({ selectedTrackIndex: 4 });
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
+    expect(onSelectTrack).toHaveBeenLastCalledWith(1);
   });
 
   it('lists the sources before the video says its tracks', () => {

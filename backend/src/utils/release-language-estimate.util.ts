@@ -158,11 +158,14 @@ function titleSpans(
   }
   if (!spans.length) return spans;
   // The title comes before the release's year, resolution or episode: a name matched after them
-  // is a marker that happens to share an alias's letters ("듀얼.2022.1080p.DUAL.WEB").
+  // is a marker that happens to share an alias's letters ("듀얼.2022.1080p.DUAL.WEB"). Markers
+  // ahead of any other word ("[1080p] Dual 2022") lead the name and end no title.
   const [first] = spans.reduce((earliest, span) => (span[0] < earliest[0] ? span : earliest));
   const firstEnd = spans.find(([start]) => start === first)![1];
   const marker = [...name.matchAll(RELEASE_MARKER)].find(
-    ({ index }) => index < first || index >= firstEnd
+    ({ index }) =>
+      index >= firstEnd ||
+      (index < first && /[\p{L}\p{N}]/u.test(name.slice(0, index).replace(RELEASE_MARKER, '')))
   );
   return marker ? spans.filter(([start]) => start < marker.index) : spans;
 }

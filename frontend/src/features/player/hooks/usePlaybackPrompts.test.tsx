@@ -260,6 +260,76 @@ describe('usePlaybackPrompts', () => {
     fetchMock.mockRestore();
   });
 
+  const renderWithProps = (initialProps: { current: PlayableRef; audioLanguage?: string }) =>
+    renderHook(
+      ({ current, audioLanguage }) =>
+        usePlaybackPrompts({
+          playable: current,
+          nextEpisode,
+          session: sessionWith({}),
+          avplay: false,
+          audioLanguage,
+          videoRef: { current: { currentTime: 100, duration: 1000 } as PlayerMedia },
+          seekTo: vi.fn(),
+          completeOnce: vi.fn(),
+          onPlayNext: vi.fn(),
+        }),
+      { initialProps }
+    );
+
+  it('asks again at 70% in an audio language chosen after the early request', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    createNextSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve({ streamUrl: '/api/stream/first' }) })
+      .mockReturnValue({ unwrap: () => Promise.resolve({ streamUrl: '/api/stream/lt' }) });
+    const view = renderWithProps({ current: playable });
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(createNextSession.mock.calls[0]![0].preferences).not.toHaveProperty('audioLanguage');
+
+    view.rerender({ current: playable, audioLanguage: 'lt' });
+    act(() =>
+      view.result.current.handleTimeUpdate({ currentTime: 720, duration: 1000 } as PlayerMedia)
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(createNextSession).toHaveBeenCalledTimes(2);
+    expect(createNextSession.mock.calls[1]![0].preferences.audioLanguage).toBe('lt');
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/stream/lt/prefetch');
+    fetchMock.mockRestore();
+  });
+
+  it("doesn't join or take a request an earlier playback of the same episode made", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    let answerOld!: (session: { streamUrl: string }) => void;
+    createNextSession
+      .mockReturnValueOnce({ unwrap: () => new Promise(resolve => (answerOld = resolve)) })
+      .mockReturnValue({ unwrap: () => Promise.resolve({ streamUrl: '/api/stream/new' }) });
+    const view = renderWithProps({ current: playable, audioLanguage: 'en' });
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+
+    // Played again from the start, now in Lithuanian; the old request is still pending
+    view.rerender({ current: { ...playable }, audioLanguage: 'lt' });
+    act(() =>
+      view.result.current.handleTimeUpdate({ currentTime: 720, duration: 1000 } as PlayerMedia)
+    );
+    expect(createNextSession).toHaveBeenCalledTimes(2);
+    expect(createNextSession.mock.calls[1]![0].preferences.audioLanguage).toBe('lt');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      answerOld({ streamUrl: '/api/stream/old' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/stream/new/prefetch');
+    fetchMock.mockRestore();
+  });
+
   it('starts no download for a next episode answered after the player closed', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

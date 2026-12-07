@@ -179,9 +179,12 @@ export function AudioMenu({
   const [searched, setSearched] = useState<ReadonlySet<string>>(new Set());
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
+  /** Bumped as the panel closes: a search answered after that is not this opening's. */
+  const opening = useRef(0);
   useEffect(() => {
     onOpenChangeRef.current?.(open);
     if (!open) {
+      opening.current++;
       setScreens([]);
       setSearched(new Set());
     }
@@ -210,7 +213,7 @@ export function AudioMenu({
   if (lastTrack.current.fileKey !== fileKey) lastTrack.current = { fileKey, tracks: new Map() };
   useEffect(() => {
     if (selectedTrack && playing) lastTrack.current.tracks.set(playing, selectedTrack.index);
-  }, [selectedTrack, playing]);
+  }, [selectedTrack, playing, fileKey]);
 
   /**
    * The source asked for, shown as switching while its session is requested: until another
@@ -277,9 +280,14 @@ export function AudioMenu({
       next.delete(language);
       return next;
     });
-    void Promise.resolve(onSearch(language)).then(answered => {
-      if (answered) setSearched(current => new Set(current).add(language));
-    });
+    const current = opening.current;
+    // A search that throws or rejects failed: it stays one to try again
+    void new Promise<boolean | void>(resolve => resolve(onSearch(language)))
+      .catch(() => false)
+      .then(answered => {
+        if (answered && opening.current === current)
+          setSearched(searched => new Set(searched).add(language));
+      });
   };
   const searchingIn = (language: string) => searching && searchedLanguage === language;
 
@@ -445,7 +453,11 @@ export function AudioMenu({
   const moreScreen = (moreLanguages: readonly string[]) => (
     <>
       <FocusGroup id={NAV.allLanguages} layout="vertical">
-        <SplitRows label={t('audio.moreLanguages')}>
+        {/* A choice once a language has sources; only searches before that */}
+        <SplitRows
+          radio={moreLanguages.some(language => available(language) > 0)}
+          label={t('audio.moreLanguages')}
+        >
           {moreLanguages.map(language => {
             const rowId = moreRow(language);
             if (available(language)) return playableRow(language, rowId);

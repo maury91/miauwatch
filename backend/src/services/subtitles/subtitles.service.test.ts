@@ -395,6 +395,46 @@ describe('subtitle ranking and durable downloads', () => {
     expect(episode).toMatchObject({ configured: true, available: true, searchedOnline: false });
   });
 
+  it("keeps one kind's tracks when the other's request fails, without calling them all", async () => {
+    const { service, request } = setupTest(directory);
+    request.mockResolvedValueOnce({ ok: true, body: { data: [entry(1, video)] } });
+    request.mockRejectedValueOnce(new Error('timed out'));
+    const timedOut = await service.search('streaming-key', 'user', 'en', true);
+    expect(timedOut.candidates.map(candidate => candidate.fileId)).toEqual([1]);
+    expect(timedOut.searchedOnline).toBe(false);
+
+    request.mockResolvedValueOnce({ ok: false });
+    request.mockResolvedValueOnce({
+      ok: true,
+      body: { data: [entry(2, video, { hearing_impaired: true })] },
+    });
+    const refused = await service.search('streaming-key', 'user', 'en', true);
+    expect(refused.candidates.map(candidate => candidate.fileId)).toEqual([2]);
+    expect(refused.searchedOnline).toBe(false);
+    // Neither half was stored: the next search asks again
+    answerSearch(request, [entry(3, video)]);
+    expect((await service.search('streaming-key', 'user', 'en')).searchedOnline).toBe(true);
+    expect(request).toHaveBeenCalledTimes(6);
+  });
+
+  it('stores a merged list it can read back, however large both answers are', async () => {
+    const original = setupTest(directory);
+    const long = 'x'.repeat(20_000);
+    const plain = Array.from({ length: 60 }, (_, index) => entry(300 + index, `${long}${index}`));
+    const sdh = Array.from({ length: 60 }, (_, index) =>
+      entry(400 + index, `${long}${index}`, { hearing_impaired: true })
+    );
+    const searched = await original.search([...plain, ...sdh]);
+    const restarted = setupTest(directory);
+    const restored = await restarted.service.search('streaming-key', 'user', 'en');
+    expect(restarted.request).not.toHaveBeenCalled();
+    expect(restored.searchedOnline).toBe(true);
+    expect(restored.candidates.map(item => item.fileId)).toEqual(
+      searched.candidates.map(item => item.fileId)
+    );
+    expect(restored.candidates.some(item => item.hearingImpaired)).toBe(true);
+  });
+
   it('does not let a refresh join a search reading the stored list', async () => {
     const original = setupTest(directory);
     await original.search([entry(42, 'Stored')]);
@@ -405,6 +445,26 @@ describe('subtitle ranking and durable downloads', () => {
     await warming;
     expect(refreshed.candidates.map(item => item.fileId)).toEqual([43]);
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't store an older search's answer over a refresh that answered first", async () => {
+    const { service, request } = setupTest(directory);
+    const older: Array<(response: unknown) => void> = [];
+    request
+      .mockReturnValueOnce(new Promise(resolve => older.push(resolve)))
+      .mockReturnValueOnce(new Promise(resolve => older.push(resolve)));
+    const warming = service.warmSearch('tt123', 'en');
+    // Asking OpenSubtitles once it found no stored list
+    while (request.mock.calls.length < 2) await Bun.sleep(1);
+    answerSearch(request, [entry(43, 'Fresh')]);
+    await service.search('streaming-key', 'user', 'en', true);
+    for (const answer of older) answer({ ok: true, body: { data: [entry(42, 'Stale')] } });
+    await warming;
+
+    const restarted = setupTest(directory);
+    const restored = await restarted.service.search('streaming-key', 'user', 'en');
+    expect(restored.candidates.map(item => item.fileId)).toEqual([43]);
+    expect(restarted.request).not.toHaveBeenCalled();
   });
 
   it('keeps remembered lists separate by language', async () => {
