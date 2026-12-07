@@ -419,7 +419,8 @@ describe('subtitle ranking and durable downloads', () => {
 
   it('stores a merged list it can read back, however large both answers are', async () => {
     const original = setupTest(directory);
-    const long = 'x'.repeat(20_000);
+    // About 20 KB a track (the name is in the release and the file name)
+    const long = 'x'.repeat(10_000);
     const plain = Array.from({ length: 60 }, (_, index) => entry(300 + index, `${long}${index}`));
     const sdh = Array.from({ length: 60 }, (_, index) =>
       entry(400 + index, `${long}${index}`, { hearing_impaired: true })
@@ -465,6 +466,64 @@ describe('subtitle ranking and durable downloads', () => {
     const restored = await restarted.service.search('streaming-key', 'user', 'en');
     expect(restored.candidates.map(item => item.fileId)).toEqual([43]);
     expect(restarted.request).not.toHaveBeenCalled();
+  });
+
+  it("doesn't let an older search still writing its list land over a later one's", async () => {
+    const { service, request } = setupTest(directory);
+    const storeFile = (service as unknown as { storeFile: (...args: unknown[]) => Promise<void> })
+      .storeFile;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let writes = 0;
+    jest.spyOn(service as never, 'storeFile' as never).mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      // The older search's write is slow: the refresh answers while it is under way
+      if (writes++ === 0) await gate;
+      return storeFile.apply(service, args);
+    }) as never);
+    answerSearch(request, [entry(42, 'Stale')]);
+    const older = service.warmSearch('tt123', 'en');
+    while (writes < 1) await Bun.sleep(1);
+    answerSearch(request, [entry(43, 'Fresh')]);
+    const refreshing = service.search('streaming-key', 'user', 'en', true);
+    await Bun.sleep(5);
+    release();
+    await Promise.all([older, refreshing]);
+
+    const restarted = setupTest(directory);
+    const restored = await restarted.service.search('streaming-key', 'user', 'en');
+    expect(restored.candidates.map(item => item.fileId)).toEqual([43]);
+    expect(restarted.request).not.toHaveBeenCalled();
+  });
+
+  it('ranks every track of two full answers, and stores no list cut short', async () => {
+    // About 20 KB a track (the name is in the release and the file name)
+    const long = 'x'.repeat(10_000);
+    const filler = (from: number, count: number, extra = {}) =>
+      Array.from({ length: count }, (_, index) =>
+        entry(from + index, `Other.${long}${index}`, extra)
+      );
+    // The track made for the video is last of a long answer
+    const plain = [...filler(1000, 90), entry(1999, video)];
+    const sdh = filler(2000, 90, { hearing_impaired: true });
+    const full = setupTest(directory);
+    const searched = await full.search([...plain, ...sdh]);
+    expect(searched.candidates[0]!.fileId).toBe(1999);
+    expect(searched.searchedOnline).toBe(true);
+
+    // Over what a stored list may weigh: used, but neither complete nor stored
+    const huge = setupTest(directory);
+    const cut = await huge.search([
+      ...filler(3000, 150),
+      ...filler(4000, 150, { hearing_impaired: true }),
+    ]);
+    expect(cut.candidates.length).toBeGreaterThan(0);
+    expect(cut.searchedOnline).toBe(false);
+    const restarted = setupTest(directory);
+    expect(
+      (await restarted.service.search('streaming-key', 'user', 'en')).candidates[0]!.fileId
+    ).toBe(1999);
   });
 
   it('keeps remembered lists separate by language', async () => {

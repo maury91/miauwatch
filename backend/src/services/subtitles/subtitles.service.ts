@@ -27,6 +27,8 @@ const MAX_ONLINE_TRACKS = 30;
 const MAX_CACHED_TRACK_BYTES = 32 * 1024 * 1024;
 const MAX_CACHED_TRACKS = 256;
 const MAX_TRACK_BYTES = 2 * 1024 * 1024;
+/** A stored search list: the plain and the SDH answers merged, each up to `MAX_TRACK_BYTES`. */
+const MAX_SEARCH_LIST_BYTES = 2 * MAX_TRACK_BYTES;
 const MAX_CACHED_FONTS = 4;
 /** Every attached font of a few recent tracks, for the full ASS renderer. */
 const MAX_CACHED_FONT_SET_BYTES = 96 * 1024 * 1024;
@@ -365,6 +367,8 @@ export class SubtitlesService {
    * store its older answer over the later one's.
    */
   private readonly latestProviderSearch = new Map<string, symbol>();
+  /** Stored-list writes by file, one at a time. */
+  private readonly listStores = new Map<string, Promise<void>>();
 
   private async searchResults(
     imdbId: string,
@@ -404,7 +408,7 @@ export class SubtitlesService {
       try {
         const file = await open(filename, 'r');
         try {
-          if ((await file.stat()).size > MAX_TRACK_BYTES)
+          if ((await file.stat()).size > MAX_SEARCH_LIST_BYTES)
             throw new Error('Stored subtitle list is too large');
           const results = this.parseSearchResponse(JSON.parse(await file.readFile('utf8')), imdbId);
           return { results, complete: true };
@@ -439,15 +443,22 @@ export class SubtitlesService {
     const answered = responses.flatMap(response =>
       response.status === 'fulfilled' && response.value.ok ? [response.value] : []
     );
-    const latest = this.latestProviderSearch.get(filename) === token;
-    if (latest) this.latestProviderSearch.delete(filename);
-    if (!answered.length) return null;
+    const release = () => {
+      if (this.latestProviderSearch.get(filename) === token)
+        this.latestProviderSearch.delete(filename);
+    };
+    if (!answered.length) {
+      release();
+      return null;
+    }
     const lists = answered.map(response => this.parseSearchResponse(response.body, imdbId));
     // Taken from both lists in turn, within what a stored list may weigh (it is read back with the
-    // same limit): two full responses would together be over it
+    // same limit). Each answer is within half of it, so nothing is normally left out: ranking by
+    // the video's file name then sees every track either answer had.
     const seen = new Set<number>();
     const results: OpenSubtitlesResult[] = [];
     let bytes = Buffer.byteLength('{"data":[]}');
+    let truncated = false;
     const longest = Math.max(...lists.map(list => list.length));
     fill: for (let index = 0; index < longest; index++) {
       for (const list of lists) {
@@ -456,19 +467,53 @@ export class SubtitlesService {
         const fileId = result.attributes.files[0].file_id;
         if (seen.has(fileId)) continue;
         const size = Buffer.byteLength(JSON.stringify(result)) + 1;
-        if (bytes + size > MAX_TRACK_BYTES) break fill;
+        if (bytes + size > MAX_SEARCH_LIST_BYTES) {
+          truncated = true;
+          break fill;
+        }
         seen.add(fileId);
         results.push(result);
         bytes += size;
       }
     }
-    // Half a list is used, not stored: the next search asks for both again
-    if (answered.length < responses.length) return { results, complete: false };
-    // A later search (a refresh) stores its own answer, which this older one mustn't replace
-    if (!latest) return { results, complete: true };
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await this.storeFile(filename, JSON.stringify({ data: results }));
+    // Half a list, or one cut short, is used, not stored: the next search asks again
+    if (answered.length < responses.length || truncated) {
+      release();
+      return { results, complete: false };
+    }
+    try {
+      await this.storeLatestList(directory, filename, token, JSON.stringify({ data: results }));
+    } finally {
+      release();
+    }
     return { results, complete: true };
+  }
+
+  /**
+   * Stores a search's list unless a later search (a refresh) started meanwhile. Writes to one file
+   * go one at a time, and whether this search is still the latest is checked just before its
+   * write, so an older answer never lands over a later one.
+   */
+  private async storeLatestList(
+    directory: string,
+    filename: string,
+    token: symbol,
+    body: string
+  ): Promise<void> {
+    const previous = this.listStores.get(filename) ?? Promise.resolve();
+    const store = previous
+      .catch(() => undefined)
+      .then(async () => {
+        if (this.latestProviderSearch.get(filename) !== token) return;
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await this.storeFile(filename, body);
+      });
+    this.listStores.set(filename, store);
+    try {
+      await store;
+    } finally {
+      if (this.listStores.get(filename) === store) this.listStores.delete(filename);
+    }
   }
 
   private async storeFile(filename: string, body: string): Promise<void> {

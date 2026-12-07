@@ -367,6 +367,24 @@ describe('useSubtitles', () => {
     expect(result.current.message).not.toBe('');
   });
 
+  it('clears a window load failure once the window showing loads', async () => {
+    const fetchMock = vi.fn((url: string) => {
+      const start = /[?&]start=(\d+)/.exec(url)?.[1] ?? '0';
+      if (start === '0') return Promise.reject(new Error('timed out'));
+      return Promise.resolve({ ok: true, text: () => Promise.resolve(windows[start]!) });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    rememberEmbeddedTrack();
+    const { result } = renderSubtitles({ playsInAvplay: true });
+    await waitFor(() => expect(result.current.message).not.toBe(''));
+
+    act(() => result.current.followPlayhead(61));
+    await waitFor(() =>
+      expect(result.current.avplayCues.map(cue => cue.text)).toEqual(['Boundary', 'Next'])
+    );
+    expect(result.current.message).toBe('');
+  });
+
   it('merges the windows of an embedded track drawn over AVPlay', async () => {
     stubWindowFetch();
     rememberEmbeddedTrack();

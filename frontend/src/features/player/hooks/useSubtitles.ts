@@ -514,6 +514,12 @@ export function useSubtitles({
             ? { url, cues: mergeCues(current.cues, parsed) }
             : { url, cues: mergeCues(NO_CUES, parsed) }
         );
+        // The window showing loaded: a load failure said before is over. Another message (a failed
+        // search) stays, and so does a failure while a window other than this one shows.
+        if (!windowed || currentWindow.current === start) {
+          const failed = t('subtitles.loadFailed');
+          setMessage(current => (current === failed ? '' : current));
+        }
       })
       .catch(() => {
         // The next visit to this window tries again; the cues already in stay up.
