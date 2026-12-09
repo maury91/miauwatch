@@ -286,6 +286,11 @@ export class PlaybackSessionService {
   private readonly stageListeners = new Set<(event: PlaybackStreamStage) => void>();
   /** Sessions that may still be streaming, so a failed source can move them elsewhere. */
   private readonly liveSessions = new Map<string, LiveSession>();
+  /**
+   * The source each viewer's next episode is downloading on, by `userId` and playable key, so
+   * the session started when it plays opens on that download rather than ranking afresh.
+   */
+  private readonly prefetchedSources = new Map<string, { sourceId: number; expiresAt: number }>();
   /** Sessions whose viewer position is being compared with their remux's progress. */
   private readonly checkingRemux = new Set<string>();
   /** The latest remux status heard while a session was being checked, checked next. */
@@ -397,6 +402,9 @@ export class PlaybackSessionService {
       watchOnce?.avScanActive && playable.kind === 'movie'
         ? (source: ContentSource) => source.size <= MAX_CLAMAV_SCAN_BYTES
         : undefined;
+    const prefetched = options.deferDownload
+      ? undefined
+      : this.prefetchedSource(userId, playable, avoidSourceIds);
     // `sourceId` pins a source validated as a stand-in, which the plain ranking may not pick.
     const prepare = (
       allowHevc: boolean,
@@ -408,6 +416,9 @@ export class PlaybackSessionService {
         ...(resumeFraction ? { resumeFraction } : {}),
         ...(avoid.length ? { avoidSourceIds: avoid } : {}),
         ...(sourceId ? { sourceId } : {}),
+        ...(prefetched !== undefined && !avoid.includes(prefetched)
+          ? { preferSourceIds: [prefetched] }
+          : {}),
         ...(acceptSource ? { acceptSource } : {}),
         preferences: { ...preferences, allowHevc, decodesHevc },
         workClass: 'interactive',
@@ -1455,6 +1466,57 @@ export class PlaybackSessionService {
     if (status.state === 'complete') return true;
     const fraction = await findResumeFraction(this.progress, live.userId, live.playable);
     return remuxPlayable(status, (fraction ?? 0) * status.durationSeconds);
+  }
+
+  /** Remember the source a viewer's next episode started downloading on (see `create`). */
+  notePrefetched(userId: string, playableKey: string, sourceId: number): void {
+    const now = Date.now();
+    for (const [key, entry] of this.prefetchedSources)
+      if (entry.expiresAt <= now) this.prefetchedSources.delete(key);
+    this.prefetchedSources.set(`${userId}:${playableKey}`, {
+      sourceId,
+      expiresAt: now + this.ttlMs,
+    });
+  }
+
+  private prefetchedSource(
+    userId: string,
+    playable: PlayableRef,
+    avoid: readonly number[]
+  ): number | undefined {
+    const entry = this.prefetchedSources.get(`${userId}:${this.playableKey(playable)}`);
+    if (!entry || entry.expiresAt <= Date.now() || avoid.includes(entry.sourceId)) return;
+    return entry.sourceId;
+  }
+
+  /**
+   * A prepared next episode whose source cannot be played (a fake, or the episode's file is not
+   * in it), found when its download was asked for: prepare it again on another candidate, with
+   * the preferences it was prepared with. The new session's streaming key, or null when the
+   * prepared session is gone or no other source is left.
+   */
+  async prepareAgain(
+    streamingKey: string,
+    avoidSourceIds: readonly number[]
+  ): Promise<string | null> {
+    const keyHash = this.hash(streamingKey);
+    const live = [...this.liveSessions.values()].find(
+      session => session.keyHash === keyHash && session.deferred
+    );
+    if (!live) return null;
+    try {
+      const session = await this.create(
+        live.userId,
+        live.playable,
+        // `allowHevc` was widened by the conversion the server can do; `create` widens it again.
+        { ...live.preferences, allowHevc: live.preferences.decodesHevc ?? false },
+        { deferDownload: true, avoidSourceIds, sessionId: live.sessionId }
+      );
+      return session?.streamingKey ?? null;
+    } catch (error) {
+      if (error instanceof PlaybackUnavailableError) return null;
+      throw error;
+    }
   }
 
   async verify(streamingKey: string): Promise<PlaybackGrant | null> {

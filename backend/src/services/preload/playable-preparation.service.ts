@@ -103,6 +103,11 @@ export interface PreparationOptions {
   acceptSource?: (source: ContentSource) => boolean;
   /** The source the viewer chose (one in another language): played while it is a candidate. */
   sourceId?: number;
+  /**
+   * Sources already downloading for this playable (the next episode's prefetch): picked after a
+   * stored one and before the ranking, so playback opens on the data fetched ahead.
+   */
+  preferSourceIds?: readonly number[];
   /** With `warm`: resolve the file to play but leave warming to the caller. */
   resolveOnly?: boolean;
   /** With `warm`: where playback will resume, as a fraction (0–1) of the playable's duration. */
@@ -213,7 +218,8 @@ export class PlayablePreparationService {
           title: media.local.title,
           contentDirectoriesSearched: media.local.contentDirectoriesSearched,
         },
-        options.workClass === 'interactive' ? 3_000 : 500
+        options.workClass === 'interactive' ? 3_000 : 500,
+        options.preferences.audioLanguage
       )
       .then(avoid);
     this.throwIfAborted(options.signal);
@@ -377,6 +383,9 @@ export class PlayablePreparationService {
       providerSeasonNumber: episode.providerSeasonNumber,
       providerEpisodeNumber: episode.providerEpisodeNumber,
       airDate: episode.airDate,
+      ...(options.preferences.audioLanguage
+        ? { audioLanguage: options.preferences.audioLanguage }
+        : {}),
       ...(options.acceptSource ? { acceptSource: options.acceptSource } : {}),
     });
     this.throwIfAborted(options.signal);
@@ -440,6 +449,15 @@ export class PlayablePreparationService {
       const selected =
         this.select(
           usableCandidates.filter(item => stored.has(item.source.id)).map(item => item.source),
+          options.preferences,
+          false,
+          bitrate,
+          stored
+        ) ??
+        this.select(
+          usableCandidates
+            .filter(item => options.preferSourceIds?.includes(item.source.id))
+            .map(item => item.source),
           options.preferences,
           false,
           bitrate,

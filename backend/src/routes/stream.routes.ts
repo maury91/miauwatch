@@ -12,6 +12,9 @@ import { OpenedPlaylists, playlistStartingAt } from '@services/playback/tv-remux
 
 import type { RouteDeps } from './common.types';
 
+/** Sources the next-episode prefetch tries before giving up: the prepared one and two others. */
+const MAX_PREFETCH_SOURCES = 3;
+
 export const createStreamRoutes = ({
   rateLimitGuard,
   audioPlaybackService,
@@ -45,14 +48,38 @@ export const createStreamRoutes = ({
       zValidator('param', z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })),
       zValidator('query', z.object({ remux: z.enum(['true', 'false']).optional() })),
       async c => {
-        const grant = await playbackSessionService.verify(c.req.valid('param').token);
+        let token = c.req.valid('param').token;
+        let grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
         // Only the next episode is prefetched; movie grants never reach source resolution.
         if (grant.playableKind !== 'episode')
           throw new HttpError(404, 'Episode file is unavailable');
-        const { resolved, unavailable } = await resolveTarget(grant);
+        let { resolved, unavailable } = await resolveTarget(grant);
+        // The prepared source only had its file list checked now. When it cannot play (a fake,
+        // or the episode is not in it), the episode is prepared again on another source here:
+        // the player starts a session of its own when the episode plays, ranking afresh.
+        const tried: number[] = [];
+        while (unavailable && tried.length + 1 < MAX_PREFETCH_SOURCES) {
+          tried.push(grant.sourceId);
+          const replacement = await playbackSessionService.prepareAgain(token, tried);
+          const replaced = replacement && (await playbackSessionService.verify(replacement));
+          if (!replacement || !replaced) break;
+          logger.info(
+            'StreamRoutes',
+            `Next episode's source ${grant.sourceId} cannot play; prefetching source ${replaced.sourceId}`
+          );
+          token = replacement;
+          grant = replaced;
+          ({ resolved, unavailable } = await resolveTarget(grant));
+        }
         if (unavailable) throw new HttpError(404, unavailable);
         if (!resolved) throw new HttpError(403, 'Playback grant does not match source');
+        // The episode's session opens on this download when it plays.
+        playbackSessionService.notePrefetched(
+          grant.userId,
+          grant.playableKey,
+          resolved.target.source.id
+        );
         // Best-effort: grant and source are validated above, so failures here are only logged.
         void mediaLoadClient
           .predownload(resolved.target, {

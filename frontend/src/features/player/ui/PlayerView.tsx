@@ -161,6 +161,7 @@ function PlayerScreen({
   const audio = useAudioDelivery({
     session,
     deliveryUpdate: source.deliveryUpdate,
+    audioLanguage: source.sessionAudioLanguage,
     avplay: !!avplay,
     videoRef,
     resume,

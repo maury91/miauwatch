@@ -6,6 +6,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Playback
 
+- On the TV, a video with more than one audio language now plays the one you chose, even when the source is new to the server. Before the server has read the file's tracks, the TV picks the language from the file itself, and a switch the TV refuses while buffering is tried again. Before, it could stay on the file's first track (often Japanese).
 - The closed-captions menu is simpler. It lists Off and each language that has subtitles, with how many tracks it has. Choosing a language shows its last used track (or its first). Press Right on a language to see all its tracks and search online for more. More languages lists the other languages: choose one to search for its subtitles, and it joins the list once some are found. Searching never turns off the subtitles you're watching.
 - The audio menu works the same way as the closed-captions menu. It lists every language you can listen in, counting the video's own tracks and the other sources. Choosing a language switches to its track, or to another source when the video doesn't have it. Press Right on a language to see its tracks and other sources and to search for more sources. More languages searches sources in the languages that have none yet.
 - Online subtitle searches now list tracks for the deaf and hard of hearing (marked SDH) next to the others, so there's no SDH switch anymore. A language you choose starts on a plain track.
@@ -34,6 +35,8 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Sources
 
+- A real source could be wrongly marked as fake when the server read its file list at the same moment it was still downloading it. The next episode then wasn't preloaded and started from scratch, showing "trying source 2". Sources marked fake this way are restored on update.
+- When the source prepared for the next episode turns out to be fake, the server now prepares another one and downloads that instead, and the next episode starts on it.
 - The server now records which audio and subtitle languages each source has once its file has been inspected, including files inspected before this update. This is groundwork for finding a source in your preferred audio language.
 - When you choose an audio language, such as English for anime, the player starts with a source likely to have it, and prepares the next episode the same way. It judges this from release names, including Dual-Audio, MULTi and dub tags, and from files it has already inspected.
 - When the source playing turns out not to have your audio language, the player looks through other sources while you watch and offers to switch when it finds one. The next episode gets the same search before its download starts.
@@ -48,6 +51,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - An anime episode no longer plays a spin-off, special or different show that shares its number (Gintama episode 3 played "3-nen Z-gumi Ginpachi-sensei - 03", episode 1 a Magi episode). Links already saved that way are removed when the server updates.
 - An anime episode found only in complete-series packs (Gintama episode 3) could fail to load: the search stopped at the first pack and never asked Torrentio, which knows which file holds the episode. An anime pack now counts only once it is known to hold the episode.
 - When the TV avoids converted audio, playback no longer moves to a much lower-resolution source whose name only claims the same quality (Gintama episode 3 left a 1080p file with Opus audio for a "1080p" release that is a 576p DVD upscale). The other source is checked first, and is used only when it is at most one step lower (720p for 1080p). Looking for that other source takes at most 20 seconds, skips releases whose name already rules them out, and refuses one whose name gives no quality, so playback no longer takes minutes to start.
+- Searching for English audio on an anime episode now asks every source provider. Before, the search stopped at the first well-seeded release from the anime sites, usually with Japanese audio only, so the English dubs listed by Torrentio were never found (The World's Strongest Witch episode 6).
+- The server learns which source providers bring releases in each audio language, for each show and for anime, TV shows and movies in general, and asks those first when looking for an episode or movie in your audio language. A show's first episode is searched on every provider to learn from. When two providers are about as good, it picks one at random each time, so the load is shared. What it learns follows the show: if the dubs start coming from another provider later in the season, that one moves up. What the server has already stored counts from the start.
+- A search for sources that takes longer than 20 seconds now answers with what it has found so far, instead of failing with "No sources found". It keeps searching in the background, and what it finds later is listed the next time you open the menu.
+- The audio menu lists Dual-Audio releases under each language they likely have (for an anime, Japanese and English), not under none.
 
 ### Samsung TV
 

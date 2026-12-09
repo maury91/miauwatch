@@ -36,6 +36,12 @@ export class TorrentAttacher {
   private readonly torrentStartPromises = new Map<string, Promise<Torrent>>();
   /** The highest priority asked of each start in flight, raised by callers that join it. */
   private readonly torrentStartPriorities = new Map<string, number>();
+  /**
+   * Metadata lookups in flight, by lower-case info hash. Their torrent sits on the client with
+   * an in-memory store until the metadata arrives, then is removed (its file list emptied), so
+   * an add for the same hash waits for the lookup instead of adopting that torrent.
+   */
+  private readonly metadataLookups = new Map<string, Promise<Buffer>>();
   private bestTrackers: string[] = [];
   private readonly staticTrackers: string[];
   private readonly bestTrackersDownloadUrl: string;
@@ -182,6 +188,25 @@ export class TorrentAttacher {
     priority?: number
   ): Promise<Buffer> {
     this.assertNetworkAllowed();
+    const key = hash.toLowerCase();
+    const inFlight = this.metadataLookups.get(key);
+    if (inFlight) return inFlight;
+    const lookup = this.lookUpSourceMetadataFile(sourceLink, hash, timeout, priority);
+    this.metadataLookups.set(key, lookup);
+    // Settles once the lookup's torrent is off the client (see `remove` below).
+    const forget = () => {
+      if (this.metadataLookups.get(key) === lookup) this.metadataLookups.delete(key);
+    };
+    lookup.then(forget, forget);
+    return lookup;
+  }
+
+  private lookUpSourceMetadataFile(
+    sourceLink: string,
+    hash: string,
+    timeout: number,
+    priority?: number
+  ): Promise<Buffer> {
     return new Promise((resolve, rejectRaw) => {
       let settled = false;
       let temporaryTorrent: Torrent | null = null;
@@ -287,6 +312,10 @@ export class TorrentAttacher {
     timeout: number = 30000
   ): Promise<Torrent> {
     const { location } = storage;
+    // A metadata lookup's torrent is on the client only until its metadata arrives: reused, it
+    // would be removed under this start, its file list gone. Wait for it and use what it found.
+    const lookup = this.metadataLookups.get(hash.toLowerCase());
+    if (lookup) file ??= await lookup.catch(() => undefined);
     // A caller may join at a higher priority while this start is under way.
     const startPriority = () =>
       Math.max(priority, this.torrentStartPriorities.get(hash.toLowerCase()) ?? 0);
@@ -436,6 +465,11 @@ export class TorrentAttacher {
   }
 
   private waitForTorrentReady(torrent: Torrent, timeout: number): Promise<Torrent> {
+    // A removed torrent keeps `ready` but has lost its files and store.
+    if (torrent.destroyed)
+      return Promise.reject(
+        new ErrorWithStatus('Torrent closed before metadata was ready', 'torrent_closed')
+      );
     if (torrent.ready) return Promise.resolve(torrent);
 
     return new Promise((resolve, reject) => {

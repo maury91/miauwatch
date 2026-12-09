@@ -202,13 +202,204 @@ describe('SourceService', () => {
       expect(sources).toEqual([mocks.mockContentSource1, mocks.mockContentSource2]);
     });
 
-    it('searches English as the title search, from every provider', async () => {
+    it('searches English as the exhaustive title search, from every provider', async () => {
       jest.useRealTimers();
       const { service, mockMovie, mockSourcesClient } = setupTest();
       await service.searchMovieSourcesInLanguage(mockMovie.id, 'en');
       const request = mockSourcesClient.search.mock.calls[0][0];
       expect(request.language).toBeUndefined();
       expect(request.skipProviders).toEqual([]);
+      expect(request.exhaustive).toBe(true);
+    });
+  });
+
+  describe('provider language stats', () => {
+    const withStats = (plan: { preferProviders: string[]; exhaustive: boolean }) => {
+      const mocks = setupTest();
+      const providerStats = {
+        planEpisode: jest.fn().mockResolvedValue(plan),
+        planMovie: jest.fn().mockResolvedValue(plan),
+        addSourceProviders: jest.fn().mockResolvedValue(undefined),
+        recordEpisodeSearch: jest.fn().mockResolvedValue(undefined),
+        recordMovieSearch: jest.fn().mockResolvedValue(undefined),
+      };
+      const service = new SourceService({
+        db: mocks.mockDatabase,
+        peers: mocks.mockPeers,
+        sourcesClient: mocks.mockSourcesClient as never,
+        magnetService: mocks.mockSourceMetadataFileService,
+        config: mocks.mockConfigService,
+        providerStats: providerStats as never,
+        ...sourceServiceDependencies(),
+      });
+      mocks.mockSourcesClient.search.mockImplementation(async function* () {
+        const item = candidateItem(mocks.mockSource1);
+        if (item.type === 'candidate') item.candidate.providers = ['torrentio', 'nyaa'];
+        yield item;
+        yield { ...summaryItem, providersSearched: ['torrentio', 'nyaa'], category: 'anime' };
+      });
+      return { ...mocks, service, providerStats };
+    };
+
+    it("asks an episode's best providers first, and records what the search found", async () => {
+      const { service, providerStats, mockSourcesClient, mockContentSourceRepository } = withStats({
+        preferProviders: ['torrentio', 'nyaa'],
+        exhaustive: false,
+      });
+      const stored = createMockContentSource({ id: 41 });
+      mockContentSourceRepository.upsertByHash.mockResolvedValue(stored);
+
+      await (
+        service as never as { getTVReleases: (...args: unknown[]) => Promise<unknown> }
+      ).getTVReleases({
+        showImdbId: 'tt43691408',
+        showTmdbId: 321518,
+        seasonNumber: 1,
+        episodeNumber: 18,
+        catalogSeasonNumber: 2,
+        catalogEpisodeNumber: 6,
+        episodeId: 7,
+        audioLanguage: 'en',
+      });
+
+      expect(providerStats.planEpisode).toHaveBeenCalledWith(321518, 'en');
+      const request = mockSourcesClient.search.mock.calls[0][0];
+      expect(request.preferProviders).toEqual(['torrentio', 'nyaa']);
+      expect(request.exhaustive).toBeUndefined();
+      expect(providerStats.addSourceProviders).toHaveBeenCalledWith(41, ['torrentio', 'nyaa']);
+      expect(providerStats.recordEpisodeSearch).toHaveBeenCalledWith({
+        episodeId: 7,
+        showTmdbId: 321518,
+        seasonNumber: 2,
+        episodeNumber: 6,
+        providerIds: ['torrentio', 'nyaa'],
+        category: 'anime',
+      });
+    });
+
+    it("searches a show's first episode exhaustively, and a language search by its language", async () => {
+      const { service, providerStats, mockSourcesClient, mockContentSourceRepository } = withStats({
+        preferProviders: [],
+        exhaustive: true,
+      });
+      mockContentSourceRepository.upsertByHash.mockResolvedValue(createMockContentSource());
+      const getTVReleases = (
+        service as never as {
+          getTVReleases: (...args: unknown[]) => Promise<unknown>;
+        }
+      ).getTVReleases.bind(service);
+
+      await getTVReleases({ showImdbId: 'tt1', showTmdbId: 1, seasonNumber: 1, episodeNumber: 1 });
+      expect(mockSourcesClient.search.mock.calls[0][0]).toMatchObject({ exhaustive: true });
+      expect(mockSourcesClient.search.mock.calls[0][0].preferProviders).toBeUndefined();
+
+      await getTVReleases(
+        {
+          showImdbId: 'tt1',
+          showTmdbId: 1,
+          seasonNumber: 1,
+          episodeNumber: 2,
+          audioLanguage: 'en',
+        },
+        'it'
+      );
+      // The language asked for wins over the viewer's; a language search asks everyone anyway
+      expect(providerStats.planEpisode).toHaveBeenLastCalledWith(1, 'it');
+      const request = mockSourcesClient.search.mock.calls[1][0];
+      expect(request.language).toBe('it');
+      expect(request.exhaustive).toBeUndefined();
+    });
+
+    it("asks a movie's best providers first, and credits each stored source", async () => {
+      const { service, providerStats, mockSourcesClient, mockContentSourceRepository, mockMovie } =
+        withStats({ preferProviders: ['ilcorsaronero'], exhaustive: false });
+      const stored = createMockContentSource({ id: 52, hash: '' });
+      mockContentSourceRepository.findByMovieId.mockResolvedValue([]);
+      mockContentSourceRepository.upsertForMovie.mockImplementation(async (_movieId, rows) =>
+        rows.map(row => ({ ...stored, hash: row.hash }) as ContentSource)
+      );
+
+      await service.getSourcesForMovieWithOnDemandSearch(
+        { ...mockMovie, contentDirectoriesSearched: [] },
+        5_000,
+        'it'
+      );
+
+      expect(providerStats.planMovie).toHaveBeenCalledWith('it');
+      expect(mockSourcesClient.search.mock.calls[0][0].preferProviders).toEqual(['ilcorsaronero']);
+      expect(providerStats.addSourceProviders).toHaveBeenCalledWith(52, ['torrentio', 'nyaa']);
+      expect(providerStats.recordMovieSearch).toHaveBeenCalledWith({
+        movieId: mockMovie.id,
+        providerIds: ['torrentio', 'nyaa'],
+        category: 'anime',
+      });
+    });
+
+    it('answers with the releases found so far after 20 s, and links the late ones after', async () => {
+      jest.useFakeTimers();
+      try {
+        const { service, mockSourcesClient, mockContentSourceRepository, mockSource2 } = withStats({
+          preferProviders: [],
+          exhaustive: true,
+        });
+        const early = createMockContentSource({ id: 61 });
+        const lateSource = createMockContentSource({ id: 62 });
+        mockContentSourceRepository.upsertByHash
+          .mockResolvedValueOnce(early)
+          .mockResolvedValueOnce(lateSource);
+        let finish!: () => void;
+        const slowProvider = new Promise<void>(resolve => {
+          finish = resolve;
+        });
+        mockSourcesClient.search.mockImplementation(async function* () {
+          yield candidateItem();
+          await slowProvider;
+          yield candidateItem(mockSource2);
+          yield summaryItem;
+        });
+        const late = jest.fn();
+
+        const answer = (
+          service as never as {
+            getTVReleases: (...args: unknown[]) => Promise<Array<{ source: { id: number } }>>;
+          }
+        ).getTVReleases(
+          { showImdbId: 'tt1', showTmdbId: 1, seasonNumber: 1, episodeNumber: 7 },
+          undefined,
+          late
+        );
+        await jest.advanceTimersByTimeAsync(20_000);
+        expect((await answer).map(release => release.source.id)).toEqual([61]);
+        expect(late).not.toHaveBeenCalled();
+
+        finish();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(late).toHaveBeenCalledTimes(1);
+        expect(
+          late.mock.calls[0][0].map((release: { source: { id: number } }) => release.source.id)
+        ).toEqual([61, 62]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('searches as before when the stats cannot be read', async () => {
+      const { service, providerStats, mockSourcesClient, mockContentSourceRepository } = withStats({
+        preferProviders: [],
+        exhaustive: false,
+      });
+      providerStats.planEpisode.mockRejectedValue(new Error('database is locked'));
+      providerStats.addSourceProviders.mockRejectedValue(new Error('database is locked'));
+      mockContentSourceRepository.upsertByHash.mockResolvedValue(createMockContentSource());
+
+      const releases = await (
+        service as never as { getTVReleases: (...args: unknown[]) => Promise<unknown[]> }
+      ).getTVReleases({ showImdbId: 'tt1', showTmdbId: 1, seasonNumber: 1, episodeNumber: 3 });
+
+      expect(releases).toHaveLength(1);
+      const request = mockSourcesClient.search.mock.calls[0][0];
+      expect(request.preferProviders).toBeUndefined();
+      expect(request.exhaustive).toBeUndefined();
     });
   });
 
@@ -371,7 +562,8 @@ describe('SourceService', () => {
 
       expect(releases).toHaveBeenCalledWith(
         expect.objectContaining({ seasonNumber: 1, episodeNumber: 8 }),
-        undefined
+        undefined,
+        expect.any(Function)
       );
       expect(episodeSources.associate).toHaveBeenCalledWith(5, 11, 'Show.S01E08.mkv', 'single');
       // The announcement uses the numbering the app shows.

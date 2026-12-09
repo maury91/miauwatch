@@ -45,10 +45,12 @@ const searchSchema = z
     airDate: z.string().nullable().optional(),
     purpose: z.enum(['interactive', 'background']),
     skipProviders: z.array(z.string().max(100)).max(1000).optional(),
+    preferProviders: z.array(z.string().max(100)).max(100).optional(),
     language: z
       .string()
       .regex(/^[a-z]{2,3}$/)
       .optional(),
+    exhaustive: z.boolean().optional(),
   })
   .refine(r => r.media.kind === 'movie' || (r.season !== undefined && r.episode !== undefined));
 const fileSchema = z.object({

@@ -49,6 +49,7 @@ import { SearchService } from '@services/search/search.service';
 import { AuditLogService } from '@services/security/audit-log.service';
 import { createSecurityCleanup } from '@services/security/security-cleanup';
 import { SourceMetadataFileService, SourceService } from '@services/source';
+import { ProviderLanguageStatsService } from '@services/source/provider-language-stats.service';
 import { ReleaseLanguageService } from '@services/source/release-language.service';
 import { SearchTitlesService } from '@services/source/search-titles.service';
 import { SourceAvailabilityService } from '@services/source/source-availability.service';
@@ -148,6 +149,7 @@ try {
     availability: sourceAvailabilityService,
     searchTitles,
     releaseLanguages: new ReleaseLanguageService(catalogClient, searchTitles),
+    providerStats: new ProviderLanguageStatsService(db),
   });
   const playbackTargetService = new PlaybackTargetService(
     db,

@@ -19,6 +19,8 @@ const setupTest = () => {
   const playbackSessionService = {
     verify: jest.fn().mockResolvedValue(grant),
     reportStreamStage: jest.fn(),
+    prepareAgain: jest.fn().mockResolvedValue(null),
+    notePrefetched: jest.fn(),
   };
   const streamService = {
     getSourceById: jest.fn(),
@@ -106,6 +108,89 @@ describe('next-episode prefetch', () => {
     expect(response.status).toBe(202);
     expect(downloadService.predownload).toHaveBeenCalled();
     await new Promise(resolve => setTimeout(resolve, 20));
+  });
+});
+
+describe('next-episode prefetch of a source that cannot play', () => {
+  const replacementToken = 'b'.repeat(43);
+  const episodeGrant = (sourceId: number) => ({
+    sourceId,
+    userId: 'viewer',
+    playableKind: 'episode',
+    playableKey: 'e:321518:1:7',
+  });
+  const fake = new ErrorWithStatus(
+    'Source does not contain a video file',
+    'source_file_unavailable'
+  );
+  const setupPrefetch = () => {
+    const { playbackSessionService, streamService } = setupTest();
+    const mediaLoadClient = { predownload: jest.fn().mockResolvedValue(undefined) };
+    const app = createStreamRoutes({
+      rateLimitGuard: noRateLimit,
+      playbackSessionService,
+      streamService,
+      mediaLoadClient,
+    } as never).onError(handleError);
+    return { app, playbackSessionService, streamService, mediaLoadClient };
+  };
+
+  it('prepares the episode again on another source and prefetches that one', async () => {
+    const { app, playbackSessionService, streamService, mediaLoadClient } = setupPrefetch();
+    playbackSessionService.verify.mockImplementation(async (key: string) =>
+      episodeGrant(key === token ? 2200579 : 2200580)
+    );
+    playbackSessionService.prepareAgain.mockResolvedValue(replacementToken);
+    const replacementTarget = {
+      source: { id: 2200580 },
+      filePath: 'Show.S01E07.mkv',
+      matchKind: 'single',
+    };
+    streamService.resolvePlaybackTarget
+      .mockRejectedValueOnce(fake)
+      .mockResolvedValueOnce({ target: replacementTarget, movie: null });
+
+    const response = await app.request(`/${token}/prefetch`, { method: 'POST' });
+
+    expect(response.status).toBe(202);
+    expect(playbackSessionService.prepareAgain).toHaveBeenCalledWith(token, [2200579]);
+    expect(mediaLoadClient.predownload).toHaveBeenCalledWith(replacementTarget, {
+      kind: 'prefetch',
+      ownerKey: 'next:viewer:e:321518:1:7',
+    });
+    expect(playbackSessionService.notePrefetched).toHaveBeenCalledWith(
+      'viewer',
+      'e:321518:1:7',
+      2200580
+    );
+  });
+
+  it('answers 404 once no other source is left', async () => {
+    const { app, playbackSessionService, streamService, mediaLoadClient } = setupPrefetch();
+    playbackSessionService.verify.mockResolvedValue(episodeGrant(2200579));
+    streamService.resolvePlaybackTarget.mockRejectedValue(fake);
+
+    const response = await app.request(`/${token}/prefetch`, { method: 'POST' });
+
+    expect(response.status).toBe(404);
+    expect(playbackSessionService.prepareAgain).toHaveBeenCalledTimes(1);
+    expect(mediaLoadClient.predownload).not.toHaveBeenCalled();
+    expect(playbackSessionService.notePrefetched).not.toHaveBeenCalled();
+  });
+
+  it('gives up after three sources', async () => {
+    const { app, playbackSessionService, streamService } = setupPrefetch();
+    let next = 1;
+    playbackSessionService.verify.mockImplementation(async () => episodeGrant(next++));
+    playbackSessionService.prepareAgain.mockResolvedValue(replacementToken);
+    streamService.resolvePlaybackTarget.mockRejectedValue(fake);
+
+    const response = await app.request(`/${token}/prefetch`, { method: 'POST' });
+
+    expect(response.status).toBe(404);
+    expect(playbackSessionService.prepareAgain).toHaveBeenCalledTimes(2);
+    expect(playbackSessionService.prepareAgain).toHaveBeenLastCalledWith(replacementToken, [1, 2]);
+    expect(streamService.resolvePlaybackTarget).toHaveBeenCalledTimes(3);
   });
 });
 

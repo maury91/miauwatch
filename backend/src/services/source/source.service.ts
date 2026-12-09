@@ -1,4 +1,5 @@
 import { logger } from '@logger';
+import type { SourceCandidate } from '@miauwatch/service-contracts';
 import parseTorrent from 'parse-torrent';
 
 import type { Database } from '@database/database';
@@ -31,6 +32,7 @@ import {
   matchChosenFile,
   matchEpisodeFile,
 } from './episode-file-matcher';
+import type { ProviderLanguageStatsService, SearchPlan } from './provider-language-stats.service';
 import { type ReleaseLanguageService, storedReleaseName } from './release-language.service';
 import type { SearchTitlesService } from './search-titles.service';
 import type { SourceAvailabilityService } from './source-availability.service';
@@ -86,15 +88,39 @@ function mayContainEpisode(
 
 /**
  * Which providers a search asks: those not searched yet for the title, or, for a search in a
- * language, every one. English is the titles' own language: its search is the title's own.
+ * language, every one. English is the titles' own language: its search is the title's own, made
+ * exhaustive so it doesn't stop at the first healthy release (an anime's Japanese-only fansub,
+ * found before the providers that list the dubs).
  */
 function searchScope(
   searched: string[],
   language?: string
-): { skipProviders: string[]; language?: string } {
+): { skipProviders: string[]; language?: string; exhaustive?: boolean } {
   if (!language) return { skipProviders: searched };
-  return language === MIRROR_LANGUAGE ? { skipProviders: [] } : { skipProviders: [], language };
+  return language === MIRROR_LANGUAGE
+    ? { skipProviders: [], exhaustive: true }
+    : { skipProviders: [], language };
 }
+
+/** What a search plan adds to a request: a search in a language already asks every provider. */
+function withPlan(
+  plan: SearchPlan | null,
+  scope: { language?: string }
+): { preferProviders?: string[]; exhaustive?: boolean } {
+  if (!plan) return {};
+  return {
+    ...(plan.preferProviders.length ? { preferProviders: plan.preferProviders } : {}),
+    ...(plan.exhaustive && !scope.language ? { exhaustive: true } : {}),
+  };
+}
+
+/** How long a caller waits for an episode search before taking what it has found so far. */
+const TV_SEARCH_WAIT_MS = 20_000;
+/**
+ * How long an episode search may run in all: a search of every provider (a show's first
+ * episode, English audio) can take a minute or more.
+ */
+const TV_SEARCH_MAX_MS = 120_000;
 
 function releaseQualityRank(value: string | null | undefined): number {
   const type = value?.toUpperCase().replace(/[^A-Z0-9]/g, '') ?? '';
@@ -132,6 +158,11 @@ export interface SourceServiceOptions {
   searchTitles?: Pick<SearchTitlesService, 'titlesFor'>;
   /** Estimates release languages; without it, sources are stored without estimates. */
   releaseLanguages?: ReleaseLanguageService;
+  /**
+   * Learns which providers bring each audio language and plans searches with it; without it,
+   * searches ask providers in their usual order.
+   */
+  providerStats?: ProviderLanguageStatsService;
 }
 
 /**
@@ -148,7 +179,7 @@ export class SourceService {
   private readonly torrentFileLists = new WeakMap<SourceMetadata, string[]>();
   private readonly tvReleaseSearches = new Map<
     string,
-    { expiresAt: number; promise: Promise<TVRelease[]> }
+    { expiresAt: number; promise: Promise<TVRelease[]>; releases: Map<string, TVRelease> }
   >();
   private readonly searchLifetime = new AbortController();
   /** Sources whose file list could not be fetched, and when they may be tried again. */
@@ -164,6 +195,7 @@ export class SourceService {
   private readonly availability: SourceAvailabilityService;
   private readonly searchTitles?: Pick<SearchTitlesService, 'titlesFor'>;
   private readonly releaseLanguages?: ReleaseLanguageService;
+  private readonly providerStats?: ProviderLanguageStatsService;
 
   constructor({
     db,
@@ -176,6 +208,7 @@ export class SourceService {
     availability,
     searchTitles,
     releaseLanguages,
+    providerStats,
   }: SourceServiceOptions) {
     this.peers = peers;
     this.sourcesClient = sourcesClient;
@@ -186,6 +219,7 @@ export class SourceService {
     this.availability = availability;
     this.searchTitles = searchTitles;
     this.releaseLanguages = releaseLanguages;
+    this.providerStats = providerStats;
     this.movieRepository = db.getMovieRepository();
     this.contentSourceRepository = db.getContentSourceRepository();
     this.episodeSourceRepository = db.getEpisodeSourceRepository();
@@ -261,7 +295,9 @@ export class SourceService {
     isOnDemand: boolean = false,
     priority = 20,
     /** Look for releases in this language (ISO 639-1) instead: see `searchInLanguage`. */
-    language?: string
+    language?: string,
+    /** The audio language the viewer wants: the providers bringing it for movies go first. */
+    audioLanguage?: string
   ): Promise<{ directory: string; sources: ContentSource[] } | void> {
     try {
       const previousSources = await this.contentSourceRepository.findByMovieId(movie.id);
@@ -271,6 +307,8 @@ export class SourceService {
       const previousQuality = previousBest?.rank ?? 0;
       const createdSources: ContentSource[] = [];
       let pending: SourceMetadata[] = [];
+      /** The providers of each release found, credited once it is stored. */
+      const providersOf = new Map<string, SourceCandidate>();
       let write = Promise.resolve();
       let trailerSaved = false;
       const languageContext = this.languageContextWhenReady('movie', movie.mediaId);
@@ -280,9 +318,12 @@ export class SourceService {
         if (batch.length) {
           write = write.then(async () => {
             const rows = providerSourcesToEntities(batch, undefined, languageContext());
-            createdSources.push(
-              ...(await this.contentSourceRepository.upsertForMovie(movie.id, rows))
-            );
+            const stored = await this.contentSourceRepository.upsertForMovie(movie.id, rows);
+            createdSources.push(...stored);
+            for (const source of stored) {
+              const candidate = providersOf.get(source.hash);
+              if (candidate) await this.creditProviders(source.id, candidate);
+            }
           });
         }
         return write;
@@ -296,6 +337,10 @@ export class SourceService {
         movie.mediaId,
         movie.title,
         language
+      );
+      const scope = searchScope(movie.contentDirectoriesSearched ?? [], language);
+      const plan = await this.planSearch(() =>
+        this.providerStats!.planMovie(language ?? audioLanguage)
       );
       try {
         for await (const item of this.sourcesClient.search(
@@ -311,11 +356,13 @@ export class SourceService {
                 movie.year ?? (movie.releaseDate ? Number(movie.releaseDate.slice(0, 4)) : null),
             },
             purpose: isOnDemand ? 'interactive' : 'background',
-            ...searchScope(movie.contentDirectoriesSearched ?? [], language),
+            ...scope,
+            ...withPlan(plan, scope),
           },
           this.searchLifetime.signal
         )) {
           if (item.type === 'candidate') {
+            providersOf.set(item.candidate.hash, item.candidate);
             pending.push(fromCandidate(item.candidate));
             if (!trailerSaved && item.candidate.trailerCode) {
               trailerSaved = true;
@@ -326,6 +373,13 @@ export class SourceService {
             }
           } else {
             await flush();
+            await this.learn(() =>
+              this.providerStats!.recordMovieSearch({
+                movieId: movie.id,
+                providerIds: item.providersSearched,
+                ...(item.category ? { category: item.category } : {}),
+              })
+            );
             // A search in a language doesn't stand for the title's own search
             if (language) continue;
             await this.movieRepository.recordSourceSearch(
@@ -458,6 +512,11 @@ export class SourceService {
     /** Look for releases in this language (ISO 639-1) too, whatever is stored already. */
     language?: string;
     /**
+     * The audio language the viewer wants (ISO 639-1): a search asks first the providers that
+     * brought it for this show (or its kind). Unlike `language`, it doesn't force a search.
+     */
+    audioLanguage?: string;
+    /**
      * The releases the caller may keep: files are resolved only for these, and matches of the
      * others alone don't stop that (they are still linked).
      */
@@ -497,7 +556,33 @@ export class SourceService {
       seasonNumber: episode.providerSeasonNumber ?? episode.seasonNumber,
       episodeNumber: episode.providerEpisodeNumber ?? episode.episodeNumber,
     };
-    const releases = await this.getTVReleases(searched, episode.language);
+    const releases = await this.getTVReleases(
+      {
+        ...searched,
+        catalogSeasonNumber: episode.seasonNumber,
+        catalogEpisodeNumber: episode.episodeNumber,
+      },
+      episode.language,
+      // Releases found after the caller stopped waiting are linked too, for the next look
+      late => {
+        void this.associateEpisodeReleases(episode, searched, late, false).catch(error =>
+          logger.warn('SourceService', 'Could not link the releases a search found late', error)
+        );
+      }
+    );
+    return this.associateEpisodeReleases(episode, searched, releases, true);
+  }
+
+  /**
+   * Link the episode to the releases holding it, resolving file lists when none matches by name,
+   * and announce it once a link is verified (`notify`).
+   */
+  private async associateEpisodeReleases(
+    episode: Parameters<SourceService['getSourcesForEpisodeWithOnDemandSearch']>[0],
+    searched: { seasonNumber: number; episodeNumber: number },
+    releases: TVRelease[],
+    notify: boolean
+  ): Promise<EpisodeSource[]> {
     const accepted = (release: TVRelease) => episode.acceptSource?.(release.source) ?? true;
     const titles: EpisodeTitles = { episode: episode.episodeTitle, show: episode.showTitle };
     const associate = (allowCombined: boolean) =>
@@ -615,7 +700,7 @@ export class SourceService {
       association => association.source?.hasVideo === true
     )?.source;
     if (!verified) this.requestSourceVerification(associations.map(({ source }) => source));
-    if (verified && episode.showMediaId && episode.showTitle) {
+    if (notify && verified && episode.showMediaId && episode.showTitle) {
       try {
         await this.notifications.episodeAvailable({
           showMediaId: episode.showMediaId,
@@ -681,6 +766,40 @@ export class SourceService {
     return airTime <= now + (this.config.get('LEAK_TOLERANCE') ?? 0);
   }
 
+  /** A search's plan; none without the stats, or when they can't be read. */
+  private async planSearch(plan: () => Promise<SearchPlan>): Promise<SearchPlan | null> {
+    if (!this.providerStats) return null;
+    try {
+      return await plan();
+    } catch (error) {
+      logger.warn('SourceService', 'Could not plan the search from provider stats', error);
+      return null;
+    }
+  }
+
+  /** Record what a search taught about providers; a failure never fails the search. */
+  private async learn(record: () => Promise<void>): Promise<void> {
+    if (!this.providerStats) return;
+    try {
+      await record();
+    } catch (error) {
+      logger.warn('SourceService', 'Could not record provider stats', error);
+    }
+  }
+
+  /** Credit a stored source to every provider that returned it. */
+  private creditProviders(
+    sourceId: number,
+    candidate: Pick<SourceCandidate, 'provider' | 'providers'>
+  ): Promise<void> {
+    return this.learn(() =>
+      this.providerStats!.addSourceProviders(
+        sourceId,
+        candidate.providers?.length ? candidate.providers : [candidate.provider]
+      )
+    );
+  }
+
   private async getTVReleases(
     episode: {
       showImdbId: string | null;
@@ -691,20 +810,72 @@ export class SourceService {
       episodeNumber: number;
       episodeTitle?: string | null;
       airDate?: string | null;
+      /** The catalog's episode, for learning which providers bring which languages. */
+      episodeId?: number;
+      catalogSeasonNumber?: number;
+      catalogEpisodeNumber?: number;
+      /** The audio language the viewer wants: its best providers are asked first. */
+      audioLanguage?: string;
     },
-    language?: string
+    language?: string,
+    /** Called with every release once a search the caller stopped waiting for ends. */
+    onLate?: (releases: TVRelease[]) => void
   ): Promise<TVRelease[]> {
     const key = `${episode.showImdbId ?? episode.showTmdbId}:${episode.seasonNumber}:${episode.episodeNumber}${language ? `:${language}` : ''}`;
     const cached = this.tvReleaseSearches.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.promise;
+    const entry =
+      cached && cached.expiresAt > Date.now() ? cached : this.startTVSearch(key, episode, language);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const first = await Promise.race([
+        entry.promise,
+        new Promise<null>(resolve => {
+          timer = setTimeout(() => resolve(null), TV_SEARCH_WAIT_MS);
+        }),
+      ]);
+      if (first) return first;
+    } catch (error) {
+      if (this.tvReleaseSearches.get(key) === entry) this.tvReleaseSearches.delete(key);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    // Still searching (every provider, or slow ones): answer with what it has found so far
+    entry.promise.then(
+      all => onLate?.(all),
+      error => {
+        if (this.tvReleaseSearches.get(key) === entry) this.tvReleaseSearches.delete(key);
+        logger.warn(
+          'SourceService',
+          'An episode search failed after its caller stopped waiting',
+          error
+        );
+      }
+    );
+    return [...entry.releases.values()];
+  }
+
+  /** Search an episode's releases, storing each as it arrives; shared for five minutes. */
+  private startTVSearch(
+    key: string,
+    episode: Parameters<SourceService['getTVReleases']>[0],
+    language: string | undefined
+  ): { expiresAt: number; promise: Promise<TVRelease[]>; releases: Map<string, TVRelease> } {
+    const releases = new Map<string, TVRelease>();
+    const timeout = AbortSignal.timeout(TV_SEARCH_MAX_MS);
     const promise = (async () => {
-      const releases = new Map<string, TVRelease>();
       const localizedTitles = episode.showTmdbId
         ? await this.localizedTitles('show', episode.showTmdbId, episode.showTitle ?? '', language)
         : [];
       const languageContext = episode.showTmdbId
         ? this.languageContextWhenReady('show', episode.showTmdbId)
         : () => null;
+      const scope = language ? searchScope([], language) : {};
+      const plan = episode.showTmdbId
+        ? await this.planSearch(() =>
+            this.providerStats!.planEpisode(episode.showTmdbId!, language ?? episode.audioLanguage)
+          )
+        : null;
       for await (const item of this.sourcesClient.search(
         {
           media: {
@@ -720,14 +891,29 @@ export class SourceService {
           airDate: episode.airDate,
           ...(episode.episodeTitle ? { episodeTitle: episode.episodeTitle } : {}),
           purpose: 'interactive',
-          ...(language ? searchScope([], language) : {}),
+          ...scope,
+          ...withPlan(plan, scope),
         },
-        AbortSignal.any([this.searchLifetime.signal, AbortSignal.timeout(20_000)])
+        AbortSignal.any([this.searchLifetime.signal, timeout])
       )) {
-        if (item.type !== 'candidate') continue;
+        if (item.type !== 'candidate') {
+          if (episode.episodeId && episode.showTmdbId)
+            await this.learn(() =>
+              this.providerStats!.recordEpisodeSearch({
+                episodeId: episode.episodeId!,
+                showTmdbId: episode.showTmdbId!,
+                seasonNumber: episode.catalogSeasonNumber ?? episode.seasonNumber,
+                episodeNumber: episode.catalogEpisodeNumber ?? episode.episodeNumber,
+                providerIds: item.providersSearched,
+                ...(item.category ? { category: item.category } : {}),
+              })
+            );
+          continue;
+        }
         const metadata = fromCandidate(item.candidate);
         const row = providerSourcesToEntities([metadata], undefined, languageContext())[0];
         const source = await this.contentSourceRepository.upsertByHash(row);
+        await this.creditProviders(source.id, item.candidate);
         releases.set(source.hash, { metadata, source });
         this.backgroundJobs.enqueueBestEffort({
           type: 'source.stats',
@@ -737,15 +923,17 @@ export class SourceService {
         });
       }
       return [...releases.values()];
-    })();
-    const cache = { expiresAt: Date.now() + 5 * 60_000, promise };
-    this.tvReleaseSearches.set(key, cache);
-    try {
-      return await promise;
-    } catch (error) {
-      if (this.tvReleaseSearches.get(key) === cache) this.tvReleaseSearches.delete(key);
+    })().catch(error => {
+      // A search past its limit keeps what it found; any other failure is the caller's
+      if (timeout.aborted && !this.searchLifetime.signal.aborted && releases.size) {
+        logger.warn('SourceService', `Episode search ${key} stopped at its time limit`);
+        return [...releases.values()];
+      }
       throw error;
-    }
+    });
+    const entry = { expiresAt: Date.now() + 5 * 60_000, promise, releases };
+    this.tvReleaseSearches.set(key, entry);
+    return entry;
   }
 
   public async seedSourceDiscoveryJobs(limit = 25): Promise<void> {
@@ -894,7 +1082,9 @@ export class SourceService {
       title: string;
       contentDirectoriesSearched: string[];
     },
-    timeoutMs: number = 1200
+    timeoutMs: number = 1200,
+    /** The audio language the viewer wants: the providers bringing it for movies go first. */
+    audioLanguage?: string
   ): Promise<ContentSource[]> {
     // First check if we already have sources
     const existingSources = await this.getSourcesForMovie(movie.id);
@@ -905,7 +1095,7 @@ export class SourceService {
     // Concurrent callers join the in-flight search instead of returning before it has results.
     let search = this.pendingOnDemandSearches.get(movie.id);
     if (!search) {
-      search = this.searchSourcesForMovie(movie, true).finally(() => {
+      search = this.searchSourcesForMovie(movie, true, 20, undefined, audioLanguage).finally(() => {
         this.pendingOnDemandSearches.delete(movie.id);
       });
       this.pendingOnDemandSearches.set(movie.id, search);

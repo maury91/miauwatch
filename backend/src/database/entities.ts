@@ -14,10 +14,12 @@ import { MovieSource } from '@entities/movie-source.entity';
 import { Notification } from '@entities/notification.entity';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
 import { Progress } from '@entities/progress.entity';
+import { ProviderSearch } from '@entities/provider-search.entity';
 import { QrLoginRequest } from '@entities/qr-login-request.entity';
 import { RecentSearch } from '@entities/recent-search.entity';
 import { RefreshToken } from '@entities/refresh-token.entity';
 import { Season } from '@entities/season.entity';
+import { SourceProvider } from '@entities/source-provider.entity';
 import { Storage } from '@entities/storage.entity';
 import { StorageFile } from '@entities/storage-file.entity';
 import { StorageFileClaim } from '@entities/storage-file-claim.entity';
@@ -51,5 +53,7 @@ export const ENTITIES = [
   MediaProbe,
   MediaVariant,
   RecentSearch,
+  SourceProvider,
+  ProviderSearch,
   MigrationVersion,
 ];

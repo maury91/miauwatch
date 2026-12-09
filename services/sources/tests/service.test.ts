@@ -403,6 +403,69 @@ it('spreads background searches across equally ranked providers by remaining bud
   db.close();
 });
 
+it('stops at a healthy release, unless the search is exhaustive', async () => {
+  const calls: string[] = [];
+  const { client, admin, db } = setup(url => {
+    calls.push(url.host);
+    if (url.host === 'a')
+      return Response.json({
+        results: [{ n: 'Example.Show.S01E01.1080p', h: 'a'.repeat(40), se: 50, i: 'tt1234567' }],
+      });
+    return Response.json({
+      results: [{ n: 'Example.Show.S01E01.1080p.DUAL', h: 'b'.repeat(40), se: 20, i: 'tt1234567' }],
+    });
+  });
+  useProviders(db, [
+    { id: 'a', yaml: idTitle('a', 'a'), priority: 10 },
+    { id: 'b', yaml: idTitle('b', 'b'), priority: 20 },
+  ]);
+  await ready(admin);
+  const hashes = (items: SourceSearchItem[]) =>
+    items.filter(i => i.type === 'candidate').map(i => i.candidate.hash);
+
+  expect(hashes(await collect(client.search(request)))).toEqual(['a'.repeat(40)]);
+  expect(calls).toEqual(['a']);
+
+  const exhaustive = await collect(client.search({ ...request, exhaustive: true }));
+  expect(new Set(hashes(exhaustive))).toEqual(new Set(['a'.repeat(40), 'b'.repeat(40)]));
+  expect(calls).toContain('b');
+  expect(exhaustive.at(-1)).toMatchObject({ type: 'summary', complete: true });
+  db.close();
+});
+
+it('asks preferred providers first, one at a time, and credits every provider of a release', async () => {
+  const calls: string[] = [];
+  const { client, admin, db } = setup(url => {
+    calls.push(url.host);
+    return Response.json({
+      results: [{ n: 'Example.Show.S01E01.1080p', h: 'a'.repeat(40), se: 50, i: 'tt1234567' }],
+    });
+  });
+  useProviders(db, [
+    { id: 'a', yaml: idTitle('a', 'a'), priority: 10 },
+    { id: 'b', yaml: idTitle('b', 'b'), priority: 20 },
+    { id: 'c', yaml: idTitle('c', 'c'), priority: 30 },
+  ]);
+  await ready(admin);
+
+  const preferred = await collect(
+    client.search({ ...request, purpose: 'interactive', preferProviders: ['test-c', 'nope'] })
+  );
+  // The first preferred provider was enough: nobody else was asked
+  expect(calls).toEqual(['c']);
+  expect(preferred.at(-1)).toMatchObject({ type: 'summary', category: 'tv' });
+
+  calls.length = 0;
+  const all = await collect(client.search({ ...request, exhaustive: true }));
+  const last = all.filter(i => i.type === 'candidate').at(-1);
+  expect(last?.type === 'candidate' && [...last.candidate.providers!].sort()).toEqual([
+    'test-a',
+    'test-b',
+    'test-c',
+  ]);
+  db.close();
+});
+
 it('keeps the interactive budget reserve usable while the same background query is rejected', async () => {
   const { client, admin, db } = setup(() =>
     Response.json({

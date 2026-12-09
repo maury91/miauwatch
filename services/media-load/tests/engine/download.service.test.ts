@@ -836,6 +836,57 @@ describe('DownloadService', () => {
       expect(contentId).toEqual(torrentFile);
       expect(contentOptions.bitfield).toEqual(new Uint8Array(3));
     });
+
+    it('waits for a metadata lookup in flight instead of adopting its torrent', async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      const torrentFile = Buffer.from(
+        'd4:infod6:lengthi16e4:name9:movie.mkv12:piece lengthi16e6:pieces20:aaaaaaaaaaaaaaaaaaaaee'
+      );
+      const client = mockedTorrentInstance as unknown as { torrents: unknown[] };
+      client.torrents = [];
+      // The lookup's torrent: ready once its metadata arrives, then removed, its files emptied.
+      const metadataTorrent = Object.assign(new EventEmitter(), {
+        infoHash: hash,
+        torrentFile,
+        ready: true,
+        destroyed: false,
+        files: [{ path: 'movie.mkv', length: 16 }],
+      });
+      let metadataArrived = (_torrent: unknown) => {};
+      const added = Object.assign(new EventEmitter(), { infoHash: hash, destroyed: false });
+      mockedTorrentInstance.add
+        .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
+          client.torrents = [metadataTorrent];
+          metadataArrived = onReady;
+          return metadataTorrent as unknown as Torrent;
+        })
+        .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
+          setImmediate(() => onReady(added));
+          return added as unknown as Torrent;
+        });
+      mockedTorrentInstance.remove.mockImplementation(async () => {
+        client.torrents = [];
+        Object.assign(metadataTorrent, { destroyed: true, files: [] });
+      });
+
+      const lookup = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 5000);
+      const start = (
+        units(service).torrents as unknown as {
+          addTorrent: (source: object, storage: object) => Promise<Torrent>;
+        }
+      ).addTorrent(
+        { hash, magnetLink: `magnet:?xt=urn:btih:${hash}` },
+        { location: '/x', downloadedPieces: new Uint8Array(0), verifiedBytes: 0 }
+      );
+      metadataArrived(metadataTorrent);
+
+      await expect(lookup).resolves.toEqual(torrentFile);
+      await expect(start).resolves.toBe(added as unknown as Torrent);
+      // The content torrent is added from the file the lookup found, not fetched again.
+      expect(mockedTorrentInstance.add).toHaveBeenCalledTimes(2);
+      expect(mockedTorrentInstance.add.mock.calls[1][0]).toEqual(torrentFile);
+    });
   });
 
   describe('network fence', () => {

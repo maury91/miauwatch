@@ -93,7 +93,8 @@ describe('PlayablePreparationService', () => {
     }
     expect(sourceService.getSourcesForMovieWithOnDemandSearch).toHaveBeenCalledWith(
       expect.objectContaining({ id: 7, mediaId: 42, releaseDate: '2020-05-01' }),
-      3_000
+      3_000,
+      undefined
     );
     expect(warmup.warm).toHaveBeenCalledWith(movieTarget(downloaded), 'm:42', 'm:42', {});
     expect(sourceService.processSourceMetadata).not.toHaveBeenCalled();
@@ -545,6 +546,52 @@ describe('PlayablePreparationService', () => {
     expect((await service([1])).source).toBe(downloaded);
     // Not downloaded: the failed swarm is skipped for the healthy one.
     expect((await service([])).source).toBe(better);
+  });
+
+  it('opens an episode on the source its prefetch downloads, after a stored one', async () => {
+    const episodeSource = (id: number, streamingScore: number) => ({
+      id,
+      file: Buffer.from(String(id)),
+      quality: null,
+      videoCodec: null,
+      streamingScore,
+      hasVideo: true,
+    });
+    const prefetched = episodeSource(1, 10);
+    const better = episodeSource(2, 100);
+    const downloaded = episodeSource(3, 5);
+    const prepare = (stored: number[], preferSourceIds?: number[]) =>
+      new PlayablePreparationService({
+        mediaService: {
+          getTVShowByMediaId: jest.fn().mockResolvedValue({
+            local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: null },
+          }),
+          markShowAsWatching: jest.fn(),
+          getSeason: jest
+            .fn()
+            .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 4, airDate: null }] }),
+        } as never,
+        sourceService: {
+          getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue([
+            { source: better, videoFilePath: 'Show.S01E04.b.mkv', matchKind: 'single' },
+            { source: prefetched, videoFilePath: 'Show.S01E04.a.mkv', matchKind: 'single' },
+            { source: downloaded, videoFilePath: 'Show.S01E04.c.mkv', matchKind: 'single' },
+          ]),
+        } as never,
+        storage: storageOf(id => (stored.includes(id) ? { downloaded: 10000 } : null)) as never,
+      }).prepare(
+        { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 4 },
+        {
+          through: 'sources',
+          preferences: { quality: 'auto', allowHevc: true },
+          workClass: 'interactive',
+          ...(preferSourceIds ? { preferSourceIds } : {}),
+        }
+      );
+
+    expect((await prepare([], [1])).source).toBe(prefetched);
+    expect((await prepare([3], [1])).source).toBe(downloaded);
+    expect((await prepare([])).source).toBe(better);
   });
 
   /** Sources whose target resolution proves them fake, the way PlaybackTargetService does. */
