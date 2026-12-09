@@ -208,6 +208,11 @@ interface LiveSession {
   /** The viewer chose the source: it plays as chosen, converted when it needs it. */
   chosenSource?: boolean;
   /**
+   * Prepared ahead (the next episode) with its download deferred: nobody waits on its source
+   * until a stream opens, so a swarm that has not started yet is not starving anyone.
+   */
+  deferred?: boolean;
+  /**
    * Plays unprobed because its probe failed: what gives it its delivery once a background retry
    * probes the file (see AudioPlaybackService.onProbed).
    */
@@ -699,6 +704,7 @@ export class PlaybackSessionService {
       preferences: { ...preferences, allowHevc, decodesHevc },
       filePath: prepared.target?.filePath,
       ...(options.sourceId ? { chosenSource: true } : {}),
+      ...(options.deferDownload ? { deferred: true } : {}),
       durationSeconds: delivery?.durationSeconds,
       samples: [],
       ...(awaitingRemux ? { awaitingRemux } : {}),
@@ -809,10 +815,14 @@ export class PlaybackSessionService {
           live.networkRestoredAt = now;
         }
         const startup = health.lastDeliveryAt === null || health.lastDeliveryAt < live.createdAt;
-        // Before the stream opens, only a missing file list can be what the viewer waits on.
+        // Before the stream opens, only a missing file list can be what the viewer waits on, and
+        // only when the viewer pressed play: a deferred session downloads nothing until then.
         const watched =
           health.streaming ||
-          (startup && !health.hasMetadata && now - live.createdAt < STARTUP_WINDOW_MS);
+          (!live.deferred &&
+            startup &&
+            !health.hasMetadata &&
+            now - live.createdAt < STARTUP_WINDOW_MS);
         if (!watched) {
           live.provenSince = undefined;
           continue;

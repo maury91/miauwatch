@@ -503,6 +503,50 @@ describe('PlayablePreparationService', () => {
     expect((await prepare([stalled])).source).toBe(stalled);
   });
 
+  it('plays a downloaded episode first, even after its swarm was judged failed', async () => {
+    const episodeSource = (id: number, streamingScore: number) => ({
+      id,
+      file: Buffer.from(String(id)),
+      quality: null,
+      videoCodec: null,
+      streamingScore,
+      hasVideo: true,
+    });
+    const downloaded = episodeSource(1, 10);
+    const better = episodeSource(2, 100);
+    const service = (stored: number[]) =>
+      new PlayablePreparationService({
+        mediaService: {
+          getTVShowByMediaId: jest.fn().mockResolvedValue({
+            local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: null },
+          }),
+          markShowAsWatching: jest.fn(),
+          getSeason: jest
+            .fn()
+            .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 4, airDate: null }] }),
+        } as never,
+        sourceService: {
+          getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue([
+            { source: better, videoFilePath: 'Show.S01E04.b.mkv', matchKind: 'single' },
+            { source: downloaded, videoFilePath: 'Show.S01E04.a.mkv', matchKind: 'single' },
+          ]),
+        } as never,
+        storage: storageOf(id => (stored.includes(id) ? { downloaded: 10000 } : null)) as never,
+        sourceHealth: { hasFailed: (id: number) => id === 1 },
+      }).prepare(
+        { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 4 },
+        {
+          through: 'sources',
+          preferences: { quality: 'auto', allowHevc: true },
+          workClass: 'interactive',
+        }
+      );
+
+    expect((await service([1])).source).toBe(downloaded);
+    // Not downloaded: the failed swarm is skipped for the healthy one.
+    expect((await service([])).source).toBe(better);
+  });
+
   /** Sources whose target resolution proves them fake, the way PlaybackTargetService does. */
   const fakeAwareTargets = (fakeIds: number[]) => ({
     forMovie: jest.fn(async (_movieId: number, source: { id: number; hasVideo?: boolean }) => {

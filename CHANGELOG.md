@@ -22,6 +22,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - When the server's VPN is down, the app says so: titles show a "Server offline" badge, and the player explains why a video stopped instead of trying every source. Playback starts again by itself once the connection is back, on the source that was playing.
 - While the server's VPN is down, the part of a video already downloaded still plays, instead of every source failing to start.
 - When the server's VPN drops, sources that were playing or starting are no longer marked as broken. Once the connection is back, they play again instead of being skipped for half an hour.
+- On Samsung TVs, switching to another source from the audio menu no longer leaves a black picture with only the sound. The new source starts where you were instead of from the beginning, and pause works again.
+- Choosing a language in the audio menu now closes the menu.
+- On older Samsung TVs, audio tracks show their language instead of "Unknown language", so a language's count includes the source that's playing.
+- The next episode plays straight away from the copy downloaded while you watched the previous one. Before, the server could mark that copy's source as broken while getting it ready, then skip the downloaded file and start a different source when you pressed play.
 - A short buffering pause no longer makes the player switch sources in a loop. A source that has been playing reloads where you are instead of being dropped, and a new source is no longer marked as failed just because the server took a while to start it.
 - Videos in 10-bit H.264 (Hi10P, common in older anime releases), which no TV or browser can play, are no longer sent to the player as they are: they're converted, or playback moves to another source.
 - Video conversion now turns itself on when needed. The new "Video conversion" setting is automatic by default: a source that needs no conversion is played when a comparable one is available (alive, at most one quality step lower, in your language), and otherwise the video is converted if the server has CPU to spare, at 720p when 1080p doesn't fit. It can also be set to always or never; servers with "Convert H.265 to H.264" on keep converting always. Conversion uses more than one CPU thread when the video needs it, and a 24 fps film is no longer converted to 30 fps.
@@ -48,6 +52,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Samsung TV
 
 - Each release now includes the Samsung TV app (`miauwatch.wgt`). When installing it with Apps2Samsung, you can enter your server's address, or leave it empty and pick the server on the TV.
+- On a title's page, settings and the profile pages, the Back button on the left stays small when selected with the remote instead of widening over the page. Home's menu still opens.
 
 ## 2026-11-23 v0.4.0 Rename into Miauwatch
 

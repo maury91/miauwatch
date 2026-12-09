@@ -452,6 +452,41 @@ describe('PlaybackSessionService', () => {
       expect(sourceHealth.markFailed).not.toHaveBeenCalled();
     });
 
+    it('does not judge a deferred session nobody streams yet', async () => {
+      const { service, health, preparation, downloads, sourceHealth, tick } = setupMonitor();
+      health.streaming = false;
+      health.hasMetadata = false;
+      await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { deferDownload: true }
+      );
+      await tick(2_000);
+      await tick(30_000);
+
+      expect(downloads.warmSource).not.toHaveBeenCalled();
+      expect(preparation.prepare).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ resolveOnly: true })
+      );
+      expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+    });
+
+    it('judges a deferred session once its stream opens', async () => {
+      const { service, health, downloads, tick } = setupMonitor();
+      health.hasMetadata = false;
+      await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { deferDownload: true }
+      );
+      await tick(2_000);
+
+      expect(downloads.warmSource).toHaveBeenCalled();
+    });
+
     it('warms the backup where the viewer is reading', async () => {
       const { health, downloads, start, tick } = setupMonitor();
       health.readFraction = 0.4;

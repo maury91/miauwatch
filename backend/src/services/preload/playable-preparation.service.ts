@@ -243,15 +243,7 @@ export class PlayablePreparationService {
       this.sourceService.requestMovieVerification(media.local.id, 10);
     }
     const candidates = filterVideoCodecSources(sources, options.preferences);
-    // An unreachable engine has no local copy to offer: fall back to the swarm.
-    const stored = this.storage
-      ? await this.storage.getStorageStates(candidates.map(source => source.id)).catch(() => [])
-      : [];
-    const complete = new Set(
-      stored
-        .filter(state => state.videoComplete || state.localOnly || state.downloaded >= 10000)
-        .map(state => state.sourceId)
-    );
+    const complete = await this.storedSourceIds(candidates.map(source => source.id));
     const completedSources = candidates.filter(source => complete.has(source.id));
     this.throwIfAborted(options.signal);
     const runtimeSeconds = media.local.runtime > 0 ? media.local.runtime * 60 : undefined;
@@ -265,11 +257,14 @@ export class PlayablePreparationService {
       ),
       options.preferences,
       false,
-      bitrate
+      bitrate,
+      complete
     );
-    const usableSource = localSource ?? this.select(sources, options.preferences, true, bitrate);
+    const usableSource =
+      localSource ?? this.select(sources, options.preferences, true, bitrate, complete);
     if (options.through === 'sources') {
-      const source = usableSource ?? this.select(sources, options.preferences, false, bitrate);
+      const source =
+        usableSource ?? this.select(sources, options.preferences, false, bitrate, complete);
       if (source) options.onSourceSelected?.(source);
       return {
         playable,
@@ -286,9 +281,9 @@ export class PlayablePreparationService {
       let source = first;
       for (;;) {
         tried.add(source.id);
-        this.reportAttempt(sources, source, options);
+        this.reportAttempt(sources, source, options, complete);
         const result = await this.finish(playable, source, options, movieTarget);
-        const rejected = source.hasVideo === false || this.sourceHealth?.hasFailed(source.id);
+        const rejected = source.hasVideo === false || this.hasFailed(source.id, complete);
         if (result.target || !rejected) return result;
         if (!eligible.some(isUsableSource)) return exhausted(playable);
         if (tried.size >= MAX_SOURCE_ATTEMPTS) return result;
@@ -298,9 +293,10 @@ export class PlayablePreparationService {
           remaining.length ? remaining : untried(eligible),
           options.preferences,
           false,
-          bitrate
+          bitrate,
+          complete
         );
-        if (!next || this.sourceHealth?.hasFailed(next.id)) return result;
+        if (!next || this.hasFailed(next.id, complete)) return result;
         source = next;
       }
     };
@@ -308,8 +304,14 @@ export class PlayablePreparationService {
       return finishMovie(usableSource);
     }
 
-    let fallbackSource = this.select(sources, options.preferences, false, bitrate);
-    const metadataCandidates = this.sortCandidates(sources, options.preferences, false, bitrate)
+    let fallbackSource = this.select(sources, options.preferences, false, bitrate, complete);
+    const metadataCandidates = this.sortCandidates(
+      sources,
+      options.preferences,
+      false,
+      bitrate,
+      complete
+    )
       .filter(source => !source.file)
       .slice(0, 2);
     for (const source of metadataCandidates) {
@@ -326,11 +328,11 @@ export class PlayablePreparationService {
       }
       eligible = avoid(await this.sourceService.getSourcesForMovie(media.local.id));
       sources = chosen(eligible, options.sourceId, undefined, pickable);
-      const selected = this.select(sources, options.preferences, true, bitrate);
+      const selected = this.select(sources, options.preferences, true, bitrate, complete);
       if (selected) {
         return finishMovie(selected);
       }
-      fallbackSource = this.select(sources, options.preferences, false, bitrate);
+      fallbackSource = this.select(sources, options.preferences, false, bitrate, complete);
     }
 
     if (fallbackSource && options.through === 'warm') {
@@ -417,6 +419,13 @@ export class PlayablePreparationService {
       options.preferences.maxBitrateKbps && runtimeMinutes
         ? { runtimeSeconds: runtimeMinutes * 60, sizeOf: await this.episodeFileSizes(eligible) }
         : undefined;
+    // A downloaded episode plays first, even if its swarm was judged failed: the file is here.
+    // A season pack's completion speaks for its main video, not necessarily this episode.
+    const stored = await this.storedSourceIds(
+      eligible
+        .filter(match => match.matchKind === 'single' && isUsableSource(match.source))
+        .map(match => match.source.id)
+    );
     this.throwIfAborted(options.signal);
     const tried = new Set<number>();
     // The last attempt's result, so running out of candidates still reports the source tried.
@@ -428,12 +437,21 @@ export class PlayablePreparationService {
       const candidates = preferred.length ? preferred : untried(eligible);
       const exactCandidates = candidates.filter(match => match.matchKind === 'single');
       const usableCandidates = exactCandidates.length ? exactCandidates : candidates;
-      const selected = this.select(
-        usableCandidates.map(match => match.source),
-        options.preferences,
-        false,
-        bitrate
-      );
+      const selected =
+        this.select(
+          usableCandidates.filter(item => stored.has(item.source.id)).map(item => item.source),
+          options.preferences,
+          false,
+          bitrate,
+          stored
+        ) ??
+        this.select(
+          usableCandidates.map(item => item.source),
+          options.preferences,
+          false,
+          bitrate,
+          stored
+        );
       const match = usableCandidates.find(candidate => candidate.source.id === selected?.id);
       if (!selected || !match) {
         if (tried.size && !eligible.some(item => isUsableSource(item.source)))
@@ -460,13 +478,14 @@ export class PlayablePreparationService {
       this.reportAttempt(
         compatible.map(item => item.source),
         selected,
-        options
+        options,
+        stored
       );
       const result = await this.finish(playable, selected, options, async () =>
         this.targets ? this.targets.forEpisode(match) : target
       );
       lastResult = result;
-      const rejected = selected.hasVideo === false || this.sourceHealth?.hasFailed(selected.id);
+      const rejected = selected.hasVideo === false || this.hasFailed(selected.id, stored);
       if (result.target || !rejected || tried.size >= MAX_SOURCE_ATTEMPTS) {
         if (!result.target && !eligible.some(item => isUsableSource(item.source)))
           return exhausted(playable);
@@ -496,18 +515,41 @@ export class PlayablePreparationService {
     return tooLarge;
   }
 
+  /**
+   * The sources whose video is already stored here. An unreachable engine has no local copy to
+   * offer: playback falls back to the swarm.
+   */
+  private async storedSourceIds(sourceIds: number[]): Promise<Set<number>> {
+    if (!this.storage || !sourceIds.length) return new Set();
+    const states = await this.storage.getStorageStates(sourceIds).catch(() => []);
+    return new Set(
+      states
+        .filter(state => state.videoComplete || state.localOnly || state.downloaded >= 10000)
+        .map(state => state.sourceId)
+    );
+  }
+
+  /**
+   * A failure judges the swarm (it stopped delivering), so it does not count against a source
+   * whose video is already stored. Fakes are ruled out by `hasVideo` instead.
+   */
+  private hasFailed(sourceId: number, stored?: ReadonlySet<number>): boolean {
+    return !stored?.has(sourceId) && (this.sourceHealth?.hasFailed(sourceId) ?? false);
+  }
+
   /** Tell the caller which candidate is tried, counting the ones already ruled out. */
   private reportAttempt(
     sources: ContentSource[],
     source: ContentSource,
-    options: PreparationOptions
+    options: PreparationOptions,
+    stored?: ReadonlySet<number>
   ): void {
     if (!options.onSourceAttempt) return;
     const compatible = filterVideoCodecSources([...sources], options.preferences);
     const ruledOut = compatible.filter(
       candidate =>
         candidate.id !== source.id &&
-        (!isUsableSource(candidate) || this.sourceHealth?.hasFailed(candidate.id))
+        (!isUsableSource(candidate) || this.hasFailed(candidate.id, stored))
     ).length;
     const total = Math.max(compatible.length, ruledOut + 1);
     options.onSourceAttempt({ sourceId: source.id, position: ruledOut + 1, total });
@@ -642,9 +684,10 @@ export class PlayablePreparationService {
     sources: ContentSource[],
     preferences: PlaybackPreferences,
     requireFile = true,
-    bitrate?: BitrateBudget
+    bitrate?: BitrateBudget,
+    stored?: ReadonlySet<number>
   ): ContentSource | null {
-    const compatible = this.sortCandidates(sources, preferences, requireFile, bitrate);
+    const compatible = this.sortCandidates(sources, preferences, requireFile, bitrate, stored);
     if (!compatible.length) return null;
     if (preferences.quality === 'auto') return compatible[0];
     // As `sortCandidates` ranks them: the chosen audio language first of all, even in a release
@@ -676,15 +719,16 @@ export class PlayablePreparationService {
     sources: ContentSource[],
     preferences: PlaybackPreferences,
     requireFile: boolean,
-    bitrate?: BitrateBudget
+    bitrate?: BitrateBudget,
+    stored?: ReadonlySet<number>
   ): ContentSource[] {
     const compatible = requireFile
       ? filterSources([...sources], preferences)
       : filterVideoCodecSources([...sources], preferences).sort(byPlaybackRank());
     // Known fakes are never picked. A source that failed during playback is skipped while any
-    // other candidate remains.
+    // other candidate remains, unless its video is already stored here.
     const real = compatible.filter(isUsableSource);
-    const healthy = real.filter(source => !this.sourceHealth?.hasFailed(source.id));
+    const healthy = real.filter(source => !this.hasFailed(source.id, stored));
     const ranked = healthy.length ? healthy : real;
     // Releases named as needing video conversion (Hi10P, H.265 the client does not decode) go
     // after the rest. A release made for another language's market (a French dub) plays last,
