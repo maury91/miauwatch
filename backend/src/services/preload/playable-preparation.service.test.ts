@@ -652,6 +652,57 @@ describe('PlayablePreparationService', () => {
     it('is not assumed while the torrent, and so the episode file, is unknown', async () => {
       expect(await prepare(null, packStorage(true))).toBe(healthy.id);
     });
+
+    it('plays the linked file that is complete when the pack holds the episode twice', async () => {
+      const pack = {
+        id: 1,
+        file: Buffer.from(
+          JSON.stringify([
+            { path: 'Show S01/Show.S01E02.mkv', length: GB },
+            { path: 'Show S01/Show.S01E02.v2.mkv', length: GB },
+          ])
+        ),
+        quality: null,
+        videoCodec: null,
+        streamingScore: 100,
+        hasVideo: true,
+      };
+      const prepared = await new PlayablePreparationService({
+        mediaService: {
+          getTVShowByMediaId: jest.fn().mockResolvedValue({
+            local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: null },
+          }),
+          markShowAsWatching: jest.fn(),
+          getSeason: jest
+            .fn()
+            .mockResolvedValue({ episodes: [{ id: 82, episodeNumber: 2, airDate: null }] }),
+        } as never,
+        sourceService: {
+          getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue([
+            { source: pack, videoFilePath: 'Show S01/Show.S01E02.mkv', matchKind: 'single' },
+            { source: pack, videoFilePath: 'Show S01/Show.S01E02.v2.mkv', matchKind: 'single' },
+            { source: healthy, videoFilePath: 'Show.S01E02.mkv', matchKind: 'single' },
+          ]),
+        } as never,
+        storage: {
+          ...storageOf(id => (id === 1 ? { videoCompletedAt: new Date() } : null)),
+          isFileComplete: jest.fn(async (_id: number, path: string) => path.endsWith('.v2.mkv')),
+        } as never,
+        sourceHealth: { hasFailed: (id: number) => id === 1 },
+      }).prepare(
+        { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 2 },
+        {
+          through: 'sources',
+          preferences: { quality: 'auto', allowHevc: true },
+          workClass: 'interactive',
+        }
+      );
+
+      expect(prepared.target).toMatchObject({
+        source: { id: 1 },
+        filePath: 'Show S01/Show.S01E02.v2.mkv',
+      });
+    });
   });
 
   it('opens an episode on the source its prefetch downloads, after a stored one', async () => {
@@ -1613,6 +1664,53 @@ describe('PlayablePreparationService', () => {
       // ...but not over an 8 Mbit/s cap, where the 3.8 Mbit/s episode fits.
       expect((await prepare({ stored: [41] }, 8_000)).source).toBe(pack);
       expect((await prepare({ preferSourceIds: [41] }, 8_000)).source).toBe(pack);
+    });
+
+    it('checks the bitrate cap against the stored file of a source linked twice', async () => {
+      // The stored E02 is the 6 GB file; the same torrent's 1.2 GB E02 isn't stored.
+      const twice = {
+        id: 43,
+        quality: Quality['4K'],
+        streamingScore: 90,
+        size: 7.2 * GB,
+        hasVideo: true,
+        file: torrent([
+          { path: 'Show.S01E02.2160p.mkv', length: 6 * GB },
+          { path: 'Show.S01E02.1080p.mkv', length: 1.2 * GB },
+        ]),
+      };
+      const prepared = await new PlayablePreparationService({
+        mediaService: {
+          getTVShowByMediaId: jest.fn().mockResolvedValue({
+            local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: 45 },
+          }),
+          markShowAsWatching: jest.fn(),
+          getSeason: jest
+            .fn()
+            .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 2, airDate: null }] }),
+        } as never,
+        sourceService: {
+          getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue([
+            { source: twice, videoFilePath: 'Show.S01E02.2160p.mkv', matchKind: 'single' },
+            { source: twice, videoFilePath: 'Show.S01E02.1080p.mkv', matchKind: 'single' },
+            { source: pack, videoFilePath: 'Show S01/Show.S01E02.mkv', matchKind: 'single' },
+          ]),
+        } as never,
+        storage: {
+          ...storageOf(id => (id === 43 ? { videoCompletedAt: null } : null)),
+          isFileComplete: jest.fn(async (_id: number, path: string) => path.includes('2160p')),
+        } as never,
+      }).prepare(
+        { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 2 },
+        {
+          through: 'sources',
+          preferences: { quality: 'auto', allowHevc: true, maxBitrateKbps: 8_000 },
+          workClass: 'interactive',
+        }
+      );
+
+      // Its 19 Mbit/s stored file is over the 8 Mbit/s cap: the pack's episode fits.
+      expect(prepared.source).toBe(pack);
     });
 
     it('measures a season pack by its episode file when checking storage room', async () => {

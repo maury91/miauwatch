@@ -5,6 +5,7 @@ import parseTorrent from 'parse-torrent';
 import type { Database } from '@database/database';
 import type { ContentSource } from '@entities/content-source.entity';
 import type { EpisodeSource } from '@entities/episode-source.entity';
+import type { SearchCategory } from '@entities/provider-search.entity';
 import { ErrorWithStatus } from '@errors/error-with-status.error';
 import type { ConfigService, ServiceInstanceStatus } from '@mytypes/configuration';
 import type {
@@ -312,8 +313,8 @@ export class SourceService {
       let pending: SourceMetadata[] = [];
       /** The providers of each release found, credited once it is stored. */
       const providersOf = new Map<string, SourceCandidate>();
-      /** Every stored source was credited for the movie: its search is recorded as attributed. */
-      let attributed = true;
+      /** Providers a stored source could not be credited to for the movie. */
+      const unattributed = new Set<string>();
       let write = Promise.resolve();
       let trailerSaved = false;
       const languageContext = this.languageContextWhenReady('movie', movie.mediaId);
@@ -327,8 +328,13 @@ export class SourceService {
             createdSources.push(...stored);
             for (const source of stored) {
               const candidate = providersOf.get(source.hash);
-              if (candidate && !(await this.creditProviders(source.id, candidate, `m:${movie.id}`)))
-                attributed = false;
+              if (candidate)
+                for (const providerId of await this.creditProviders(
+                  source.id,
+                  candidate,
+                  `m:${movie.id}`
+                ))
+                  unattributed.add(providerId);
             }
           });
         }
@@ -384,7 +390,7 @@ export class SourceService {
                 movieId: movie.id,
                 providerIds: item.providersSearched,
                 ...(item.category ? { category: item.category } : {}),
-                ...(attributed ? {} : { attributed: false }),
+                ...(unattributed.size ? { unattributed: [...unattributed] } : {}),
               })
             );
             // A search in a language doesn't stand for the title's own search
@@ -800,20 +806,21 @@ export class SourceService {
 
   /**
    * Credit a stored source to every provider that returned it, and for the episode or movie
-   * (`unit`) it was returned for. False when the unit's credit could not be recorded: the search
-   * then isn't recorded as attributed, so that unit keeps the inferred credit.
+   * (`unit`) it was returned for. Returns the providers whose unit credit could not be recorded:
+   * their search isn't recorded as attributed, so they keep the inferred credit for that unit.
    */
   private async creditProviders(
     sourceId: number,
     candidate: Pick<SourceCandidate, 'provider' | 'providers'>,
     unit: string | undefined
-  ): Promise<boolean> {
+  ): Promise<readonly string[]> {
     const providerIds = candidate.providers?.length ? candidate.providers : [candidate.provider];
     await this.learn(() => this.providerStats!.addSourceProviders(sourceId, providerIds));
-    if (!unit) return true;
-    return this.learn(() =>
+    if (!unit) return [];
+    const credited = await this.learn(() =>
       this.providerStats!.addUnitSourceProviders(unit, sourceId, providerIds)
     );
+    return credited ? [] : providerIds;
   }
 
   private async getTVReleases(
@@ -837,7 +844,8 @@ export class SourceService {
     /** Called with every release once a search the caller stopped waiting for ends. */
     onLate?: (releases: TVRelease[]) => void
   ): Promise<TVRelease[]> {
-    const key = `${episode.showImdbId ?? episode.showTmdbId}:${episode.seasonNumber}:${episode.episodeNumber}${language ? `:${language}` : ''}`;
+    // The audio language orders the providers: a search for another one is not the same search.
+    const key = `${episode.showImdbId ?? episode.showTmdbId}:${episode.seasonNumber}:${episode.episodeNumber}${language ? `:${language}` : episode.audioLanguage ? `|audio:${episode.audioLanguage}` : ''}`;
     const cached = this.tvReleaseSearches.get(key);
     const entry =
       cached && cached.expiresAt > Date.now() ? cached : this.startTVSearch(key, episode, language);
@@ -884,8 +892,25 @@ export class SourceService {
     language: string | undefined
   ): { expiresAt: number; promise: Promise<TVRelease[]>; releases: Map<string, TVRelease> } {
     const releases = new Map<string, TVRelease>();
-    /** Every stored source was credited for the episode: its search is recorded as attributed. */
-    let attributed = true;
+    /** Providers a stored source could not be credited to for the episode. */
+    const unattributed = new Set<string>();
+    /** Providers that returned a release, and whether the search's summary was recorded. */
+    const answered = new Set<string>();
+    let summarized = false;
+    const recordSearch = (providerIds: readonly string[], category?: SearchCategory) =>
+      episode.episodeId && episode.showTmdbId
+        ? this.learn(() =>
+            this.providerStats!.recordEpisodeSearch({
+              episodeId: episode.episodeId!,
+              showTmdbId: episode.showTmdbId!,
+              seasonNumber: episode.catalogSeasonNumber ?? episode.seasonNumber,
+              episodeNumber: episode.catalogEpisodeNumber ?? episode.episodeNumber,
+              providerIds,
+              ...(category ? { category } : {}),
+              ...(unattributed.size ? { unattributed: [...unattributed] } : {}),
+            })
+          )
+        : Promise.resolve(false);
     const timeout = AbortSignal.timeout(TV_SEARCH_MAX_MS);
     const promise = (async () => {
       const localizedTitles = episode.showTmdbId
@@ -921,31 +946,23 @@ export class SourceService {
         AbortSignal.any([this.searchLifetime.signal, timeout])
       )) {
         if (item.type !== 'candidate') {
-          if (episode.episodeId && episode.showTmdbId)
-            await this.learn(() =>
-              this.providerStats!.recordEpisodeSearch({
-                episodeId: episode.episodeId!,
-                showTmdbId: episode.showTmdbId!,
-                seasonNumber: episode.catalogSeasonNumber ?? episode.seasonNumber,
-                episodeNumber: episode.catalogEpisodeNumber ?? episode.episodeNumber,
-                providerIds: item.providersSearched,
-                ...(item.category ? { category: item.category } : {}),
-                ...(attributed ? {} : { attributed: false }),
-              })
-            );
+          summarized = true;
+          await recordSearch(item.providersSearched, item.category);
           continue;
         }
+        for (const providerId of item.candidate.providers?.length
+          ? item.candidate.providers
+          : [item.candidate.provider])
+          answered.add(providerId);
         const metadata = fromCandidate(item.candidate);
         const row = providerSourcesToEntities([metadata], undefined, languageContext())[0];
         const source = await this.contentSourceRepository.upsertByHash(row);
-        if (
-          !(await this.creditProviders(
-            source.id,
-            item.candidate,
-            episode.episodeId ? `e:${episode.episodeId}` : undefined
-          ))
-        )
-          attributed = false;
+        for (const providerId of await this.creditProviders(
+          source.id,
+          item.candidate,
+          episode.episodeId ? `e:${episode.episodeId}` : undefined
+        ))
+          unattributed.add(providerId);
         releases.set(source.hash, { metadata, source });
         this.backgroundJobs.enqueueBestEffort({
           type: 'source.stats',
@@ -955,10 +972,13 @@ export class SourceService {
         });
       }
       return [...releases.values()];
-    })().catch(error => {
+    })().catch(async error => {
       // A search past its limit keeps what it found; any other failure is the caller's
       if (timeout.aborted && !this.searchLifetime.signal.aborted && releases.size) {
         logger.warn('SourceService', `Episode search ${key} stopped at its time limit`);
+        // Its summary never came: the providers that answered were searched (the others are
+        // unknown), so the show's next episode isn't taken for its first search.
+        if (!summarized) await recordSearch([...answered]);
         return [...releases.values()];
       }
       throw error;

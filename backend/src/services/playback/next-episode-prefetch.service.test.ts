@@ -196,6 +196,23 @@ describe('NextEpisodePrefetchService', () => {
     ]);
   });
 
+  it('checks again when asked after reporting no source plays', async () => {
+    const { service, preparation, events } = setupTest({ ranking: [11] });
+    service.start(grant(10), 'key');
+    await settle();
+    expect(events).toEqual([expect.objectContaining({ state: 'exhausted' })]);
+
+    // A search still running when it was checked found 12 since.
+    preparation.prepare.mockImplementation(async (_playable, options) =>
+      options.avoidSourceIds?.includes(12)
+        ? { source: null, target: null, state: 'cold', exhausted: true }
+        : { source: { id: 12 }, target: target(12), state: 'cold' }
+    );
+    service.start(grant(10), 'key');
+    await settle();
+    expect(events.at(-1)).toMatchObject({ state: 'ready', sourceId: 12 });
+  });
+
   it('keeps a source confirmed to have the viewer’s language without searching', async () => {
     const { service, audioHunt, events } = setupTest({
       audioLanguage: 'en',
@@ -445,8 +462,8 @@ describe('NextEpisodePrefetchService', () => {
     expect(sessions.notePrefetched).not.toHaveBeenCalled();
   });
 
-  it('releases what a failed job claimed when the retry picks another source', async () => {
-    const { service, sessions, audioHunt, downloads } = setupTest({
+  it('keeps and reports the download under way when looking for the language fails', async () => {
+    const { service, audioHunt, downloads, events } = setupTest({
       audioLanguage: 'en',
       playable: [10, 20],
       ranking: [20],
@@ -454,7 +471,20 @@ describe('NextEpisodePrefetchService', () => {
     audioHunt.hunt.mockRejectedValueOnce(new Error('hunt failed'));
     service.start(grant(10), 'key');
     await settle();
+
     expect(downloads.releaseClaims).not.toHaveBeenCalled();
+    expect(events).toEqual([
+      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
+    ]);
+  });
+
+  it('releases what a failed job claimed when the retry picks another source', async () => {
+    const { service, sessions, downloads } = setupTest({ playable: [10, 20], ranking: [20] });
+    // Admitting 10 fails after claiming part of it, and so does releasing that claim.
+    downloads.predownload.mockRejectedValueOnce(new Error('engine down'));
+    downloads.releaseClaims.mockRejectedValueOnce(new Error('engine down'));
+    service.start(grant(10), 'key');
+    await settle();
 
     // The retry's grant no longer plays: the ranking offers 20.
     sessions.preparedSession.mockReturnValue(null as never);
@@ -462,7 +492,7 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
     await settle();
     expect(downloads.predownload).toHaveBeenLastCalledWith(target(20), expect.anything());
-    expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
+    expect(downloads.releaseClaims).toHaveBeenLastCalledWith(10, ownerKey, 'prefetch');
   });
 
   it('retries a release that failed at the next handoff', async () => {

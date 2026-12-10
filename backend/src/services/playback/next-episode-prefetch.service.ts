@@ -207,6 +207,8 @@ export class NextEpisodePrefetchService {
     if (!this.current(job)) return;
     if (!target) {
       this.emit(job, { state: 'exhausted' });
+      // Not kept: a search still running may find a source, checked when asked again.
+      if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
       return;
     }
     if (!(await this.download(job, target))) return;
@@ -221,43 +223,45 @@ export class NextEpisodePrefetchService {
       this.emit(job, { state: 'ready', sourceId: target.source.id, hasAudioLanguage: true });
       return;
     }
-    const found = this.deps.audioHunt
-      ? await this.deps.audioHunt.hunt({
-          key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
-          playable: job.playable,
-          preferences: { ...job.preferences, audioLanguage: language },
-          budget: NEXT_EPISODE_HUNT,
-          wanted: () => this.current(job),
-        })
-      : null;
-    if (!this.current(job)) return;
-    if (found && found.id !== target.source.id) {
-      const prepared = await this.deps.preparation.prepare(job.playable, {
-        through: 'warm',
-        resolveOnly: true,
-        sourceId: found.id,
-        preferences: job.preferences,
-        workClass: 'background',
-      });
+    // The download under way stays whatever the search for the language comes to: a search,
+    // check or admission that fails keeps it, reported without the language confirmed.
+    let found: { id: number } | null = null;
+    try {
+      found = this.deps.audioHunt
+        ? await this.deps.audioHunt.hunt({
+            key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
+            playable: job.playable,
+            preferences: { ...job.preferences, audioLanguage: language },
+            budget: NEXT_EPISODE_HUNT,
+            wanted: () => this.current(job),
+          })
+        : null;
       if (!this.current(job)) return;
-      if (prepared.target?.source.id === found.id) {
-        logger.info(
-          'NextEpisodePrefetch',
-          `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
-        );
-        try {
+      if (found && found.id !== target.source.id) {
+        const prepared = await this.deps.preparation.prepare(job.playable, {
+          through: 'warm',
+          resolveOnly: true,
+          sourceId: found.id,
+          preferences: job.preferences,
+          workClass: 'background',
+        });
+        if (!this.current(job)) return;
+        if (prepared.target?.source.id === found.id) {
+          logger.info(
+            'NextEpisodePrefetch',
+            `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
+          );
           if (!(await this.download(job, prepared.target))) return;
           target = prepared.target;
-        } catch (error) {
-          // The download under way was kept until this one was admitted: it stays.
-          logger.warn(
-            'NextEpisodePrefetch',
-            `${job.playableKey}: source ${found.id} cannot start; keeping ${target.source.id}`,
-            error
-          );
-          if (!this.current(job)) return;
         }
       }
+    } catch (error) {
+      logger.warn(
+        'NextEpisodePrefetch',
+        `${job.playableKey}: looking for ${language} audio failed; keeping ${target.source.id}`,
+        error
+      );
+      if (!this.current(job)) return;
     }
     this.emit(job, {
       state: 'ready',

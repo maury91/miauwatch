@@ -17,7 +17,7 @@ const CATEGORY_TTL_MS = 3600_000;
 /**
  * How many releases in the language a provider brings per episode, as bands: providers in the
  * same band are as good, and are tried in random order so they share the load.
- * 0: none, 1: under one, 2: one or two, 3: three to nine, 4: ten or more.
+ * 0: none, 1: under one, 2: one to under three, 3: three to under ten, 4: ten or more.
  */
 export function bandOf(perUnit: number): number {
   if (perUnit <= 0) return 0;
@@ -191,8 +191,8 @@ export class ProviderLanguageStatsService {
     episodeNumber: number;
     providerIds: readonly string[];
     category?: SearchCategory;
-    /** Every source it returned was credited for the episode (default true). */
-    attributed?: boolean;
+    /** Providers some of whose sources could not be credited for the episode. */
+    unattributed?: readonly string[];
   }): Promise<void> {
     return this.repository.recordSearch({
       unit: `e:${search.episodeId}`,
@@ -200,7 +200,7 @@ export class ProviderLanguageStatsService {
       position: search.seasonNumber * 10000 + search.episodeNumber,
       category: search.category ?? null,
       providerIds: search.providerIds,
-      ...(search.attributed === false ? { attributed: false } : {}),
+      ...(search.unattributed?.length ? { unattributed: search.unattributed } : {}),
     });
   }
 
@@ -209,8 +209,8 @@ export class ProviderLanguageStatsService {
     movieId: number;
     providerIds: readonly string[];
     category?: SearchCategory;
-    /** Every source it returned was credited for the movie (default true). */
-    attributed?: boolean;
+    /** Providers some of whose sources could not be credited for the movie. */
+    unattributed?: readonly string[];
   }): Promise<void> {
     return this.repository.recordSearch({
       unit: `m:${search.movieId}`,
@@ -218,7 +218,7 @@ export class ProviderLanguageStatsService {
       position: 0,
       category: search.category ?? 'movie',
       providerIds: search.providerIds,
-      ...(search.attributed === false ? { attributed: false } : {}),
+      ...(search.unattributed?.length ? { unattributed: search.unattributed } : {}),
     });
   }
 

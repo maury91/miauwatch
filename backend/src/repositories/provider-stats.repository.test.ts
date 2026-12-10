@@ -7,6 +7,7 @@ import { TestDataFactory } from '@__test-utils__/test-data.factory';
 import { Episode } from '@entities/episode.entity';
 import { EpisodeSource } from '@entities/episode-source.entity';
 import { MediaProbe } from '@entities/media-probe.entity';
+import { ProviderSearch } from '@entities/provider-search.entity';
 import { Season } from '@entities/season.entity';
 import { TVShow } from '@entities/tvshow.entity';
 
@@ -36,6 +37,29 @@ describe('ProviderStatsRepository', () => {
     const search = { title: 's:321518', providerIds: ['nyaa'] };
 
     await repository.recordSearch({ ...search, unit: 'e:1', position: 1, category: 'anime' });
+    await repository.recordSearch({ ...search, unit: 'e:2', position: 2, category: null });
+
+    expect((await repository.latestOf('anime', 10)).map(row => row.unit).sort()).toEqual([
+      'e:1',
+      'e:2',
+    ]);
+  });
+
+  it("sets the title's known category on a row recorded without one", async () => {
+    const db = await dbHelper.setupTestDatabase();
+    const repository = db.getProviderStatsRepository();
+    const search = { title: 's:321518', providerIds: ['nyaa'] };
+    await repository.recordSearch({ ...search, unit: 'e:1', position: 1, category: 'anime' });
+    // A backfilled row: no category until the show's next search reports one
+    await db.getRepository(ProviderSearch).insert({
+      ...search,
+      unit: 'e:2',
+      providerId: 'nyaa',
+      position: 2,
+      category: null,
+      searchedAt: new Date(),
+    });
+
     await repository.recordSearch({ ...search, unit: 'e:2', position: 2, category: null });
 
     expect((await repository.latestOf('anime', 10)).map(row => row.unit).sort()).toEqual([
@@ -117,6 +141,13 @@ describe('ProviderStatsRepository', () => {
       videoFilePath: 'Stray.S01E02.mkv',
       matchKind: 'single',
     });
+    // The single video linked twice (a path kept from before the torrent was known)
+    await db.getRepository(EpisodeSource).save({
+      episodeId: second!.id,
+      sourceId: single.id,
+      videoFilePath: 'Show.S01E02.single.old.mkv',
+      matchKind: 'single',
+    });
     await db.getRepository(MediaProbe).save([
       { sourceId: single.id, filePath: 'Show.S01E02.single.mkv', result: '{}' },
       { sourceId: stray.id, filePath: 'Stray.S01E01.mkv', result: '{}' },
@@ -131,7 +162,10 @@ describe('ProviderStatsRepository', () => {
       estimate: ['ja', 'en'],
       probed: null,
     });
-    expect(rows.find(row => row.sourceId === single.id)).toMatchObject({ probed: ['en'] });
+    // Both links of the single video agree: one row, its probe proof.
+    expect(rows.filter(row => row.sourceId === single.id)).toEqual([
+      expect.objectContaining({ probed: ['en'] }),
+    ]);
     expect(rows.find(row => row.sourceId === stray.id)).toMatchObject({
       estimate: ['en'],
       probed: null,
@@ -203,8 +237,14 @@ describe('ProviderStatsRepository', () => {
     // E3 was never searched live: credit is inferred from the providers of its sources.
     expect(await credited(third!)).toEqual(['nyaa']);
 
-    // A search of E1 whose credits could not all be recorded leaves E1's credit inferred.
-    await repository.recordSearch({ ...search(first!), attributed: false });
+    // A search of E1 that could not record Nyaa's credits leaves Nyaa's inferred; Torrentio,
+    // whose were recorded (none), isn't credited with the pack it returned elsewhere.
+    await repository.addSourceProviders(pack.id, ['torrentio']);
+    await repository.recordSearch({
+      ...search(first!),
+      providerIds: ['nyaa', 'torrentio'],
+      unattributed: ['nyaa'],
+    });
     expect(await credited(first!)).toEqual(['nyaa']);
   });
 });

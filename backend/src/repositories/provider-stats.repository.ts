@@ -84,9 +84,9 @@ export class ProviderStatsRepository {
   }
 
   /**
-   * Record the providers a live search asked for an episode or a movie. `attributed` says what
-   * each returned for it is all in `unit_source_provider`; a search that could not record some of
-   * it leaves the credit inferred from `source_provider`. A category the search reported is
+   * Record the providers a live search asked for an episode or a movie. Each is recorded as
+   * `attributed` (what it returned for the unit is all in `unit_source_provider`) unless listed in
+   * `unattributed`: one whose credit could not be recorded keeps it inferred from `source_provider`. A category the search reported is
    * set on every search of the title, so ones recorded before it was known count for it too.
    */
   async recordSearch(search: {
@@ -95,8 +95,8 @@ export class ProviderStatsRepository {
     position: number;
     category: SearchCategory | null;
     providerIds: readonly string[];
-    /** Every source it returned was credited for the unit (default true). */
-    attributed?: boolean;
+    /** Providers some of whose sources could not be credited for the unit. */
+    unattributed?: readonly string[];
     at?: Date;
   }): Promise<void> {
     const providerIds = [...new Set(search.providerIds)].filter(Boolean);
@@ -126,12 +126,12 @@ export class ProviderStatsRepository {
               position: search.position,
               category,
               searchedAt,
-              attributed: search.attributed ?? true,
+              attributed: !search.unattributed?.includes(providerId),
             }))
           )
-          // A search that did not report its category leaves the one known for the row.
+          // With no category known for the title, the row's own is left as it is.
           .orUpdate(
-            search.category
+            category
               ? ['title', 'position', 'category', 'searchedAt', 'attributed']
               : ['title', 'position', 'searchedAt', 'attributed'],
             ['unit', 'providerId']
@@ -180,13 +180,19 @@ export class ProviderStatsRepository {
       for (let index = 0; index < all.length; index += CHUNK) {
         const chunk = all.slice(index, index + CHUNK);
         const placeholders = chunk.map(() => '?').join(',');
-        // A season pack's probe merges its files' languages, and a probe of another file than
-        // the episode's (both paths encrypt alike, so they compare as stored) says nothing of it.
+        // A season pack's probe merges its files' languages, and a probe of a file that isn't
+        // one of the episode's links to the source says nothing of it (paths encrypt alike, so
+        // they compare as stored). Decided per episode and source, so its links agree.
         const merged = packCheck
           ? `((SELECT COUNT(DISTINCT x."episodeId") FROM "episode_source" x WHERE x."sourceId" = cs."id") > 1
               OR (SELECT COUNT(*) FROM "media_probe" mp WHERE mp."sourceId" = cs."id") > 1
-              OR (l."k" IS NOT NULL AND EXISTS (
-                SELECT 1 FROM "media_probe" mp WHERE mp."sourceId" = cs."id" AND mp."k" <> l."k")))`
+              OR (NOT EXISTS (
+                    SELECT 1 FROM "episode_source" y
+                    WHERE y."sourceId" = cs."id" AND y."episodeId" = l."episodeId" AND y."k" IS NULL)
+                  AND EXISTS (
+                    SELECT 1 FROM "media_probe" mp WHERE mp."sourceId" = cs."id" AND NOT EXISTS (
+                      SELECT 1 FROM "episode_source" y
+                      WHERE y."sourceId" = cs."id" AND y."episodeId" = l."episodeId" AND y."k" = mp."k"))))`
           : '0';
         const found: Array<{
           id: number;

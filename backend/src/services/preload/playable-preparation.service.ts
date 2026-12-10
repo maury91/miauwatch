@@ -432,15 +432,25 @@ export class PlayablePreparationService {
       match => match.source.id,
       match => isUsableSource(match.source)
     );
-    const runtimeMinutes = show.local.episodeRuntime;
-    const bitrate: BitrateBudget | undefined =
-      options.preferences.maxBitrateKbps && runtimeMinutes
-        ? { runtimeSeconds: runtimeMinutes * 60, sizeOf: await this.episodeFileSizes(eligible) }
-        : undefined;
     // A downloaded episode plays first, even if its swarm was judged failed: the file is here.
-    const stored = await this.storedEpisodeSourceIds(
+    const storedMatches = await this.storedEpisodeMatches(
       eligible.filter(match => match.matchKind === 'single' && isUsableSource(match.source))
     );
+    const stored = new Set(storedMatches.keys());
+    const runtimeMinutes = show.local.episodeRuntime;
+    // Each source is measured by the file it would play: its stored one, else its first single
+    // match (as the pick below takes it), else its first.
+    const bitrate: BitrateBudget | undefined =
+      options.preferences.maxBitrateKbps && runtimeMinutes
+        ? {
+            runtimeSeconds: runtimeMinutes * 60,
+            sizeOf: await this.episodeFileSizes([
+              ...storedMatches.values(),
+              ...eligible.filter(match => match.matchKind === 'single'),
+              ...eligible,
+            ]),
+          }
+        : undefined;
     this.throwIfAborted(options.signal);
     const tried = new Set<number>();
     // The stored and prefetched tiers go first only within the client's bitrate cap: an over-cap
@@ -491,7 +501,11 @@ export class PlayablePreparationService {
           bitrate,
           stored
         );
-      const match = usableCandidates.find(candidate => candidate.source.id === selected?.id);
+      // A stored source plays the file whose completion was recorded.
+      const storedMatch = selected ? storedMatches.get(selected.id) : undefined;
+      const match =
+        usableCandidates.find(candidate => candidate === storedMatch) ??
+        usableCandidates.find(candidate => candidate.source.id === selected?.id);
       if (!selected || !match) {
         if (tried.size && !eligible.some(item => isUsableSource(item.source)))
           return exhausted(playable);
@@ -568,35 +582,44 @@ export class PlayablePreparationService {
   }
 
   /**
-   * The sources whose file of the episode is stored here. The file must be known from the
-   * torrent: a torrent whose only video it is counts by its recorded completion; in a season
-   * pack, whose completion covers the files claimed so far, the file itself must be complete.
+   * The matches whose file of the episode is stored here, by source (a source linked by two files
+   * keeps the complete one). The file must be known from the torrent: a torrent whose only video
+   * it is counts by its recorded completion; in a season pack, whose completion covers the files
+   * claimed so far, the file itself must be complete.
    */
-  private async storedEpisodeSourceIds(matches: EpisodeSource[]): Promise<Set<number>> {
-    if (!this.storage || !matches.length) return new Set();
-    const fileOf = await this.episodeFiles(matches);
-    const known = matches.flatMap(match => {
-      const file = fileOf(match.source);
-      return file ? [{ sourceId: match.source.id, file }] : [];
-    });
-    if (!known.length) return new Set();
+  private async storedEpisodeMatches(
+    matches: EpisodeSource[]
+  ): Promise<Map<number, EpisodeSource>> {
+    if (!this.storage || !matches.length) return new Map();
+    // Each match's own file: a source linked by two files has one per link.
+    const known = (
+      await Promise.all(
+        matches.map(async match => {
+          const file = (await this.episodeFiles([match]))(match.source);
+          return file ? [{ match, file }] : [];
+        })
+      )
+    ).flat();
+    if (!known.length) return new Map();
     const states = await this.storage
-      .getStorageStates(known.map(item => item.sourceId))
+      .getStorageStates([...new Set(known.map(item => item.match.source.id))])
       .catch(() => []);
     const stateOf = new Map(states.map(state => [state.sourceId, state]));
-    const stored = new Set<number>();
-    await Promise.all(
-      known.map(async ({ sourceId, file }) => {
+    const complete = await Promise.all(
+      known.map(async ({ match, file }) => {
+        const sourceId = match.source.id;
         const state = stateOf.get(sourceId);
-        if (!state) return;
-        const complete =
-          file.onlyVideo && (state.videoComplete || state.localOnly)
-            ? true
-            : await (this.storage?.isFileComplete?.(sourceId, file.path).catch(() => false) ??
-                false);
-        if (complete) stored.add(sourceId);
+        if (!state) return false;
+        if (file.onlyVideo && (state.videoComplete || state.localOnly)) return true;
+        return (
+          (await this.storage?.isFileComplete?.(sourceId, file.path).catch(() => false)) ?? false
+        );
       })
     );
+    const stored = new Map<number, EpisodeSource>();
+    known.forEach(({ match }, index) => {
+      if (complete[index] && !stored.has(match.source.id)) stored.set(match.source.id, match);
+    });
     return stored;
   }
 
@@ -863,12 +886,17 @@ export class PlayablePreparationService {
     return source => fileOf(source)?.length ?? null;
   }
 
-  /** Each candidate's episode file in its torrent; null while the torrent is unknown. */
+  /**
+   * Each candidate's episode file in its torrent (a source's first match), null while the torrent
+   * is unknown.
+   */
   private async episodeFiles(
     matches: EpisodeSource[]
   ): Promise<(source: ContentSource) => PlayedFile | null> {
     const played = new Map<number, PlayedFile | null>();
     for (const match of matches) {
+      // A source linked by two files: its first match stands for it.
+      if (played.has(match.source.id)) continue;
       const key = `${match.source.id}:${match.videoFilePath ?? ''}`;
       let entry = this.episodeFileSizeCache.get(key);
       if (entry === undefined && match.source.file) {
