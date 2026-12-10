@@ -257,9 +257,11 @@ describe('StorageService', () => {
 
       const inventory = await storageService.getInventory();
 
-      expect(inventory.items.find(item => item.sourceId === sourceId)?.requestedFiles).toEqual([
-        'Movie/movie.mkv',
-      ]);
+      const item = inventory.items.find(entry => entry.sourceId === sourceId);
+      expect(item?.requestedFiles).toEqual(['Movie/movie.mkv']);
+      // Each kind once, however many claims of it.
+      expect(item?.claimKinds).toContain('watched');
+      expect(new Set(item!.claimKinds).size).toBe(item!.claimKinds.length);
     });
 
     it('lists sources wanted only speculatively', async () => {
@@ -561,6 +563,27 @@ describe('StorageService', () => {
         status: 'cleanup_failed',
       });
       expect(await storageService.getStorageById(storage.id)).not.toBeNull();
+    });
+
+    it('removes only storage claimed for the allowed kinds, when asked to', async () => {
+      const { storageService } = setupTest();
+      const movie = await testDataFactory.createTestMovie();
+      const source = await testDataFactory.createTestContentSource(movie.id);
+      await storageService.createStorage({
+        sourceId: source.id,
+        location: '/tmp/test/claimed-delete',
+        size: 100,
+      });
+      await claim(storageService, source.id, 'watched');
+      await claim(storageService, source.id, 'warmup');
+
+      await expect(storageService.removeStorageWithResult(source.id, ['watched'])).resolves.toEqual(
+        { status: 'claimed' }
+      );
+      await storageService.releaseClaims(source.id, { ownerKey: 'warmup-owner', kind: 'warmup' });
+      await expect(storageService.removeStorageWithResult(source.id, ['watched'])).resolves.toEqual(
+        { status: 'removed', bytes: 100 }
+      );
     });
 
     it('serializes concurrent deletion requests for the same source', async () => {

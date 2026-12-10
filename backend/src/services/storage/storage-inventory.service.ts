@@ -1,6 +1,14 @@
+import type { StorageInventory } from '@miauwatch/service-contracts';
+import { stat } from 'fs/promises';
+import path from 'path';
+
+import type { Database } from '@database/database';
+import { BACKUP_FILE_PATTERN, deleteBackups } from '@database/schema-upgrade';
 import type { ContentSource } from '@entities/content-source.entity';
 import type { Episode } from '@entities/episode.entity';
 import type {
+  StorageDatabaseSpace,
+  StorageDatabaseView,
   StorageInventoryResponse,
   StorageItemView,
   StorageMediaKind,
@@ -8,6 +16,7 @@ import type {
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import { isVideoFile } from '@services/source/video-files';
+import { matchingFilesBytes, sqliteFileBytes } from '@utils/sqlite-size.util';
 
 export type StorageRemovalStatus = Awaited<
   ReturnType<MediaLoadClientService['removeStorageWithResult']>
@@ -16,6 +25,10 @@ export type StorageRemovalStatus = Awaited<
 export interface StorageInventoryServiceOptions {
   contentSources: Pick<ContentSourceRepository, 'findWithMedia'>;
   mediaLoadClient: Pick<MediaLoadClientService, 'getInventory' | 'removeStorageWithResult'>;
+  /** The server's data folder, holding its database and backups; unmeasured when absent. */
+  dataDir?: string;
+  /** The server database, for its table-by-table breakdown. */
+  database?: Pick<Database, 'describeSpace'>;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -73,14 +86,64 @@ function describeMedia(
 export class StorageInventoryService {
   private readonly contentSources: StorageInventoryServiceOptions['contentSources'];
   private readonly mediaLoadClient: StorageInventoryServiceOptions['mediaLoadClient'];
+  private readonly dataDir: string | undefined;
+  private readonly database: StorageInventoryServiceOptions['database'];
 
-  constructor({ contentSources, mediaLoadClient }: StorageInventoryServiceOptions) {
+  constructor({
+    contentSources,
+    mediaLoadClient,
+    dataDir,
+    database,
+  }: StorageInventoryServiceOptions) {
     this.contentSources = contentSources;
     this.mediaLoadClient = mediaLoadClient;
+    this.dataDir = dataDir;
+    this.database = database;
+  }
+
+  /** The server database table by table; null when the service has no database. */
+  async describeDatabase(): Promise<StorageDatabaseSpace | null> {
+    return this.database ? this.database.describeSpace() : null;
+  }
+
+  /**
+   * The server's database and its backups, then media-load's when it reports it, each marked
+   * with whether it shares the downloads' disk (by device id; assumed when either is unknown).
+   */
+  private async databases(inventory: StorageInventory) {
+    const downloads = inventory.filesystem?.device;
+    const onDownloadsDisk = (device: number | null | undefined) =>
+      downloads === undefined || device === null || device === undefined || device === downloads;
+    const databases: StorageDatabaseView[] = [];
+    if (this.dataDir) {
+      const [server, backups, device] = await Promise.all([
+        sqliteFileBytes(path.join(this.dataDir, 'database.sqlite')),
+        matchingFilesBytes(path.join(this.dataDir, 'backups'), BACKUP_FILE_PATTERN),
+        stat(this.dataDir).then(
+          found => found.dev,
+          () => null
+        ),
+      ]);
+      const shared = onDownloadsDisk(device);
+      if (server !== null)
+        databases.push({ kind: 'server', bytes: server, files: 1, onDownloadsDisk: shared });
+      if (backups.files > 0)
+        databases.push({ kind: 'backups', ...backups, onDownloadsDisk: shared });
+    }
+    // Older media-load versions don't report it
+    if (typeof inventory.databaseBytes === 'number')
+      databases.push({
+        kind: 'media-load',
+        bytes: inventory.databaseBytes,
+        files: 1,
+        onDownloadsDisk: onDownloadsDisk(inventory.databaseDevice),
+      });
+    return databases;
   }
 
   async getInventory(): Promise<StorageInventoryResponse> {
     const inventory = await this.mediaLoadClient.getInventory();
+    const databases = await this.databases(inventory);
     const sources = new Map(
       (await this.contentSources.findWithMedia(inventory.items.map(item => item.sourceId))).map(
         source => [source.id, source]
@@ -111,6 +174,7 @@ export class StorageInventoryService {
         reservedBytes: inventory.reservedBytes,
         chargedBytes: inventory.chargedBytes,
         filesystem: inventory.filesystem,
+        databases,
       },
       // Largest charge first (the service's order), then by title.
       items: items.sort(
@@ -120,6 +184,11 @@ export class StorageInventoryService {
           a.title.localeCompare(b.title)
       ),
     };
+  }
+
+  /** Delete the server database's backups; none without a data folder. */
+  async removeBackups(): Promise<{ files: number; bytes: number }> {
+    return this.dataDir ? deleteBackups(this.dataDir) : { files: 0, bytes: 0 };
   }
 
   async remove(sourceId: number): Promise<StorageRemovalStatus> {

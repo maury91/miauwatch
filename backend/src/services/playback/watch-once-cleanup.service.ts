@@ -12,7 +12,8 @@ export interface WatchOnceCleanupOptions {
   grants: Pick<PlaybackGrantRepository, 'deleteByIds' | 'findAllForSource' | 'findWatchOnceGrants'>;
   progress: Pick<ProgressRepository, 'findByKey'>;
   watchOnce: Pick<WatchOnceService, 'hasInFlight' | 'hasSiblingVideoFiles' | 'release'>;
-  abandonedHours: number;
+  /** Read on every sweep, so a saved setting applies without a restart. */
+  abandonedHours: number | (() => number);
   now?: () => Date;
 }
 
@@ -21,20 +22,22 @@ export class WatchOnceCleanupService {
   private readonly grants: WatchOnceCleanupOptions['grants'];
   private readonly progress: WatchOnceCleanupOptions['progress'];
   private readonly watchOnce: WatchOnceCleanupOptions['watchOnce'];
-  private readonly abandonedMs: number;
+  private readonly abandonedHours: () => number;
   private readonly now: () => Date;
 
   constructor(options: WatchOnceCleanupOptions) {
     this.grants = options.grants;
     this.progress = options.progress;
     this.watchOnce = options.watchOnce;
-    this.abandonedMs = options.abandonedHours * 3_600_000;
+    const { abandonedHours } = options;
+    this.abandonedHours =
+      typeof abandonedHours === 'function' ? abandonedHours : () => abandonedHours;
     this.now = options.now ?? (() => new Date());
   }
 
   async cleanup(): Promise<void> {
     const now = this.now();
-    const cutoff = new Date(now.getTime() - this.abandonedMs);
+    const cutoff = new Date(now.getTime() - this.abandonedHours() * 3_600_000);
     let afterId = 0;
     for (;;) {
       const batch = await this.grants.findWatchOnceGrants(afterId, WATCH_ONCE_SWEEP_BATCH);

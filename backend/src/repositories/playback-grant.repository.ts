@@ -2,6 +2,7 @@ import type { Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
+import { sqliteTime } from '@utils/sqlite-time.util';
 
 /** Same batch size in the repository query and the sweep loop. */
 export const WATCH_ONCE_SWEEP_BATCH = 500;
@@ -74,6 +75,16 @@ export class PlaybackGrantRepository {
       .createQueryBuilder('grant')
       .where('grant.sourceId = :sourceId', { sourceId })
       .getMany();
+  }
+
+  /** When each source was last granted for playback, as epoch ms; sources never granted are left out. */
+  async findLatestBySource(sourceIds: number[]): Promise<Map<number, number>> {
+    const rows: Array<{ sourceId: number; at: string }> = await this.repository.query(
+      `SELECT sourceId, MAX(createdAt) AS at FROM playback_grant
+       WHERE sourceId IN (SELECT value FROM json_each(?)) GROUP BY sourceId`,
+      [JSON.stringify(sourceIds)]
+    );
+    return new Map(rows.map(({ sourceId, at }) => [sourceId, sqliteTime(at)]));
   }
 
   /** Watch-once grants, including expired ones, in id order so the sweep can page through them. */

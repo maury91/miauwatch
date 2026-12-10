@@ -3,16 +3,17 @@ import { useConfigForm } from '@pages/config/hooks/useConfigForm';
 import { t } from '@shared/i18n';
 import { useCallback, useMemo, useState } from 'react';
 
-import { parseSize, STORAGE_SETTINGS_GROUP, storageSettingEntries } from './storageSettingsFields';
+import { parseSize, STORAGE_SETTINGS_GROUPS, storageSettingEntries } from './storageSettingsFields';
 
 export type StorageSettingsOutcome =
   | { tone: 'success'; message: string }
   | { tone: 'danger'; message: string };
 
 /**
- * Media-load's storage settings as a form: the stored values, edits not saved yet, and saving
- * them. Only these keys are sent; media-load keeps its other settings as they are and applies
- * these without a restart.
+ * The storage settings as a form: the stored values, edits not saved yet, and saving them. They
+ * span media-load's group and the backend's source group; each group with changes is saved in
+ * turn, with only these keys sent. Both keep their other settings and apply these without a
+ * restart.
  */
 export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
   const config = useGetConfigQuery(undefined);
@@ -20,7 +21,11 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
   const entries = useMemo(() => storageSettingEntries(config.data ?? []), [config.data]);
   const form = useConfigForm(entries);
   const [outcome, setOutcome] = useState<StorageSettingsOutcome | null>(null);
-  const hasChanges = form.dirtyServices.has(STORAGE_SETTINGS_GROUP);
+  const dirtyGroups = useMemo(
+    () => STORAGE_SETTINGS_GROUPS.filter(group => form.dirtyServices.has(group)),
+    [form.dirtyServices]
+  );
+  const hasChanges = dirtyGroups.length > 0;
   const { handleChange, getServiceEntries, markServiceSaved } = form;
 
   const change = useCallback(
@@ -33,30 +38,30 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
 
   const save = useCallback(async () => {
     setOutcome(null);
-    const submitted = getServiceEntries(STORAGE_SETTINGS_GROUP);
-    const response = await saveServiceConfig({
-      service: STORAGE_SETTINGS_GROUP,
-      entries: submitted,
-    });
-    const result = 'data' in response ? response.data : undefined;
-    if (result?.success) {
+    // One group at a time: a failure stops before the next, and the saved ones stay saved
+    for (const group of dirtyGroups) {
+      const submitted = getServiceEntries(group);
+      const response = await saveServiceConfig({ service: group, entries: submitted });
+      const result = 'data' in response ? response.data : undefined;
+      if (!result?.success) {
+        const invalid = result?.invalidKeys ?? [];
+        const failures = (result?.services ?? []).filter(item => !item.success);
+        setOutcome({
+          tone: 'danger',
+          message: invalid.length
+            ? t('storage.checkValues', { keys: invalid.join(', ') })
+            : failures.length
+              ? failures.map(item => item.message).join(' · ')
+              : t('storage.saveFailed'),
+        });
+        return;
+      }
       // Edits made while it was saving stay to be saved
-      markServiceSaved(STORAGE_SETTINGS_GROUP, submitted);
-      setOutcome({ tone: 'success', message: t('storage.saved') });
-      onSaved?.();
-      return;
+      markServiceSaved(group, submitted);
     }
-    const invalid = result?.invalidKeys ?? [];
-    const failures = (result?.services ?? []).filter(item => !item.success);
-    setOutcome({
-      tone: 'danger',
-      message: invalid.length
-        ? t('storage.checkValues', { keys: invalid.join(', ') })
-        : failures.length
-          ? failures.map(item => item.message).join(' · ')
-          : t('storage.saveFailed'),
-    });
-  }, [getServiceEntries, markServiceSaved, onSaved, saveServiceConfig]);
+    setOutcome({ tone: 'success', message: t('storage.saved') });
+    onSaved?.();
+  }, [dirtyGroups, getServiceEntries, markServiceSaved, onSaved, saveServiceConfig]);
 
   return {
     entries,

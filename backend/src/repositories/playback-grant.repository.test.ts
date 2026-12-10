@@ -40,6 +40,16 @@ describe('PlaybackGrantRepository', () => {
       ...overrides,
     });
 
+  it('findLatestBySource returns when each source was last granted', async () => {
+    await createGrant('1', 'user-1', { sourceId: 7, createdAt: new Date('2026-11-20T10:00:00Z') });
+    await createGrant('2', 'user-2', { sourceId: 7, createdAt: new Date('2026-11-28T10:00:00Z') });
+    await createGrant('3', 'user-1', { sourceId: 8, createdAt: new Date('2026-11-01T10:00:00Z') });
+
+    expect(await database.getPlaybackGrantRepository().findLatestBySource([7, 9])).toEqual(
+      new Map([[7, Date.parse('2026-11-28T10:00:00Z')]])
+    );
+  });
+
   it('findWatchOnceForCompletion returns the newest active grant for the playable', async () => {
     await createGrant('1', 'user-1', { createdAt: new Date('2026-11-28T00:00:00Z') });
     const newest = await createGrant('2', 'user-1', {

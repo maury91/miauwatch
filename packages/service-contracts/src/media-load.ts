@@ -192,6 +192,13 @@ export interface StorageItem {
   transfer?: TransferState;
   /** Of `allocatedBytes`, what the storage's TV remuxes hold. Since 1.2. */
   remuxBytes?: number;
+  /**
+   * When the storage was last used, as an ISO date: the latest stream starting or ending, read
+   * or write; null if never. Since 1.4.
+   */
+  lastActiveAt?: string | null;
+  /** The kinds of the storage's live claims, each once. Since 1.4. */
+  claimKinds?: ClaimKind[];
 }
 
 export interface StorageInventory {
@@ -200,11 +207,20 @@ export interface StorageInventory {
   storageBudgetBytes: number;
   reservedBytes: number;
   chargedBytes: number;
-  filesystem: { totalBytes: number; freeBytes: number } | null;
+  /** The disk holding the downloads; `device` (since 1.4) is its id (`st_dev`). */
+  filesystem: { totalBytes: number; freeBytes: number; device?: number } | null;
+  /** Media-load's own database on disk (with its write-ahead log); null if unmeasured. Since 1.3. */
+  databaseBytes?: number | null;
+  /** The id (`st_dev`) of the disk holding media-load's database; null if unknown. Since 1.4. */
+  databaseDevice?: number | null;
 }
 
+/**
+ * `claimed`: the removal named the claim kinds it may ignore (`allowClaims`) and the storage has
+ * another live claim. Since 1.4.
+ */
 export type StorageRemovalResult =
-  | { status: 'active_playback' | 'cleanup_failed' | 'not_found' }
+  | { status: 'active_playback' | 'claimed' | 'cleanup_failed' | 'not_found' }
   | { status: 'removed'; bytes: number };
 
 type SourceInput = { sourceId: number };
@@ -333,7 +349,7 @@ export interface RemuxStatus {
 /** A remux file name that is not part of the remux. */
 export type RemuxReadError = MediaLoadError | 'remux_not_found';
 
-export const mediaLoad = contract('media-load', '1.3', {
+export const mediaLoad = contract('media-load', '1.4', {
   /**
    * The key that encrypts media and the service's records (the backend's `SOURCE_SECURITY_KEY`).
    * The host sends it on every connection, before the configuration; engine calls wait for it.
@@ -402,7 +418,12 @@ export const mediaLoad = contract('media-load', '1.3', {
   >({
     since: 3,
   }),
-  removeStorage: call<SourceInput, StorageRemovalResult>(),
+  /**
+   * Remove a source's storage. With `allowClaims` (since 1.4), only when its live claims are all
+   * of those kinds, checked as it is removed: a cleanup working from an older inventory must not
+   * take storage someone started to use since.
+   */
+  removeStorage: call<SourceInput & { allowClaims?: ClaimKind[] }, StorageRemovalResult>(),
 
   /** The verified pieces of stored sources; `piecesChanged` reports every change after this. */
   storageBitfields: call<{ sourceIds: number[] }, StorageBitfield[]>({ since: 1 }),

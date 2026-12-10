@@ -30,9 +30,12 @@ import {
   type StorageFileClaim,
 } from './types';
 
-export type StorageRemovalResult =
+/** What removing a storage did, the claim check aside. */
+type RemovalOutcome =
   | { status: 'active_playback' | 'cleanup_failed' | 'not_found' }
   | { status: 'removed'; bytes: number };
+
+export type StorageRemovalResult = RemovalOutcome | { status: 'claimed' };
 
 export type StorageReclaimResult =
   | { status: 'active_playback' | 'cleanup_failed' | 'kept_last' | 'not_found' | 'nothing' }
@@ -86,12 +89,13 @@ function chargeOf(
 }
 
 export interface StorageInventory {
-  items: Array<Storage & { requestedFiles: string[] }>;
+  items: Array<Storage & { requestedFiles: string[]; claimKinds: ClaimKind[] }>;
   physicalBytes: number | null;
   storageBudgetBytes: number;
   reservedBytes: number;
   chargedBytes: number;
-  filesystem: { totalBytes: number; freeBytes: number } | null;
+  /** The disk holding the downloads; `device` is its id (`st_dev`). */
+  filesystem: { totalBytes: number; freeBytes: number; device?: number } | null;
 }
 
 /**
@@ -571,13 +575,27 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     return result.status === 'removed' ? result.bytes : 0;
   }
 
-  async removeStorageWithResult(sourceId: number): Promise<StorageRemovalResult> {
+  /**
+   * Remove a source's storage unless it is playing. With `allowClaims`, also unless it has a
+   * live claim of another kind; claims are written under the same source lock.
+   */
+  async removeStorageWithResult(
+    sourceId: number,
+    allowClaims?: readonly ClaimKind[]
+  ): Promise<StorageRemovalResult> {
     return this.withSourceLock(sourceId, () =>
-      this.withAdmissionLock(sourceId, () => this.removeStorageLocked(sourceId))
+      this.withAdmissionLock(sourceId, async () => {
+        if (allowClaims) {
+          const storage = await this.storageRepository.findBySourceIdWithRelation(sourceId);
+          const live = storage ? await this.storageFiles.findLiveClaims(storage.id) : [];
+          if (live.some(claim => !allowClaims.includes(claim.kind))) return { status: 'claimed' };
+        }
+        return this.removeStorageLocked(sourceId);
+      })
     );
   }
 
-  private async removeStorageLocked(sourceId: number): Promise<StorageRemovalResult> {
+  private async removeStorageLocked(sourceId: number): Promise<RemovalOutcome> {
     const storage = await this.storageRepository.findBySourceIdWithRelation(sourceId);
     if (!storage) {
       logger.warn('StorageService', `Storage record not found for movie source ${sourceId}`);
@@ -856,21 +874,30 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   async getInventory(): Promise<StorageInventory> {
     const storages = await this.storageRepository.findAll();
     const claimed = new Map<number, Set<string>>();
+    const kinds = new Map<number, Set<ClaimKind>>();
     for (const claim of await this.storageFiles.findLiveClaims()) {
       const paths = claimed.get(claim.storageId) ?? new Set<string>();
       paths.add(claim.path);
       claimed.set(claim.storageId, paths);
+      const storageKinds = kinds.get(claim.storageId) ?? new Set<ClaimKind>();
+      storageKinds.add(claim.kind);
+      kinds.set(claim.storageId, storageKinds);
     }
     const items = storages.map(storage =>
-      Object.assign(storage, { requestedFiles: [...(claimed.get(storage.id) ?? [])] })
+      Object.assign(storage, {
+        requestedFiles: [...(claimed.get(storage.id) ?? [])],
+        claimKinds: [...(kinds.get(storage.id) ?? [])],
+      })
     );
 
-    let filesystem: { totalBytes: number; freeBytes: number } | null = null;
+    let filesystem: StorageInventory['filesystem'] = null;
     try {
-      const result = await statfs(this.config.getOrThrow('DOWNLOAD_PATH'));
+      const downloadPath = this.config.getOrThrow('DOWNLOAD_PATH');
+      const [result, { dev }] = await Promise.all([statfs(downloadPath), stat(downloadPath)]);
       filesystem = {
         totalBytes: Number(BigInt(result.blocks) * BigInt(result.bsize)),
         freeBytes: Number(BigInt(result.bavail) * BigInt(result.bsize)),
+        device: dev,
       };
     } catch {
       filesystem = null;
@@ -927,6 +954,11 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         measured?.remux ?? storage.remuxBytes ?? 0
       );
     });
+  }
+
+  /** The storages still holding a reservation, with their sources. */
+  findReservedStorages(): Promise<Storage[]> {
+    return this.storageRepository.findReserved();
   }
 
   async setPlaybackActive(sourceId: number, active: boolean): Promise<boolean> {
