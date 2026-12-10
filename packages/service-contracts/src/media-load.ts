@@ -207,8 +207,16 @@ export interface StorageInventory {
   storageBudgetBytes: number;
   reservedBytes: number;
   chargedBytes: number;
-  /** The disk holding the downloads; `device` (since 1.4) is its id (`st_dev`). */
-  filesystem: { totalBytes: number; freeBytes: number; device?: number } | null;
+  /**
+   * The disk holding the downloads; `device` (since 1.4) is its id (`st_dev`), and `host` (since
+   * 1.4) the running kernel's boot id, null if unknown: device ids only compare on one host.
+   */
+  filesystem: {
+    totalBytes: number;
+    freeBytes: number;
+    device?: number;
+    host?: string | null;
+  } | null;
   /** Media-load's own database on disk (with its write-ahead log); null if unmeasured. Since 1.3. */
   databaseBytes?: number | null;
   /** The id (`st_dev`) of the disk holding media-load's database; null if unknown. Since 1.4. */
@@ -217,10 +225,13 @@ export interface StorageInventory {
 
 /**
  * `claimed`: the removal named the claim kinds it may ignore (`allowClaims`) and the storage has
- * another live claim. Since 1.4.
+ * another live claim. `recently_used`: the removal named a time (`unusedSince`) and the storage
+ * was used after it. Both since 1.4.
  */
 export type StorageRemovalResult =
-  | { status: 'active_playback' | 'claimed' | 'cleanup_failed' | 'not_found' }
+  | {
+      status: 'active_playback' | 'claimed' | 'recently_used' | 'cleanup_failed' | 'not_found';
+    }
   | { status: 'removed'; bytes: number };
 
 type SourceInput = { sourceId: number };
@@ -420,10 +431,14 @@ export const mediaLoad = contract('media-load', '1.4', {
   }),
   /**
    * Remove a source's storage. With `allowClaims` (since 1.4), only when its live claims are all
-   * of those kinds, checked as it is removed: a cleanup working from an older inventory must not
-   * take storage someone started to use since.
+   * of those kinds; with `unusedSince` (an ISO date, since 1.4), only when it was not used
+   * after it (its `lastActiveAt`). Both are checked as it is removed: a cleanup working from an
+   * older inventory must not take storage someone started to use since.
    */
-  removeStorage: call<SourceInput & { allowClaims?: ClaimKind[] }, StorageRemovalResult>(),
+  removeStorage: call<
+    SourceInput & { allowClaims?: ClaimKind[]; unusedSince?: string },
+    StorageRemovalResult
+  >(),
 
   /** The verified pieces of stored sources; `piecesChanged` reports every change after this. */
   storageBitfields: call<{ sourceIds: number[] }, StorageBitfield[]>({ since: 1 }),

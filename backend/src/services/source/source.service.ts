@@ -163,6 +163,8 @@ export interface SourceServiceOptions {
   backgroundJobs: BackgroundJobService;
   notifications: NotificationService;
   availability: SourceAvailabilityService;
+  /** media-load's downloads, whose sources keep their torrent files when files are pruned. */
+  storage?: { getInventory(): Promise<{ items: Array<{ sourceId: number }> }> };
   /** The title's names in the server's other languages; searches use the mirror's title alone without it. */
   searchTitles?: Pick<SearchTitlesService, 'titlesFor'>;
   /** Estimates release languages; without it, sources are stored without estimates. */
@@ -209,6 +211,7 @@ export class SourceService {
   private readonly searchTitles?: Pick<SearchTitlesService, 'titlesFor'>;
   private readonly releaseLanguages?: ReleaseLanguageService;
   private readonly providerStats?: ProviderLanguageStatsService;
+  private readonly storage?: SourceServiceOptions['storage'];
 
   constructor({
     db,
@@ -222,7 +225,9 @@ export class SourceService {
     searchTitles,
     releaseLanguages,
     providerStats,
+    storage,
   }: SourceServiceOptions) {
+    this.storage = storage;
     this.peers = peers;
     this.sourcesClient = sourcesClient;
     this.magnetService = magnetService;
@@ -1105,7 +1110,14 @@ export class SourceService {
    * Returns how many were dropped.
    */
   public async pruneSourceFiles(): Promise<number> {
-    const cleared = await this.contentSourceRepository.dropSurplusFiles(await this.fileQuota());
+    // A download's source keeps its file; without the list, nothing is dropped this time.
+    const stored = this.storage
+      ? (await this.storage.getInventory()).items.map(item => item.sourceId)
+      : [];
+    const cleared = await this.contentSourceRepository.dropSurplusFiles(
+      await this.fileQuota(),
+      stored
+    );
     if (cleared) logger.info('SourceService', `Dropped ${cleared} surplus torrent files`);
     return cleared;
   }

@@ -21,7 +21,9 @@ export class PlaybackGrantRepository {
         'expiresAt' | 'keyHash' | 'playableKey' | 'playableKind' | 'sourceId' | 'userId'
       >
   ): Promise<PlaybackGrant> {
-    return this.repository.save(this.repository.create(grant));
+    // Set here, not by the column default, which keeps whole seconds: grants created within the
+    // same second still order by creation.
+    return this.repository.save(this.repository.create({ createdAt: new Date(), ...grant }));
   }
 
   async findActiveByHash(keyHash: string, now = new Date()): Promise<PlaybackGrant | null> {
@@ -32,12 +34,14 @@ export class PlaybackGrantRepository {
       .getOne();
   }
 
-  /** The newest still-valid watch-once grant for a playable, used to release storage on completion. */
+  /**
+   * The newest watch-once grant for a playable, used to release storage on completion. Expired
+   * ones count: a viewer may finish a title after its grant ran out.
+   */
   async findWatchOnceForCompletion(
     userId: string,
     playableKind: PlaybackGrant['playableKind'],
-    playableKey: string,
-    now: Date
+    playableKey: string
   ): Promise<PlaybackGrant | null> {
     return this.repository
       .createQueryBuilder('grant')
@@ -45,7 +49,6 @@ export class PlaybackGrantRepository {
       .andWhere('grant.playableKind = :playableKind', { playableKind })
       .andWhere('grant.playableKey = :playableKey', { playableKey })
       .andWhere('grant.watchOnce = :watchOnce', { watchOnce: true })
-      .andWhere('grant.expiresAt > :now', { now })
       .orderBy('grant.createdAt', 'DESC')
       .addOrderBy('grant.id', 'DESC')
       .getOne();

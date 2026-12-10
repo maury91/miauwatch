@@ -50,17 +50,39 @@ describe('PlaybackGrantRepository', () => {
     );
   });
 
-  it('findWatchOnceForCompletion returns the newest active grant for the playable', async () => {
+  it('findWatchOnceForCompletion returns the newest grant for the playable, expired or not', async () => {
     await createGrant('1', 'user-1', { createdAt: new Date('2026-11-28T00:00:00Z') });
     const newest = await createGrant('2', 'user-1', {
       createdAt: new Date('2026-11-29T00:00:00Z'),
+      expiresAt: new Date(now.getTime() - 1),
     });
 
     await expect(
-      database
-        .getPlaybackGrantRepository()
-        .findWatchOnceForCompletion('user-1', 'movie', 'm:1', now)
+      database.getPlaybackGrantRepository().findWatchOnceForCompletion('user-1', 'movie', 'm:1')
     ).resolves.toMatchObject({ id: newest.id });
+  });
+
+  it('orders grants created within the same second by creation', async () => {
+    const repository = database.getPlaybackGrantRepository();
+    const base = { expiresAt: now, playableKey: 'm:1', playableKind: 'movie' as const };
+    await repository.create({
+      ...base,
+      keyHash: 'a',
+      sourceId: 1,
+      userId: 'user-1',
+      watchOnce: true,
+    });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const later = await repository.create({
+      ...base,
+      keyHash: 'b',
+      sourceId: 2,
+      userId: 'user-1',
+      watchOnce: true,
+    });
+    await expect(
+      repository.findWatchOnceForCompletion('user-1', 'movie', 'm:1')
+    ).resolves.toMatchObject({ id: later.id });
   });
 
   it('findActiveForCompletion returns the user active grants for a playable on one source', async () => {

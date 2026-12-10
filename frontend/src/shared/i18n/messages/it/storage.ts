@@ -132,7 +132,7 @@ export const storage: Translation<typeof english> = {
   'storage.tableUnused': '{size} inutilizzati',
   'storage.field.DUPLICATE_DOWNLOAD_GRACE': 'Elimina le copie in più dopo',
   'storage.duplicateGraceDescription':
-    'Quando un film o un episodio è stato scaricato più volte e una copia è completa, Miauwatch tiene la copia riprodotta per ultima ed elimina le altre quando nessuno le usa da così tanto tempo.',
+    'Quando un film o un episodio è stato scaricato più volte e una copia è completa, Miauwatch tiene la copia completa riprodotta per ultima ed elimina le altre quando nessuno le usa da così tanto tempo.',
   'storage.field.DOWNLOAD_ABANDONED_AFTER': 'Elimina i download non guardati dopo',
   'storage.abandonedDescription':
     'Un download viene eliminato quando nessuno ha riprodotto nessuno dei suoi titoli, o nessun episodio della sua serie, da così tanto tempo. I download dei titoli in una watchlist restano.',
@@ -143,7 +143,7 @@ export const storage: Translation<typeof english> = {
   'storage.field.SOURCE_FILES_NOT_STARTED': 'File torrent per i titoli non iniziati',
   'storage.field.SOURCE_FILES_UNLIKELY': 'File torrent per gli altri titoli',
   'storage.sourceFilesDescription.SOURCE_FILES_ENGAGED':
-    'Quante delle fonti migliori conservano il file torrent per i film e gli episodi riprodotti negli ultimi 30 giorni, i prossimi episodi delle serie in visione e ciò che gli utenti hanno salvato nella loro watchlist. Le altre lo scaricano di nuovo quando vengono riprodotte, il che richiede qualche secondo.',
+    'Quante delle fonti migliori conservano il file torrent per i film e gli episodi riprodotti negli ultimi 30 giorni e non ancora finiti, i prossimi episodi delle serie in visione e ciò che gli utenti hanno salvato nella loro watchlist. Le altre lo scaricano di nuovo quando vengono riprodotte, il che richiede qualche secondo.',
   'storage.sourceFilesDescription.SOURCE_FILES_NOT_STARTED':
     'Quante delle fonti migliori conservano il file torrent per i film e gli episodi che nessuno ha iniziato ma che qualcuno potrebbe guardare: quelli nelle liste, gli episodi successivi di una serie in visione e i titoli lasciati a metà da più di 30 giorni.',
   'storage.sourceFilesDescription.SOURCE_FILES_UNLIKELY':

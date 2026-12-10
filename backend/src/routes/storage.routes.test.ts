@@ -16,7 +16,8 @@ import { createStorageRoutes } from './storage.routes';
 const setupTest = (
   role: UserRole | null = UserRole.ADMIN,
   dataDir?: string,
-  describeSpace?: jest.Mock
+  describeSpace?: jest.Mock,
+  bootIdPath?: string
 ) => {
   const storage = {
     sourceId: 2,
@@ -81,6 +82,7 @@ const setupTest = (
         contentSources: contentSourceRepository as unknown as ContentSourceRepository,
         dataDir,
         database: describeSpace ? { describeSpace } : undefined,
+        bootIdPath,
       }),
     })
   );
@@ -191,6 +193,31 @@ describe('storage routes', () => {
         ['server', true],
         ['backups', true],
         ['media-load', false],
+      ]);
+
+      // On another host the same device id is another disk.
+      const bootId = path.join(dataDir, 'boot_id');
+      await writeFile(bootId, 'host-a\n');
+      const remote = setupTest(UserRole.ADMIN, dataDir, undefined, bootId);
+      remote.mediaLoadClient.getInventory.mockResolvedValueOnce({
+        items: [],
+        physicalBytes: 0,
+        storageBudgetBytes: 1000,
+        reservedBytes: 0,
+        chargedBytes: 0,
+        filesystem: { totalBytes: 10_000, freeBytes: 5000, device: dev, host: 'host-b' },
+        databaseBytes: 512,
+        databaseDevice: dev,
+      });
+      const elsewhere = (await (await remote.app.request('/storage')).json()) as {
+        summary: { databases: Array<{ kind: string; onDownloadsDisk: boolean }> };
+      };
+      expect(
+        elsewhere.summary.databases.map(({ kind, onDownloadsDisk }) => [kind, onDownloadsDisk])
+      ).toEqual([
+        ['server', false],
+        ['backups', false],
+        ['media-load', true],
       ]);
     } finally {
       await rm(dataDir, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import type { StorageInventory } from '@miauwatch/service-contracts';
-import { stat } from 'fs/promises';
+import { readFile, stat } from 'fs/promises';
 import path from 'path';
 
 import type { Database } from '@database/database';
@@ -29,6 +29,8 @@ export interface StorageInventoryServiceOptions {
   dataDir?: string;
   /** The server database, for its table-by-table breakdown. */
   database?: Pick<Database, 'describeSpace'>;
+  /** Where the running kernel's boot id is read, to tell whether media-load shares this host. */
+  bootIdPath?: string;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -88,13 +90,16 @@ export class StorageInventoryService {
   private readonly mediaLoadClient: StorageInventoryServiceOptions['mediaLoadClient'];
   private readonly dataDir: string | undefined;
   private readonly database: StorageInventoryServiceOptions['database'];
+  private readonly bootIdPath: string;
 
   constructor({
     contentSources,
     mediaLoadClient,
     dataDir,
     database,
+    bootIdPath = '/proc/sys/kernel/random/boot_id',
   }: StorageInventoryServiceOptions) {
+    this.bootIdPath = bootIdPath;
     this.contentSources = contentSources;
     this.mediaLoadClient = mediaLoadClient;
     this.dataDir = dataDir;
@@ -109,6 +114,8 @@ export class StorageInventoryService {
   /**
    * The server's database and its backups, then media-load's when it reports it, each marked
    * with whether it shares the downloads' disk (by device id; assumed when either is unknown).
+   * Device ids only compare on one host: the server's are not on the downloads' disk when
+   * media-load runs on another host (by boot id).
    */
   private async databases(inventory: StorageInventory) {
     const downloads = inventory.filesystem?.device;
@@ -116,15 +123,21 @@ export class StorageInventoryService {
       downloads === undefined || device === null || device === undefined || device === downloads;
     const databases: StorageDatabaseView[] = [];
     if (this.dataDir) {
-      const [server, backups, device] = await Promise.all([
+      const [server, backups, device, host] = await Promise.all([
         sqliteFileBytes(path.join(this.dataDir, 'database.sqlite')),
         matchingFilesBytes(path.join(this.dataDir, 'backups'), BACKUP_FILE_PATTERN),
         stat(this.dataDir).then(
           found => found.dev,
           () => null
         ),
+        readFile(this.bootIdPath, 'utf8').then(
+          id => id.trim() || null,
+          () => null
+        ),
       ]);
-      const shared = onDownloadsDisk(device);
+      const remoteHost = inventory.filesystem?.host;
+      const otherHost = Boolean(host && remoteHost && host !== remoteHost);
+      const shared = !otherHost && onDownloadsDisk(device);
       if (server !== null)
         databases.push({ kind: 'server', bytes: server, files: 1, onDownloadsDisk: shared });
       if (backups.files > 0)

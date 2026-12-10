@@ -51,8 +51,7 @@ export class ProgressService {
         const grant = await this.grants.findWatchOnceForCompletion(
           userId,
           update.playable.kind,
-          key,
-          now
+          key
         );
         if (grant) {
           // A leave-and-return playback creates a second grant on this source; consume those
@@ -93,7 +92,10 @@ export class ProgressService {
           // active grant may belong to a still-streaming session (a leave-and-return or a
           // second tab); deleting it would 401 that player. The sweep reclaims those once
           // they expire.
-          const consumed: PlaybackGrant[] = keepMarker ? [] : userGrants;
+          // The matched grant goes too, though it may have expired (and so not be among them).
+          const consumed: PlaybackGrant[] = keepMarker
+            ? []
+            : [grant, ...userGrants.filter(other => other.id !== grant.id)];
           if (consumed.length) await this.grants.deleteByIds(consumed.map(other => other.id));
         }
       } catch (error) {

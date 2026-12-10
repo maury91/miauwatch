@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readdir, rm, stat, statfs, unlink } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import { EventEmitter } from 'events';
@@ -19,6 +19,9 @@ import { logger } from '../lib/logger';
 import type { StorageRepository } from './storage.repository';
 import type { StorageFileRepository } from './storage-file.repository';
 import { StorageImporter } from './storage-import';
+
+/** The running kernel's boot id (Linux): containers on one host share it. */
+const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
 import {
   CLAIM_RANK,
   type ClaimInput,
@@ -35,7 +38,7 @@ type RemovalOutcome =
   | { status: 'active_playback' | 'cleanup_failed' | 'not_found' }
   | { status: 'removed'; bytes: number };
 
-export type StorageRemovalResult = RemovalOutcome | { status: 'claimed' };
+export type StorageRemovalResult = RemovalOutcome | { status: 'claimed' | 'recently_used' };
 
 export type StorageReclaimResult =
   | { status: 'active_playback' | 'cleanup_failed' | 'kept_last' | 'not_found' | 'nothing' }
@@ -94,8 +97,13 @@ export interface StorageInventory {
   storageBudgetBytes: number;
   reservedBytes: number;
   chargedBytes: number;
-  /** The disk holding the downloads; `device` is its id (`st_dev`). */
-  filesystem: { totalBytes: number; freeBytes: number; device?: number } | null;
+  /** The disk holding the downloads; `device` is its id (`st_dev`), on the host `host` (boot id). */
+  filesystem: {
+    totalBytes: number;
+    freeBytes: number;
+    device?: number;
+    host?: string | null;
+  } | null;
 }
 
 /**
@@ -303,18 +311,24 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
           await this.assertCapacity(delta, speculative);
         }
 
-        if (current) {
-          await this.storageRepository.update(current.id, {
-            reservedBytes: nextReservation,
-            lastInterestAt: new Date(),
-          });
-          if (claim) await this.storageFiles.upsertClaim(current.id, claim.path, claim.input);
-          return (await this.storageRepository.findBySourceId(sourceId)) ?? current;
-        }
+        // A removal checks the claims under this lock (it holds no global admission), so the row
+        // is read again here: one removed while space was made is created anew, and a claim
+        // recorded here is never on a row a removal has already judged unclaimed.
+        return await this.withAdmissionLock(sourceId, async () => {
+          const latest = await this.storageRepository.findBySourceId(sourceId);
+          if (latest) {
+            await this.storageRepository.update(latest.id, {
+              reservedBytes: Math.max(latest.reservedBytes ?? 0, reservation),
+              lastInterestAt: new Date(),
+            });
+            if (claim) await this.storageFiles.upsertClaim(latest.id, claim.path, claim.input);
+            return (await this.storageRepository.findBySourceId(sourceId)) ?? latest;
+          }
 
-        const created = await this.storageRepository.create(storageData);
-        if (claim) await this.storageFiles.upsertClaim(created.id, claim.path, claim.input);
-        return created;
+          const created = await this.storageRepository.create(storageData);
+          if (claim) await this.storageFiles.upsertClaim(created.id, claim.path, claim.input);
+          return created;
+        });
       });
     } finally {
       this.reselectAfterAdmission(reselects);
@@ -577,17 +591,28 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
 
   /**
    * Remove a source's storage unless it is playing. With `allowClaims`, also unless it has a
-   * live claim of another kind; claims are written under the same source lock.
+   * live claim of another kind; with `unusedSince`, also unless it was used after that time.
+   * Claims and admissions are written under the same locks.
    */
   async removeStorageWithResult(
     sourceId: number,
-    allowClaims?: readonly ClaimKind[]
+    allowClaims?: readonly ClaimKind[],
+    unusedSince?: Date
   ): Promise<StorageRemovalResult> {
     return this.withSourceLock(sourceId, () =>
       this.withAdmissionLock(sourceId, async () => {
-        if (allowClaims) {
-          const storage = await this.storageRepository.findBySourceIdWithRelation(sourceId);
-          const live = storage ? await this.storageFiles.findLiveClaims(storage.id) : [];
+        const storage =
+          allowClaims || unusedSince
+            ? await this.storageRepository.findBySourceIdWithRelation(sourceId)
+            : null;
+        if (storage && unusedSince) {
+          const used = [storage.lastInterestAt, storage.lastAccessAt, storage.lastWriteAt].some(
+            at => at instanceof Date && at.getTime() > unusedSince.getTime()
+          );
+          if (used) return { status: 'recently_used' };
+        }
+        if (storage && allowClaims) {
+          const live = await this.storageFiles.findLiveClaims(storage.id);
           if (live.some(claim => !allowClaims.includes(claim.kind))) return { status: 'claimed' };
         }
         return this.removeStorageLocked(sourceId);
@@ -893,11 +918,19 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     let filesystem: StorageInventory['filesystem'] = null;
     try {
       const downloadPath = this.config.getOrThrow('DOWNLOAD_PATH');
-      const [result, { dev }] = await Promise.all([statfs(downloadPath), stat(downloadPath)]);
+      const [result, { dev }, host] = await Promise.all([
+        statfs(downloadPath),
+        stat(downloadPath),
+        readFile(BOOT_ID_PATH, 'utf8').then(
+          id => id.trim() || null,
+          () => null
+        ),
+      ]);
       filesystem = {
         totalBytes: Number(BigInt(result.blocks) * BigInt(result.bsize)),
         freeBytes: Number(BigInt(result.bavail) * BigInt(result.bsize)),
         device: dev,
+        host,
       };
     } catch {
       filesystem = null;

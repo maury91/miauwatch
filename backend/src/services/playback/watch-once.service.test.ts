@@ -1,5 +1,6 @@
 import type { StorageRemovalResult } from '@miauwatch/service-contracts';
 
+import type { ContentSource } from '@entities/content-source.entity';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 
 import type { AudioPlaybackService, ProbeResult } from './audio-playback.service';
@@ -53,6 +54,9 @@ const setup = (overrides: Partial<WatchOnceServiceOptions> = {}) => {
       releaseClaims,
     } as unknown as MediaLoadClientService,
     audio: { probeFresh, probeFile } as unknown as AudioPlaybackService,
+    sources: {
+      findById: jest.fn(async (id: number) => ({ id, hash: 'abc' }) as unknown as ContentSource),
+    },
     clamAv: { scan },
     sleep,
     now,
@@ -369,7 +373,28 @@ describe('WatchOnceService file claims', () => {
     });
 
     await expect(service.hasSiblingVideoFiles(7)).resolves.toBe(true);
-    expect(getMediaFiles).toHaveBeenCalledWith(expect.objectContaining({ source: { id: 7 } }));
+    // The stored source, with its hash: an id alone would replace media-load's description.
+    expect(getMediaFiles).toHaveBeenCalledWith(
+      expect.objectContaining({ source: { id: 7, hash: 'abc' } })
+    );
+  });
+
+  it('keeps a source that is no longer stored', async () => {
+    const { service, getMediaFiles } = setup({ sources: { findById: jest.fn(async () => null) } });
+
+    await expect(service.hasSiblingVideoFiles(7)).resolves.toBe(true);
+    expect(getMediaFiles).not.toHaveBeenCalled();
+  });
+
+  it("keeps a source in flight until each of an owner's claims settles", async () => {
+    const { service } = setup();
+    await service.claim(target, 'owner-1');
+    await service.claim(target, 'owner-1');
+
+    service.claimSettled(target, 'owner-1');
+    expect(service.hasInFlight(7)).toBe(true);
+    service.claimSettled(target, 'owner-1');
+    expect(service.hasInFlight(7)).toBe(false);
   });
 
   it('does not treat a single video file as a season pack', async () => {

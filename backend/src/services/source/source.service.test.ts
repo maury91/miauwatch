@@ -1083,11 +1083,29 @@ describe('SourceService', () => {
     const quota = { engaged: 4, notStarted: 2, unlikely: 1, ...levels };
 
     expect(await service.pruneSourceFiles()).toBe(5);
-    expect(mockContentSourceRepository.dropSurplusFiles).toHaveBeenCalledWith(quota);
+    expect(mockContentSourceRepository.dropSurplusFiles).toHaveBeenCalledWith(quota, []);
     await service.seedSourceMetadataJobs();
     expect(mockContentSourceRepository.getNextSourcesToProcess).toHaveBeenCalledWith(2, quota);
     // The levels are read once and reused for a while.
     expect(findTitleLevels).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the files of media-load's downloads when pruning", async () => {
+    const mocks = setupTest();
+    const service = new SourceService({
+      db: mocks.mockDatabase,
+      peers: mocks.mockPeers,
+      sourcesClient: mocks.mockSourcesClient as never,
+      magnetService: mocks.mockSourceMetadataFileService,
+      config: mocks.mockConfigService,
+      ...sourceServiceDependencies(),
+      storage: { getInventory: jest.fn().mockResolvedValue({ items: [{ sourceId: 7 }] }) },
+    });
+    await service.pruneSourceFiles();
+    expect(mocks.mockContentSourceRepository.dropSurplusFiles).toHaveBeenCalledWith(
+      expect.anything(),
+      [7]
+    );
   });
 
   it('aborts a still-draining search only on service shutdown', async () => {

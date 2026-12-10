@@ -38,6 +38,7 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
 
   const save = useCallback(async () => {
     setOutcome(null);
+    let savedAny = false;
     // One group at a time: a failure stops before the next, and the saved ones stay saved
     for (const group of dirtyGroups) {
       const submitted = getServiceEntries(group);
@@ -54,10 +55,13 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
               ? failures.map(item => item.message).join(' · ')
               : t('storage.saveFailed'),
         });
+        // What did save shows on the page
+        if (savedAny) onSaved?.();
         return;
       }
       // Edits made while it was saving stay to be saved
       markServiceSaved(group, submitted);
+      savedAny = true;
     }
     setOutcome({ tone: 'success', message: t('storage.saved') });
     onSaved?.();
@@ -73,9 +77,14 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
     outcome,
     loading: config.isLoading,
     failed: Boolean(config.error) && !config.data,
-    /** The limit and playback reserve as typed, for the disk bar (null while not a size). */
+    /**
+     * The limit while edited and the playback reserve as typed, for the disk bar (null while not
+     * a size). A saved limit shows from the refreshed inventory.
+     */
     draft: {
-      limitBytes: parseSize(form.values['STORAGE_THRESHOLD']),
+      limitBytes: form.dirtyFields.has('STORAGE_THRESHOLD')
+        ? parseSize(form.values['STORAGE_THRESHOLD'])
+        : null,
       reserveBytes: parseSize(form.values['STORAGE_PLAYBACK_RESERVE']),
     },
   };

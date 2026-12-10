@@ -119,6 +119,19 @@ describe('StorageCleanupService duplicates', () => {
     ).toEqual([2]);
   });
 
+  it('a complete season pack does not stand in for its episodes', () => {
+    // The pack was played last, but its complete video may be another episode's file.
+    expect(
+      surplus(
+        [item(1), item(2)],
+        [
+          source(1, { episodes: [20, 21] }, { lastPlayedOn: '2026-12-09' }),
+          source(2, { episodes: [20] }, { lastPlayedOn: '2026-12-01' }),
+        ]
+      )
+    ).toEqual([]);
+  });
+
   it('keeps a season pack that is the only copy of one of its episodes', () => {
     const items = [item(1), item(2), item(3)];
     // Source 1 holds episodes 20 and 21; 2 and 3 are single episodes, 21 only in source 1.
@@ -266,10 +279,11 @@ describe('StorageCleanupService abandoned', () => {
     mediaLoadClient.removeStorageWithResult.mockClear();
     const { storage: defaults, mediaLoadClient: client } = service(items, sources);
     expect((await defaults.cleanup(NOW)).abandoned).toEqual({ removed: 1, bytes: 1000 });
-    // Media-load checks the claims again as it removes: the inventory may be old by then.
+    // Media-load checks the claims and the last use again as it removes: the inventory may be
+    // old by then.
     expect(client.removeStorageWithResult.mock.calls).toEqual([
-      [1, ['watched', 'watchlist']],
-      [2, ['watched']],
+      [1, ['watched', 'watchlist'], daysAgo(3)],
+      [2, ['watched'], daysAgo(14)],
     ]);
   });
 });

@@ -212,32 +212,32 @@ describe('watch-once completion', () => {
     await expect(service.update('user-1', completed)).resolves.toBeUndefined();
 
     expect(repository.upsert).toHaveBeenCalledWith('user-1', completed);
-    expect(grants.findWatchOnceForCompletion).toHaveBeenCalledWith(
-      'user-1',
-      'movie',
-      'm:123',
-      expect.any(Date)
-    );
+    expect(grants.findWatchOnceForCompletion).toHaveBeenCalledWith('user-1', 'movie', 'm:123');
     expect(grants.deleteByIds).toHaveBeenCalledWith([7]);
     expect(watchOnce.release).toHaveBeenCalledWith(42);
   });
 
-  it('consumes the user stale grants for the released source when release succeeds', async () => {
+  it("holds the source while the user's other grant for it is live", async () => {
+    // A leave-and-return playback made a second grant on this source: it holds the file too.
     const mine = watchOnceGrant();
-    const stale = { ...mine, id: 8 };
-    const { service, grants, watchOnce } = setupCompletionTest(mine, [mine], [mine, stale]);
+    const again = { ...mine, id: 8 };
+    const { service, grants, watchOnce } = setupCompletionTest(mine, [mine, again], [mine, again]);
 
     await service.update('user-1', completed);
 
-    expect(grants.findActiveForCompletion).toHaveBeenCalledWith(
-      'user-1',
-      'movie',
-      'm:123',
-      42,
-      expect.any(Date)
-    );
-    expect(grants.deleteByIds).toHaveBeenCalledWith([7, 8]);
+    expect(watchOnce.release).not.toHaveBeenCalled();
+    expect(grants.deleteByIds).not.toHaveBeenCalled();
+  });
+
+  it('releases and consumes a grant that expired before the title was finished', async () => {
+    const expired = { ...watchOnceGrant(), expiresAt: new Date('2026-01-01T00:00:00Z') };
+    // Only live grants come back as the user's: the expired one is consumed all the same.
+    const { service, grants, watchOnce } = setupCompletionTest(expired, [expired], []);
+
+    await service.update('user-1', completed);
+
     expect(watchOnce.release).toHaveBeenCalledWith(42);
+    expect(grants.deleteByIds).toHaveBeenCalledWith([7]);
   });
 
   it('leaves the user grants for other sources of the same title intact', async () => {

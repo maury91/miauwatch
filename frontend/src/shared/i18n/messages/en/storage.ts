@@ -129,7 +129,7 @@ export const storage = {
   'storage.tableUnused': '{size} unused',
   'storage.field.DUPLICATE_DOWNLOAD_GRACE': 'Delete extra copies after',
   'storage.duplicateGraceDescription':
-    'When a movie or episode is downloaded more than once and one copy is complete, Miauwatch keeps the copy played last and deletes the others once nobody has used them for this long.',
+    'When a movie or episode is downloaded more than once and one copy is complete, Miauwatch keeps the complete copy played last and deletes the others once nobody has used them for this long.',
   'storage.field.DOWNLOAD_ABANDONED_AFTER': 'Delete unwatched downloads after',
   'storage.abandonedDescription':
     'A download is deleted when nobody has played any of its titles, or any episode of its show, for this long. Downloads of titles on a watchlist stay.',
@@ -140,7 +140,7 @@ export const storage = {
   'storage.field.SOURCE_FILES_NOT_STARTED': 'Torrent files for titles not started',
   'storage.field.SOURCE_FILES_UNLIKELY': 'Torrent files for other titles',
   'storage.sourceFilesDescription.SOURCE_FILES_ENGAGED':
-    'How many of the best sources keep their torrent file for movies and episodes someone played in the last 30 days, the next episodes of the shows they watch, and what users saved to their watchlist. The others fetch theirs again when they play, which takes a few seconds.',
+    'How many of the best sources keep their torrent file for movies and episodes someone played in the last 30 days and has not finished, the next episodes of the shows they watch, and what users saved to their watchlist. The others fetch theirs again when they play, which takes a few seconds.',
   'storage.sourceFilesDescription.SOURCE_FILES_NOT_STARTED':
     'How many of the best sources keep their torrent file for movies and episodes nobody started but someone may: those in lists, later episodes of a show someone watches, and titles left unfinished more than 30 days ago.',
   'storage.sourceFilesDescription.SOURCE_FILES_UNLIKELY':

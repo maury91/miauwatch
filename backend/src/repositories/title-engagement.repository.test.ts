@@ -176,6 +176,18 @@ describe('TitleEngagementRepository', () => {
     expect(notStartedTitles).toEqual([]);
   });
 
+  it('keeps an episode another viewer finished while one is coming up to it', async () => {
+    const { database, progress, show, levels, user } = await setupTest();
+    const series = await show([3]);
+    const other = await database
+      .getRepository(User)
+      .save({ email: 'ahead@example.com', passwordHash: 'x' });
+    await progress(`e:${series.mediaId}:1:1`, 'paused', 5, user.id);
+    await progress(`e:${series.mediaId}:1:2`, 'completed', 30, other.id);
+
+    expect((await levels()).engagedTitles).toContain(series.key('1:2'));
+  });
+
   it('leaves the episodes of a show left long ago for later', async () => {
     const { progress, show, levels } = await setupTest();
     const series = await show([2]);

@@ -38,6 +38,13 @@ export function useConfigForm(entries: ConfigEntryView[]) {
   const valuesRef = useRef(values);
   valuesRef.current = values;
   const [dirtyFields, setDirtyFields] = useState<Set<string>>(initialDirtyFields);
+  // Values a save was acknowledged for, shown until the entries are read again: the entries
+  // held until then are from before the save.
+  const [acknowledged, setAcknowledged] = useState<{
+    entries: ConfigEntryView[];
+    values: FormValues;
+  }>({ entries, values: {} });
+  const savedValues = acknowledged.entries === entries ? acknowledged.values : null;
 
   useEffect(() => {
     if (initialDirtyFields.size === 0) return;
@@ -62,14 +69,14 @@ export function useConfigForm(entries: ConfigEntryView[]) {
           ? (current[entry.key] ?? '')
           : entry.isSecret
             ? ''
-            : suggestedValue(entry);
+            : (savedValues?.[entry.key] ?? suggestedValue(entry));
         next[entry.key] = nextValue;
         if (current[entry.key] !== nextValue) changed = true;
       }
       if (Object.keys(current).length !== Object.keys(next).length) changed = true;
       return changed ? next : current;
     });
-  }, [entries, dirtyFields]);
+  }, [entries, dirtyFields, savedValues]);
 
   const handleChange = useCallback((key: string, value: string) => {
     setValues(prev => ({ ...prev, [key]: value }));
@@ -117,6 +124,13 @@ export function useConfigForm(entries: ConfigEntryView[]) {
         entry => entry.serviceGroup === serviceGroup && saved(entry.key)
       );
       const serviceKeys = new Set(serviceEntries.map(entry => entry.key));
+      setAcknowledged(current => {
+        const values = current.entries === entries ? { ...current.values } : {};
+        for (const entry of serviceEntries) {
+          if (!entry.isSecret) values[entry.key] = valuesRef.current[entry.key] ?? '';
+        }
+        return { entries, values };
+      });
       setDirtyFields(current => new Set([...current].filter(key => !serviceKeys.has(key))));
       setValues(current => {
         const next = { ...current };
@@ -136,6 +150,7 @@ export function useConfigForm(entries: ConfigEntryView[]) {
 
   return {
     values,
+    dirtyFields,
     dirtyServices,
     handleChange,
     getSubmittableEntries,

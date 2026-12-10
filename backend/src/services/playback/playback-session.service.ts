@@ -522,8 +522,16 @@ export class PlaybackSessionService {
           }
           if (!result.source) throw new PlaybackUnavailableError('not_found');
           const rejectedId = result.source.id;
-          watchOnce.claimSettled(result.target, watchOwner);
-          await watchOnce.release(rejectedId);
+          // A season pack holds other episodes in the same storage: deleting it for this file
+          // would take them too, so only this admission's claim goes and the source is skipped.
+          const pack =
+            result.target.matchKind === 'combined' ||
+            (await watchOnce.hasSiblingVideoFiles(rejectedId).catch(() => true));
+          if (pack) await watchOnce.releaseClaim(result.target, watchOwner);
+          else {
+            watchOnce.claimSettled(result.target, watchOwner);
+            await watchOnce.release(rejectedId);
+          }
           if (!avoidSourceIds.includes(rejectedId)) avoidSourceIds.push(rejectedId);
           if (++failures >= 3) throw new PlaybackUnavailableError('not_found');
           result = await prepare(hevc);
@@ -532,175 +540,197 @@ export class PlaybackSessionService {
         }
       }
     };
-    let prepared = await prepare(allowHevc);
-    if (prepared.exhausted) throw new PlaybackUnavailableError('exhausted');
-    if (prepared.noRoom) throw new PlaybackUnavailableError('insufficient_storage');
-    if (!prepared.source) return null;
-    prepared = await admit(prepared, allowHevc);
-    // Each viewer keeps what they started watching; another viewer's claim is independent.
-    const ownerKey = watchOwner;
-    if (prepared.target && (prepared.state === 'ready' || prepared.state === 'warming')) {
-      await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
-    }
+    let prepared: Awaited<ReturnType<typeof prepare>>;
+    let storage: Awaited<ReturnType<MediaLoadClientService['getStorageState']>> | null | undefined;
+    let streamingKey: string;
+    let expiresAt: Date;
     let delivery: PlaybackDelivery | undefined;
     let pendingTarget: PlaybackTarget | undefined;
-    for (let attempt = 0; !options.deferDownload && attempt < 2; attempt++) {
-      const { source, target } = prepared;
-      if (!source) return null;
-      // Without a resolved file the stream route resolves it later; deliver directly.
-      if (!target) break;
-      try {
-        // Only a finished probe is consulted: an unknown file streams directly at once and
-        // is probed in the background (see deliverWhenProbed).
-        const known = await this.audioPlaybackService?.knownDelivery(target, preferences);
-        if (known === null) pendingTarget = target;
-        else delivery = known;
-        break;
-      } catch (error) {
-        if (error instanceof AudioConversionRequiredError) {
-          logger.warn('PlaybackSessionService', `Source ${source.id}: ${error.message}`);
-          if (
-            attempt === 0 &&
-            (source.videoCodec === VideoCodec.X265 || source.videoCodec === VideoCodec.X265_10BIT)
-          ) {
-            const fallback = await prepare(false);
-            if (fallback.source) {
-              allowHevc = false;
-              prepared = await admit(fallback, false);
-              if (prepared.target && prepared.state !== 'cold') {
-                await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
-              }
-              continue;
-            }
-          }
-          // Not converted (disabled, or no CPU to spare): another source that plays without
-          // converting video, unless the viewer chose this one.
-          const alternative =
-            attempt === 0 && !options.sourceId && this.audioPlaybackService
-              ? await this.conversionFreeCandidate(
-                  playable,
-                  { ...preferences, allowHevc },
-                  [...avoidSourceIds, source.id],
-                  'interactive',
-                  { source, avoid: 'video', decodesHevc, target: prepared.target ?? undefined }
-                )
-              : null;
-          if (alternative) await this.releaseWatched(source.id, ownerKey);
-          const switched =
-            alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
-          if (switched?.source && switched.source.id === alternative?.sourceId) {
-            logger.info(
-              'PlaybackSessionService',
-              `Source ${source.id} cannot be converted now; playing source ${switched.source.id} instead`
-            );
-            prepared = await admit(switched, allowHevc);
-            if (prepared.target && prepared.state !== 'cold')
-              await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
-            continue;
-          }
-          throw new AudioPlaybackError(error.message, 422);
-        }
-        logger.warn(
-          'PlaybackSessionService',
-          'Audio inspection failed; using direct delivery',
-          error
-        );
-        break;
-      }
-    }
-    // A TV plays a file's remux natively instead of converted audio, once it is ready. Where the
-    // viewer resumes depends on the file played, so it is worked out for the delivery at hand.
     let awaitingRemux = false;
-    const startOf = (current: PlaybackDelivery) =>
-      (resumeFraction ?? 0) * (current.durationSeconds ?? 0);
-    if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
-      const existing = await this.remux?.existing(prepared.target);
-      if (existing && remuxFits(existing, preferences, startOf(delivery)))
-        delivery = remuxDelivery(
-          delivery,
-          existing.plan,
-          existing.probe,
-          preferences.supportedAudioCodecs
-        );
-    }
-    // A source the viewer chose plays as chosen, converted when it needs it. Otherwise a source
-    // that needs no conversion is preferred: of audio when the client asks, of video when
-    // conversion is automatic.
-    const avoid = this.avoidedConversion(delivery, preferences);
-    if (
-      avoid &&
-      !options.sourceId &&
-      prepared.source &&
-      this.audioPlaybackService &&
-      !(await this.hasUsableRemux(prepared.target, delivery, preferences))
-    ) {
-      const converting = prepared.source.id;
-      const alternative = await this.conversionFreeCandidate(
-        playable,
-        { ...preferences, allowHevc },
-        [...avoidSourceIds, converting],
-        'interactive',
-        {
-          source: prepared.source,
-          avoid,
-          decodesHevc,
-          target: prepared.target ?? undefined,
-        }
-      );
-      // Candidate lookup does not warm the file. Release our old claim before the replacement
-      // asks for space, so its admission can reclaim the abandoned source.
-      const released = alternative && (await this.releaseWatched(converting, ownerKey));
-      const switched =
-        alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
-      if (switched && switched.source?.id === alternative.sourceId && switched.target) {
-        prepared = await admit(switched, allowHevc);
-        logger.info(
-          'PlaybackSessionService',
-          `Source ${converting} needs ${avoid === 'video' ? 'video' : 'audio'} conversion; playing source ${alternative.sourceId} instead`
-        );
-        const target = prepared.target!;
-        if (prepared.state === 'ready' || prepared.state === 'warming')
-          await this.warmup?.promote(target, this.playableKey(playable), ownerKey);
-        const known = await this.audioPlaybackService
-          .knownDelivery(target, preferences)
-          .catch(() => null);
-        delivery = known ?? undefined;
-        pendingTarget = known ? undefined : target;
-      } else if (
-        released &&
-        prepared.target &&
-        (prepared.state === 'ready' || prepared.state === 'warming')
-      ) {
+    try {
+      prepared = await prepare(allowHevc);
+      if (prepared.exhausted) throw new PlaybackUnavailableError('exhausted');
+      if (prepared.noRoom) throw new PlaybackUnavailableError('insufficient_storage');
+      if (!prepared.source) return null;
+      prepared = await admit(prepared, allowHevc);
+      // Each viewer keeps what they started watching; another viewer's claim is independent.
+      const ownerKey = watchOwner;
+      if (prepared.target && (prepared.state === 'ready' || prepared.state === 'warming')) {
         await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
       }
-    }
-    if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
-      const requested = await this.remux?.request(prepared.target, 'watching');
-      if (requested && remuxFits(requested, preferences, startOf(delivery)))
-        delivery = remuxDelivery(
-          delivery,
-          requested.plan,
-          requested.probe,
-          preferences.supportedAudioCodecs
+      for (let attempt = 0; !options.deferDownload && attempt < 2; attempt++) {
+        const { source, target } = prepared;
+        if (!source) return null;
+        // Without a resolved file the stream route resolves it later; deliver directly.
+        if (!target) break;
+        try {
+          // Only a finished probe is consulted: an unknown file streams directly at once and
+          // is probed in the background (see deliverWhenProbed).
+          const known = await this.audioPlaybackService?.knownDelivery(target, preferences);
+          if (known === null) pendingTarget = target;
+          else delivery = known;
+          break;
+        } catch (error) {
+          if (error instanceof AudioConversionRequiredError) {
+            logger.warn('PlaybackSessionService', `Source ${source.id}: ${error.message}`);
+            if (
+              attempt === 0 &&
+              (source.videoCodec === VideoCodec.X265 || source.videoCodec === VideoCodec.X265_10BIT)
+            ) {
+              const fallback = await prepare(false);
+              if (fallback.source) {
+                allowHevc = false;
+                prepared = await admit(fallback, false);
+                if (prepared.target && prepared.state !== 'cold') {
+                  await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+                }
+                continue;
+              }
+            }
+            // Not converted (disabled, or no CPU to spare): another source that plays without
+            // converting video, unless the viewer chose this one.
+            const alternative =
+              attempt === 0 && !options.sourceId && this.audioPlaybackService
+                ? await this.conversionFreeCandidate(
+                    playable,
+                    { ...preferences, allowHevc },
+                    [...avoidSourceIds, source.id],
+                    'interactive',
+                    { source, avoid: 'video', decodesHevc, target: prepared.target ?? undefined }
+                  )
+                : null;
+            if (alternative) await this.releaseWatched(source.id, ownerKey);
+            const switched =
+              alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
+            if (switched?.source && switched.source.id === alternative?.sourceId) {
+              logger.info(
+                'PlaybackSessionService',
+                `Source ${source.id} cannot be converted now; playing source ${switched.source.id} instead`
+              );
+              prepared = await admit(switched, allowHevc);
+              if (prepared.target && prepared.state !== 'cold')
+                await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+              continue;
+            }
+            throw new AudioPlaybackError(error.message, 422);
+          }
+          logger.warn(
+            'PlaybackSessionService',
+            'Audio inspection failed; using direct delivery',
+            error
+          );
+          break;
+        }
+      }
+      // A TV plays a file's remux natively instead of converted audio, once it is ready. Where the
+      // viewer resumes depends on the file played, so it is worked out for the delivery at hand.
+      const startOf = (current: PlaybackDelivery) =>
+        (resumeFraction ?? 0) * (current.durationSeconds ?? 0);
+      if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
+        const existing = await this.remux?.existing(prepared.target);
+        if (existing && remuxFits(existing, preferences, startOf(delivery)))
+          delivery = remuxDelivery(
+            delivery,
+            existing.plan,
+            existing.probe,
+            preferences.supportedAudioCodecs
+          );
+      }
+      // A source the viewer chose plays as chosen, converted when it needs it. Otherwise a source
+      // that needs no conversion is preferred: of audio when the client asks, of video when
+      // conversion is automatic.
+      const avoid = this.avoidedConversion(delivery, preferences);
+      if (
+        avoid &&
+        !options.sourceId &&
+        prepared.source &&
+        this.audioPlaybackService &&
+        !(await this.hasUsableRemux(prepared.target, delivery, preferences))
+      ) {
+        const converting = prepared.source.id;
+        const alternative = await this.conversionFreeCandidate(
+          playable,
+          { ...preferences, allowHevc },
+          [...avoidSourceIds, converting],
+          'interactive',
+          {
+            source: prepared.source,
+            avoid,
+            decodesHevc,
+            target: prepared.target ?? undefined,
+          }
         );
-      else awaitingRemux = !!requested && remuxFits(requested, preferences);
-    }
-    if (!prepared.source) return null;
-    // Download state is informational here: an unreachable engine reports nothing stored.
-    const storage = await this.storage?.getStorageState(prepared.source.id).catch(() => null);
+        // Candidate lookup does not warm the file. Release our old claim before the replacement
+        // asks for space, so its admission can reclaim the abandoned source.
+        const released = alternative && (await this.releaseWatched(converting, ownerKey));
+        const switched =
+          alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
+        if (switched && switched.source?.id === alternative.sourceId && switched.target) {
+          prepared = await admit(switched, allowHevc);
+          logger.info(
+            'PlaybackSessionService',
+            `Source ${converting} needs ${avoid === 'video' ? 'video' : 'audio'} conversion; playing source ${alternative.sourceId} instead`
+          );
+          const target = prepared.target!;
+          if (prepared.state === 'ready' || prepared.state === 'warming')
+            await this.warmup?.promote(target, this.playableKey(playable), ownerKey);
+          const known = await this.audioPlaybackService
+            .knownDelivery(target, preferences)
+            .catch(() => null);
+          delivery = known ?? undefined;
+          pendingTarget = known ? undefined : target;
+        } else if (
+          released &&
+          prepared.target &&
+          (prepared.state === 'ready' || prepared.state === 'warming')
+        ) {
+          await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+        }
+      }
+      if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
+        const requested = await this.remux?.request(prepared.target, 'watching');
+        if (requested && remuxFits(requested, preferences, startOf(delivery)))
+          delivery = remuxDelivery(
+            delivery,
+            requested.plan,
+            requested.probe,
+            preferences.supportedAudioCodecs
+          );
+        else awaitingRemux = !!requested && remuxFits(requested, preferences);
+      }
+      if (!prepared.source) return null;
+      // Download state is informational here: an unreachable engine reports nothing stored.
+      storage = await this.storage?.getStorageState(prepared.source.id).catch(() => null);
 
-    const streamingKey = randomBytes(32).toString('base64url');
-    const expiresAt = new Date(Date.now() + this.ttlMs);
-    await this.grants.create({
-      keyHash: this.hash(streamingKey),
-      userId,
-      sourceId: prepared.source.id,
-      playableKind: playable.kind,
-      playableKey: this.playableKey(playable),
-      expiresAt,
-      watchOnce: verifiedTarget !== undefined && verifiedTarget === prepared.target,
-      matchKind: prepared.target?.matchKind ?? 'single',
-    });
+      streamingKey = randomBytes(32).toString('base64url');
+      expiresAt = new Date(Date.now() + this.ttlMs);
+      await this.grants.create({
+        keyHash: this.hash(streamingKey),
+        userId,
+        sourceId: prepared.source.id,
+        playableKind: playable.kind,
+        playableKey: this.playableKey(playable),
+        expiresAt,
+        watchOnce: verifiedTarget !== undefined && verifiedTarget === prepared.target,
+        matchKind: prepared.target?.matchKind ?? 'single',
+      });
+    } catch (error) {
+      // The admitted source never got its grant: its non-expiring watched claim would pin it.
+      if (verifiedTarget) {
+        const claimed = verifiedTarget;
+        verifiedTarget = undefined;
+        await watchOnce
+          ?.releaseClaim(claimed, watchOwner)
+          .catch(releaseError =>
+            logger.warn(
+              'PlaybackSessionService',
+              'Could not release a watch-once claim',
+              releaseError
+            )
+          );
+      }
+      throw error;
+    }
     if (verifiedTarget) watchOnce?.claimSettled(verifiedTarget, watchOwner);
 
     const playbackId = randomBytes(16).toString('hex');

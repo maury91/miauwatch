@@ -125,12 +125,14 @@ export class StorageCleanupService {
     }
 
     const kept = new Set<number>();
-    // Titles with a complete copy; the others keep every copy they have.
+    // Titles with a complete copy; the others keep every copy they have. A complete video of a
+    // source holding several titles (a season pack) may not be this title's file, so only a
+    // single-title keeper covers its title.
     const covered = new Set<string>();
     for (const [title, copies] of copiesByTitle) {
       const [keeper] = copies.sort(byKeeping);
       kept.add(keeper!.item.sourceId);
-      if (keeper!.item.videoComplete) covered.add(title);
+      if (keeper!.item.videoComplete && titlesOf(keeper!.source).length === 1) covered.add(title);
     }
 
     return items
@@ -189,6 +191,7 @@ export class StorageCleanupService {
     const duplicates = await this.remove(
       this.findSurplusCopies(items, sources, graceMs, now),
       RETENTION_CLAIMS,
+      now - graceMs,
       'duplicate'
     );
 
@@ -204,6 +207,7 @@ export class StorageCleanupService {
     const abandoned = await this.remove(
       this.findAbandoned(left, sources, { lastPlayed, lastGranted, watchlisted }, abandonedMs, now),
       ABANDONABLE_CLAIMS,
+      now - abandonedMs,
       'abandoned'
     );
 
@@ -215,13 +219,24 @@ export class StorageCleanupService {
 
   /**
    * Remove the sources' storage. The inventory may be old by now: media-load refuses storage
-   * that started playing or took a claim outside `allowClaims` since.
+   * that started playing, took a claim outside `allowClaims` or was used after `unusedSince`
+   * since.
    */
-  private async remove(sourceIds: number[], allowClaims: readonly ClaimKind[], what: string) {
+  private async remove(
+    sourceIds: number[],
+    allowClaims: readonly ClaimKind[],
+    unusedSince: number,
+    what: string
+  ) {
     const ids = new Set<number>();
     let bytes = 0;
+    const since = new Date(unusedSince).toISOString();
     for (const sourceId of sourceIds) {
-      const result = await this.mediaLoadClient.removeStorageWithResult(sourceId, [...allowClaims]);
+      const result = await this.mediaLoadClient.removeStorageWithResult(
+        sourceId,
+        [...allowClaims],
+        since
+      );
       if (result.status !== 'removed') continue;
       ids.add(sourceId);
       bytes += result.bytes;

@@ -106,4 +106,21 @@ describe('useConfigForm', () => {
       value: 'typed after',
     });
   });
+
+  it('shows a saved value until the configuration is read again', () => {
+    const stale = [entry({ key: 'URL', value: 'https://old.example.com' })];
+    const { result, rerender } = renderHook(
+      ({ entries }: { entries: ConfigEntryView[] }) => useConfigForm(entries),
+      { initialProps: { entries: stale } }
+    );
+    act(() => result.current.handleChange('URL', 'https://new.example.com'));
+    const submitted = result.current.getServiceEntries('SERVICE');
+
+    act(() => result.current.markServiceSaved('SERVICE', submitted));
+    expect(result.current.dirtyServices.has('SERVICE')).toBe(false);
+    expect(result.current.values['URL']).toBe('https://new.example.com');
+
+    rerender({ entries: [entry({ key: 'URL', value: 'https://stored.example.com' })] });
+    expect(result.current.values['URL']).toBe('https://stored.example.com');
+  });
 });

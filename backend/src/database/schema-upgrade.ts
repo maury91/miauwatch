@@ -231,17 +231,19 @@ export async function backupDatabase(
  */
 export async function deleteBackups(dataDir: string): Promise<{ files: number; bytes: number }> {
   const dir = path.join(dataDir, 'backups');
-  const names = (await readdir(dir).catch(() => [] as string[])).filter(name =>
+  // Only a missing folder means no backups; any other failure (permissions) is reported.
+  const missing = (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  };
+  const names = ((await readdir(dir).catch(missing)) ?? []).filter(name =>
     BACKUP_FILE_PATTERN.test(name)
   );
   let files = 0;
   let bytes = 0;
   for (const name of names) {
     const file = path.join(dir, name);
-    const size = await stat(file).then(
-      found => found.size,
-      () => null
-    );
+    const size = await stat(file).then(found => found.size, missing);
     if (size === null) continue;
     // A deletion running at the same time may have taken it since.
     const removed = await rm(file).then(

@@ -586,6 +586,58 @@ describe('StorageService', () => {
       );
     });
 
+    it('keeps storage used after the time a removal names', async () => {
+      const { storageService } = setupTest();
+      const movie = await testDataFactory.createTestMovie();
+      const source = await testDataFactory.createTestContentSource(movie.id);
+      const before = new Date(Date.now() - 60_000);
+      await storageService.createStorage({
+        sourceId: source.id,
+        location: '/tmp/test/recent-delete',
+        size: 100,
+      });
+
+      await expect(
+        storageService.removeStorageWithResult(source.id, undefined, before)
+      ).resolves.toEqual({ status: 'recently_used' });
+      await expect(
+        storageService.removeStorageWithResult(source.id, undefined, new Date(Date.now() + 1000))
+      ).resolves.toEqual({ status: 'removed', bytes: 100 });
+    });
+
+    it('records an admission claim only after a removal of the same source', async () => {
+      const { storageService } = setupTest();
+      const movie = await testDataFactory.createTestMovie();
+      const source = await testDataFactory.createTestContentSource(movie.id);
+      await storageService.createStorage({
+        sourceId: source.id,
+        location: '/tmp/test/admitted-delete',
+        size: 100,
+      });
+      let release!: () => void;
+      const held = new Promise<void>(resolve => (release = resolve));
+      storageService.registerDeleteHandler(() => held);
+
+      const removal = storageService.removeStorageWithResult(source.id, ['watched']);
+      const admission = storageService.createStorage({
+        sourceId: source.id,
+        location: '/tmp/test/admitted-delete',
+        size: 100,
+        claim: {
+          path: 'movie.mkv',
+          input: { ownerKey: 'viewer', kind: 'playback', expiresAt: new Date(Date.now() + 60_000) },
+        },
+      });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      release();
+
+      await expect(removal).resolves.toEqual({ status: 'removed', bytes: 100 });
+      // The admission found the row gone and created it again, with its claim.
+      const created = await admission;
+      expect(created.sourceId).toBe(source.id);
+      expect(await storageService.getLiveClaims(source.id)).toHaveLength(1);
+    });
+
     it('serializes concurrent deletion requests for the same source', async () => {
       const { storageService } = setupTest();
       const movie = await testDataFactory.createTestMovie();

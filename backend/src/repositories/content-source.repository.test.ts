@@ -9,7 +9,6 @@ import { ContentSource } from '@entities/content-source.entity';
 import { Episode } from '@entities/episode.entity';
 import { MovieSource } from '@entities/movie-source.entity';
 import { Season } from '@entities/season.entity';
-import { Storage } from '@entities/storage.entity';
 import { TVShow } from '@entities/tvshow.entity';
 import { type ContentSourceInput, flatFileQuota } from '@repositories/content-source.repository';
 
@@ -468,13 +467,13 @@ describe('ContentSourceRepository', () => {
         sources: [, downloaded, played],
       } = await movieWithSources(setup, [900, 100, 50]);
       await setup.database
-        .getRepository(Storage)
-        .save(setup.factory.createTestStorage(downloaded.id));
-      await setup.database
         .getRepository(ContentSource)
         .update(played.id, { lastPlayedOn: '2026-12-01' });
 
-      expect(await setup.repository.findSurplusFileIds(flatFileQuota(1))).toEqual([]);
+      expect(await setup.repository.findSurplusFileIds(flatFileQuota(1))).toEqual([downloaded.id]);
+      expect(await setup.repository.findSurplusFileIds(flatFileQuota(1), [downloaded.id])).toEqual(
+        []
+      );
     });
 
     it('drops surplus files, giving the sources a magnet link with their trackers', async () => {
@@ -519,13 +518,15 @@ describe('ContentSourceRepository', () => {
       expect(queued.map(source => source.id)).toEqual([flat.id]);
     });
 
-    it('keeps the file of a source picked as surplus that started downloading since', async () => {
+    it('keeps the file of a source picked as surplus that played well since', async () => {
       const setup = await setupTest();
       const {
         sources: [, surplus],
       } = await movieWithSources(setup, [900, 100]);
       expect(await setup.repository.findSurplusFileIds(flatFileQuota(1))).toEqual([surplus.id]);
-      await setup.database.getRepository(Storage).save(setup.factory.createTestStorage(surplus.id));
+      await setup.database
+        .getRepository(ContentSource)
+        .update(surplus.id, { lastPlayedOn: '2026-12-01' });
 
       expect(await setup.repository.clearSourceFiles([surplus.id])).toBe(0);
       const kept = await setup.database

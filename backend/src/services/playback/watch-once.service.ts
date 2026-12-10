@@ -1,5 +1,6 @@
 import type { ClaimRequest, StorageRemovalResult } from '@miauwatch/service-contracts';
 
+import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import { isVideoFile } from '@services/source/video-files';
 
@@ -25,6 +26,8 @@ export interface WatchOnceServiceOptions {
     'getMediaFiles' | 'isFileComplete' | 'predownload' | 'releaseClaims' | 'removeStorageWithResult'
   >;
   audio: Pick<AudioPlaybackService, 'probeFresh'>;
+  /** The stored sources: a source named to media-load is described in full (with its hash). */
+  sources: Pick<ContentSourceRepository, 'findById'>;
   /** Absent when no scanner is configured: extension and ffprobe alone gate playback. */
   clamAv?: Pick<ClamAvService, 'scan'>;
   /** Admit files over the scanner ceiling without a scan instead of skipping their source. */
@@ -42,6 +45,7 @@ export interface WatchOnceServiceOptions {
 export class WatchOnceService {
   private readonly mediaLoad: WatchOnceServiceOptions['mediaLoad'];
   private readonly audio: WatchOnceServiceOptions['audio'];
+  private readonly sources: WatchOnceServiceOptions['sources'];
   private readonly clamAv: WatchOnceServiceOptions['clamAv'];
   private readonly skipOversize: boolean;
   private readonly probeOnly: boolean;
@@ -50,12 +54,16 @@ export class WatchOnceService {
   private readonly timeoutMs: number;
   private readonly intervalMs: number;
   private readonly maxReleaseRetries: number;
-  /** Source -> claim owners between `claim` and a grant (or a rejected claim). */
-  private readonly inFlight = new Map<number, Set<string>>();
+  /**
+   * Source -> claim owner -> claims between `claim` and a grant (or a rejected claim). An owner
+   * may claim one source twice at once (two tabs of a session); each settles its own.
+   */
+  private readonly inFlight = new Map<number, Map<string, number>>();
 
   constructor(options: WatchOnceServiceOptions) {
     this.mediaLoad = options.mediaLoad;
     this.audio = options.audio;
+    this.sources = options.sources;
     this.clamAv = options.clamAv;
     this.skipOversize = options.skipOversize ?? false;
     this.probeOnly = options.probeOnly ?? false;
@@ -80,8 +88,8 @@ export class WatchOnceService {
   async claim(target: PlaybackTarget, ownerKey: string): Promise<void> {
     const claim: ClaimRequest = { kind: 'watched', ownerKey, ttlMs: null };
     await this.mediaLoad.predownload(target, claim);
-    const owners = this.inFlight.get(target.source.id) ?? new Set<string>();
-    owners.add(ownerKey);
+    const owners = this.inFlight.get(target.source.id) ?? new Map<string, number>();
+    owners.set(ownerKey, (owners.get(ownerKey) ?? 0) + 1);
     this.inFlight.set(target.source.id, owners);
   }
 
@@ -94,8 +102,10 @@ export class WatchOnceService {
   /** Verification is over and a grant now holds the source; the in-flight flag can go. */
   claimSettled(target: PlaybackTarget, ownerKey: string): void {
     const owners = this.inFlight.get(target.source.id);
-    if (!owners) return;
-    owners.delete(ownerKey);
+    const count = owners?.get(ownerKey);
+    if (!owners || !count) return;
+    if (count > 1) owners.set(ownerKey, count - 1);
+    else owners.delete(ownerKey);
     if (!owners.size) this.inFlight.delete(target.source.id);
   }
 
@@ -104,10 +114,15 @@ export class WatchOnceService {
     return this.inFlight.has(sourceId);
   }
 
-  /** A season pack shares one storage record across several video files; keep it intact. */
+  /**
+   * A season pack shares one storage record across several video files; keep it intact. A
+   * source no longer stored here is kept too: it can't be described to media-load.
+   */
   async hasSiblingVideoFiles(sourceId: number): Promise<boolean> {
+    const source = await this.sources.findById(sourceId);
+    if (!source) return true;
     const layout = await this.mediaLoad.getMediaFiles({
-      source: { id: sourceId },
+      source,
       filePath: '',
       matchKind: 'movie',
     } as PlaybackTarget);

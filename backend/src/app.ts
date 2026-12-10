@@ -153,6 +153,7 @@ try {
     searchTitles,
     releaseLanguages: new ReleaseLanguageService(catalogClient, searchTitles),
     providerStats: new ProviderLanguageStatsService(db),
+    storage: mediaLoadClient,
   });
   const playbackTargetService = new PlaybackTargetService(
     db,
@@ -219,6 +220,7 @@ try {
   const watchOnceService = new WatchOnceService({
     mediaLoad: mediaLoadClient,
     audio: audioPlaybackService,
+    sources: db.getContentSourceRepository(),
     ...(clamAvService ? { clamAv: clamAvService } : {}),
     skipOversize: configurationService.getOrThrow('WATCH_ONCE_AV_SKIP_OVERSIZE'),
     probeOnly: configurationService.getOrThrow('WATCH_ONCE_AV_PROBE_ONLY'),

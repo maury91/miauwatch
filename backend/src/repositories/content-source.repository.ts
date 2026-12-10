@@ -401,15 +401,14 @@ LIMIT 1`,
   /**
    * The sources whose stored torrent file is surplus: not among the best of any movie or episode
    * they belong to, as many as its level keeps under `quota` (which covers sources judged to hold no video and sources of
-   * no title). Downloaded sources and sources that played well keep theirs.
+   * no title). Sources that played well keep theirs, and so do the `stored` ones: media-load's
+   * downloads, which only it knows of.
    */
-  async findSurplusFileIds(quota: SourceFileQuota): Promise<number[]> {
+  async findSurplusFileIds(quota: SourceFileQuota, stored: number[] = []): Promise<number[]> {
     const rows: Array<{ id: number }> = await this.repository.query(
       `
 WITH kept AS (
   SELECT id FROM (${TITLE_RANKS}) WHERE title_rank <= ${filesForTitle('kind', 'title')}
-  UNION
-  SELECT sourceId FROM storage
 )
 SELECT cs.id FROM content_source cs
 WHERE cs.file IS NOT NULL
@@ -418,15 +417,16 @@ WHERE cs.file IS NOT NULL
 ORDER BY cs.id`,
       quotaParams(quota)
     );
-    return rows.map(row => row.id);
+    const downloaded = new Set(stored);
+    return rows.map(row => row.id).filter(id => !downloaded.has(id));
   }
 
   /**
    * Drop every surplus torrent file (see `findSurplusFileIds`), a batch per write. Returns how
    * many were dropped.
    */
-  async dropSurplusFiles(quota: SourceFileQuota): Promise<number> {
-    const surplus = await this.findSurplusFileIds(quota);
+  async dropSurplusFiles(quota: SourceFileQuota, stored: number[] = []): Promise<number> {
+    const surplus = await this.findSurplusFileIds(quota, stored);
     let cleared = 0;
     for (let at = 0; at < surplus.length; at += CLEAR_BATCH) {
       cleared += await this.clearSourceFiles(surplus.slice(at, at + CLEAR_BATCH));
@@ -436,9 +436,9 @@ ORDER BY cs.id`,
 
   /**
    * Drop the torrent files of `sourceIds`, giving each source a magnet link (with the file's
-   * trackers) to fetch it by again: storing the file cleared the link. A source that started
-   * downloading or played well since it was picked keeps its file: that is checked in the
-   * write itself. Returns how many dropped.
+   * trackers) to fetch it by again: storing the file cleared the link. A source that played well
+   * since it was picked keeps its file: that is checked in the write itself. Returns how many
+   * dropped.
    */
   async clearSourceFiles(sourceIds: number[]): Promise<number> {
     if (!sourceIds.length) return 0;
@@ -460,7 +460,7 @@ ORDER BY cs.id`,
       let dropped = 0;
       for (const { id, magnetLink } of cleared) {
         const [protectedSource] = await repository.query(
-          'SELECT 1 FROM content_source WHERE id = ? AND (pd IS NOT NULL OR id IN (SELECT sourceId FROM storage))',
+          'SELECT 1 FROM content_source WHERE id = ? AND pd IS NOT NULL',
           [id]
         );
         if (protectedSource) continue;

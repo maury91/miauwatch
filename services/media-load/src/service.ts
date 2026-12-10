@@ -247,8 +247,12 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
     storageStates: ({ sourceIds }) => runtime.storageStates(sourceIds),
     storageInventory: () => runtime.inventory(),
     playbackFits: ({ items }) => engine().storage.playbackFits(items),
-    removeStorage: ({ sourceId, allowClaims }) =>
-      engine().storage.removeStorageWithResult(sourceId, allowClaims),
+    removeStorage: ({ sourceId, allowClaims, unusedSince }) =>
+      engine().storage.removeStorageWithResult(
+        sourceId,
+        allowClaims,
+        unusedSince ? new Date(unusedSince) : undefined
+      ),
     storageBitfields: ({ sourceIds }) => runtime.storageBitfields(sourceIds),
     piecesChanged: (emit, filter) => runtime.onPieces(emit, filter?.sourceIds),
     transferHistory: ({ sourceId, since }) =>

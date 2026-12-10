@@ -1625,6 +1625,7 @@ describe('PlaybackSessionService', () => {
       const release = jest.fn(async (_sourceId: number) => ({ status: 'removed' }));
       const releaseClaim = jest.fn(async () => undefined);
       const claimSettled = jest.fn();
+      const hasSiblingVideoFiles = jest.fn(async (_sourceId: number) => false);
       const audio = { knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct' }) };
       const service = new PlaybackSessionService({
         db: { getPlaybackGrantRepository: () => grants } as never,
@@ -1639,6 +1640,7 @@ describe('PlaybackSessionService', () => {
           release,
           releaseClaim,
           claimSettled,
+          hasSiblingVideoFiles,
           avScanActive,
         } as never,
       });
@@ -1652,6 +1654,7 @@ describe('PlaybackSessionService', () => {
         release,
         releaseClaim,
         claimSettled,
+        hasSiblingVideoFiles,
         audio,
       };
     };
@@ -1701,6 +1704,39 @@ describe('PlaybackSessionService', () => {
       await service.create('user', playable, preferences);
 
       expect(claimSettled).toHaveBeenCalledWith(rejected, 'user:user:m:1');
+    });
+
+    it('keeps a rejected season pack, dropping only this claim', async () => {
+      const rejected = movie({ id: 1 });
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: rejected, state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, verify, release, releaseClaim, hasSiblingVideoFiles } = setup(true, prepare);
+      hasSiblingVideoFiles.mockResolvedValueOnce(true);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceRejectedError('not a video');
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(hasSiblingVideoFiles).toHaveBeenCalledWith(1);
+      expect(release).not.toHaveBeenCalled();
+      expect(releaseClaim).toHaveBeenCalledWith(rejected, 'user:user:m:1');
+      expect(session?.source.id).toBe(2);
+    });
+
+    it('drops the claim of an admitted source whose grant could not be created', async () => {
+      const target = movie({ id: 1 });
+      const prepare = jest.fn(async () => ({ source: { id: 1 }, target, state: 'ready' }));
+      const { service, grants, releaseClaim, claimSettled } = setup(true, prepare);
+      grants.create.mockRejectedValueOnce(new Error('database is locked'));
+
+      await expect(service.create('user', playable, preferences)).rejects.toThrow(
+        'database is locked'
+      );
+      expect(releaseClaim).toHaveBeenCalledWith(target, 'user:user:m:1');
+      expect(claimSettled).not.toHaveBeenCalled();
     });
 
     it('skips an oversized source without deleting storage another profile keeps', async () => {

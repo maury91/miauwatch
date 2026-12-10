@@ -179,10 +179,6 @@ WHERE t.tmdbId IN (SELECT value FROM json_each(?))`,
         const key = `e:${row.id}`;
         showEpisodes.add(key);
         const own = episodes.get(`${row.showMediaId}:${row.season}:${row.episode}`);
-        if (own) {
-          bucket[own].add(key);
-          continue;
-        }
         // The episode ranks by the viewer it matters most to.
         let status: keyof typeof rank = 'finished';
         for (const position of shows.get(row.showMediaId)!.values()) {
@@ -199,6 +195,8 @@ WHERE t.tmdbId IN (SELECT value FROM json_each(?))`,
               : 'lapsed';
           if (rank[next] > rank[status]) status = next;
         }
+        // Its own progress stands, unless a viewer is coming up to it.
+        if (own && status !== 'engaged') status = own;
         bucket[status].add(key);
       }
     }

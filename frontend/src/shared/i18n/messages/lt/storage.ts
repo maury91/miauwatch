@@ -158,7 +158,7 @@ export const storage: Translation<typeof english> = {
   'storage.tableUnused': '{size} nenaudojama',
   'storage.field.DUPLICATE_DOWNLOAD_GRACE': 'Ištrinti papildomas kopijas po',
   'storage.duplicateGraceDescription':
-    'Kai filmas ar serija atsisiųsti kelis kartus ir viena kopija yra baigta, Miauwatch palieka paskutinę žiūrėtą kopiją, o kitas ištrina, kai jų niekas nenaudojo tiek laiko.',
+    'Kai filmas ar serija atsisiųsti kelis kartus ir viena kopija yra baigta, Miauwatch palieka paskutinę žiūrėtą baigtą kopiją, o kitas ištrina, kai jų niekas nenaudojo tiek laiko.',
   'storage.field.DOWNLOAD_ABANDONED_AFTER': 'Ištrinti nežiūrimus atsisiuntimus po',
   'storage.abandonedDescription':
     'Atsisiuntimas ištrinamas, kai niekas tiek laiko nežiūrėjo nė vieno jo pavadinimo ar jo serialo serijos. Pavadinimų, esančių žiūrėjimo sąraše, atsisiuntimai lieka.',
@@ -170,7 +170,7 @@ export const storage: Translation<typeof english> = {
   'storage.field.SOURCE_FILES_NOT_STARTED': '„Torrent“ failai nepradėtiems pavadinimams',
   'storage.field.SOURCE_FILES_UNLIKELY': '„Torrent“ failai kitiems pavadinimams',
   'storage.sourceFilesDescription.SOURCE_FILES_ENGAGED':
-    'Kiek geriausių šaltinių laiko savo „torrent“ failą filmams ir serijoms, kurie buvo paleisti per pastarąsias 30 dienų, žiūrimų serialų kitoms serijoms ir tam, ką naudotojai išsaugojo savo norimų žiūrėti sąraše. Kiti jį atsisiunčia iš naujo, kai paleidžiami, o tai užtrunka kelias sekundes.',
+    'Kiek geriausių šaltinių laiko savo „torrent“ failą filmams ir serijoms, kurie buvo paleisti per pastarąsias 30 dienų ir dar nebaigti žiūrėti, žiūrimų serialų kitoms serijoms ir tam, ką naudotojai išsaugojo savo norimų žiūrėti sąraše. Kiti jį atsisiunčia iš naujo, kai paleidžiami, o tai užtrunka kelias sekundes.',
   'storage.sourceFilesDescription.SOURCE_FILES_NOT_STARTED':
     'Kiek geriausių šaltinių laiko savo „torrent“ failą filmams ir serijoms, kurių niekas nepradėjo, bet kas nors gali pažiūrėti: esantiems sąrašuose, vėlesnėms žiūrimo serialo serijoms ir pavadinimams, nebaigtiems žiūrėti daugiau nei prieš 30 dienų.',
   'storage.sourceFilesDescription.SOURCE_FILES_UNLIKELY':
