@@ -169,7 +169,8 @@ export interface SourceServiceOptions {
  * Service for searching and managing sources
  */
 export class SourceService {
-  private readonly pendingOnDemandSearches = new Map<number, Promise<unknown>>();
+  /** On-demand movie searches in flight, by movie and the audio language that ordered them. */
+  private readonly pendingOnDemandSearches = new Map<number, Map<string, Promise<unknown>>>();
   private readonly movieRepository: MovieRepository;
   private readonly contentSourceRepository: ContentSourceRepository;
   private readonly episodeSourceRepository: EpisodeSourceRepository;
@@ -275,12 +276,14 @@ export class SourceService {
   /**
    * Search for sources for a specific movie
    */
+  // The audio language orders the providers: a search for another one is not the same search.
   @SingleFlight(
-    (movie, _onDemand, _priority, language) =>
+    (movie, _onDemand, _priority, language, audioLanguage) =>
       movie.id +
       ':' +
       movie.contentDirectoriesSearched?.join(',') +
-      (language ? `:${language}` : '')
+      (language ? `:${language}` : '') +
+      (audioLanguage ? `|audio:${audioLanguage}` : '')
   )
   private async searchSourcesForMovie(
     movie: {
@@ -322,7 +325,7 @@ export class SourceService {
             createdSources.push(...stored);
             for (const source of stored) {
               const candidate = providersOf.get(source.hash);
-              if (candidate) await this.creditProviders(source.id, candidate);
+              if (candidate) await this.creditProviders(source.id, candidate, `m:${movie.id}`);
             }
           });
         }
@@ -786,17 +789,21 @@ export class SourceService {
     }
   }
 
-  /** Credit a stored source to every provider that returned it. */
-  private creditProviders(
+  /**
+   * Credit a stored source to every provider that returned it, and for the episode or movie
+   * (`unit`) it was returned for.
+   */
+  private async creditProviders(
     sourceId: number,
-    candidate: Pick<SourceCandidate, 'provider' | 'providers'>
+    candidate: Pick<SourceCandidate, 'provider' | 'providers'>,
+    unit: string | undefined
   ): Promise<void> {
-    return this.learn(() =>
-      this.providerStats!.addSourceProviders(
-        sourceId,
-        candidate.providers?.length ? candidate.providers : [candidate.provider]
-      )
-    );
+    const providerIds = candidate.providers?.length ? candidate.providers : [candidate.provider];
+    await this.learn(() => this.providerStats!.addSourceProviders(sourceId, providerIds));
+    if (unit)
+      await this.learn(() =>
+        this.providerStats!.addUnitSourceProviders(unit, sourceId, providerIds)
+      );
   }
 
   private async getTVReleases(
@@ -841,7 +848,10 @@ export class SourceService {
     }
     // Still searching (every provider, or slow ones): answer with what it has found so far
     entry.promise.then(
-      all => onLate?.(all),
+      // A shutdown links nothing more, even from a search that finished as it began.
+      all => {
+        if (!this.searchLifetime.signal.aborted) onLate?.(all);
+      },
       error => {
         if (this.tvReleaseSearches.get(key) === entry) this.tvReleaseSearches.delete(key);
         logger.warn(
@@ -915,7 +925,11 @@ export class SourceService {
         const metadata = fromCandidate(item.candidate);
         const row = providerSourcesToEntities([metadata], undefined, languageContext())[0];
         const source = await this.contentSourceRepository.upsertByHash(row);
-        await this.creditProviders(source.id, item.candidate);
+        await this.creditProviders(
+          source.id,
+          item.candidate,
+          episode.episodeId ? `e:${episode.episodeId}` : undefined
+        );
         releases.set(source.hash, { metadata, source });
         this.backgroundJobs.enqueueBestEffort({
           type: 'source.stats',
@@ -1095,12 +1109,24 @@ export class SourceService {
     }
 
     // Concurrent callers join the in-flight search instead of returning before it has results.
-    let search = this.pendingOnDemandSearches.get(movie.id);
+    // The audio language orders the providers, so a caller wanting another one searches in its
+    // own order; one with no preference joins any.
+    let pending = this.pendingOnDemandSearches.get(movie.id);
+    const languageKey = audioLanguage ?? '';
+    let search =
+      pending?.get(languageKey) ?? (audioLanguage ? undefined : pending?.values().next().value);
     if (!search) {
+      if (!pending) {
+        pending = new Map();
+        this.pendingOnDemandSearches.set(movie.id, pending);
+      }
+      const searches = pending;
       search = this.searchSourcesForMovie(movie, true, 20, undefined, audioLanguage).finally(() => {
-        this.pendingOnDemandSearches.delete(movie.id);
+        searches.delete(languageKey);
+        if (!searches.size && this.pendingOnDemandSearches.get(movie.id) === searches)
+          this.pendingOnDemandSearches.delete(movie.id);
       });
-      this.pendingOnDemandSearches.set(movie.id, search);
+      searches.set(languageKey, search);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

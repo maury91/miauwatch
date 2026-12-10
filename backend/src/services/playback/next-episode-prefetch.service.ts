@@ -24,6 +24,12 @@ export const NEXT_EPISODE_HUNT: AudioHuntBudget = {
   timeoutMs: 60 * 60_000,
 };
 
+/**
+ * How long media-load keeps a prefetch claim (the claim says so itself). A slot with no job
+ * left is forgotten once its claims have expired.
+ */
+export const PREFETCH_CLAIM_TTL_MS = 24 * 60 * 60_000;
+
 /** What the viewer's player hears once the next episode's download has its source. */
 export interface NextEpisodePrefetchEvent {
   userId: string;
@@ -63,6 +69,26 @@ export interface NextEpisodePrefetchDependencies {
   ttlMs: number;
 }
 
+/**
+ * The episode's download, shared by every prefetch job of it in turn: a job replacing another
+ * takes its handoffs in order, so a release never races the admission it undoes.
+ */
+interface DownloadSlot {
+  /** The file admitted for download. */
+  downloading?: PlaybackTarget;
+  /**
+   * Sources the episode's prefetch claimed or tried to (a failed admission may have claimed
+   * part), until their release is confirmed.
+   */
+  claimed: Set<number>;
+  /** The last handoff (release, then admission); the next one waits for it. */
+  handoff: Promise<void>;
+  /** Handoffs queued or running. */
+  pending: number;
+  /** When the last claim was made: they all expire `PREFETCH_CLAIM_TTL_MS` after it. */
+  claimedAt: number;
+}
+
 interface PrefetchJob {
   key: string;
   userId: string;
@@ -73,8 +99,7 @@ interface PrefetchJob {
   /** The TV asked for the episode's remux once downloaded. */
   remux: boolean;
   expiresAt: number;
-  /** The file being downloaded. */
-  downloading?: PlaybackTarget;
+  slot: DownloadSlot;
   done: Promise<void>;
 }
 
@@ -87,6 +112,11 @@ interface PrefetchJob {
  */
 export class NextEpisodePrefetchService {
   private readonly jobs = new Map<string, PrefetchJob>();
+  /**
+   * Outlives its jobs (failed or expired) while it holds claims or a handoff, so the next job
+   * still releases what was downloaded.
+   */
+  private readonly slots = new Map<string, DownloadSlot>();
   private readonly listeners = new Set<(event: NextEpisodePrefetchEvent) => void>();
 
   constructor(private readonly deps: NextEpisodePrefetchDependencies) {}
@@ -104,6 +134,14 @@ export class NextEpisodePrefetchService {
   start(grant: PlaybackGrant, streamingKey: string, options: { remux?: boolean } = {}): void {
     const now = Date.now();
     for (const [key, job] of this.jobs) if (job.expiresAt <= now) this.jobs.delete(key);
+    // Retired only while idle (no job, no handoff queued), so no handoff can claim meanwhile.
+    for (const [key, slot] of this.slots)
+      if (
+        !this.jobs.has(key) &&
+        !slot.pending &&
+        (!slot.claimed.size || now - slot.claimedAt >= PREFETCH_CLAIM_TTL_MS)
+      )
+        this.slots.delete(key);
     const prepared = this.deps.sessions.preparedSession(streamingKey);
     const preferences: PlaybackPreferences = prepared?.preferences ?? {
       // The prepared session is gone (a restart): what any client plays, in no particular language.
@@ -117,12 +155,19 @@ export class NextEpisodePrefetchService {
     if (running && (!prepared || running.preferences.audioLanguage === preferences.audioLanguage)) {
       if (options.remux && !running.remux) {
         running.remux = true;
-        if (running.downloading) this.deps.remux?.requestWhenDownloaded(running.downloading);
+        if (running.slot.downloading)
+          this.deps.remux?.requestWhenDownloaded(running.slot.downloading);
       }
       return;
     }
     const playable = prepared?.playable ?? playableFromKey(grant.playableKey);
     if (playable?.kind !== 'episode') return;
+    // The replaced prefetch's download is handed over, released once another source is chosen.
+    let slot = this.slots.get(key);
+    if (!slot) {
+      slot = { claimed: new Set(), handoff: Promise.resolve(), pending: 0, claimedAt: now };
+      this.slots.set(key, slot);
+    }
     const job: PrefetchJob = {
       key,
       userId: grant.userId,
@@ -132,14 +177,15 @@ export class NextEpisodePrefetchService {
       preferences,
       remux: options.remux === true,
       expiresAt: now + this.deps.ttlMs,
-      // The replaced prefetch's download is handed over, released once another source is chosen.
-      ...(running?.downloading ? { downloading: running.downloading } : {}),
+      slot,
       done: Promise.resolve(),
     };
     this.jobs.set(key, job);
-    job.done = this.run(job, grant).catch(error =>
-      logger.warn('NextEpisodePrefetch', `Prefetching ${grant.playableKey} failed`, error)
-    );
+    job.done = this.run(job, grant).catch(error => {
+      // A failed prefetch does not answer for the episode: asking again retries it.
+      if (this.jobs.get(key) === job) this.jobs.delete(key);
+      logger.warn('NextEpisodePrefetch', `Prefetching ${grant.playableKey} failed`, error);
+    });
   }
 
   private current(job: PrefetchJob): boolean {
@@ -156,13 +202,14 @@ export class NextEpisodePrefetchService {
       this.emit(job, { state: 'exhausted' });
       return;
     }
-    await this.download(job, target);
+    if (!(await this.download(job, target))) return;
     if (!language) {
       this.emit(job, { state: 'ready', sourceId: target.source.id });
       return;
     }
     // The file's own probe decides: a season pack's languages merge every episode's.
     const known = await this.deps.audio?.knownProbe(target).catch(() => null);
+    if (!this.current(job)) return;
     if (known && audioVerdict(probedLanguages(known).audio, language) === 'has') {
       this.emit(job, { state: 'ready', sourceId: target.source.id, hasAudioLanguage: true });
       return;
@@ -191,8 +238,18 @@ export class NextEpisodePrefetchService {
           'NextEpisodePrefetch',
           `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
         );
-        target = prepared.target;
-        await this.download(job, target);
+        try {
+          if (!(await this.download(job, prepared.target))) return;
+          target = prepared.target;
+        } catch (error) {
+          // The download under way was kept until this one was admitted: it stays.
+          logger.warn(
+            'NextEpisodePrefetch',
+            `${job.playableKey}: source ${found.id} cannot start; keeping ${target.source.id}`,
+            error
+          );
+          if (!this.current(job)) return;
+        }
       }
     }
     this.emit(job, {
@@ -213,6 +270,8 @@ export class NextEpisodePrefetchService {
         workClass: 'background',
       });
       if (prepared.target) return prepared.target;
+      // Storage may be freed: a later request checks again instead of hearing nothing plays.
+      if (prepared.noRoom) throw new Error('No room to store a playable source');
       // Each round rules one more source out, so the search ends.
       if (!prepared.source || prepared.exhausted || avoid.includes(prepared.source.id)) return null;
       logger.info(
@@ -224,23 +283,54 @@ export class NextEpisodePrefetchService {
     return null;
   }
 
-  /** Download `target` for the episode, releasing the source downloaded before it. */
-  private async download(job: PrefetchJob, target: PlaybackTarget): Promise<void> {
+  /**
+   * Download `target` for the episode, then release the sources claimed before it: they stay
+   * until it is admitted, so a failed switch keeps what was downloading. False once the job was
+   * replaced; throws when the download cannot start.
+   */
+  private download(job: PrefetchJob, target: PlaybackTarget): Promise<boolean> {
     const ownerKey = `next:${job.userId}:${job.playableKey}`;
-    const previous = job.downloading;
-    job.downloading = target;
-    if (previous && previous.source.id !== target.source.id)
-      await this.deps.downloads
-        .releaseClaims(previous.source.id, ownerKey, 'prefetch')
-        .catch(error =>
-          logger.debug('NextEpisodePrefetch', `Releasing source ${previous.source.id}`, error)
-        );
-    this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id);
-    // Best effort: playback itself retries a source that cannot start downloading now.
-    void this.deps.downloads
-      .predownload(target, { kind: 'prefetch', ownerKey })
-      .catch(error => logger.warn('NextEpisodePrefetch', 'Next-episode prefetch failed', error));
-    if (job.remux) this.deps.remux?.requestWhenDownloaded(target);
+    const { slot } = job;
+    const release = async (sourceId: number) => {
+      try {
+        await this.deps.downloads.releaseClaims(sourceId, ownerKey, 'prefetch');
+        slot.claimed.delete(sourceId);
+      } catch (error) {
+        // Kept in `claimed`: the next handoff tries the release again.
+        logger.debug('NextEpisodePrefetch', `Releasing source ${sourceId}`, error);
+      }
+    };
+    slot.pending++;
+    const handoff = slot.handoff.then(async () => {
+      if (!this.current(job)) return false;
+      slot.claimed.add(target.source.id);
+      slot.claimedAt = Date.now();
+      try {
+        await this.deps.downloads.predownload(target, {
+          kind: 'prefetch',
+          ownerKey,
+          ttlMs: PREFETCH_CLAIM_TTL_MS,
+        });
+      } catch (error) {
+        // A failed admission may have claimed part of the file: undo it.
+        if (slot.downloading?.source.id !== target.source.id) await release(target.source.id);
+        throw error;
+      }
+      slot.downloading = target;
+      for (const sourceId of [...slot.claimed])
+        if (sourceId !== target.source.id) await release(sourceId);
+      if (!this.current(job)) return false;
+      // Only an admitted download is worth opening the episode's session on.
+      this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id);
+      if (job.remux) this.deps.remux?.requestWhenDownloaded(target);
+      return true;
+    });
+    slot.handoff = handoff.then(
+      () => undefined,
+      () => undefined
+    );
+    void slot.handoff.then(() => slot.pending--);
+    return handoff;
   }
 
   private emit(

@@ -7,6 +7,7 @@ import {
   type NextEpisodePrefetchDependencies,
   type NextEpisodePrefetchEvent,
   NextEpisodePrefetchService,
+  PREFETCH_CLAIM_TTL_MS,
 } from './next-episode-prefetch.service';
 
 const episode = {
@@ -117,7 +118,11 @@ describe('NextEpisodePrefetchService', () => {
     service.start(grant(10), 'key');
     await settle();
 
-    expect(downloads.predownload).toHaveBeenCalledWith(target(10), { kind: 'prefetch', ownerKey });
+    expect(downloads.predownload).toHaveBeenCalledWith(target(10), {
+      kind: 'prefetch',
+      ownerKey,
+      ttlMs: PREFETCH_CLAIM_TTL_MS,
+    });
     expect(sessions.notePrefetched).toHaveBeenCalledWith('viewer', playableKey, 10);
     expect(events).toEqual([
       { userId: 'viewer', sessionId: 'tv', playable: episode, state: 'ready', sourceId: 10 },
@@ -171,7 +176,11 @@ describe('NextEpisodePrefetchService', () => {
       episode,
       expect.objectContaining({ resolveOnly: true, avoidSourceIds: [10, 11, 12, 13] })
     );
-    expect(downloads.predownload).toHaveBeenCalledWith(target(14), { kind: 'prefetch', ownerKey });
+    expect(downloads.predownload).toHaveBeenCalledWith(target(14), {
+      kind: 'prefetch',
+      ownerKey,
+      ttlMs: PREFETCH_CLAIM_TTL_MS,
+    });
     expect(events[0]).toMatchObject({ state: 'ready', sourceId: 14 });
   });
 
@@ -267,5 +276,174 @@ describe('NextEpisodePrefetchService', () => {
 
     expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
     expect(events.map(event => event.sourceId)).toEqual([10, 20]);
+  });
+  it('reports nothing when the download cannot start, and retries when asked again', async () => {
+    const { service, downloads, events } = setupTest({ playable: [10] });
+    downloads.predownload.mockRejectedValueOnce(new Error('engine down'));
+
+    service.start(grant(10), 'key');
+    await settle();
+    expect(events).toEqual([]);
+
+    service.start(grant(10), 'key');
+    await settle();
+    expect(downloads.predownload).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([expect.objectContaining({ state: 'ready', sourceId: 10 })]);
+  });
+
+  it('releases the replaced download only once its start has landed', async () => {
+    const { service, sessions, downloads, events } = setupTest({
+      playable: [10, 20],
+      probes: { 20: ['en'] },
+      ranking: [20],
+      huntFinds: 20,
+    });
+    let admit!: () => void;
+    downloads.predownload.mockImplementationOnce(
+      () => new Promise(resolve => (admit = () => resolve(true)))
+    );
+    service.start(grant(10), 'key');
+    await settle();
+
+    sessions.preparedSession.mockReturnValue({
+      userId: 'viewer',
+      sessionId: 'tv',
+      playable: episode,
+      preferences: { quality: 'auto', allowHevc: false, audioLanguage: 'en' },
+    });
+    service.start(grant(20), 'english-key');
+    await settle();
+    expect(downloads.releaseClaims).not.toHaveBeenCalled();
+
+    admit();
+    await settle();
+    await settle();
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
+    expect(downloads.releaseClaims.mock.invocationCallOrder[0]).toBeGreaterThan(
+      downloads.predownload.mock.invocationCallOrder[0]
+    );
+    // The replaced job never reports its source.
+    expect(events.map(event => event.sourceId)).toEqual([20]);
+  });
+  it('checks again once storage may be freed, instead of reporting nothing plays', async () => {
+    const { service, preparation, events } = setupTest({ playable: [11], ranking: [11] });
+    preparation.prepare.mockResolvedValueOnce({
+      source: null,
+      target: null,
+      state: 'cold',
+      noRoom: true,
+    } as never);
+
+    service.start(grant(10), 'key');
+    await settle();
+    expect(events).toEqual([]);
+
+    service.start(grant(10), 'key');
+    await settle();
+    expect(events).toEqual([expect.objectContaining({ state: 'ready', sourceId: 11 })]);
+  });
+
+  it('points the session at a download only once it is admitted', async () => {
+    const { service, sessions, downloads } = setupTest({ playable: [10] });
+    downloads.predownload.mockRejectedValueOnce(new Error('engine down'));
+
+    service.start(grant(10), 'key');
+    await settle();
+    expect(sessions.notePrefetched).not.toHaveBeenCalled();
+  });
+
+  it('releases what a failed job claimed when the retry picks another source', async () => {
+    const { service, sessions, audioHunt, downloads } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 20],
+      ranking: [20],
+    });
+    audioHunt.hunt.mockRejectedValueOnce(new Error('hunt failed'));
+    service.start(grant(10), 'key');
+    await settle();
+    expect(downloads.releaseClaims).not.toHaveBeenCalled();
+
+    // The retry's grant no longer plays: the ranking offers 20.
+    sessions.preparedSession.mockReturnValue(null as never);
+    service.start(grant(30), 'key');
+    await settle();
+    await settle();
+    expect(downloads.predownload).toHaveBeenLastCalledWith(target(20), expect.anything());
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
+  });
+
+  it('retries a release that failed at the next handoff', async () => {
+    const { service, sessions, downloads } = setupTest({
+      playable: [10, 20, 30],
+      probes: { 20: ['en'], 30: ['fr'] },
+    });
+    downloads.releaseClaims.mockRejectedValueOnce(new Error('engine down'));
+    service.start(grant(10), 'key');
+    await settle();
+
+    const prefer = (audioLanguage: string) =>
+      sessions.preparedSession.mockReturnValue({
+        userId: 'viewer',
+        sessionId: 'tv',
+        playable: episode,
+        preferences: { quality: 'auto', allowHevc: false, audioLanguage },
+      });
+    prefer('en');
+    service.start(grant(20), 'english-key');
+    await settle();
+    prefer('fr');
+    service.start(grant(30), 'french-key');
+    await settle();
+    await settle();
+
+    const released = downloads.releaseClaims.mock.calls.map(call => call[0]);
+    // 10's first release failed; the next handoff releases it with 20.
+    expect(released).toEqual([10, 10, 20]);
+  });
+  it('keeps downloading the playable source when the switch to the language cannot start', async () => {
+    const { service, sessions, downloads, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 20],
+      huntFinds: 20,
+    });
+    downloads.predownload.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('no room'));
+
+    service.start(grant(10), 'key');
+    await settle();
+    await settle();
+
+    // 20's partial claim is undone; 10 is never released and stays the session's.
+    expect(downloads.releaseClaims.mock.calls.map(call => call[0])).toEqual([20]);
+    expect(sessions.notePrefetched.mock.calls.map(call => call[2])).toEqual([10]);
+    expect(events).toEqual([
+      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
+    ]);
+  });
+
+  it('forgets an idle download slot once its claims have expired', async () => {
+    const now = jest.spyOn(Date, 'now');
+    try {
+      const { service, downloads, resolveGrant } = setupTest({ playable: [10, 20] });
+      now.mockReturnValue(0);
+      service.start(grant(10), 'key');
+      await settle();
+
+      // The job expired; its claim on 10 still lives, so the next one releases it.
+      now.mockReturnValue(2 * 60_000);
+      service.start(grant(20), 'key');
+      await settle();
+      expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
+
+      // A day on, media-load has dropped the claim on 20: the slot is gone, nothing to release.
+      downloads.releaseClaims.mockClear();
+      resolveGrant.mockClear();
+      now.mockReturnValue(2 * 60_000 + PREFETCH_CLAIM_TTL_MS);
+      service.start(grant(10), 'key');
+      await settle();
+      expect(resolveGrant).toHaveBeenCalled();
+      expect(downloads.releaseClaims).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
   });
 });

@@ -171,6 +171,15 @@ export class ProviderLanguageStatsService {
     return this.repository.addSourceProviders(sourceId, providerIds);
   }
 
+  /** Credit the providers with the source for the episode (`e:<id>`) or movie (`m:<id>`) searched. */
+  addUnitSourceProviders(
+    unit: string,
+    sourceId: number,
+    providerIds: readonly string[]
+  ): Promise<void> {
+    return this.repository.addUnitSourceProviders(unit, sourceId, providerIds);
+  }
+
   /** Record the providers a search of an episode asked. */
   recordEpisodeSearch(search: {
     episodeId: number;
@@ -213,8 +222,10 @@ export class ProviderLanguageStatsService {
       const searches = (await this.repository.latestOf(category, CATEGORY_SEARCHES)).reverse();
       return providerBands(searches, await this.repository.sourcesOf(units(searches)), language);
     })();
-    // A failed read isn't kept
-    bands.catch(() => this.categoryCache.delete(key));
+    // A failed read isn't kept; a newer one that replaced it stays.
+    bands.catch(() => {
+      if (this.categoryCache.get(key)?.bands === bands) this.categoryCache.delete(key);
+    });
     this.categoryCache.set(key, { at: this.now(), bands });
     return bands;
   }

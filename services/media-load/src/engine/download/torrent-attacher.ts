@@ -330,7 +330,11 @@ export class TorrentAttacher {
     const lookup = this.metadataLookups.get(hash.toLowerCase());
     if (lookup) {
       // Awaited even with a file in hand: until it settles its torrent is still on the client.
-      const found = await lookup.catch(() => undefined);
+      // Within this add's own timeout (the shared lookup goes on); its failure only means no file.
+      const found = await withinTimeout(
+        lookup.catch(() => undefined),
+        timeout
+      );
       file ??= found;
     }
     // A caller may join at a higher priority while this start is under way.

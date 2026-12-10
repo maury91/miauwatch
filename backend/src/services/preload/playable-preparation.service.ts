@@ -249,7 +249,10 @@ export class PlayablePreparationService {
       this.sourceService.requestMovieVerification(media.local.id, 10);
     }
     const candidates = filterVideoCodecSources(sources, options.preferences);
-    const complete = await this.storedSourceIds(candidates.map(source => source.id));
+    // Every eligible source, not only the chosen one: a stored fallback is not judged by its swarm.
+    const complete = await this.storedSourceIds(
+      filterVideoCodecSources(eligible, options.preferences).map(source => source.id)
+    );
     const completedSources = candidates.filter(source => complete.has(source.id));
     this.throwIfAborted(options.signal);
     const runtimeSeconds = media.local.runtime > 0 ? media.local.runtime * 60 : undefined;
@@ -429,10 +432,17 @@ export class PlayablePreparationService {
         ? { runtimeSeconds: runtimeMinutes * 60, sizeOf: await this.episodeFileSizes(eligible) }
         : undefined;
     // A downloaded episode plays first, even if its swarm was judged failed: the file is here.
-    // A season pack's completion speaks for its main video, not necessarily this episode.
+    // A season pack's completion speaks for the files claimed so far, not necessarily this
+    // episode's, so a torrent holding other videos does not count as stored.
+    const episodeFileOf = await this.episodeFiles(eligible);
     const stored = await this.storedSourceIds(
       eligible
-        .filter(match => match.matchKind === 'single' && isUsableSource(match.source))
+        .filter(
+          match =>
+            match.matchKind === 'single' &&
+            isUsableSource(match.source) &&
+            episodeFileOf(match.source)?.onlyVideo !== false
+        )
         .map(match => match.source.id)
     );
     this.throwIfAborted(options.signal);
@@ -840,7 +850,7 @@ export class PlayablePreparationService {
             : videos.length === 1
               ? videos[0]
               : undefined;
-          entry = playedFile(file);
+          entry = file ? { ...playedFile(file)!, onlyVideo: videos.length === 1 } : null;
         } catch {
           entry = null;
         }
@@ -862,6 +872,8 @@ export class PlayablePreparationService {
 interface PlayedFile {
   path: string;
   length: number;
+  /** The torrent holds no other video: its completion is this file's. */
+  onlyVideo?: boolean;
 }
 
 const playedFile = (file?: { path: string; length: number }): PlayedFile | null =>

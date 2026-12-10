@@ -1,9 +1,10 @@
 import type { Repository } from 'typeorm';
-import { In } from 'typeorm';
+import { In, IsNull, Not } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { ProviderSearch, type SearchCategory } from '@entities/provider-search.entity';
 import { SourceProvider } from '@entities/source-provider.entity';
+import { UnitSourceProvider } from '@entities/unit-source-provider.entity';
 
 /** A source of a searched episode or movie, as one provider returned it. */
 export interface UnitSourceRow {
@@ -33,10 +34,12 @@ const parseLanguages = (value: string | null): string[] | null => {
 export class ProviderStatsRepository {
   private readonly searches: Repository<ProviderSearch>;
   private readonly sourceProviders: Repository<SourceProvider>;
+  private readonly unitSourceProviders: Repository<UnitSourceProvider>;
 
   constructor(private readonly db: Database) {
     this.searches = db.getRepository(ProviderSearch);
     this.sourceProviders = db.getRepository(SourceProvider);
+    this.unitSourceProviders = db.getRepository(UnitSourceProvider);
   }
 
   /** Credit each provider with the source; ones credited already stay as they are. */
@@ -57,8 +60,32 @@ export class ProviderStatsRepository {
     );
   }
 
+  /** Credit each provider with the source for the episode or movie it was searched for. */
+  async addUnitSourceProviders(
+    unit: string,
+    sourceId: number,
+    providerIds: readonly string[]
+  ): Promise<void> {
+    const values = [...new Set(providerIds)].filter(Boolean).map(providerId => ({
+      unit,
+      sourceId,
+      providerId,
+    }));
+    if (!values.length) return;
+    await this.db.write(() =>
+      this.unitSourceProviders
+        .createQueryBuilder()
+        .insert()
+        .into(UnitSourceProvider)
+        .values(values)
+        .orIgnore()
+        .execute()
+    );
+  }
+
   /**
-   * Record the providers asked for an episode or a movie. A category the search reported is
+   * Record the providers a live search asked for an episode or a movie: what each returned for
+   * it is in `unit_source_provider` (`attributed`). A category the search reported is
    * set on every search of the title, so ones recorded before it was known count for it too.
    */
   async recordSearch(search: {
@@ -73,6 +100,16 @@ export class ProviderStatsRepository {
     if (!providerIds.length && !search.category) return;
     const searchedAt = search.at ?? new Date();
     await this.db.write(async () => {
+      // A search that did not report its category takes the one known for the title.
+      const category =
+        search.category ??
+        (
+          await this.searches.findOne({
+            select: { category: true },
+            where: { title: search.title, category: Not(IsNull()) },
+          })
+        )?.category ??
+        null;
       if (providerIds.length)
         await this.searches.manager
           .createQueryBuilder()
@@ -84,15 +121,16 @@ export class ProviderStatsRepository {
               providerId,
               title: search.title,
               position: search.position,
-              category: search.category,
+              category,
               searchedAt,
+              attributed: true,
             }))
           )
           // A search that did not report its category leaves the one known for the row.
           .orUpdate(
             search.category
-              ? ['title', 'position', 'category', 'searchedAt']
-              : ['title', 'position', 'searchedAt'],
+              ? ['title', 'position', 'category', 'searchedAt', 'attributed']
+              : ['title', 'position', 'searchedAt', 'attributed'],
             ['unit', 'providerId']
           )
           .execute();
@@ -134,37 +172,64 @@ export class ProviderStatsRepository {
       ),
     ];
     const rows: UnitSourceRow[] = [];
-    const run = async (prefix: string, table: string, column: string) => {
+    const run = async (prefix: string, table: string, column: string, packCheck: boolean) => {
       const all = ids(prefix);
       for (let index = 0; index < all.length; index += CHUNK) {
         const chunk = all.slice(index, index + CHUNK);
+        const placeholders = chunk.map(() => '?').join(',');
+        // A season pack's probe merges its files' languages.
+        const merged = packCheck
+          ? `((SELECT COUNT(DISTINCT x."episodeId") FROM "episode_source" x WHERE x."sourceId" = cs."id") > 1
+              OR (SELECT COUNT(*) FROM "media_probe" mp WHERE mp."sourceId" = cs."id") > 1)`
+          : '0';
         const found: Array<{
           id: number;
           providerId: string;
           sourceId: number;
           estimate: string | null;
           probed: string | null;
+          merged: number;
         }> = await this.searches.manager.query(
-          `SELECT DISTINCT l."${column}" AS id, sp."providerId" AS providerId, cs."id" AS sourceId,
-             cs."audio_lang_estimate" AS estimate, cs."audio_lang_probed" AS probed
+          // What a live search recorded for the unit; for a provider no live search asked
+          // about it, the sources it returned for any search (the backfill's inference).
+          `SELECT l."${column}" AS id, usp."providerId" AS providerId, cs."id" AS sourceId,
+             cs."audio_lang_estimate" AS estimate, cs."audio_lang_probed" AS probed, ${merged} AS merged
+           FROM "${table}" l
+           JOIN "content_source" cs ON cs."id" = l."sourceId"
+           JOIN "unit_source_provider" usp ON usp."sourceId" = cs."id" AND usp."unit" = '${prefix}' || l."${column}"
+           JOIN "provider_search" ps ON ps."unit" = usp."unit" AND ps."providerId" = usp."providerId" AND ps."attributed" = 1
+           WHERE l."${column}" IN (${placeholders})
+           UNION
+           SELECT l."${column}" AS id, sp."providerId" AS providerId, cs."id" AS sourceId,
+             cs."audio_lang_estimate" AS estimate, cs."audio_lang_probed" AS probed, ${merged} AS merged
            FROM "${table}" l
            JOIN "content_source" cs ON cs."id" = l."sourceId"
            JOIN "source_provider" sp ON sp."sourceId" = cs."id"
-           WHERE l."${column}" IN (${chunk.map(() => '?').join(',')})`,
-          chunk
+           WHERE l."${column}" IN (${placeholders})
+             AND NOT EXISTS (
+               SELECT 1 FROM "provider_search" ps
+               WHERE ps."unit" = '${prefix}' || l."${column}" AND ps."providerId" = sp."providerId" AND ps."attributed" = 1
+             )`,
+          [...chunk, ...chunk]
         );
-        for (const row of found)
+        for (const row of found) {
+          const estimate = parseLanguages(row.estimate);
+          const probed = parseLanguages(row.probed);
+          // A season pack's probed languages merge its files': not proof for this episode's, so
+          // they only suggest the language, like its name does.
+          const merged = Boolean(row.merged) && probed?.length;
           rows.push({
             unit: `${prefix}${row.id}`,
             providerId: row.providerId,
             sourceId: row.sourceId,
-            estimate: parseLanguages(row.estimate),
-            probed: parseLanguages(row.probed),
+            estimate: merged ? [...new Set([...(estimate ?? []), ...probed])] : estimate,
+            probed: merged ? null : probed,
           });
+        }
       }
     };
-    await run('e:', 'episode_source', 'episodeId');
-    await run('m:', 'movie_source', 'movieId');
+    await run('e:', 'episode_source', 'episodeId', true);
+    await run('m:', 'movie_source', 'movieId', false);
     return rows;
   }
 

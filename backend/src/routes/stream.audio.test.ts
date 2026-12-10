@@ -142,12 +142,17 @@ describe('audio streaming authorization', () => {
 
   it('marks the session watched before its file is resolved', async () => {
     const { app, playbackSessionService, streamService } = setupTest();
+    // Recorded here and asserted after the request: a throw inside would become a 500 response.
+    let markedFirst = false;
     streamService.resolvePlaybackTarget.mockImplementation(async () => {
-      expect(playbackSessionService.noteStreamRequested).toHaveBeenCalledWith(token);
+      markedFirst = playbackSessionService.noteStreamRequested.mock.calls.some(
+        ([key]: unknown[]) => key === token
+      );
       return { target: { source: { id: 9 }, filePath: 'movie.mkv', matchKind: 'movie' } };
     });
-    await app.request(`/${token}/audio?start=45`);
+    expect((await app.request(`/${token}/audio?start=45`)).status).toBe(200);
     expect(streamService.resolvePlaybackTarget).toHaveBeenCalled();
+    expect(markedFirst).toBe(true);
   });
 
   it("reports the stream's stages to the playback it serves", async () => {

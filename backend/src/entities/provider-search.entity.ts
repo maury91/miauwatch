@@ -32,4 +32,11 @@ export class ProviderSearch {
 
   @Column({ type: 'datetime' })
   searchedAt: Date;
+
+  /**
+   * Asked by a live search, which records what the provider returned for this unit in
+   * `unit_source_provider`. Rows filled by the backfill infer it from `source_provider`.
+   */
+  @Column({ type: 'boolean', default: false })
+  attributed: boolean;
 }

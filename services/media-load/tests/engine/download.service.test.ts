@@ -914,6 +914,36 @@ describe('DownloadService', () => {
         expect(mockedTorrentInstance.add.mock.calls[1][0]).toEqual(file ?? torrentFile);
       }
     );
+    it('keeps its own deadline when it joins a slower metadata lookup', async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      const metadataTorrent = Object.assign(new EventEmitter(), { infoHash: hash });
+      (mockedTorrentInstance as unknown as { torrents: unknown[] }).torrents = [];
+      mockedTorrentInstance.add.mockImplementationOnce(() => metadataTorrent as unknown as Torrent);
+
+      const lookup = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 300);
+      lookup.catch(() => undefined);
+      const start = (
+        units(service).torrents as unknown as {
+          addTorrent: (
+            source: object,
+            storage: object,
+            priority: number,
+            timeout: number
+          ) => Promise<Torrent>;
+        }
+      ).addTorrent(
+        { hash, magnetLink: `magnet:?xt=urn:btih:${hash}`, file: Buffer.from('own') },
+        { location: '/x' },
+        1,
+        20
+      );
+
+      await expect(start).rejects.toMatchObject({ status: 'timeout' });
+      // The lookup goes on for its own caller.
+      expect(mockedTorrentInstance.remove).not.toHaveBeenCalled();
+      await expect(lookup).rejects.toMatchObject({ status: 'timeout' });
+    });
   });
 
   describe('network fence', () => {

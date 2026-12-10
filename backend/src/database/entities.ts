@@ -24,6 +24,7 @@ import { Storage } from '@entities/storage.entity';
 import { StorageFile } from '@entities/storage-file.entity';
 import { StorageFileClaim } from '@entities/storage-file-claim.entity';
 import { TVShow } from '@entities/tvshow.entity';
+import { UnitSourceProvider } from '@entities/unit-source-provider.entity';
 import { User } from '@entities/user.entity';
 
 /** Every entity in the backend database. Schema changes to them need a schema migration. */
@@ -55,5 +56,6 @@ export const ENTITIES = [
   RecentSearch,
   SourceProvider,
   ProviderSearch,
+  UnitSourceProvider,
   MigrationVersion,
 ];

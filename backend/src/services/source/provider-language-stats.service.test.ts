@@ -200,11 +200,13 @@ describe('ProviderLanguageStatsService', () => {
       probed: ['en'],
     });
     await stats.addSourceProviders(dub.id, ['torrentio', 'nyaa']);
+    await stats.addUnitSourceProviders(`e:${first!.id}`, dub.id, ['torrentio', 'nyaa']);
     const fansub = await link(db, factory, first!, 'b'.repeat(40), {
       estimate: ['ja'],
       probed: ['ja'],
     });
     await stats.addSourceProviders(fansub.id, ['animetosho', 'nyaa']);
+    await stats.addUnitSourceProviders(`e:${first!.id}`, fansub.id, ['animetosho', 'nyaa']);
     await stats.recordEpisodeSearch({
       episodeId: first!.id,
       showTmdbId: 321518,
@@ -230,8 +232,10 @@ describe('ProviderLanguageStatsService', () => {
       probed: ['en'],
     });
     await stats.addSourceProviders(next.id, ['torrentio']);
+    await stats.addUnitSourceProviders(`e:${second!.id}`, next.id, ['torrentio']);
     const another = await link(db, factory, second!, 'd'.repeat(40), { estimate: ['en'] });
     await stats.addSourceProviders(another.id, ['torrentio']);
+    await stats.addUnitSourceProviders(`e:${second!.id}`, another.id, ['torrentio']);
     await stats.recordEpisodeSearch({
       episodeId: second!.id,
       showTmdbId: 321518,
@@ -259,6 +263,7 @@ describe('ProviderLanguageStatsService', () => {
       probed: ['en'],
     });
     await stats.addSourceProviders(dub.id, ['torrentio']);
+    await stats.addUnitSourceProviders(`e:${other!.id}`, dub.id, ['torrentio']);
     await stats.recordEpisodeSearch({
       episodeId: other!.id,
       showTmdbId: 1000,
@@ -289,6 +294,7 @@ describe('ProviderLanguageStatsService', () => {
       audioLangEstimate: ['it'],
     });
     await stats.addSourceProviders(italian.id, ['ilcorsaronero']);
+    await stats.addUnitSourceProviders(`m:${movie.id}`, italian.id, ['ilcorsaronero']);
     await stats.recordMovieSearch({ movieId: movie.id, providerIds: ['ilcorsaronero', 'yts'] });
 
     expect(await stats.planMovie('it')).toEqual({
@@ -296,5 +302,41 @@ describe('ProviderLanguageStatsService', () => {
       exhaustive: false,
     });
     expect(await stats.planMovie(undefined)).toEqual({ preferProviders: [], exhaustive: false });
+  });
+});
+
+describe('category bands cache', () => {
+  it('keeps a newer read when an expired one it replaced fails', async () => {
+    let clock = 0;
+    const reads: Array<{ reject: (error: Error) => void; resolve: () => void }> = [];
+    const repository = {
+      latestOf: jest.fn(
+        () => new Promise((resolve, reject) => reads.push({ resolve: () => resolve([]), reject }))
+      ),
+      sourcesOf: jest.fn(async () => []),
+    };
+    const service = new ProviderLanguageStatsService(
+      { getProviderStatsRepository: () => repository } as unknown as Database,
+      () => 0,
+      () => clock
+    );
+    const read = () =>
+      (
+        service as unknown as {
+          categoryBands(category: string, language: string): Promise<unknown>;
+        }
+      ).categoryBands('anime', 'en');
+
+    const first = read();
+    clock += 2 * 60 * 60_000;
+    const second = read();
+    reads[1]!.resolve();
+    await second;
+    reads[0]!.reject(new Error('db busy'));
+    await first.catch(() => undefined);
+
+    // Answered from the newer read: no third query.
+    void read();
+    expect(repository.latestOf).toHaveBeenCalledTimes(2);
   });
 });
