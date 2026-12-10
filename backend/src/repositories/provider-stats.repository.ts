@@ -88,7 +88,13 @@ export class ProviderStatsRepository {
               searchedAt,
             }))
           )
-          .orUpdate(['title', 'position', 'category', 'searchedAt'], ['unit', 'providerId'])
+          // A search that did not report its category leaves the one known for the row.
+          .orUpdate(
+            search.category
+              ? ['title', 'position', 'category', 'searchedAt']
+              : ['title', 'position', 'searchedAt'],
+            ['unit', 'providerId']
+          )
           .execute();
       if (search.category)
         await this.searches.manager

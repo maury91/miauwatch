@@ -565,23 +565,22 @@ export class SourceService {
       episode.language,
       // Releases found after the caller stopped waiting are linked too, for the next look
       late => {
-        void this.associateEpisodeReleases(episode, searched, late, false).catch(error =>
+        void this.associateEpisodeReleases(episode, searched, late).catch(error =>
           logger.warn('SourceService', 'Could not link the releases a search found late', error)
         );
       }
     );
-    return this.associateEpisodeReleases(episode, searched, releases, true);
+    return this.associateEpisodeReleases(episode, searched, releases);
   }
 
   /**
    * Link the episode to the releases holding it, resolving file lists when none matches by name,
-   * and announce it once a link is verified (`notify`).
+   * and announce it once a link is verified (announcements are kept once per episode).
    */
   private async associateEpisodeReleases(
     episode: Parameters<SourceService['getSourcesForEpisodeWithOnDemandSearch']>[0],
     searched: { seasonNumber: number; episodeNumber: number },
-    releases: TVRelease[],
-    notify: boolean
+    releases: TVRelease[]
   ): Promise<EpisodeSource[]> {
     const accepted = (release: TVRelease) => episode.acceptSource?.(release.source) ?? true;
     const titles: EpisodeTitles = { episode: episode.episodeTitle, show: episode.showTitle };
@@ -700,7 +699,7 @@ export class SourceService {
       association => association.source?.hasVideo === true
     )?.source;
     if (!verified) this.requestSourceVerification(associations.map(({ source }) => source));
-    if (notify && verified && episode.showMediaId && episode.showTitle) {
+    if (verified && episode.showMediaId && episode.showTitle) {
       try {
         await this.notifications.episodeAvailable({
           showMediaId: episode.showMediaId,
@@ -850,6 +849,9 @@ export class SourceService {
           'An episode search failed after its caller stopped waiting',
           error
         );
+        // What it found before failing is still linked; a shutdown links nothing more.
+        if (!this.searchLifetime.signal.aborted && entry.releases.size)
+          onLate?.([...entry.releases.values()]);
       }
     );
     return [...entry.releases.values()];

@@ -36,7 +36,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Sources
 
 - A real source could be wrongly marked as fake when the server read its file list at the same moment it was still downloading it. The next episode then wasn't preloaded and started from scratch, showing "trying source 2". Sources marked fake this way are restored on update.
-- When the source prepared for the next episode turns out to be fake, the server now prepares another one and downloads that instead, and the next episode starts on it.
+- The server now chooses the source the next episode downloads on. When the prepared one turns out to be fake, or doesn't have your audio language, it keeps looking through every source until it finds one that plays in your language (or runs out of sources), downloads that one, and the next episode starts on it.
 - The server now records which audio and subtitle languages each source has once its file has been inspected, including files inspected before this update. This is groundwork for finding a source in your preferred audio language.
 - When you choose an audio language, such as English for anime, the player starts with a source likely to have it, and prepares the next episode the same way. It judges this from release names, including Dual-Audio, MULTi and dub tags, and from files it has already inspected.
 - When the source playing turns out not to have your audio language, the player looks through other sources while you watch and offers to switch when it finds one. The next episode gets the same search before its download starts.

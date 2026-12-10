@@ -560,7 +560,7 @@ describe('PlayablePreparationService', () => {
     const prefetched = episodeSource(1, 10);
     const better = episodeSource(2, 100);
     const downloaded = episodeSource(3, 5);
-    const prepare = (stored: number[], preferSourceIds?: number[]) =>
+    const prepare = (stored: number[], preferSourceIds?: number[], failed: number[] = []) =>
       new PlayablePreparationService({
         mediaService: {
           getTVShowByMediaId: jest.fn().mockResolvedValue({
@@ -579,6 +579,7 @@ describe('PlayablePreparationService', () => {
           ]),
         } as never,
         storage: storageOf(id => (stored.includes(id) ? { downloaded: 10000 } : null)) as never,
+        sourceHealth: { hasFailed: (id: number) => failed.includes(id) },
       }).prepare(
         { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 4 },
         {
@@ -592,6 +593,8 @@ describe('PlayablePreparationService', () => {
     expect((await prepare([], [1])).source).toBe(prefetched);
     expect((await prepare([3], [1])).source).toBe(downloaded);
     expect((await prepare([])).source).toBe(better);
+    // Its swarm failed since: the ranking's healthy source plays instead.
+    expect((await prepare([], [1], [1])).source).toBe(better);
   });
 
   /** Sources whose target resolution proves them fake, the way PlaybackTargetService does. */
@@ -1364,6 +1367,45 @@ describe('PlayablePreparationService', () => {
           }
         );
     };
+
+    it('prefers a stored or prefetched episode only within the bitrate cap', async () => {
+      const prepare = (options: { stored?: number[]; preferSourceIds?: number[] }, cap?: number) =>
+        new PlayablePreparationService({
+          mediaService: {
+            getTVShowByMediaId: jest.fn().mockResolvedValue({
+              local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: 45 },
+            }),
+            markShowAsWatching: jest.fn(),
+            getSeason: jest
+              .fn()
+              .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 2, airDate: null }] }),
+          } as never,
+          sourceService: {
+            getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue([
+              { source: pack, videoFilePath: 'Show S01/Show.S01E02.mkv', matchKind: 'single' },
+              { source: heavy, videoFilePath: 'Show.S01E02.2160p.mkv', matchKind: 'single' },
+            ]),
+          } as never,
+          storage: storageOf(id =>
+            options.stored?.includes(id) ? { downloaded: 10000 } : null
+          ) as never,
+        }).prepare(
+          { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 2 },
+          {
+            through: 'sources',
+            preferences: { quality: 'auto', allowHevc: true, maxBitrateKbps: cap },
+            workClass: 'interactive',
+            ...(options.preferSourceIds ? { preferSourceIds: options.preferSourceIds } : {}),
+          }
+        );
+
+      // The 19 Mbit/s file is stored or prefetched: it plays when the client has no cap...
+      expect((await prepare({ stored: [41] })).source).toBe(heavy);
+      expect((await prepare({ preferSourceIds: [41] })).source).toBe(heavy);
+      // ...but not over an 8 Mbit/s cap, where the 3.8 Mbit/s episode fits.
+      expect((await prepare({ stored: [41] }, 8_000)).source).toBe(pack);
+      expect((await prepare({ preferSourceIds: [41] }, 8_000)).source).toBe(pack);
+    });
 
     it('measures a season pack by its episode file when checking storage room', async () => {
       // 5 GB of room: the 6 GB episode does not fit, the pack's 1.2 GB episode does

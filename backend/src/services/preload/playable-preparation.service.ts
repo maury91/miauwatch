@@ -437,6 +437,13 @@ export class PlayablePreparationService {
     );
     this.throwIfAborted(options.signal);
     const tried = new Set<number>();
+    // The stored and prefetched tiers go first only within the client's bitrate cap: an over-cap
+    // file would stall playback, so the full ranking (which tries those last) decides then.
+    const maxBitrateKbps = options.preferences.maxBitrateKbps;
+    const withinCap = (source: ContentSource) =>
+      !maxBitrateKbps ||
+      !bitrate ||
+      fitsBitrate(source, maxBitrateKbps, bitrate.runtimeSeconds, bitrate.sizeOf);
     // The last attempt's result, so running out of candidates still reports the source tried.
     let lastResult: PreparedPlayable | null = null;
     for (;;) {
@@ -448,15 +455,23 @@ export class PlayablePreparationService {
       const usableCandidates = exactCandidates.length ? exactCandidates : candidates;
       const selected =
         this.select(
-          usableCandidates.filter(item => stored.has(item.source.id)).map(item => item.source),
+          usableCandidates
+            .filter(item => stored.has(item.source.id) && withinCap(item.source))
+            .map(item => item.source),
           options.preferences,
           false,
           bitrate,
           stored
         ) ??
+        // A prefetch whose swarm has since failed is not preferred: the ranking skips it too.
         this.select(
           usableCandidates
-            .filter(item => options.preferSourceIds?.includes(item.source.id))
+            .filter(
+              item =>
+                options.preferSourceIds?.includes(item.source.id) &&
+                withinCap(item.source) &&
+                !this.hasFailed(item.source.id, stored)
+            )
             .map(item => item.source),
           options.preferences,
           false,

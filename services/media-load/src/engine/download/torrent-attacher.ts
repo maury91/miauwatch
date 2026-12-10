@@ -26,6 +26,18 @@ export interface TorrentAttacherOptions {
   onFenceFailure: () => void;
 }
 
+/** `promise`, or a `timeout` error once `ms` have passed (the work itself goes on). */
+function withinTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new ErrorWithStatus(`Timeout after ${ms} ms while adding file`, 'timeout')),
+      ms
+    );
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 /**
  * The WebTorrent client and how torrents get onto it: trackers, the network kill switch, adding
  * a torrent with an encrypted store (one add per info hash at a time), and metadata lookups.
@@ -190,7 +202,8 @@ export class TorrentAttacher {
     this.assertNetworkAllowed();
     const key = hash.toLowerCase();
     const inFlight = this.metadataLookups.get(key);
-    if (inFlight) return inFlight;
+    // A caller joining keeps its own deadline; giving up leaves the lookup to the others.
+    if (inFlight) return withinTimeout(inFlight, timeout);
     const lookup = this.lookUpSourceMetadataFile(sourceLink, hash, timeout, priority);
     this.metadataLookups.set(key, lookup);
     // Settles once the lookup's torrent is off the client (see `remove` below).
@@ -315,7 +328,11 @@ export class TorrentAttacher {
     // A metadata lookup's torrent is on the client only until its metadata arrives: reused, it
     // would be removed under this start, its file list gone. Wait for it and use what it found.
     const lookup = this.metadataLookups.get(hash.toLowerCase());
-    if (lookup) file ??= await lookup.catch(() => undefined);
+    if (lookup) {
+      // Awaited even with a file in hand: until it settles its torrent is still on the client.
+      const found = await lookup.catch(() => undefined);
+      file ??= found;
+    }
     // A caller may join at a higher priority while this start is under way.
     const startPriority = () =>
       Math.max(priority, this.torrentStartPriorities.get(hash.toLowerCase()) ?? 0);

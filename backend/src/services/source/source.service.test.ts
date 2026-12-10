@@ -383,6 +383,49 @@ describe('SourceService', () => {
       }
     });
 
+    it('links what a search found before failing after its caller stopped waiting', async () => {
+      jest.useFakeTimers();
+      try {
+        const { service, mockSourcesClient, mockContentSourceRepository } = withStats({
+          preferProviders: [],
+          exhaustive: true,
+        });
+        mockContentSourceRepository.upsertByHash.mockResolvedValueOnce(
+          createMockContentSource({ id: 61 })
+        );
+        let fail!: () => void;
+        const brokenProvider = new Promise<void>((_resolve, reject) => {
+          fail = () => reject(new Error('sources service went away'));
+        });
+        mockSourcesClient.search.mockImplementation(async function* () {
+          yield candidateItem();
+          await brokenProvider;
+        });
+        const late = jest.fn();
+
+        const answer = (
+          service as never as {
+            getTVReleases: (...args: unknown[]) => Promise<Array<{ source: { id: number } }>>;
+          }
+        ).getTVReleases(
+          { showImdbId: 'tt1', showTmdbId: 1, seasonNumber: 1, episodeNumber: 8 },
+          undefined,
+          late
+        );
+        await jest.advanceTimersByTimeAsync(20_000);
+        expect((await answer).map(release => release.source.id)).toEqual([61]);
+
+        fail();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(late).toHaveBeenCalledTimes(1);
+        expect(
+          late.mock.calls[0][0].map((release: { source: { id: number } }) => release.source.id)
+        ).toEqual([61]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('searches as before when the stats cannot be read', async () => {
       const { service, providerStats, mockSourcesClient, mockContentSourceRepository } = withStats({
         preferProviders: [],

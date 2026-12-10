@@ -473,6 +473,26 @@ describe('PlaybackSessionService', () => {
       expect(sourceHealth.markFailed).not.toHaveBeenCalled();
     });
 
+    it('judges a deferred session from the moment its stream is asked for', async () => {
+      const { service, health, downloads, tick } = setupMonitor();
+      health.streaming = false;
+      health.hasMetadata = false;
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { deferDownload: true }
+      );
+      await tick(2_000);
+      expect(downloads.warmSource).not.toHaveBeenCalled();
+
+      // Its stream waits for the file list: the viewer is waiting on it now.
+      service.noteStreamRequested(session!.streamingKey);
+      await tick(2_000);
+
+      expect(downloads.warmSource).toHaveBeenCalled();
+    });
+
     it('judges a deferred session once its stream opens', async () => {
       const { service, health, downloads, tick } = setupMonitor();
       health.hasMetadata = false;
@@ -2313,45 +2333,23 @@ describe('PlaybackSessionService next-episode prefetch', () => {
   };
   const preferences = { quality: 'auto' as const, allowHevc: false, audioLanguage: 'en' };
 
-  it('prepares a deferred next episode again on another source, with its preferences', async () => {
-    const { service, preparation, grants } = setupTest([2200579, 2200580]);
+  it('describes the prepared next episode a streaming key belongs to', async () => {
+    const { service } = setupTest([2200579]);
     const prepared = await service.create('viewer', episode, preferences, {
       deferDownload: true,
       sessionId: 'tv',
     });
-
-    const replacement = await service.prepareAgain(prepared!.streamingKey, [2200579]);
-
-    expect(replacement).toEqual(expect.any(String));
-    expect(replacement).not.toBe(prepared!.streamingKey);
-    expect(preparation.prepare).toHaveBeenLastCalledWith(
-      episode,
-      expect.objectContaining({
-        through: 'sources',
-        avoidSourceIds: [2200579],
-        preferences: expect.objectContaining({ audioLanguage: 'en', allowHevc: false }),
-      })
-    );
-    expect(grants.create).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sourceId: 2200580, playableKey: 'e:321518:1:7' })
-    );
-  });
-
-  it('prepares nothing again for a session that is not a prepared next episode', async () => {
-    const { service, preparation } = setupTest([1, 2]);
     const playing = await service.create('viewer', episode, preferences);
-    preparation.prepare.mockClear();
 
-    await expect(service.prepareAgain(playing!.streamingKey, [1])).resolves.toBeNull();
-    await expect(service.prepareAgain('unknown', [1])).resolves.toBeNull();
-    expect(preparation.prepare).not.toHaveBeenCalled();
-  });
-
-  it('answers null once no other source is left', async () => {
-    const { service } = setupTest([2200579]);
-    const prepared = await service.create('viewer', episode, preferences, { deferDownload: true });
-
-    await expect(service.prepareAgain(prepared!.streamingKey, [2200579])).resolves.toBeNull();
+    expect(service.preparedSession(prepared!.streamingKey)).toEqual({
+      userId: 'viewer',
+      sessionId: 'tv',
+      playable: episode,
+      preferences: expect.objectContaining({ audioLanguage: 'en', allowHevc: false }),
+    });
+    // Only prepared sessions: one being watched is not prefetched.
+    expect(service.preparedSession(playing!.streamingKey)).toBeNull();
+    expect(service.preparedSession('unknown')).toBeNull();
   });
 
   it('opens the episode on the source its prefetch downloads', async () => {

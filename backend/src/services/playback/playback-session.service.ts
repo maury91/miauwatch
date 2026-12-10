@@ -1050,6 +1050,21 @@ export class PlaybackSessionService {
     return () => this.stageListeners.delete(listener);
   }
 
+  /**
+   * A stream of the session was asked for (not its prefetch). A prepared next episode is watched
+   * from now on, before its file is resolved: the wait for its file list is the viewer's, and
+   * its startup counts from here.
+   */
+  noteStreamRequested(streamingKey: string): void {
+    const keyHash = this.hash(streamingKey);
+    for (const live of this.liveSessions.values()) {
+      if (live.keyHash !== keyHash || !live.deferred) continue;
+      live.deferred = false;
+      live.createdAt = Date.now();
+      return;
+    }
+  }
+
   /** Tell the viewer of the playback a streaming key belongs to where its stream is. */
   reportStreamStage(streamingKey: string, stage: AudioStreamStage): void {
     const keyHash = this.hash(streamingKey);
@@ -1489,34 +1504,24 @@ export class PlaybackSessionService {
     return entry.sourceId;
   }
 
-  /**
-   * A prepared next episode whose source cannot be played (a fake, or the episode's file is not
-   * in it), found when its download was asked for: prepare it again on another candidate, with
-   * the preferences it was prepared with. The new session's streaming key, or null when the
-   * prepared session is gone or no other source is left.
-   */
-  async prepareAgain(
-    streamingKey: string,
-    avoidSourceIds: readonly number[]
-  ): Promise<string | null> {
+  /** The prepared next episode a streaming key belongs to, with the preferences it was prepared with. */
+  preparedSession(streamingKey: string): {
+    userId: string;
+    sessionId?: string;
+    playable: PlayableRef;
+    preferences: AudioPlaybackPreferences & PlaybackPreferences;
+  } | null {
     const keyHash = this.hash(streamingKey);
-    const live = [...this.liveSessions.values()].find(
-      session => session.keyHash === keyHash && session.deferred
-    );
-    if (!live) return null;
-    try {
-      const session = await this.create(
-        live.userId,
-        live.playable,
-        // `allowHevc` was widened by the conversion the server can do; `create` widens it again.
-        { ...live.preferences, allowHevc: live.preferences.decodesHevc ?? false },
-        { deferDownload: true, avoidSourceIds, sessionId: live.sessionId }
-      );
-      return session?.streamingKey ?? null;
-    } catch (error) {
-      if (error instanceof PlaybackUnavailableError) return null;
-      throw error;
+    for (const live of this.liveSessions.values()) {
+      if (live.keyHash !== keyHash || !live.deferred || live.expiresAt <= Date.now()) continue;
+      return {
+        userId: live.userId,
+        ...(live.sessionId ? { sessionId: live.sessionId } : {}),
+        playable: live.playable,
+        preferences: live.preferences,
+      };
     }
+    return null;
   }
 
   async verify(streamingKey: string): Promise<PlaybackGrant | null> {

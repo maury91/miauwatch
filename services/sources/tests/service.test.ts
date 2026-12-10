@@ -466,6 +466,46 @@ it('asks preferred providers first, one at a time, and credits every provider of
   db.close();
 });
 
+it('waits for a slow preferred provider instead of hedging past it', async () => {
+  const log: string[] = [];
+  const { client, admin, db } = setup(async url => {
+    log.push(`${url.host}:start`);
+    // Far past the 10 ms hedge
+    if (url.host === 'slow') await new Promise(resolve => setTimeout(resolve, 80));
+    log.push(`${url.host}:end`);
+    return Response.json({ results: [] });
+  });
+  useProviders(db, [
+    { id: 'slow', yaml: idTitle('slow', 'slow'), priority: 30 },
+    { id: 'b', yaml: idTitle('b', 'b'), priority: 10 },
+  ]);
+  await ready(admin);
+
+  await collect(
+    client.search({ ...request, purpose: 'interactive', preferProviders: ['test-slow'] })
+  );
+
+  // Each provider asks once per title variant: none of B's before the slow one's last answer
+  expect(log.indexOf('b:start')).toBeGreaterThan(log.lastIndexOf('slow:end'));
+  expect(log.indexOf('slow:start')).toBe(0);
+  db.close();
+});
+
+it('accepts the longest provider IDs a definition source can make', async () => {
+  const { client, admin, db } = setup(() => Response.json({ results: [] }));
+  useProviders(db, [{ id: 'a', yaml: idTitle('a', 'a'), priority: 10 }]);
+  await ready(admin);
+  // A hostname slug (up to 253 characters), a dash, and a definition ID (up to 64)
+  const longest = `${'h'.repeat(253)}-${'d'.repeat(64)}`;
+
+  const items = await collect(
+    client.search({ ...request, preferProviders: [longest], skipProviders: [longest] })
+  );
+
+  expect(items.at(-1)).toMatchObject({ type: 'summary' });
+  db.close();
+});
+
 it('keeps the interactive budget reserve usable while the same background query is rejected', async () => {
   const { client, admin, db } = setup(() =>
     Response.json({

@@ -232,12 +232,14 @@ export class Planner {
       let index = 0;
       const running = new Set<Promise<void>>();
       let next = this.now();
+      // A preferred provider is waited for, not hedged: the next starts once it has answered.
+      const hedging = () => index > preferred.length;
       try {
         while (!signal.aborted && (index < groups.length || running.size)) {
           if (
             index < groups.length &&
             !sufficient() &&
-            (this.now() >= next || running.size === 0)
+            ((hedging() && this.now() >= next) || running.size === 0)
           ) {
             for (const p of groups[index++]) {
               const task = run(p).finally(() => {
@@ -253,7 +255,10 @@ export class Planner {
           await new Promise<void>(resolve => {
             const timer = setTimeout(
               done,
-              Math.max(1, index < groups.length && !sufficient() ? next - this.now() : 1000)
+              Math.max(
+                1,
+                index < groups.length && !sufficient() && hedging() ? next - this.now() : 1000
+              )
             );
             function done() {
               clearTimeout(timer);
