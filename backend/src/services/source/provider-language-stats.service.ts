@@ -54,11 +54,14 @@ export interface ProviderBand {
  * Each provider's band for a language, from the units it was asked for (ordered oldest first)
  * and the sources it returned for them. A unit it returned nothing for counts as none. When probes
  * of its recent units prove the language missing more often than present, it drops a band.
+ * `recentUnits` are one title's latest episodes; 0 (across a category's titles) weighs all
+ * alike and drops none.
  */
 export function providerBands(
   searches: ReadonlyArray<Pick<ProviderSearch, 'providerId' | 'unit'>>,
   sources: readonly UnitSourceRow[],
-  language: string
+  language: string,
+  recentUnits = RECENT_UNITS
 ): ProviderBand[] {
   const value = new Map<string, { weight: number; has: number; lacks: number }>();
   const seen = new Set<string>();
@@ -82,9 +85,9 @@ export function providerBands(
     const values = units.map(unit => value.get(`${unit}|${providerId}`));
     const mean = (list: typeof values) =>
       list.reduce((sum, entry) => sum + (entry?.weight ?? 0), 0) / Math.max(list.length, 1);
-    const recent = values.slice(-RECENT_UNITS);
+    const recent = recentUnits ? values.slice(-recentUnits) : [];
     const perUnit =
-      values.length > RECENT_UNITS
+      recentUnits && values.length > recentUnits
         ? RECENT_WEIGHT * mean(recent) + (1 - RECENT_WEIGHT) * mean(values)
         : mean(values);
     const has = recent.reduce((sum, entry) => sum + (entry?.has ?? 0), 0);
@@ -188,6 +191,8 @@ export class ProviderLanguageStatsService {
     episodeNumber: number;
     providerIds: readonly string[];
     category?: SearchCategory;
+    /** Every source it returned was credited for the episode (default true). */
+    attributed?: boolean;
   }): Promise<void> {
     return this.repository.recordSearch({
       unit: `e:${search.episodeId}`,
@@ -195,6 +200,7 @@ export class ProviderLanguageStatsService {
       position: search.seasonNumber * 10000 + search.episodeNumber,
       category: search.category ?? null,
       providerIds: search.providerIds,
+      ...(search.attributed === false ? { attributed: false } : {}),
     });
   }
 
@@ -203,6 +209,8 @@ export class ProviderLanguageStatsService {
     movieId: number;
     providerIds: readonly string[];
     category?: SearchCategory;
+    /** Every source it returned was credited for the movie (default true). */
+    attributed?: boolean;
   }): Promise<void> {
     return this.repository.recordSearch({
       unit: `m:${search.movieId}`,
@@ -210,6 +218,7 @@ export class ProviderLanguageStatsService {
       position: 0,
       category: search.category ?? 'movie',
       providerIds: search.providerIds,
+      ...(search.attributed === false ? { attributed: false } : {}),
     });
   }
 
@@ -220,7 +229,8 @@ export class ProviderLanguageStatsService {
     if (cached && this.now() - cached.at < CATEGORY_TTL_MS) return cached.bands;
     const bands = (async () => {
       const searches = (await this.repository.latestOf(category, CATEGORY_SEARCHES)).reverse();
-      return providerBands(searches, await this.repository.sourcesOf(units(searches)), language);
+      // The latest searches are of unrelated titles: no recent form to weigh.
+      return providerBands(searches, await this.repository.sourcesOf(units(searches)), language, 0);
     })();
     // A failed read isn't kept; a newer one that replaced it stays.
     bands.catch(() => {

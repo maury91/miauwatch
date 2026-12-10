@@ -4,6 +4,7 @@ import parseTorrent from 'parse-torrent';
 
 import type { ContentSource } from '@entities/content-source.entity';
 import type { EpisodeSource } from '@entities/episode-source.entity';
+import { ErrorWithStatus } from '@errors/error-with-status.error';
 import type { PlayableRef } from '@mytypes/playable.types';
 import type { PreloadWarmupSnapshot, PreloadWarmupState } from '@mytypes/preload.types';
 import type { MediaService } from '@services/media/media.service';
@@ -76,6 +77,8 @@ export interface PreparedPlayable {
   exhausted?: boolean;
   /** Sources were found, but none fits in storage, even after freeing what can be freed. */
   noRoom?: boolean;
+  /** The source's file could not be checked now (an error, not a verdict): it is not ruled out. */
+  unresolved?: boolean;
 }
 
 /** Which candidate is being tried: `position` of `total` compatible sources. */
@@ -144,7 +147,7 @@ export interface PlayablePreparationServiceOptions {
 }
 
 /** Stored copies, and whether a playback has room (an engine without the check skips it). */
-type PreparationStorage = Partial<Pick<MediaLoadClientService, 'playbackFits'>> &
+type PreparationStorage = Partial<Pick<MediaLoadClientService, 'isFileComplete' | 'playbackFits'>> &
   Pick<MediaLoadClientService, 'getStorageStates'>;
 
 /** Shared inline preparation seam for focus, details, and Watch. */
@@ -259,11 +262,16 @@ export class PlayablePreparationService {
     const bitrate = runtimeSeconds ? { runtimeSeconds } : undefined;
     const { maxBitrateKbps } = options.preferences;
     // A finished download over the client's bitrate cap would stall it; fetch a leaner one.
-    const localSource = this.select(
-      completedSources.filter(
+    const storedWithinCap = (list: ContentSource[]) =>
+      list.filter(
         source =>
-          !maxBitrateKbps || !runtimeSeconds || fitsBitrate(source, maxBitrateKbps, runtimeSeconds)
-      ),
+          complete.has(source.id) &&
+          (!maxBitrateKbps ||
+            !runtimeSeconds ||
+            fitsBitrate(source, maxBitrateKbps, runtimeSeconds))
+      );
+    const localSource = this.select(
+      storedWithinCap(completedSources),
       options.preferences,
       false,
       bitrate,
@@ -298,13 +306,11 @@ export class PlayablePreparationService {
         if (tried.size >= MAX_SOURCE_ATTEMPTS) return result;
         const untried = (list: ContentSource[]) => list.filter(item => !tried.has(item.id));
         const remaining = untried(sources);
-        const next = this.select(
-          remaining.length ? remaining : untried(eligible),
-          options.preferences,
-          false,
-          bitrate,
-          complete
-        );
+        const pool = remaining.length ? remaining : untried(eligible);
+        // A stored copy within the cap goes first, as it would have without the failed choice.
+        const next =
+          this.select(storedWithinCap(pool), options.preferences, false, bitrate, complete) ??
+          this.select(pool, options.preferences, false, bitrate, complete);
         if (!next || this.hasFailed(next.id, complete)) return result;
         source = next;
       }
@@ -432,18 +438,8 @@ export class PlayablePreparationService {
         ? { runtimeSeconds: runtimeMinutes * 60, sizeOf: await this.episodeFileSizes(eligible) }
         : undefined;
     // A downloaded episode plays first, even if its swarm was judged failed: the file is here.
-    // A season pack's completion speaks for the files claimed so far, not necessarily this
-    // episode's, so a torrent holding other videos does not count as stored.
-    const episodeFileOf = await this.episodeFiles(eligible);
-    const stored = await this.storedSourceIds(
-      eligible
-        .filter(
-          match =>
-            match.matchKind === 'single' &&
-            isUsableSource(match.source) &&
-            episodeFileOf(match.source)?.onlyVideo !== false
-        )
-        .map(match => match.source.id)
+    const stored = await this.storedEpisodeSourceIds(
+      eligible.filter(match => match.matchKind === 'single' && isUsableSource(match.source))
     );
     this.throwIfAborted(options.signal);
     const tried = new Set<number>();
@@ -559,17 +555,49 @@ export class PlayablePreparationService {
   }
 
   /**
-   * The sources whose video is already stored here. An unreachable engine has no local copy to
-   * offer: playback falls back to the swarm.
+   * The sources whose video is already stored here, as media-load recorded it (`downloaded` is
+   * rounded, so it doesn't count). An unreachable engine has no local copy to offer: playback
+   * falls back to the swarm.
    */
   private async storedSourceIds(sourceIds: number[]): Promise<Set<number>> {
     if (!this.storage || !sourceIds.length) return new Set();
     const states = await this.storage.getStorageStates(sourceIds).catch(() => []);
     return new Set(
-      states
-        .filter(state => state.videoComplete || state.localOnly || state.downloaded >= 10000)
-        .map(state => state.sourceId)
+      states.filter(state => state.videoComplete || state.localOnly).map(state => state.sourceId)
     );
+  }
+
+  /**
+   * The sources whose file of the episode is stored here. The file must be known from the
+   * torrent: a torrent whose only video it is counts by its recorded completion; in a season
+   * pack, whose completion covers the files claimed so far, the file itself must be complete.
+   */
+  private async storedEpisodeSourceIds(matches: EpisodeSource[]): Promise<Set<number>> {
+    if (!this.storage || !matches.length) return new Set();
+    const fileOf = await this.episodeFiles(matches);
+    const known = matches.flatMap(match => {
+      const file = fileOf(match.source);
+      return file ? [{ sourceId: match.source.id, file }] : [];
+    });
+    if (!known.length) return new Set();
+    const states = await this.storage
+      .getStorageStates(known.map(item => item.sourceId))
+      .catch(() => []);
+    const stateOf = new Map(states.map(state => [state.sourceId, state]));
+    const stored = new Set<number>();
+    await Promise.all(
+      known.map(async ({ sourceId, file }) => {
+        const state = stateOf.get(sourceId);
+        if (!state) return;
+        const complete =
+          file.onlyVideo && (state.videoComplete || state.localOnly)
+            ? true
+            : await (this.storage?.isFileComplete?.(sourceId, file.path).catch(() => false) ??
+                false);
+        if (complete) stored.add(sourceId);
+      })
+    );
+    return stored;
   }
 
   /**
@@ -633,7 +661,16 @@ export class PlayablePreparationService {
         error
       );
       // Without the source's file list nothing can be warmed or played yet.
-      return { playable, source, target: null, state: 'cold', warmup: emptyWarmup('failed') };
+      const ruledOut =
+        error instanceof ErrorWithStatus && error.status === 'source_file_unavailable';
+      return {
+        playable,
+        source,
+        target: null,
+        state: 'cold',
+        warmup: emptyWarmup('failed'),
+        ...(ruledOut ? {} : { unresolved: true }),
+      };
     }
     this.throwIfAborted(options.signal);
     if (!this.warmup || !target || options.resolveOnly) {

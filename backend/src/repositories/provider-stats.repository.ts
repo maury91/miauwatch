@@ -84,8 +84,9 @@ export class ProviderStatsRepository {
   }
 
   /**
-   * Record the providers a live search asked for an episode or a movie: what each returned for
-   * it is in `unit_source_provider` (`attributed`). A category the search reported is
+   * Record the providers a live search asked for an episode or a movie. `attributed` says what
+   * each returned for it is all in `unit_source_provider`; a search that could not record some of
+   * it leaves the credit inferred from `source_provider`. A category the search reported is
    * set on every search of the title, so ones recorded before it was known count for it too.
    */
   async recordSearch(search: {
@@ -94,6 +95,8 @@ export class ProviderStatsRepository {
     position: number;
     category: SearchCategory | null;
     providerIds: readonly string[];
+    /** Every source it returned was credited for the unit (default true). */
+    attributed?: boolean;
     at?: Date;
   }): Promise<void> {
     const providerIds = [...new Set(search.providerIds)].filter(Boolean);
@@ -123,7 +126,7 @@ export class ProviderStatsRepository {
               position: search.position,
               category,
               searchedAt,
-              attributed: true,
+              attributed: search.attributed ?? true,
             }))
           )
           // A search that did not report its category leaves the one known for the row.
@@ -177,10 +180,13 @@ export class ProviderStatsRepository {
       for (let index = 0; index < all.length; index += CHUNK) {
         const chunk = all.slice(index, index + CHUNK);
         const placeholders = chunk.map(() => '?').join(',');
-        // A season pack's probe merges its files' languages.
+        // A season pack's probe merges its files' languages, and a probe of another file than
+        // the episode's (both paths encrypt alike, so they compare as stored) says nothing of it.
         const merged = packCheck
           ? `((SELECT COUNT(DISTINCT x."episodeId") FROM "episode_source" x WHERE x."sourceId" = cs."id") > 1
-              OR (SELECT COUNT(*) FROM "media_probe" mp WHERE mp."sourceId" = cs."id") > 1)`
+              OR (SELECT COUNT(*) FROM "media_probe" mp WHERE mp."sourceId" = cs."id") > 1
+              OR (l."k" IS NOT NULL AND EXISTS (
+                SELECT 1 FROM "media_probe" mp WHERE mp."sourceId" = cs."id" AND mp."k" <> l."k")))`
           : '0';
         const found: Array<{
           id: number;

@@ -312,6 +312,8 @@ export class SourceService {
       let pending: SourceMetadata[] = [];
       /** The providers of each release found, credited once it is stored. */
       const providersOf = new Map<string, SourceCandidate>();
+      /** Every stored source was credited for the movie: its search is recorded as attributed. */
+      let attributed = true;
       let write = Promise.resolve();
       let trailerSaved = false;
       const languageContext = this.languageContextWhenReady('movie', movie.mediaId);
@@ -325,7 +327,8 @@ export class SourceService {
             createdSources.push(...stored);
             for (const source of stored) {
               const candidate = providersOf.get(source.hash);
-              if (candidate) await this.creditProviders(source.id, candidate, `m:${movie.id}`);
+              if (candidate && !(await this.creditProviders(source.id, candidate, `m:${movie.id}`)))
+                attributed = false;
             }
           });
         }
@@ -381,6 +384,7 @@ export class SourceService {
                 movieId: movie.id,
                 providerIds: item.providersSearched,
                 ...(item.category ? { category: item.category } : {}),
+                ...(attributed ? {} : { attributed: false }),
               })
             );
             // A search in a language doesn't stand for the title's own search
@@ -779,31 +783,37 @@ export class SourceService {
     }
   }
 
-  /** Record what a search taught about providers; a failure never fails the search. */
-  private async learn(record: () => Promise<void>): Promise<void> {
-    if (!this.providerStats) return;
+  /**
+   * Record what a search taught about providers; a failure never fails the search. False when it
+   * could not be recorded.
+   */
+  private async learn(record: () => Promise<void>): Promise<boolean> {
+    if (!this.providerStats) return false;
     try {
       await record();
+      return true;
     } catch (error) {
       logger.warn('SourceService', 'Could not record provider stats', error);
+      return false;
     }
   }
 
   /**
    * Credit a stored source to every provider that returned it, and for the episode or movie
-   * (`unit`) it was returned for.
+   * (`unit`) it was returned for. False when the unit's credit could not be recorded: the search
+   * then isn't recorded as attributed, so that unit keeps the inferred credit.
    */
   private async creditProviders(
     sourceId: number,
     candidate: Pick<SourceCandidate, 'provider' | 'providers'>,
     unit: string | undefined
-  ): Promise<void> {
+  ): Promise<boolean> {
     const providerIds = candidate.providers?.length ? candidate.providers : [candidate.provider];
     await this.learn(() => this.providerStats!.addSourceProviders(sourceId, providerIds));
-    if (unit)
-      await this.learn(() =>
-        this.providerStats!.addUnitSourceProviders(unit, sourceId, providerIds)
-      );
+    if (!unit) return true;
+    return this.learn(() =>
+      this.providerStats!.addUnitSourceProviders(unit, sourceId, providerIds)
+    );
   }
 
   private async getTVReleases(
@@ -874,6 +884,8 @@ export class SourceService {
     language: string | undefined
   ): { expiresAt: number; promise: Promise<TVRelease[]>; releases: Map<string, TVRelease> } {
     const releases = new Map<string, TVRelease>();
+    /** Every stored source was credited for the episode: its search is recorded as attributed. */
+    let attributed = true;
     const timeout = AbortSignal.timeout(TV_SEARCH_MAX_MS);
     const promise = (async () => {
       const localizedTitles = episode.showTmdbId
@@ -918,6 +930,7 @@ export class SourceService {
                 episodeNumber: episode.catalogEpisodeNumber ?? episode.episodeNumber,
                 providerIds: item.providersSearched,
                 ...(item.category ? { category: item.category } : {}),
+                ...(attributed ? {} : { attributed: false }),
               })
             );
           continue;
@@ -925,11 +938,14 @@ export class SourceService {
         const metadata = fromCandidate(item.candidate);
         const row = providerSourcesToEntities([metadata], undefined, languageContext())[0];
         const source = await this.contentSourceRepository.upsertByHash(row);
-        await this.creditProviders(
-          source.id,
-          item.candidate,
-          episode.episodeId ? `e:${episode.episodeId}` : undefined
-        );
+        if (
+          !(await this.creditProviders(
+            source.id,
+            item.candidate,
+            episode.episodeId ? `e:${episode.episodeId}` : undefined
+          ))
+        )
+          attributed = false;
         releases.set(source.hash, { metadata, source });
         this.backgroundJobs.enqueueBestEffort({
           type: 'source.stats',

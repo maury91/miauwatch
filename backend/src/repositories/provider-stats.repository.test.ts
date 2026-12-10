@@ -6,6 +6,7 @@ import { TestDataFactory } from '@__test-utils__/test-data.factory';
 
 import { Episode } from '@entities/episode.entity';
 import { EpisodeSource } from '@entities/episode-source.entity';
+import { MediaProbe } from '@entities/media-probe.entity';
 import { Season } from '@entities/season.entity';
 import { TVShow } from '@entities/tvshow.entity';
 
@@ -104,8 +105,25 @@ describe('ProviderStatsRepository', () => {
       videoFilePath: 'Show.S01E02.single.mkv',
       matchKind: 'single',
     });
+    // A pack linked to E02 alone whose only probe is of its E01 file.
+    const stray = await factory.createTestContentSource(null, {
+      hash: 'c'.repeat(40),
+      audioLangEstimate: [],
+      audioLangProbed: ['en'],
+    });
+    await db.getRepository(EpisodeSource).save({
+      episodeId: second!.id,
+      sourceId: stray.id,
+      videoFilePath: 'Stray.S01E02.mkv',
+      matchKind: 'single',
+    });
+    await db.getRepository(MediaProbe).save([
+      { sourceId: single.id, filePath: 'Show.S01E02.single.mkv', result: '{}' },
+      { sourceId: stray.id, filePath: 'Stray.S01E01.mkv', result: '{}' },
+    ]);
     await repository.addSourceProviders(pack.id, ['nyaa']);
     await repository.addSourceProviders(single.id, ['torrentio']);
+    await repository.addSourceProviders(stray.id, ['torrentio']);
 
     const rows = await repository.sourcesOf([`e:${second!.id}`]);
     // The pack's probe only suggests its languages; the single video's is proof.
@@ -114,6 +132,10 @@ describe('ProviderStatsRepository', () => {
       probed: null,
     });
     expect(rows.find(row => row.sourceId === single.id)).toMatchObject({ probed: ['en'] });
+    expect(rows.find(row => row.sourceId === stray.id)).toMatchObject({
+      estimate: ['en'],
+      probed: null,
+    });
   });
   it("credits a provider for the episode it was searched for, not a pack's other episodes", async () => {
     const db = await dbHelper.setupTestDatabase();
@@ -180,5 +202,9 @@ describe('ProviderStatsRepository', () => {
     expect(await credited(second!)).toEqual(['nyaa']);
     // E3 was never searched live: credit is inferred from the providers of its sources.
     expect(await credited(third!)).toEqual(['nyaa']);
+
+    // A search of E1 whose credits could not all be recorded leaves E1's credit inferred.
+    await repository.recordSearch({ ...search(first!), attributed: false });
+    expect(await credited(first!)).toEqual(['nyaa']);
   });
 });

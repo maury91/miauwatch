@@ -282,6 +282,31 @@ describe('SourceService', () => {
       });
     });
 
+    it("keeps an episode's credit inferred when its search could not credit the episode", async () => {
+      const { service, providerStats, mockContentSourceRepository } = withStats({
+        preferProviders: [],
+        exhaustive: false,
+      });
+      mockContentSourceRepository.upsertByHash.mockResolvedValue(
+        createMockContentSource({ id: 41 })
+      );
+      providerStats.addUnitSourceProviders.mockRejectedValue(new Error('database is locked'));
+
+      await (
+        service as never as { getTVReleases: (...args: unknown[]) => Promise<unknown> }
+      ).getTVReleases({
+        showImdbId: 'tt1',
+        showTmdbId: 1,
+        seasonNumber: 1,
+        episodeNumber: 5,
+        episodeId: 9,
+      });
+
+      expect(providerStats.recordEpisodeSearch).toHaveBeenCalledWith(
+        expect.objectContaining({ episodeId: 9, attributed: false })
+      );
+    });
+
     it("searches a show's first episode exhaustively, and a language search by its language", async () => {
       const { service, providerStats, mockSourcesClient, mockContentSourceRepository } = withStats({
         preferProviders: [],

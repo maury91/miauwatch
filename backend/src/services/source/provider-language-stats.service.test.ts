@@ -90,6 +90,10 @@ describe('provider language bands', () => {
     expect(providerBands(searches, sources, 'en')).toEqual([
       { providerId: 'nyaa', band: 3, perUnit: expect.closeTo(3.2) },
     ]);
+    // Across a category's titles the latest searches are no recent form: the plain mean.
+    expect(providerBands(searches, sources, 'en', 0)).toEqual([
+      { providerId: 'nyaa', band: 2, perUnit: 2 },
+    ]);
   });
 
   it('drops a band when recent probes prove the language missing more often than present', () => {

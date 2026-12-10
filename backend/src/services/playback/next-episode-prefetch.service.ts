@@ -85,7 +85,10 @@ interface DownloadSlot {
   handoff: Promise<void>;
   /** Handoffs queued or running. */
   pending: number;
-  /** When the last claim was made: they all expire `PREFETCH_CLAIM_TTL_MS` after it. */
+  /**
+   * When the last claim was answered: media-load set its expiry before answering, so they all
+   * expire by `PREFETCH_CLAIM_TTL_MS` after this.
+   */
   claimedAt: number;
 }
 
@@ -100,6 +103,8 @@ interface PrefetchJob {
   remux: boolean;
   expiresAt: number;
   slot: DownloadSlot;
+  /** The file this job's own handoff admitted. */
+  admitted?: PlaybackTarget;
   done: Promise<void>;
 }
 
@@ -155,8 +160,9 @@ export class NextEpisodePrefetchService {
     if (running && (!prepared || running.preferences.audioLanguage === preferences.audioLanguage)) {
       if (options.remux && !running.remux) {
         running.remux = true;
-        if (running.slot.downloading)
-          this.deps.remux?.requestWhenDownloaded(running.slot.downloading);
+        // Not yet admitted (or replaced since by another job's): its handoff asks once it is.
+        if (running.admitted && running.admitted === running.slot.downloading)
+          this.deps.remux?.requestWhenDownloaded(running.admitted);
       }
       return;
     }
@@ -194,8 +200,9 @@ export class NextEpisodePrefetchService {
 
   private async run(job: PrefetchJob, grant: PlaybackGrant): Promise<void> {
     const language = job.preferences.audioLanguage;
-    // The prepared source only had its file list checked now; download it while it plays.
-    let target = await this.deps.resolveGrant(grant).catch(() => null);
+    // The prepared source only had its file list checked now; download it while it plays. Null
+    // rules it out; an error (it could not be checked now) fails the job, so asking again retries.
+    let target = await this.deps.resolveGrant(grant);
     if (!target) target = await this.firstPlayable(job, [grant.sourceId]);
     if (!this.current(job)) return;
     if (!target) {
@@ -259,8 +266,12 @@ export class NextEpisodePrefetchService {
     });
   }
 
-  /** The best source that plays, after `avoid`; null once every source was ruled out. */
+  /**
+   * The best source that plays, after `avoid`; null once every source was ruled out. Throws when
+   * none played but one could not be checked now, so asking again checks it again.
+   */
   private async firstPlayable(job: PrefetchJob, avoid: number[]): Promise<PlaybackTarget | null> {
+    let unresolved = false;
     while (this.current(job)) {
       const prepared = await this.deps.preparation.prepare(job.playable, {
         through: 'warm',
@@ -273,13 +284,16 @@ export class NextEpisodePrefetchService {
       // Storage may be freed: a later request checks again instead of hearing nothing plays.
       if (prepared.noRoom) throw new Error('No room to store a playable source');
       // Each round rules one more source out, so the search ends.
-      if (!prepared.source || prepared.exhausted || avoid.includes(prepared.source.id)) return null;
+      if (!prepared.source || prepared.exhausted || avoid.includes(prepared.source.id)) break;
+      unresolved ||= prepared.unresolved === true;
       logger.info(
         'NextEpisodePrefetch',
-        `${job.playableKey}: source ${prepared.source.id} cannot play; trying the next one`
+        `${job.playableKey}: source ${prepared.source.id} ${prepared.unresolved ? 'could not be checked' : 'cannot play'}; trying the next one`
       );
       avoid.push(prepared.source.id);
     }
+    if (unresolved && this.current(job))
+      throw new Error('No source plays, but some could not be checked');
     return null;
   }
 
@@ -304,24 +318,32 @@ export class NextEpisodePrefetchService {
     const handoff = slot.handoff.then(async () => {
       if (!this.current(job)) return false;
       slot.claimed.add(target.source.id);
-      slot.claimedAt = Date.now();
+      let started: boolean;
       try {
-        await this.deps.downloads.predownload(target, {
+        started = await this.deps.downloads.predownload(target, {
           kind: 'prefetch',
           ownerKey,
           ttlMs: PREFETCH_CLAIM_TTL_MS,
         });
       } catch (error) {
+        slot.claimedAt = Date.now();
         // A failed admission may have claimed part of the file: undo it.
         if (slot.downloading?.source.id !== target.source.id) await release(target.source.id);
         throw error;
       }
+      slot.claimedAt = Date.now();
+      if (!started) {
+        // Claimed while the network is fenced off: nothing downloads it. The file before stays.
+        if (slot.downloading?.source.id !== target.source.id) await release(target.source.id);
+        throw new Error(`Source ${target.source.id} cannot download while the network is fenced`);
+      }
       slot.downloading = target;
+      job.admitted = target;
+      // The episode's session opens on what is downloading, whichever job admitted it.
+      this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id);
       for (const sourceId of [...slot.claimed])
         if (sourceId !== target.source.id) await release(sourceId);
       if (!this.current(job)) return false;
-      // Only an admitted download is worth opening the episode's session on.
-      this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id);
       if (job.remux) this.deps.remux?.requestWhenDownloaded(target);
       return true;
     });

@@ -6,7 +6,7 @@ import { ContentSource } from './content-source.entity';
  * A provider that returned a source when asked for one episode or movie. `source_provider` says
  * a provider listed the source at some point; this says for which search, so a season pack
  * found for E2 does not credit its provider for E1, where it may have answered with nothing.
- * Recorded by live searches only (`provider_search.attributed`).
+ * Recorded by live searches, which mark their `provider_search` rows `attributed`.
  */
 @Entity()
 @Index(['sourceId'])
