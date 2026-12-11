@@ -41,6 +41,8 @@ const ON_DEMAND_ORDER_LIMIT = 200;
 const CATALOG_BATCH_LIMIT = 50;
 /** Titles per page of catalog discovery (TMDB's page size). */
 const DISCOVER_PAGE_SIZE = 20;
+/** TMDB's discover answers no page past this. */
+const MAX_DISCOVER_PAGES = 500;
 export const LOCAL_WATCHLIST_SLUG = 'my-watchlist';
 const LIST_BASE_PRIORITY = 90;
 const LIST_MIN_PRIORITY = 20;
@@ -198,7 +200,8 @@ export class ListService {
     try {
       const firstPage = await this.listClient.getPage(subjectId, slug, 1);
       // Whether the provider listed anything on any page fetched, before resolution can lose titles
-      let providerHadItems = firstPage.items.length > 0;
+      // The provider's own count too: pages not fetched (past maxPages) can still hold titles
+      let providerHadItems = firstPage.items.length > 0 || firstPage.totalItems > 0;
       const seen = new Set<string>();
       const resolvePage = async (page: typeof firstPage) => {
         const refs = await this.resolveExternalRefs(page.items.map(item => item.media));
@@ -255,6 +258,8 @@ export class ListService {
       listId: list.id,
       pageCount: Math.min(firstPage.totalPages, maxPages),
       pageSize: Math.max(1, firstPage.items.length),
+      // The provider's own count: zero only when it lists nothing at all
+      providerItems: Math.max(firstPage.totalItems, firstPage.items.length),
       listRank: this.listRank(slug),
     };
   }
@@ -598,7 +603,23 @@ export class ListService {
   ) {
     const start = page * limit;
     const first = Math.floor(start / DISCOVER_PAGE_SIZE) + 1;
-    const last = Math.max(first, Math.ceil((start + limit) / DISCOVER_PAGE_SIZE));
+    const cappedTotal = ({
+      totalResults,
+      totalPages,
+    }: {
+      totalResults: number;
+      totalPages: number;
+    }) => Math.min(totalResults, Math.min(totalPages, MAX_DISCOVER_PAGES) * DISCOVER_PAGE_SIZE);
+    // Past what discovery serves: no titles, but the genre's own total
+    if (first > MAX_DISCOVER_PAGES)
+      return {
+        medias: [],
+        total: cappedTotal(await this.catalogClient.discover(genre, 1, language, mediaType)),
+      };
+    const last = Math.min(
+      MAX_DISCOVER_PAGES,
+      Math.max(first, Math.ceil((start + limit) / DISCOVER_PAGE_SIZE))
+    );
     const pages = await Promise.all(
       Array.from({ length: last - first + 1 }, (_, index) =>
         this.catalogClient.discover(genre, first + index, language, mediaType)
@@ -635,7 +656,7 @@ export class ListService {
     const lastPage = pages[pages.length - 1]!;
     return {
       medias,
-      total: Math.min(lastPage.totalResults, lastPage.totalPages * DISCOVER_PAGE_SIZE),
+      total: cappedTotal(lastPage),
     };
   }
 
@@ -665,7 +686,9 @@ export class ListService {
       const result = await this.listClient.getPage(subjectId, slug, providerPage);
       providerTotal = result.totalItems;
       totalPages = result.totalPages;
-      rawSeen += Math.min(providerPageSize, Math.max(0, providerTotal - rawSeen));
+      // An unpaginated list (Trakt's related titles) is one page of any length: count all of it
+      const pageSize = totalPages <= 1 ? Infinity : providerPageSize;
+      rawSeen += Math.min(pageSize, Math.max(0, providerTotal - rawSeen));
       providerItems.push(...result.items);
       providerPage += 1;
     };
@@ -831,13 +854,17 @@ export class ListService {
       mediaId: media.mediaId,
     }));
     try {
-      const batch = await this.catalogClient.batch(refs, MIRROR_LANGUAGE, 'background');
-      const hydrated = await this.hydrateMediaDetails(
-        batch.items,
-        MIRROR_LANGUAGE,
-        listRank,
-        itemOffset
-      );
+      // A one-page list (recommendations, related titles) can hold more than a catalog batch
+      const items: Array<MovieDetail | TVShowDetail> = [];
+      for (let index = 0; index < refs.length; index += CATALOG_BATCH_LIMIT) {
+        const batch = await this.catalogClient.batch(
+          refs.slice(index, index + CATALOG_BATCH_LIMIT),
+          MIRROR_LANGUAGE,
+          'background'
+        );
+        items.push(...batch.items);
+      }
+      const hydrated = await this.hydrateMediaDetails(items, MIRROR_LANGUAGE, listRank, itemOffset);
       return hydrated.map(detail => ({ mediaType: detail.mediaType, mediaId: detail.mediaId }));
     } catch (error) {
       logger.warn('ListService', 'Catalog batch failed while projecting a list page', error);

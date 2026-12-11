@@ -94,4 +94,24 @@ describe('Continue watching after moving on to a later episode', () => {
     const rewatch = episode(2, 'paused', 300, '2026-12-10T10:00:00Z');
     expect(unfinishedProgress([...history, rewatch])).toEqual([rewatch]);
   });
+
+  it('follows the episode just opened over older playback of a later one', () => {
+    // E4 watched first, then back to E2, then on to E3, only just opened
+    const e4 = episode(4, 'paused', 90, '2026-10-20T10:00:00Z');
+    const e2 = episode(2, 'paused', 90, '2026-10-21T10:00:00Z');
+    const e3 = episode(3, 'paused', 4, '2026-10-22T10:00:00Z');
+    expect(unfinishedProgress([e4, e2, e3])).toEqual([{ ...e3, nextEpisode: true }]);
+  });
+
+  it('does not offer an earlier episode only opened for a moment', () => {
+    const glance = episode(2, 'paused', 1, '2026-12-10T10:00:00Z');
+    expect(unfinishedProgress([...history, glance])).toEqual([
+      { ...history[0], nextEpisode: true },
+    ]);
+    // Even when the episode moved on to was itself only opened
+    const opened = episode(8, 'paused', 0.6, '2026-12-09T19:57:03Z');
+    expect(unfinishedProgress([...history.slice(1), opened, glance])).toEqual([
+      { ...opened, nextEpisode: true },
+    ]);
+  });
 });

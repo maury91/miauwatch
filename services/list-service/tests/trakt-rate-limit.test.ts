@@ -41,4 +41,17 @@ describe('RequestLane', () => {
     ).rejects.toThrow('down');
     await expect(lane.run(async () => 'next', 0)).resolves.toBe('next');
   });
+
+  it('drops a request cancelled while it waits, without using its slot', async () => {
+    const lane = new RequestLane();
+    const ran: string[] = [];
+    await lane.run(async () => ran.push('first'), 200);
+    const controller = new AbortController();
+    const cancelled = lane.run(async () => ran.push('cancelled'), 200, controller.signal);
+    const next = lane.run(async () => ran.push('next'), 0);
+    controller.abort(new Error('caller left'));
+    await expect(cancelled).rejects.toThrow('caller left');
+    await next;
+    expect(ran).toEqual(['first', 'next']);
+  });
 });

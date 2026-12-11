@@ -135,6 +135,22 @@ describe('episodeForSeason', () => {
     expect(opened?.episodeNumber).toBe(4);
   });
 
+  it("opens the card's episode in its season, and the season's own pick in another", () => {
+    // Season 1 left at E3, then season 2 watched: the card shows S2 E2.
+    const progress = [
+      watched(2, 2, '2026-10-22T10:00:00Z'),
+      watched(2, 1, '2026-10-21T10:00:00Z'),
+      watched(1, 3, '2026-10-20T10:00:00Z'),
+    ];
+    const card = progressByMedia(progress).get('show:42');
+    expect(card?.playable).toMatchObject({ seasonNumber: 2, episodeNumber: 2 });
+    expect(
+      episodeForSeason(season(2, episode(1), episode(2), episode(3)), 42, progress, NOW)
+        ?.episodeNumber
+    ).toBe(2);
+    expect(episodeForSeason(regular, 42, progress, NOW)?.episodeNumber).toBe(3);
+  });
+
   it('opens on the first aired episode when earlier ones are unaired', () => {
     expect(
       episodeForSeason(season(1, episode(1, FUTURE), episode(2)), 42, [], NOW)?.episodeNumber

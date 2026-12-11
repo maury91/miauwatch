@@ -1,9 +1,8 @@
-import { describe, expect, it } from 'vitest';
-
 import { en } from '@shared/i18n/messages/en';
 import { it as italian } from '@shared/i18n/messages/it';
+import { describe, expect, it } from 'vitest';
 
-import { composeHomeCategories, CONTINUE_CATEGORY, homeRowName } from './home-feed';
+import { composeHomeCategories, CONTINUE_CATEGORY, homeRowName, uniqueHomeRows } from './home-feed';
 
 describe('composeHomeCategories', () => {
   const lists = [{ slug: 'trending' }, { slug: 'popular' }];
@@ -76,5 +75,24 @@ describe('homeRowName', () => {
         translate(en) as never
       )
     ).toBe('Most watched shows this week');
+  });
+});
+
+describe('uniqueHomeRows', () => {
+  it('drops repeated slugs and same-named popular list copies, never other rows', () => {
+    const rows = uniqueHomeRows([
+      { slug: 'trakt-favorites', name: 'Favorites' },
+      { slug: 'my-favorites', name: ' favorites ' },
+      { slug: 'trakt-community-1', name: 'Marvel' },
+      { slug: 'trakt-community-2', name: ' marvel ' },
+      { slug: 'trakt-community-3', name: 'Favorites' },
+      { slug: 'trakt-community-1', name: 'Marvel' },
+    ]);
+    expect(rows.map(row => row.slug)).toEqual([
+      'trakt-favorites',
+      'my-favorites',
+      'trakt-community-1',
+      'trakt-community-3',
+    ]);
   });
 });

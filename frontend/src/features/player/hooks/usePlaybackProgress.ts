@@ -48,19 +48,23 @@ const MIN_DURATION_FOR_END = 5 * 60;
 /**
  * Whether a position is in the video's credits, so leaving there finishes it: from the detected
  * credits start, or within its last 90 seconds (videos over five minutes), whichever is earlier.
+ * When a scene follows the credits (`creditsEndSeconds`), only from that scene on, or the last 90
+ * seconds if later, as the next-episode countdown waits for it.
  */
 export function isInCredits(
   { positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number },
-  creditsStartSeconds: number | undefined
+  creditsStartSeconds: number | undefined,
+  creditsEndSeconds?: number
 ): boolean {
-  const marker =
-    creditsStartSeconds !== undefined &&
-    Number.isFinite(creditsStartSeconds) &&
-    creditsStartSeconds > 0 &&
-    creditsStartSeconds < durationSeconds
-      ? creditsStartSeconds
-      : Infinity;
-  const end = durationSeconds > MIN_DURATION_FOR_END ? durationSeconds - END_SECONDS : Infinity;
+  const within = (seconds: number | undefined): seconds is number =>
+    seconds !== undefined && Number.isFinite(seconds) && seconds > 0 && seconds < durationSeconds;
+  const longEnough = durationSeconds > MIN_DURATION_FOR_END;
+  if (within(creditsEndSeconds))
+    return (
+      positionSeconds >= Math.max(creditsEndSeconds, longEnough ? durationSeconds - END_SECONDS : 0)
+    );
+  const marker = within(creditsStartSeconds) ? creditsStartSeconds : Infinity;
+  const end = longEnough ? durationSeconds - END_SECONDS : Infinity;
   return positionSeconds >= Math.min(marker, end);
 }
 
@@ -99,6 +103,16 @@ export function usePlaybackProgress({
   deliveryRef.current = delivery;
   const streamingKeyRef = useRef(streamingKey);
   streamingKeyRef.current = streamingKey;
+  const playableKeyRef = useRef(JSON.stringify(playable));
+  playableKeyRef.current = JSON.stringify(playable);
+  /** Unset once the player closes: a leave save then knows the viewer left. */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const latestProgress = useRef<{
     positionSeconds: number;
     durationSeconds: number;
@@ -150,28 +164,37 @@ export function usePlaybackProgress({
 
   /**
    * Snapshot the target being left; the returned save reports it as paused, or as completed
-   * when left in its credits (the next-episode prompt may never have been taken).
+   * when the viewer left it in its credits (the next-episode prompt may never have been taken).
+   * A source restart of the same target stays paused, so the new source resumes from it.
    */
   const captureLeave = useCallback(
     (target: PlayableRef) => {
       const snapshot = readProgressSnapshot();
       if (!snapshot || completedRef.current) return null;
-      if (isInCredits(snapshot, deliveryRef.current?.creditsStartSeconds)) {
-        const streamingKey = streamingKeyRef.current;
-        // completedRef is left alone: this save runs once the next target's request reset it.
-        return () => {
-          void dispatch(
-            saveProgressWithRealtime({
-              playable: target,
-              ...snapshot,
-              state: 'completed',
-              ...(streamingKey ? { streamingKey } : {}),
-            })
-          );
-        };
-      }
-      return () =>
-        void dispatch(saveProgressWithRealtime({ playable: target, ...snapshot, state: 'paused' }));
+      const inCredits = isInCredits(
+        snapshot,
+        deliveryRef.current?.creditsStartSeconds,
+        deliveryRef.current?.creditsEndSeconds
+      );
+      const streamingKey = streamingKeyRef.current;
+      const targetKey = JSON.stringify(target);
+      // Runs after the next render's effects: by then the player shows another target, or closed.
+      // completedRef is left alone: the next target's request has reset it.
+      return () => {
+        const left = !mountedRef.current || playableKeyRef.current !== targetKey;
+        void dispatch(
+          saveProgressWithRealtime(
+            inCredits && left
+              ? {
+                  playable: target,
+                  ...snapshot,
+                  state: 'completed',
+                  ...(streamingKey ? { streamingKey } : {}),
+                }
+              : { playable: target, ...snapshot, state: 'paused' }
+          )
+        );
+      };
     },
     [dispatch, readProgressSnapshot]
   );

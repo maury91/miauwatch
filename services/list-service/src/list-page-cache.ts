@@ -83,7 +83,28 @@ const traktLists: Record<string, TraktSource> = {
     ],
   },
 };
-const flights = new Map<string, Promise<unknown>>();
+/**
+ * A page fetch shared by every caller asking for it meanwhile. Its `controller` aborts once every
+ * caller has cancelled (a caller without a signal never does), so one caller giving up never fails
+ * the others, and a fetch nobody waits for any more stops (or leaves AniList's queue).
+ */
+interface Flight {
+  result: Promise<unknown>;
+  controller: AbortController;
+  waiting: number;
+}
+const flights = new Map<string, Flight>();
+
+const joinFlight = (flight: Flight, signal: AbortSignal | undefined) => {
+  flight.waiting += 1;
+  if (!signal) return;
+  const leave = () => {
+    flight.waiting -= 1;
+    if (!flight.waiting) flight.controller.abort(signal.reason);
+  };
+  if (signal.aborted) leave();
+  else signal.addEventListener('abort', leave, { once: true });
+};
 
 const communityListPath = (listId: string): string | undefined => {
   const match = /^trakt-community-(\d+)$/.exec(listId);
@@ -148,6 +169,8 @@ export const listPage = async (args: {
   open: (value: string) => string;
   /** Anime rankings from AniList, public like Trakt's. */
   aniList?: AniListLists;
+  /** The caller's cancel (the RPC's): stops an AniList page once every caller sharing it left. */
+  signal?: AbortSignal;
 }) => {
   const { database, listId, subjectId, page, association, accessToken, fetchPage, seal, open } =
     args;
@@ -175,19 +198,22 @@ export const listPage = async (args: {
 
   if (cached && cached.fetched_at + ttl > Date.now()) return parseCached();
   const flight = flights.get(cacheKey);
-  if (flight) {
-    const result = await flight;
+  // A fetch every earlier caller left is ending: this caller starts its own
+  if (flight && !flight.controller.signal.aborted) {
+    joinFlight(flight, args.signal);
+    const result = await flight.result;
     if (!connectionStillCurrent()) throw new Error('Trakt account connection changed');
     return result;
   }
 
+  const controller = new AbortController();
   const refresh = (async () => {
     try {
       const token = personal ? await accessToken(subjectId!, connectionId!) : undefined;
       let result: Page;
       let items: ReturnType<typeof mapMixedItems>;
       if (fromAniList) {
-        result = await fromAniList.page(listId, page);
+        result = await fromAniList.page(listId, page, controller.signal);
         items = mapMixedItems(result.items as TraktItem[]);
       } else if (communityPath) {
         result = await fetchPage(withPage(communityPath, page), token);
@@ -249,10 +275,12 @@ export const listPage = async (args: {
       throw error;
     }
   })();
-  flights.set(cacheKey, refresh);
+  const started: Flight = { result: refresh, controller, waiting: 0 };
+  joinFlight(started, args.signal);
+  flights.set(cacheKey, started);
   try {
     return await refresh;
   } finally {
-    flights.delete(cacheKey);
+    if (flights.get(cacheKey) === started) flights.delete(cacheKey);
   }
 };

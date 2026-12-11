@@ -199,10 +199,20 @@ test.describe('Home hero backdrop centering @snapshot', () => {
     await waitForListBody(listBodies, 'trakt-trending');
 
     for (const heroCase of heroCases) {
-      // Walk down to the case's row (Anime this season can sit between the two)
+      // Walk down to the case's row (Anime this season can sit between the two). Focus can rest
+      // on a row whose cards are still loading: it's there once the row holds focus, and its
+      // cards are waited for rather than pressing past it
       const row = page.getByRole('region', { name: heroCase.rowName, exact: true });
+      // A row not rendered yet doesn't hold focus: never wait on it
+      const rowHoldsFocus = async () =>
+        (await row.count()) > 0 &&
+        (await row.evaluate(element => element.closest('[data-nav-within]') !== null));
       for (let attempt = 0; attempt < 6; attempt += 1) {
         if ((await row.locator('button[data-focused]').count()) > 0) break;
+        if (await rowHoldsFocus()) {
+          await expect(row.locator('button[data-focused]')).toHaveCount(1, { timeout: 30000 });
+          break;
+        }
         await page.keyboard.press('ArrowDown');
       }
       await waitForListBody(listBodies, heroCase.listSlug);

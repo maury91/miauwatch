@@ -91,6 +91,18 @@ describe('isInCredits', () => {
     expect(isInCredits(at(250, 280), undefined)).toBe(false);
     expect(isInCredits(at(250, 280), 240)).toBe(true);
   });
+
+  it('waits for a scene after the credits, or the last 90 seconds if later', () => {
+    // Credits 1200-1380, then a scene
+    expect(isInCredits(at(1250), 1200, 1380)).toBe(false);
+    expect(isInCredits(at(1340), 1200, 1380)).toBe(false);
+    expect(isInCredits(at(1380), 1200, 1380)).toBe(true);
+    // A scene starting before the last 90 seconds: those still count
+    expect(isInCredits(at(1310), 1100, 1250)).toBe(false);
+    expect(isInCredits(at(1330), 1100, 1250)).toBe(true);
+    expect(isInCredits(at(250, 280), 200, 260)).toBe(false);
+    expect(isInCredits(at(265, 280), 200, 260)).toBe(true);
+  });
 });
 
 describe('usePlaybackProgress', () => {
@@ -164,15 +176,37 @@ describe('usePlaybackProgress', () => {
     });
   });
 
-  it('finishes a target left in its credits, with the session key', () => {
-    const { result } = renderProgress(media(1336, 1420), undefined, 'key');
-    result.current.captureLeave(playable)?.();
+  it('finishes a target left in its credits when the player closes, with the session key', () => {
+    const { result, unmount } = renderProgress(media(1336, 1420), undefined, 'key');
+    const leave = result.current.captureLeave(playable);
+    unmount();
+    leave?.();
     expect(saved).toHaveBeenCalledWith({
       playable,
       positionSeconds: 1336,
       durationSeconds: 1420,
       state: 'completed',
       streamingKey: 'key',
+    });
+  });
+
+  it('finishes a target left in its credits for another one', () => {
+    const episode = { kind: 'episode' as const, showMediaId: 1, seasonNumber: 1, episodeNumber: 7 };
+    const { result } = renderProgress(media(1336, 1420));
+    result.current.captureLeave(episode)?.();
+    expect(saved).toHaveBeenCalledWith(
+      expect.objectContaining({ playable: episode, state: 'completed' })
+    );
+  });
+
+  it('keeps a target restarted on another source resumable, even in its credits', () => {
+    const { result } = renderProgress(media(1336, 1420), undefined, 'key');
+    result.current.captureLeave(playable)?.();
+    expect(saved).toHaveBeenCalledWith({
+      playable,
+      positionSeconds: 1336,
+      durationSeconds: 1420,
+      state: 'paused',
     });
   });
 

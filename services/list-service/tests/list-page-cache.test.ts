@@ -365,3 +365,63 @@ describe('related Trakt titles', () => {
     database.close();
   });
 });
+
+describe('AniList page cancellation', () => {
+  it('stops a shared AniList page only once every caller has cancelled', async () => {
+    const { database, call } = setup();
+    let signal!: AbortSignal;
+    const aniList = {
+      has: () => true,
+      page: (_listId: string, _page: number, pageSignal?: AbortSignal) => {
+        signal = pageSignal!;
+        return new Promise<never>((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        );
+      },
+    } as unknown as NonNullable<Parameters<typeof listPage>[0]['aniList']>;
+    const first = new AbortController();
+    const second = new AbortController();
+    const pages = [
+      call({ listId: 'anilist-trending', aniList, signal: first.signal }),
+      call({ listId: 'anilist-trending', aniList, signal: second.signal }),
+    ].map(page => page.catch((error: unknown) => error));
+
+    first.abort(new Error('first left'));
+    expect(signal.aborted).toBe(false);
+    second.abort(new Error('second left'));
+    expect(signal.aborted).toBe(true);
+    expect(await Promise.all(pages)).toEqual([new Error('second left'), new Error('second left')]);
+    database.close();
+  });
+
+  it('starts a new fetch for a caller arriving after every earlier one cancelled', async () => {
+    const { database, call } = setup();
+    let calls = 0;
+    const aniList = {
+      has: () => true,
+      page: (_listId: string, _page: number, signal?: AbortSignal) => {
+        calls += 1;
+        if (calls > 1) return Promise.resolve({ items: [], totalItems: 0, totalPages: 1 });
+        // The first fetch settles a moment after its abort, like a request leaving the lane
+        return new Promise<never>((_resolve, reject) =>
+          signal!.addEventListener('abort', () => setTimeout(() => reject(signal!.reason), 20), {
+            once: true,
+          })
+        );
+      },
+    } as unknown as NonNullable<Parameters<typeof listPage>[0]['aniList']>;
+    const leaving = new AbortController();
+    const first = call({ listId: 'anilist-trending', aniList, signal: leaving.signal }).catch(
+      (error: unknown) => error
+    );
+    leaving.abort(new Error('caller left'));
+
+    await expect(call({ listId: 'anilist-trending', aniList })).resolves.toMatchObject({
+      listId: 'anilist-trending',
+      items: [],
+    });
+    expect(await first).toEqual(new Error('caller left'));
+    expect(calls).toBe(2);
+    database.close();
+  });
+});

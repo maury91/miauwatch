@@ -131,10 +131,13 @@ export function recentlyWatched(progress: ProgressEntry[], now: number): MediaRe
   return [...counts.values()].sort((left, right) => right.count - left.count).map(({ ref }) => ref);
 }
 
-/** Seconds an entry stands for: local progress has its own, Trakt's history the title's runtime. */
+/**
+ * Seconds an entry stands for: an unfinished one where it stopped, a finished one its duration,
+ * or the title's runtime for Trakt's imported history (completed at position 1 of 1).
+ */
 const entrySeconds = (entry: ProgressEntry, detail: Detail): number => {
-  if (entry.durationSeconds > 1)
-    return entry.state === 'completed' ? entry.durationSeconds : entry.positionSeconds;
+  if (entry.state !== 'completed') return entry.positionSeconds;
+  if (entry.durationSeconds > 1) return entry.durationSeconds;
   const minutes =
     detail.mediaType === 'movie'
       ? detail.runtime || 110

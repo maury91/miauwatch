@@ -173,6 +173,25 @@ describe('viewingHours', () => {
   });
 });
 
+describe('viewingHours of an unfinished entry', () => {
+  it('counts where it stopped even before the duration is known', () => {
+    const now = Date.parse('2026-12-11T00:00:00Z');
+    const film = { ...movie(20, [[18, 'Drama']]), runtime: 120 } as MovieDetail;
+    const hours = viewingHours(
+      [
+        {
+          ...movieProgress(20, new Date(now).toISOString(), 'paused'),
+          positionSeconds: 1800,
+          durationSeconds: 1,
+        },
+      ],
+      [film],
+      now
+    );
+    expect(hours.movie).toBeCloseTo(0.5);
+  });
+});
+
 describe('viewingMix', () => {
   it('is the default mix without history', () => {
     expect(viewingMix({ anime: 0, movie: 0, tv: 0 })).toEqual(DEFAULT_MIX);

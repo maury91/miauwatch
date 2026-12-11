@@ -228,7 +228,12 @@ export const CategoryRow = memo(
       createCoalescer<number>(builtForTizen ? SELECTION_REPORT_MS : 0, index => report(index))
     );
     useEffect(() => () => reports.cancel(), [reports]);
+    // Marks the row while focus is in it, a row still loading included (it has no focused card
+    // to show it): set on the element, so focus moving through rows re-renders none of them
+    const rowRef = useRef<HTMLDivElement>(null);
     useFocusWithinChange(navId, within => {
+      if (within) rowRef.current?.setAttribute('data-nav-within', '');
+      else rowRef.current?.removeAttribute('data-nav-within');
       if (!within && total) reportSelection(navigation.position().focused);
     });
     // A row mounting (or loading its first page) on a card other than the remembered one (fewer
@@ -511,7 +516,7 @@ export const CategoryRow = memo(
     );
     if (failed) {
       return (
-        <div className={styles.row}>
+        <div className={styles.row} ref={rowRef}>
           {title}
           {/* Polite, and only on screen: prefetched rows failing is not urgent. */}
           <div className={styles.state}>
@@ -524,7 +529,7 @@ export const CategoryRow = memo(
     }
     if (empty) {
       return (
-        <div className={styles.row}>
+        <div className={styles.row} ref={rowRef}>
           {title}
           <div className={styles.state}>{t('home.nothingHere')}</div>
         </div>
@@ -532,7 +537,7 @@ export const CategoryRow = memo(
     }
 
     return (
-      <div className={styles.row}>
+      <div className={styles.row} ref={rowRef}>
         {title}
         <div className={styles.carousel}>
           {/* Under the title and its margin (categoryRow.css.ts) */}

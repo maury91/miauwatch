@@ -420,6 +420,7 @@ export const createListService = (
           aniList,
           seal,
           open,
+          signal: ctx.signal,
         });
         service.notifyStatus();
         return result;

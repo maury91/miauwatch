@@ -79,7 +79,8 @@ export function isPlayableEpisode(episode: Pick<EpisodeLike, 'airDate'>, now = D
 }
 
 /**
- * The episode a season opens on: the most recently watched one if it is still playable,
+ * The episode a season opens on: the one the show's card resumes when it is in this season, else
+ * the season's own resume pick, if still playable;
  * otherwise the first playable one, otherwise the first listed (so an unaired season still
  * shows a selection).
  */
@@ -89,7 +90,12 @@ export function episodeForSeason<E extends EpisodeLike>(
   progress: readonly ProgressEntry[],
   now = Date.now()
 ): E | undefined {
-  const watched = resumeEpisodeProgress(progress, showMediaId, season.seasonNumber);
+  // The show-wide pick (the card's episode) when it is in this season; this season's own otherwise
+  const showWide = resumeEpisodeProgress(progress, showMediaId);
+  const watched =
+    showWide?.playable.seasonNumber === season.seasonNumber
+      ? showWide
+      : resumeEpisodeProgress(progress, showMediaId, season.seasonNumber);
   if (watched) {
     const matching = season.episodes.find(
       episode =>

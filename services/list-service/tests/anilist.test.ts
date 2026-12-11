@@ -112,6 +112,42 @@ describe('AniList lists', () => {
     expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(950);
   });
 
+  it('fails a page whose wait in the lane runs past its deadline, without fetching it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'anilist-'));
+    dirs.push(dir);
+    let fetched = 0;
+    const fetchImpl = (async (input: string | URL | Request) => {
+      if (String(input) === URLS.animeLists) return Response.json(fribb);
+      fetched += 1;
+      return Response.json({ data: { Page: { pageInfo: { total: 1, lastPage: 1 }, media } } });
+    }) as typeof fetch;
+    // Requests 1 s apart, 300 ms for each page
+    const aniList = new AniListLists(dir, fetchImpl, () => NOW, URLS, 1_000, 300);
+    const [first, second] = await Promise.allSettled([
+      aniList.page('anilist-trending', 1),
+      aniList.page('anilist-trending', 2),
+    ]);
+    expect(first.status).toBe('fulfilled');
+    expect(second.status).toBe('rejected');
+    expect(fetched).toBe(1);
+  });
+
+  it('stops waiting for a slow id download at the page deadline', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'anilist-'));
+    dirs.push(dir);
+    const fetchImpl = (async (input: string | URL | Request) => {
+      if (String(input) === URLS.animeLists)
+        return new Promise<Response>(resolve =>
+          setTimeout(() => resolve(Response.json(fribb)), 2_000)
+        );
+      return Response.json({ data: { Page: { pageInfo: { total: 1, lastPage: 1 }, media } } });
+    }) as typeof fetch;
+    const aniList = new AniListLists(dir, fetchImpl, () => NOW, URLS, 0, 300);
+    const begin = Date.now();
+    await expect(aniList.page('anilist-trending', 1)).rejects.toThrow();
+    expect(Date.now() - begin).toBeLessThan(1_500);
+  });
+
   it('filters anime movies and genre rows with the filtered query', async () => {
     const { aniList, calls } = setup();
     await aniList.page('anilist-movies', 1);

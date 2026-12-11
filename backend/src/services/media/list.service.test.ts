@@ -108,11 +108,20 @@ describe('ListService refresh safety', () => {
   });
 
   it('discards a failed generation without activating it', async () => {
-    const { catalogClient, mediaListRepository, service } = setupTest();
+    const { catalogClient, listClient, mediaListRepository, service } = setupTest();
     const mediaList = {
       id: 1,
       activeGeneration: 'previous-generation',
     } as never;
+    listClient.getPage.mockResolvedValue({
+      listId: publicDefinition.id,
+      page: 1,
+      totalPages: 1,
+      totalItems: 1,
+      items: [
+        { key: 'movie:1', rank: 1, media: { mediaType: 'movie' as const, ids: { tmdb: 1 } } },
+      ],
+    });
 
     catalogClient.batch.mockRejectedValueOnce(new Error('catalog unavailable'));
     mediaListRepository.findBySlug = jest.fn().mockResolvedValue(mediaList);
@@ -180,6 +189,53 @@ describe('ListService refresh safety', () => {
     expect(mediaListRepository.activateGeneration).toHaveBeenCalledWith(1, expect.any(String), {
       allowEmpty: false,
     });
+  });
+
+  it('keeps the live items when the provider counts titles on pages past the ones read', async () => {
+    const { listClient, mediaListRepository, service } = setupTest();
+    listClient.getDefinitions.mockResolvedValueOnce([publicDefinition]);
+    listClient.getPage.mockImplementation(async (_subjectId, _slug, page) => ({
+      listId: publicDefinition.id,
+      page,
+      totalPages: 2,
+      totalItems: 1,
+      items: [],
+    }));
+    mediaListRepository.findBySlug = jest
+      .fn()
+      .mockResolvedValue({ id: 1, activeGeneration: null } as never);
+
+    await service.refreshList(publicDefinition.slug, 1);
+
+    expect(listClient.getPage).toHaveBeenCalledTimes(1);
+    expect(mediaListRepository.activateGeneration).toHaveBeenCalledWith(1, expect.any(String), {
+      allowEmpty: false,
+    });
+  });
+
+  it('refreshes a one-page list of more than 50 titles in catalog batches of at most 50', async () => {
+    const { database, listClient, catalogClient, mediaListRepository, service } = setupTest();
+    listClient.getDefinitions.mockResolvedValueOnce([publicDefinition]);
+    listClient.getPage.mockResolvedValue({
+      listId: publicDefinition.id,
+      page: 1,
+      totalPages: 1,
+      totalItems: 80,
+      items: Array.from({ length: 80 }, (_, index) => ({
+        key: `movie:${index + 1}`,
+        rank: index + 1,
+        media: { mediaType: 'movie' as const, ids: { tmdb: index + 1 } },
+      })),
+    });
+    mediaListRepository.findBySlug = jest
+      .fn()
+      .mockResolvedValue({ id: 1, activeGeneration: null } as never);
+    echoCatalog(catalogClient, database);
+
+    await service.refreshList(publicDefinition.slug, 1);
+
+    expect(catalogClient.batch.mock.calls.map(([refs]) => refs.length)).toEqual([50, 30]);
+    expect(mediaListRepository.stagePage.mock.calls[0]![3]).toHaveLength(80);
   });
 
   it('queues movie source discovery and TV season hydration for every returned item', async () => {
@@ -363,6 +419,31 @@ describe('ListService refresh safety', () => {
       Array.from({ length: 20 }, (_, index) => index + 1)
     );
     expect(result.total).toBe(140);
+  });
+
+  it('counts every title of an unpaginated list, past the 50 of a provider page', async () => {
+    const { database, listClient, catalogClient, mediaListRepository, service } = setupTest();
+    mediaListRepository.findBySlug = jest
+      .fn()
+      .mockResolvedValue({ id: 1, activeGeneration: null } as never);
+    // Trakt's related titles come as one page of 80
+    listClient.getPage.mockResolvedValue({
+      listId: 'trakt-related-movie-7',
+      page: 1,
+      totalPages: 1,
+      totalItems: 80,
+      items: Array.from({ length: 80 }, (_, index) => ({
+        key: `movie:${index + 1}`,
+        rank: index + 1,
+        media: { mediaType: 'movie' as const, ids: { tmdb: index + 1 } },
+      })),
+    });
+    echoCatalog(catalogClient, database);
+
+    const result = await service.getListPage('trakt-community-1', 'en', 0, 20);
+
+    expect(result.medias).toHaveLength(20);
+    expect(result.total).toBe(80);
   });
 
   it('resolves an unstored list in catalog batches of at most 50 titles', async () => {
@@ -878,5 +959,39 @@ describe('ListService genre rows', () => {
     expect(content.medias).toHaveLength(100);
     for (const [refs] of catalogClient.batch.mock.calls)
       expect(refs.length).toBeLessThanOrEqual(50);
+  });
+
+  it("stops at discovery's 500-page limit", async () => {
+    const { service, catalogClient, database } = setupTest();
+    echoCatalog(catalogClient, database);
+    catalogClient.discover = jest.fn().mockImplementation(async (_genre, page: number) => ({
+      page,
+      totalPages: 900,
+      totalResults: 18_000,
+      results: Array.from({ length: 20 }, (_, index) => summary(page * 100 + index)),
+    }));
+
+    const result = await service.getListPage('genre-movie-878', 'en', 333, 30);
+
+    expect(catalogClient.discover.mock.calls.map(call => call[1])).toEqual([500]);
+    expect(result.medias.map(media => media.mediaId)).toEqual(
+      Array.from({ length: 10 }, (_, index) => 50_010 + index)
+    );
+    expect(result.total).toBe(10_000);
+  });
+
+  it("reports a genre's own total for a page past discovery's limit", async () => {
+    const { service, catalogClient } = setupTest();
+    catalogClient.discover = jest.fn().mockResolvedValue({
+      page: 1,
+      totalPages: 3,
+      totalResults: 55,
+      results: [],
+    });
+
+    const result = await service.getListPage('genre-movie-878', 'en', 500, 20);
+
+    expect(result).toMatchObject({ medias: [], total: 55 });
+    expect(catalogClient.discover).toHaveBeenCalledWith('878', 1, 'en', 'movie');
   });
 });

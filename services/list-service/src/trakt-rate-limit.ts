@@ -28,14 +28,27 @@ export class RequestLane {
     this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + ms);
   }
 
-  run<T>(request: () => Promise<T>, spacingMs: number): Promise<T> {
+  /**
+   * Run `request` once the lane is free, `spacingMs` after the previous one. A request whose
+   * `signal` aborts while it waits is dropped without using a slot, and the ones behind it move up.
+   */
+  run<T>(request: () => Promise<T>, spacingMs: number, signal?: AbortSignal): Promise<T> {
     const pending = this.queue
       .catch(() => undefined)
       .then(async () => {
         for (;;) {
+          signal?.throwIfAborted();
           const delay = Math.max(this.nextRequestAt, this.cooldownUntil) - this.now();
           if (delay <= 0) break;
-          await new Promise<void>(resolve => setTimeout(resolve, delay));
+          await new Promise<void>(resolve => {
+            const done = () => {
+              clearTimeout(timer);
+              signal?.removeEventListener('abort', done);
+              resolve();
+            };
+            const timer = setTimeout(done, delay);
+            signal?.addEventListener('abort', done, { once: true });
+          });
         }
         try {
           return await request();
