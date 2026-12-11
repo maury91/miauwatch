@@ -41,12 +41,16 @@ export function useHomeFeed({
     isLoading,
     isError,
   } = useGetListsInfiniteQuery({ limit: LISTS_PAGE_SIZE }, { skip: !browsing });
-  // Popular lists can shift between pages while paging; show each list once.
+  // Popular lists can shift between pages while paging, and copies of one list under another
+  // account share its name: show each list once.
   const categories = useMemo(() => {
     const seen = new Set<string>();
-    return (listPages?.pages.flatMap(page => page.results) ?? []).filter(
-      list => !seen.has(list.slug) && Boolean(seen.add(list.slug))
-    );
+    return (listPages?.pages.flatMap(page => page.results) ?? []).filter(list => {
+      const name = `name:${list.name.trim().toLowerCase()}`;
+      if (seen.has(list.slug) || seen.has(name)) return false;
+      seen.add(list.slug).add(name);
+      return true;
+    });
   }, [listPages]);
 
   const progressFromStore = useSelector(

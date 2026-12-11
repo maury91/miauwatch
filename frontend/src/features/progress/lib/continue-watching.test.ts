@@ -58,3 +58,40 @@ describe('Continue watching from Trakt', () => {
     expect(unfinishedProgress([earlierLexically, later])).toEqual([later, earlierLexically]);
   });
 });
+
+describe('Continue watching after moving on to a later episode', () => {
+  const episode = (
+    episodeNumber: number,
+    state: ProgressEntry['state'],
+    positionSeconds: number,
+    updatedAt: string
+  ): ProgressEntry => ({
+    playable: { kind: 'episode', showMediaId: 7, seasonNumber: 1, episodeNumber },
+    state,
+    positionSeconds,
+    durationSeconds: 1420,
+    updatedAt,
+  });
+  // Left in the credits (never completed), then E5–E7 finished and E8 just opened.
+  const history = [
+    episode(8, 'paused', 0.6, '2026-12-09T19:57:03Z'),
+    episode(7, 'completed', 1335, '2026-12-09T18:03:09Z'),
+    episode(6, 'completed', 1335, '2026-12-09T17:01:53Z'),
+    episode(5, 'completed', 1335, '2026-12-08T19:11:08Z'),
+    episode(4, 'paused', 1336, '2026-12-08T18:23:36Z'),
+    episode(3, 'completed', 1335, '2026-12-08T18:01:58Z'),
+  ];
+
+  it('offers the episode the user moved on to instead of an older unfinished one', () => {
+    expect(unfinishedProgress(history)).toEqual([{ ...history[0], nextEpisode: true }]);
+  });
+
+  it('drops the show when the user finished the episodes after the unfinished one', () => {
+    expect(unfinishedProgress(history.slice(1))).toEqual([]);
+  });
+
+  it('keeps an earlier episode the user went back to', () => {
+    const rewatch = episode(2, 'paused', 300, '2026-12-10T10:00:00Z');
+    expect(unfinishedProgress([...history, rewatch])).toEqual([rewatch]);
+  });
+});

@@ -41,6 +41,29 @@ export function resumePosition(
   );
 }
 
+/** Without a credits marker, the last this many seconds of a long enough video count as its end. */
+const END_SECONDS = 90;
+const MIN_DURATION_FOR_END = 5 * 60;
+
+/**
+ * Whether a position is in the video's credits, so leaving there finishes it: from the detected
+ * credits start, or within its last 90 seconds (videos over five minutes), whichever is earlier.
+ */
+export function isInCredits(
+  { positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number },
+  creditsStartSeconds: number | undefined
+): boolean {
+  const marker =
+    creditsStartSeconds !== undefined &&
+    Number.isFinite(creditsStartSeconds) &&
+    creditsStartSeconds > 0 &&
+    creditsStartSeconds < durationSeconds
+      ? creditsStartSeconds
+      : Infinity;
+  const end = durationSeconds > MIN_DURATION_FOR_END ? durationSeconds - END_SECONDS : Infinity;
+  return positionSeconds >= Math.min(marker, end);
+}
+
 interface PlaybackProgressOptions {
   playable: PlayableRef;
   videoRef: RefObject<PlayerMedia | null>;
@@ -125,11 +148,28 @@ export function usePlaybackProgress({
     latestProgress.current = null;
   }, [resumeApplied]);
 
-  /** Snapshot the target being left; the returned save reports it as paused. */
+  /**
+   * Snapshot the target being left; the returned save reports it as paused, or as completed
+   * when left in its credits (the next-episode prompt may never have been taken).
+   */
   const captureLeave = useCallback(
     (target: PlayableRef) => {
       const snapshot = readProgressSnapshot();
       if (!snapshot || completedRef.current) return null;
+      if (isInCredits(snapshot, deliveryRef.current?.creditsStartSeconds)) {
+        const streamingKey = streamingKeyRef.current;
+        // completedRef is left alone: this save runs once the next target's request reset it.
+        return () => {
+          void dispatch(
+            saveProgressWithRealtime({
+              playable: target,
+              ...snapshot,
+              state: 'completed',
+              ...(streamingKey ? { streamingKey } : {}),
+            })
+          );
+        };
+      }
       return () =>
         void dispatch(saveProgressWithRealtime({ playable: target, ...snapshot, state: 'paused' }));
     },

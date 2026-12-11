@@ -80,7 +80,7 @@ export function registerBackgroundJobHandlers({
         },
       }));
       if (!pages.length) {
-        await listService.activateRefreshGeneration(plan.listId, plan.generation);
+        await listService.activateRefreshGeneration(plan.listId, plan.generation, true);
         return;
       }
       await backgroundJobs.addFanIn(pages, {

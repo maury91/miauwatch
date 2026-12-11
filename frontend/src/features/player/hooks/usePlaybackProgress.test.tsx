@@ -20,7 +20,12 @@ vi.mock('@features/realtime/realtime.middleware', () => ({
   saveProgressWithRealtime: (progress: unknown) => () => saved(progress),
 }));
 
-import { resumePosition, usePlaybackProgress, useResumePoint } from './usePlaybackProgress';
+import {
+  isInCredits,
+  resumePosition,
+  usePlaybackProgress,
+  useResumePoint,
+} from './usePlaybackProgress';
 
 const playable = { kind: 'movie' as const, mediaId: 7 };
 
@@ -64,6 +69,27 @@ describe('resumePosition', () => {
   it('scales the saved fraction to the new duration, one second short of the end', () => {
     expect(resumePosition({ positionSeconds: 30, durationSeconds: 60 }, 100)).toBe(50);
     expect(resumePosition({ positionSeconds: 60, durationSeconds: 60 }, 100)).toBe(99);
+  });
+});
+
+describe('isInCredits', () => {
+  const at = (positionSeconds: number, durationSeconds = 1420) => ({
+    positionSeconds,
+    durationSeconds,
+  });
+
+  it('counts from the credits marker, or the last 90 seconds, whichever comes first', () => {
+    expect(isInCredits(at(1336), undefined)).toBe(true);
+    expect(isInCredits(at(1300), undefined)).toBe(false);
+    expect(isInCredits(at(1300), 1290)).toBe(true);
+    expect(isInCredits(at(1340), 1380)).toBe(true);
+  });
+
+  it('ignores a marker outside the video and has no end window for short videos', () => {
+    expect(isInCredits(at(1300), 0)).toBe(false);
+    expect(isInCredits(at(1300), 2000)).toBe(false);
+    expect(isInCredits(at(250, 280), undefined)).toBe(false);
+    expect(isInCredits(at(250, 280), 240)).toBe(true);
   });
 });
 
@@ -135,6 +161,18 @@ describe('usePlaybackProgress', () => {
       positionSeconds: 10,
       durationSeconds: 120,
       state: 'paused',
+    });
+  });
+
+  it('finishes a target left in its credits, with the session key', () => {
+    const { result } = renderProgress(media(1336, 1420), undefined, 'key');
+    result.current.captureLeave(playable)?.();
+    expect(saved).toHaveBeenCalledWith({
+      playable,
+      positionSeconds: 1336,
+      durationSeconds: 1420,
+      state: 'completed',
+      streamingKey: 'key',
     });
   });
 

@@ -151,7 +151,35 @@ describe('ListService refresh safety', () => {
 
     expect(listClient.getPage).toHaveBeenNthCalledWith(1, 'user-1', 'personal-list', 1);
     expect(listClient.getPage).toHaveBeenNthCalledWith(2, 'user-1', 'personal-list', 2);
-    expect(mediaListRepository.activateGeneration).toHaveBeenCalledWith(1, expect.any(String));
+    // The provider answered no titles, so the list may go empty
+    expect(mediaListRepository.activateGeneration).toHaveBeenCalledWith(1, expect.any(String), {
+      allowEmpty: true,
+    });
+  });
+
+  it('keeps the live items when only a later provider page had titles and they were lost', async () => {
+    const { listClient, mediaListRepository, service } = setupTest();
+    listClient.getDefinitions.mockResolvedValueOnce([publicDefinition]);
+    listClient.getPage.mockImplementation(async (_subjectId, _slug, page) => ({
+      listId: publicDefinition.id,
+      page,
+      totalPages: 2,
+      totalItems: 1,
+      // A title with no ids the catalog can resolve
+      items:
+        page === 2
+          ? [{ key: 'movie:lost', rank: 1, media: { mediaType: 'movie' as const, ids: {} } }]
+          : [],
+    }));
+    mediaListRepository.findBySlug = jest
+      .fn()
+      .mockResolvedValue({ id: 1, activeGeneration: null } as never);
+
+    await service.refreshList(publicDefinition.slug, 2);
+
+    expect(mediaListRepository.activateGeneration).toHaveBeenCalledWith(1, expect.any(String), {
+      allowEmpty: false,
+    });
   });
 
   it('queues movie source discovery and TV season hydration for every returned item', async () => {
@@ -760,5 +788,95 @@ describe('ListService.getListsPage', () => {
 
     expect(result.results.map(list => list.slug)).toEqual(['trakt-movies-popular']);
     expect(result).toMatchObject({ totalItems: 1, totalPages: 1 });
+  });
+
+  it('places the profile rows from its taste on the first page', async () => {
+    const { service, listClient, mediaListRepository } = setupTest();
+    mediaListRepository.countItems = jest.fn().mockResolvedValue(0);
+    listClient.getDefinitions = jest.fn().mockResolvedValue([
+      { ...publicDefinition, id: 'trakt-trending', slug: 'trakt-trending' },
+      { ...publicDefinition, id: 'trakt-watchlist-movies', slug: 'trakt-watchlist-movies' },
+    ]);
+    listClient.getPopularDefinitions = jest.fn().mockResolvedValue(popularPage(1, ['marvel']));
+    const taste = {
+      taste: jest.fn().mockResolvedValue({
+        mix: { anime: 0.1, movie: 0.8, tv: 0.1 },
+        seeds: [
+          { mediaType: 'movie', mediaId: 7, title: 'Dune', kind: 'movie', reason: 'watched' },
+        ],
+        genres: [{ id: 878, name: 'Fantascienza', kind: 'movie' }],
+      }),
+    };
+    service.usePersonalization(taste);
+
+    const result = await service.getListsPage('user-1', 0, 20, 'it');
+
+    expect(taste.taste).toHaveBeenCalledWith('user-1', 'it');
+    expect(result.results.map(list => list.slug)).toEqual([
+      'trakt-trending',
+      'trakt-related-movie-7',
+      'genre-movie-878',
+      'marvel',
+    ]);
+    expect(result.results[1]).toMatchObject({
+      name: 'Because you watched Dune',
+      label: { key: 'becauseYouWatched', title: 'Dune' },
+    });
+  });
+});
+
+describe('ListService genre rows', () => {
+  const summary = (mediaId: number) => ({ mediaType: 'movie' as const, mediaId });
+
+  it('serves a genre row from catalog discovery pages', async () => {
+    const { service, catalogClient, database } = setupTest();
+    echoCatalog(catalogClient, database);
+    catalogClient.discover = jest.fn().mockImplementation(async (_genre, page: number) => ({
+      page,
+      totalPages: 3,
+      totalResults: 55,
+      results: Array.from({ length: page === 3 ? 15 : 20 }, (_, index) =>
+        summary(page * 100 + index)
+      ),
+    }));
+
+    const result = await service.getListPage('genre-movie-878', 'it', 1, 30);
+
+    expect(catalogClient.discover).toHaveBeenCalledWith('878', 2, 'it', 'movie');
+    expect(catalogClient.discover).toHaveBeenCalledWith('878', 3, 'it', 'movie');
+    expect(result.medias.map(media => media.mediaId)).toEqual([
+      ...Array.from({ length: 10 }, (_, index) => 210 + index),
+      ...Array.from({ length: 15 }, (_, index) => 300 + index),
+    ]);
+    expect(result.total).toBe(55);
+  });
+
+  it('serves each page its own slice of mixed results, in catalog batches of at most 50', async () => {
+    const { service, catalogClient, database } = setupTest();
+    echoCatalog(catalogClient, database);
+    // A catalog without the media type filter: every page starts with ten shows
+    catalogClient.discover = jest.fn().mockImplementation(async (_genre, page: number) => ({
+      page,
+      totalPages: 10,
+      totalResults: 200,
+      results: Array.from({ length: 20 }, (_, index) =>
+        index < 10
+          ? { mediaType: 'tv' as const, mediaId: page * 100 + index }
+          : summary(page * 100 + index)
+      ),
+    }));
+
+    const first = await service.getListPage('genre-movie-878', 'en', 0, 30);
+    const second = await service.getListPage('genre-movie-878', 'en', 1, 30);
+    const firstIds = first.medias.map(media => media.mediaId);
+    expect(second.medias.map(media => media.mediaId).filter(id => firstIds.includes(id))).toEqual(
+      []
+    );
+
+    catalogClient.batch.mockClear();
+    const content = await service.getListPage('genre-movie-878', 'en', 0, 200);
+    expect(content.medias).toHaveLength(100);
+    for (const [refs] of catalogClient.batch.mock.calls)
+      expect(refs.length).toBeLessThanOrEqual(50);
   });
 });

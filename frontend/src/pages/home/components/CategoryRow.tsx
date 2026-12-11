@@ -36,7 +36,7 @@ import {
   useState,
 } from 'react';
 
-import { CONTINUE_CATEGORY } from '../home-feed';
+import { homeRowName } from '../home-feed';
 import { homeRowLayout } from '../homeLayout';
 import { HOME_NAV } from '../homeNav';
 import { createCoalescer } from '../hooks/coalescer';
@@ -146,8 +146,7 @@ export const CategoryRow = memo(
     forwardedRef
   ) {
     const t = useT();
-    const name =
-      category.slug === CONTINUE_CATEGORY.slug ? t('home.continueWatching') : category.name;
+    const name = homeRowName(category, t);
     const navId = HOME_NAV.row(category.slug);
     const layer = useOptionalNavigation();
     const { itemWidth, perPage } = geometry;
