@@ -1,5 +1,5 @@
 import { logger } from '@logger';
-import type { SourceCandidate } from '@miauwatch/service-contracts';
+import type { SourceCandidate, SourceTransport } from '@miauwatch/service-contracts';
 import parseTorrent from 'parse-torrent';
 
 import type { Database } from '@database/database';
@@ -352,6 +352,7 @@ export class SourceService {
         language
       );
       const scope = searchScope(movie.contentDirectoriesSearched ?? [], language);
+      const transport = this.effectiveTransport();
       const plan = await this.planSearch(() =>
         this.providerStats!.planMovie(language ?? audioLanguage)
       );
@@ -371,6 +372,7 @@ export class SourceService {
             purpose: isOnDemand ? 'interactive' : 'background',
             ...scope,
             ...withPlan(plan, scope),
+            ...(transport ? { transport } : {}),
           },
           this.searchLifetime.signal
         )) {
@@ -542,6 +544,7 @@ export class SourceService {
     const single = existing.filter(
       association =>
         association.matchKind === 'single' &&
+        this.offers(association.source) &&
         (!episode.acceptSource ||
           (!!association.source && episode.acceptSource(association.source)))
     );
@@ -559,7 +562,7 @@ export class SourceService {
         (single.length &&
           Date.now() - (this.weakEpisodeSearches.get(episode.episodeId) ?? 0) < WEAK_RESEARCH_MS))
     )
-      return existing;
+      return existing.filter(association => this.offers(association.source));
     if (single.length && !episode.language) {
       this.weakEpisodeSearches.set(episode.episodeId, Date.now());
       if (this.weakEpisodeSearches.size > 1000)
@@ -734,7 +737,7 @@ export class SourceService {
         logger.warn('SourceService', 'TV episode notification could not be stored', error);
       }
     }
-    return associations;
+    return associations.filter(association => this.offers(association.source));
   }
 
   /**
@@ -853,7 +856,9 @@ export class SourceService {
     onLate?: (releases: TVRelease[]) => void
   ): Promise<TVRelease[]> {
     // The audio language orders the providers: a search for another one is not the same search.
-    const key = `${episode.showImdbId ?? episode.showTmdbId}:${episode.seasonNumber}:${episode.episodeNumber}${language ? `:${language}` : episode.audioLanguage ? `|audio:${episode.audioLanguage}` : ''}`;
+    // Neither is a search for another transport: its releases are another mode's to offer.
+    const transport = this.effectiveTransport();
+    const key = `${episode.showImdbId ?? episode.showTmdbId}:${episode.seasonNumber}:${episode.episodeNumber}${language ? `:${language}` : episode.audioLanguage ? `|audio:${episode.audioLanguage}` : ''}${transport ? `|transport:${transport}` : ''}`;
     const cached = this.tvReleaseSearches.get(key);
     const entry =
       cached && cached.expiresAt > Date.now() ? cached : this.startTVSearch(key, episode, language);
@@ -933,6 +938,7 @@ export class SourceService {
             this.providerStats!.planEpisode(episode.showTmdbId!, language ?? episode.audioLanguage)
           )
         : null;
+      const transport = this.effectiveTransport();
       for await (const item of this.sourcesClient.search(
         {
           media: {
@@ -950,6 +956,7 @@ export class SourceService {
           purpose: 'interactive',
           ...scope,
           ...withPlan(plan, scope),
+          ...(transport ? { transport } : {}),
         },
         AbortSignal.any([this.searchLifetime.signal, timeout])
       )) {
@@ -1118,14 +1125,39 @@ export class SourceService {
           timer = setTimeout(resolve, timeoutMs);
         }),
       ]);
-      return await this.getSourcesForMovie(movieId);
+      return this.offeredTo(await this.getSourcesForMovie(movieId));
     } finally {
       clearTimeout(timer);
     }
   }
 
   public async getSourcesForMovie(movieId: number): Promise<ContentSource[]> {
-    return this.contentSourceRepository.findByMovieId(movieId);
+    return this.offeredTo(await this.contentSourceRepository.findByMovieId(movieId));
+  }
+
+  /**
+   * The one transport the server allows (`SOURCE_ALLOWED_TRANSPORTS`): `streaming-only` admits
+   * http, `torrent-only` admits torrent, and unset/`all`/unknown admits both (`undefined`).
+   * Transport is a server decision, never a per-user one, so every search and offer — on-demand
+   * and background alike — is scoped by this alone. Public so the audio hunts
+   * (playback-session, next-episode prefetch) scope their sources to the same transport.
+   */
+  public effectiveTransport(): SourceTransport | undefined {
+    const ceiling = this.config.get('SOURCE_ALLOWED_TRANSPORTS');
+    if (ceiling === 'streaming-only') return 'http';
+    if (ceiling === 'torrent-only') return 'torrent';
+    return undefined;
+  }
+
+  /** Whether a source may be offered under the server's transport setting. */
+  private offers(source: Pick<ContentSource, 'transport'> | null | undefined): boolean {
+    const transport = this.effectiveTransport();
+    return !transport || !source || (source.transport ?? 'torrent') === transport;
+  }
+
+  /** The stored sources the server's transport setting allows to be offered. */
+  private offeredTo(sources: ContentSource[]): ContentSource[] {
+    return sources.filter(source => this.offers(source));
   }
 
   /**
@@ -1146,8 +1178,8 @@ export class SourceService {
     /** The audio language the viewer wants: the providers bringing it for movies go first. */
     audioLanguage?: string
   ): Promise<ContentSource[]> {
-    // First check if we already have sources
-    const existingSources = await this.getSourcesForMovie(movie.id);
+    // First check if we already have sources that may be offered
+    const existingSources = this.offeredTo(await this.getSourcesForMovie(movie.id));
     if (existingSources.length > 0) {
       return existingSources;
     }
@@ -1181,7 +1213,7 @@ export class SourceService {
         }),
       ]);
       // The stream continues to drain after the caller's deadline; each batch remains usable.
-      return await this.getSourcesForMovie(movie.id);
+      return this.offeredTo(await this.getSourcesForMovie(movie.id));
     } finally {
       clearTimeout(timer);
     }

@@ -1,5 +1,7 @@
 import { logger } from '@logger';
+import type { SourceTransport } from '@miauwatch/service-contracts';
 
+import type { ContentSource } from '@entities/content-source.entity';
 import type { PlaybackGrant } from '@entities/playback-grant.entity';
 import { playableFromKey, type PlayableRef } from '@mytypes/playable.types';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -7,6 +9,7 @@ import type {
   PlayablePreparationService,
   PlaybackPreferences,
 } from '@services/preload/playable-preparation.service';
+import type { SourceService } from '@services/source/source.service';
 import { probedLanguages } from '@utils/stream-language.util';
 
 import { type AudioHuntBudget, type AudioHuntService, audioVerdict } from './audio-hunt.service';
@@ -51,6 +54,18 @@ export interface PreparedNextEpisode {
   preferences: PlaybackPreferences;
 }
 
+/**
+ * The predicate keeping a hunt to the server's effective transport: http takes http sources,
+ * torrent takes the rest. No effective transport (the server allows both) scopes nothing.
+ * Mirrors `modeAcceptSource` in playback-session.service.ts.
+ */
+function modeAcceptSource(
+  transport?: SourceTransport
+): ((source: ContentSource) => boolean) | undefined {
+  if (!transport) return undefined;
+  return source => (source.transport ?? 'torrent') === transport;
+}
+
 export interface NextEpisodePrefetchDependencies {
   sessions: {
     /** The prepared (deferred) session a streaming key belongs to, while it lives. */
@@ -65,6 +80,8 @@ export interface NextEpisodePrefetchDependencies {
   audioHunt?: Pick<AudioHuntService, 'hunt'>;
   audio?: Pick<AudioPlaybackService, 'knownProbe'>;
   remux?: Pick<TvRemuxService, 'requestWhenDownloaded'>;
+  /** The transport the server's setting effectively allows, for hunt scoping. */
+  sources?: Pick<SourceService, 'effectiveTransport'>;
   /** How long a finished prefetch keeps answering for its episode: a streaming key's lifetime. */
   ttlMs: number;
 }
@@ -156,7 +173,7 @@ export class NextEpisodePrefetchService {
     const key = `${grant.userId}:${grant.playableKey}`;
     const running = this.jobs.get(key);
     // A prepared session gone since (a source judged fake fails it over) says nothing about the
-    // language: the prefetch under way stands.
+    // language: the prefetch under way stands. Another language replaces it.
     if (running && (!prepared || running.preferences.audioLanguage === preferences.audioLanguage)) {
       if (options.remux && !running.remux) {
         running.remux = true;
@@ -194,6 +211,14 @@ export class NextEpisodePrefetchService {
     });
   }
 
+  /**
+   * The transport the server's setting effectively allows. Unwired (tests), no transport
+   * scopes the hunt — the server allows both.
+   */
+  private effectiveTransport(): SourceTransport | undefined {
+    return this.deps.sources?.effectiveTransport();
+  }
+
   private current(job: PrefetchJob): boolean {
     return this.jobs.get(job.key) === job && Date.now() < job.expiresAt;
   }
@@ -227,11 +252,14 @@ export class NextEpisodePrefetchService {
     // check or admission that fails keeps it, reported without the language confirmed.
     let found: { id: number } | null = null;
     try {
+      const transport = this.effectiveTransport();
+      const acceptSource = modeAcceptSource(transport);
       found = this.deps.audioHunt
         ? await this.deps.audioHunt.hunt({
-            key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
+            key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}${transport ? `:${transport}` : ''}`,
             playable: job.playable,
             preferences: { ...job.preferences, audioLanguage: language },
+            ...(acceptSource ? { acceptSource } : {}),
             budget: NEXT_EPISODE_HUNT,
             wanted: () => this.current(job),
           })
