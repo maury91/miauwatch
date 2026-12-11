@@ -58,6 +58,7 @@ import { SourceAvailabilityService } from '@services/source/source-availability.
 import { SourceHealthService } from '@services/source/source-health.service';
 import { SourcesClientService } from '@services/sources-client/sources-client.service';
 import { StatsService } from '@services/stats/stats.service';
+import { StorageCleanupService } from '@services/storage/storage-cleanup.service';
 import { StorageInventoryService } from '@services/storage/storage-inventory.service';
 import { SourceSubtitlesService } from '@services/subtitles/source-subtitles.service';
 import { SubtitlesService } from '@services/subtitles/subtitles.service';
@@ -107,7 +108,7 @@ try {
   const db = new Database(configurationService);
   await db.initialize();
   // Data migrations finish before any service reads the data; a failure stops startup.
-  await new MigrationService(db).run();
+  await new MigrationService(db, undefined, configurationService).run();
   // media-load reports ready once it holds the storage recorded here before it ran the engine.
   mediaLoadClient.setStorageHandoff(createStorageHandoff(db));
 
@@ -152,6 +153,7 @@ try {
     searchTitles,
     releaseLanguages: new ReleaseLanguageService(catalogClient, searchTitles),
     providerStats: new ProviderLanguageStatsService(db),
+    storage: mediaLoadClient,
   });
   const playbackTargetService = new PlaybackTargetService(
     db,
@@ -218,6 +220,7 @@ try {
   const watchOnceService = new WatchOnceService({
     mediaLoad: mediaLoadClient,
     audio: audioPlaybackService,
+    sources: db.getContentSourceRepository(),
     ...(clamAvService ? { clamAv: clamAvService } : {}),
     skipOversize: configurationService.getOrThrow('WATCH_ONCE_AV_SKIP_OVERSIZE'),
     probeOnly: configurationService.getOrThrow('WATCH_ONCE_AV_PROBE_ONLY'),
@@ -226,7 +229,7 @@ try {
     grants: db.getPlaybackGrantRepository(),
     progress: db.getProgressRepository(),
     watchOnce: watchOnceService,
-    abandonedHours: configurationService.getOrThrow('WATCH_ONCE_ABANDONED_HOURS'),
+    abandonedHours: () => configurationService.getOrThrow('WATCH_ONCE_ABANDONED_HOURS'),
   });
   const audioHuntService = new AudioHuntService({
     preparation: playablePreparationService,
@@ -239,7 +242,7 @@ try {
     listClient,
     new EpisodeNumberingService(db, catalogClient),
     db.getPlaybackGrantRepository(),
-    watchOnceService
+    watchOnceCleanup
   );
   const playbackSessionService = new PlaybackSessionService({
     db,
@@ -371,6 +374,13 @@ try {
         'QR login requests': () => qrLoginService.cleanup(),
         'expired refresh tokens': () => db.getRefreshTokenRepository().deleteExpired(),
       }),
+      storageCleanup: new StorageCleanupService({
+        contentSources: db.getContentSourceRepository(),
+        grants: db.getPlaybackGrantRepository(),
+        titleEngagement: db.getTitleEngagementRepository(),
+        mediaLoadClient,
+        config: configurationService,
+      }),
       worker: backgroundWorker,
     });
 
@@ -429,6 +439,8 @@ try {
     storageInventoryService: new StorageInventoryService({
       contentSources: db.getContentSourceRepository(),
       mediaLoadClient,
+      dataDir: configurationService.getOrThrow('DATA_DIR'),
+      database: db,
     }),
     authService,
     auditLogService,

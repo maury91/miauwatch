@@ -12,6 +12,7 @@ import type { WatchOnceCleanupService } from '@services/playback/watch-once-clea
 import type { ProgressService } from '@services/progress/progress.service';
 import type { SourceMetadataFileService } from '@services/source';
 import type { SourceService } from '@services/source/source.service';
+import type { StorageCleanupService } from '@services/storage/storage-cleanup.service';
 import { byPlaybackRank } from '@utils/streaming-score.util';
 
 import type { BackgroundJobService } from './background-job.service';
@@ -39,6 +40,7 @@ export function registerBackgroundJobHandlers({
   playbackTargets,
   watchOnceCleanup,
   securityCleanup,
+  storageCleanup,
   worker,
 }: {
   backgroundJobs: BackgroundJobService;
@@ -54,6 +56,7 @@ export function registerBackgroundJobHandlers({
   playbackTargets: Pick<PlaybackTargetService, 'forEpisode' | 'forMovie'>;
   watchOnceCleanup: WatchOnceCleanupService;
   securityCleanup: () => Promise<void>;
+  storageCleanup: Pick<StorageCleanupService, 'cleanup'>;
   worker: BackgroundJobWorker;
 }): void {
   worker.register('list.refresh.plan', {
@@ -127,8 +130,22 @@ export function registerBackgroundJobHandlers({
     leaseMs: 2 * 60 * 1000,
     run: async ({ sourceId }) => {
       if (!(await sourceService.canRunMetadataJobs())) return;
-      if (sourceId) await sourceService.processSourceMetadata(sourceId);
+      if (sourceId) await sourceService.processQueuedSourceMetadata(sourceId);
       else await sourceService.seedSourceMetadataJobs();
+    },
+  });
+  worker.register('source.files.prune', {
+    concurrency: 1,
+    leaseMs: 10 * 60 * 1000,
+    run: async () => {
+      await sourceService.pruneSourceFiles();
+    },
+  });
+  worker.register('storage.duplicates.prune', {
+    concurrency: 1,
+    leaseMs: 10 * 60 * 1000,
+    run: async () => {
+      await storageCleanup.cleanup();
     },
   });
   worker.register('source.stats', {
