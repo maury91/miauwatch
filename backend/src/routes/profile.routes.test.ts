@@ -40,7 +40,11 @@ const setupTest = (authenticated = true) => {
     if (authenticated)
       c.set('sessionInfo', {
         sessionId: 'session-1',
-        user: { id: USER_ID, email: storedUser.email, role: UserRole.USER },
+        user: {
+          id: USER_ID,
+          email: storedUser.email,
+          role: UserRole.USER,
+        },
       });
     await next();
   });
@@ -197,6 +201,16 @@ describe('profile routes', () => {
       const { app } = setupTest(false);
       expect((await putWatchOnce(app, { watchOnce: true })).status).toBe(401);
     });
+  });
+
+  it('has no playback-mode route: transport is a server decision, not a per-user one', async () => {
+    const { app } = setupTest();
+    const response = await app.request('/auth/session/playback-mode', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'streaming' }),
+    });
+    expect(response.status).toBe(404);
   });
 
   it('stores an uploaded PNG for the signed-in profile', async () => {

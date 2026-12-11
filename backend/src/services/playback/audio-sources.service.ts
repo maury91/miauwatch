@@ -42,7 +42,10 @@ export interface AudioSourcesResponse {
 
 type Searcher = Pick<
   SourceService,
-  'getSourcesForEpisodeWithOnDemandSearch' | 'getSourcesForMovie' | 'searchMovieSourcesInLanguage'
+  | 'effectiveTransport'
+  | 'getSourcesForEpisodeWithOnDemandSearch'
+  | 'getSourcesForMovie'
+  | 'searchMovieSourcesInLanguage'
 >;
 
 /**
@@ -80,7 +83,7 @@ export class AudioSourcesService {
       const sources = language
         ? await this.sources.searchMovieSourcesInLanguage(movie.local.id, language)
         : await this.sources.getSourcesForMovie(movie.local.id);
-      return sources.map(source => ({ source }));
+      return this.allowed(sources.map(source => ({ source })));
     }
     const show = await this.media.getTVShowByMediaId(playable.showMediaId);
     if (!show) return [];
@@ -104,9 +107,18 @@ export class AudioSourcesService {
           language,
         })
       : await this.episodeSources.findByEpisodeId(episode.id);
-    return matches
-      .filter(match => match.source && match.videoFilePath)
-      .map(match => ({ source: match.source, filePath: match.videoFilePath ?? undefined }));
+    return this.allowed(
+      matches
+        .filter(match => match.source && match.videoFilePath)
+        .map(match => ({ source: match.source, filePath: match.videoFilePath ?? undefined }))
+    );
+  }
+
+  /** The sources the server's transport setting allows; both transports when it allows both. */
+  private allowed<T extends { source: ContentSource }>(found: T[]): T[] {
+    const transport = this.sources.effectiveTransport();
+    if (!transport) return found;
+    return found.filter(({ source }) => (source.transport ?? 'torrent') === transport);
   }
 
   private async describe(

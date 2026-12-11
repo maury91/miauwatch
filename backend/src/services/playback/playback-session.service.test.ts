@@ -3,7 +3,13 @@ import { Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
 import type { Database } from '@database/database';
 
-import { AudioConversionRequiredError, AudioPlaybackError } from './audio-playback.service';
+import { AudioHuntService } from './audio-hunt.service';
+import {
+  AudioConversionRequiredError,
+  AudioPlaybackError,
+  deliveryFromProbe,
+  type ProbeResult,
+} from './audio-playback.service';
 import { ClamAvUnavailableError } from './clamav.service';
 import { PlaybackSessionService, PlaybackUnavailableError } from './playback-session.service';
 import {
@@ -273,6 +279,251 @@ describe('PlaybackSessionService', () => {
         delivery: { mode: 'audio-transcode', durationSeconds: 60 },
         streamUrl: `/api/stream/${session?.streamingKey}/audio`,
       },
+    });
+  });
+
+  describe('external skip from http sources', () => {
+    const probe: ProbeResult = {
+      format: { duration: '3600' },
+      chapters: [
+        { start_time: '10', tags: { title: 'Intro' } },
+        { start_time: '40', tags: { title: 'Part1' } },
+        { start_time: '3000', tags: { title: 'Credits' } },
+        { start_time: '3300', tags: { title: 'Epilogue' } },
+      ],
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', extradata: '\n00000000: 0164 0028 ffe1 00ab' },
+        { codec_type: 'audio', codec_name: 'aac' },
+      ],
+    };
+    const skipLink = {
+      url: 'https://example.invalid/movie.mkv',
+      headers: {},
+      skip: {
+        intro: { start: 5, end: 35 },
+        credits: { start: 3500, end: 9999 },
+      },
+    };
+    const chapterSkip = {
+      introStartSeconds: 10,
+      introEndSeconds: 40,
+      creditsStartSeconds: 3000,
+      creditsEndSeconds: 3300,
+    };
+
+    const sessionWith = (
+      source: Record<string, unknown>,
+      resolveHttp: jest.Mock,
+      knownDelivery: jest.Mock
+    ) =>
+      new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+        preparation: {
+          prepare: async () => ({ source, target: movie(source), state: 'cold' }),
+        } as never,
+        config: { getOrThrow: () => 60000 } as never,
+        audioPlaybackService: { knownDelivery } as never,
+        sourcesClient: { resolveHttp } as never,
+      });
+
+    it('resolves skip for the selected http source and overrides the chapters', async () => {
+      const resolveHttp = jest.fn().mockResolvedValue(skipLink);
+      const knownDelivery = jest.fn(async (_target: unknown, prefs: never) =>
+        deliveryFromProbe(probe, prefs)
+      );
+      const service = sessionWith(
+        { id: 1, transport: 'http', url: 'sealed-ref' },
+        resolveHttp,
+        knownDelivery
+      );
+
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false }
+      );
+
+      expect(resolveHttp).toHaveBeenCalledWith('sealed-ref');
+      expect(session?.delivery).toMatchObject({
+        introStartSeconds: 5,
+        introEndSeconds: 35,
+        creditsStartSeconds: 3500,
+        creditsEndSeconds: 3600,
+      });
+    });
+
+    it('never resolves skip for a torrent source', async () => {
+      const resolveHttp = jest.fn().mockResolvedValue(skipLink);
+      const knownDelivery = jest.fn(async (_target: unknown, prefs: never) =>
+        deliveryFromProbe(probe, prefs)
+      );
+      const service = sessionWith(
+        { id: 1, transport: 'torrent', url: 'file-ref' },
+        resolveHttp,
+        knownDelivery
+      );
+
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false }
+      );
+
+      expect(resolveHttp).not.toHaveBeenCalled();
+      expect(session?.delivery).toMatchObject(chapterSkip);
+    });
+
+    it('falls back to chapter skip when resolving the link fails', async () => {
+      const resolveHttp = jest.fn().mockRejectedValue(new Error('not_found'));
+      const knownDelivery = jest.fn(async (_target: unknown, prefs: never) =>
+        deliveryFromProbe(probe, prefs)
+      );
+      const service = sessionWith(
+        { id: 1, transport: 'http', url: 'sealed-ref' },
+        resolveHttp,
+        knownDelivery
+      );
+
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false }
+      );
+
+      expect(session?.delivery).toMatchObject(chapterSkip);
+    });
+
+    it('threads the resolved skip into the pending delivery, resolving once per source', async () => {
+      const resolveHttp = jest.fn().mockResolvedValue(skipLink);
+      const knownDelivery = jest.fn().mockResolvedValue(null);
+      const inspect = jest.fn(async (_target: unknown, prefs: never) =>
+        deliveryFromProbe(probe, prefs)
+      );
+      const service = new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+        preparation: {
+          prepare: async () => ({
+            source: { id: 1, transport: 'http', url: 'sealed-ref' },
+            target: movie({ id: 1, transport: 'http', url: 'sealed-ref' }),
+            state: 'cold',
+          }),
+        } as never,
+        config: { getOrThrow: () => 60000 } as never,
+        audioPlaybackService: { knownDelivery, inspect } as never,
+        sourcesClient: { resolveHttp } as never,
+      });
+      const listener = jest.fn();
+      service.onDeliveryUpdate(listener);
+
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { sessionId: 'session' }
+      );
+      await new Promise(resolve => setImmediate(resolve));
+
+      expect(session?.deliveryPending).toBe(true);
+      expect(resolveHttp).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({
+          playbackId: session?.playbackId,
+          update: expect.objectContaining({
+            type: 'delivery',
+            delivery: expect.objectContaining({
+              introStartSeconds: 5,
+              introEndSeconds: 35,
+              creditsStartSeconds: 3500,
+              creditsEndSeconds: 3600,
+            }),
+          }),
+        })
+      );
+    });
+
+    it('does not stall session creation when resolving skip times hangs', async () => {
+      jest.useFakeTimers();
+      try {
+        const resolveHttp = jest.fn(() => new Promise<never>(() => undefined));
+        const knownDelivery = jest.fn(async (_target: unknown, prefs: never) =>
+          deliveryFromProbe(probe, prefs)
+        );
+        const service = sessionWith(
+          { id: 1, transport: 'http', url: 'sealed-ref' },
+          resolveHttp,
+          knownDelivery
+        );
+        const pending = service.create(
+          'user',
+          { kind: 'movie', mediaId: 1 },
+          { quality: 'auto', allowHevc: false }
+        );
+        let settled = false;
+        void pending.then(
+          () => (settled = true),
+          () => (settled = true)
+        );
+        await jest.advanceTimersByTimeAsync(2_000);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(settled).toBe(true);
+        const session = await pending;
+        expect(resolveHttp).toHaveBeenCalledTimes(1);
+        expect(session?.delivery).toMatchObject(chapterSkip);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('resolves skip again for the fallback source after an HEVC switch, without leaking the first source skip', async () => {
+      const hevc = { id: 1, transport: 'http', url: 'sealed-a', videoCodec: VideoCodec.X265 };
+      const h264 = { id: 2, transport: 'http', url: 'sealed-b', videoCodec: VideoCodec.X264 };
+      const skipFor = (intro: [number, number], credits: [number, number]) => ({
+        url: 'https://example.invalid/movie.mkv',
+        headers: {},
+        skip: {
+          intro: { start: intro[0], end: intro[1] },
+          credits: { start: credits[0], end: credits[1] },
+        },
+      });
+      const resolveHttp = jest.fn(async (ref: string) =>
+        ref === 'sealed-a' ? skipFor([5, 35], [3500, 9999]) : skipFor([100, 130], [3400, 3550])
+      );
+      const preparation = {
+        prepare: jest
+          .fn()
+          .mockResolvedValueOnce({ source: hevc, target: movie(hevc), state: 'cold' })
+          .mockResolvedValueOnce({ source: h264, target: movie(h264), state: 'cold' }),
+      };
+      const knownDelivery = jest.fn(async (target: { source: { id: number } }, prefs: never) => {
+        if (target.source.id === 1)
+          throw new AudioConversionRequiredError(
+            'Audio conversion requires an H.264 video source.'
+          );
+        return deliveryFromProbe(probe, prefs);
+      });
+      const service = new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+        preparation: preparation as never,
+        config: { getOrThrow: () => 60000 } as never,
+        audioPlaybackService: { knownDelivery } as never,
+        sourcesClient: { resolveHttp } as never,
+      });
+
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: true }
+      );
+
+      expect(resolveHttp).toHaveBeenCalledWith('sealed-a');
+      expect(resolveHttp).toHaveBeenCalledWith('sealed-b');
+      expect(session?.source.id).toBe(2);
+      expect(session?.delivery).toMatchObject({
+        introStartSeconds: 100,
+        introEndSeconds: 130,
+        creditsStartSeconds: 3400,
+        creditsEndSeconds: 3550,
+      });
     });
   });
 
@@ -2182,7 +2433,13 @@ describe('PlaybackSessionService audio language hunt', () => {
     {
       sourceLanguages,
       fileLanguages,
-    }: { sourceLanguages?: string[]; fileLanguages?: string[] } = {}
+      ceilingTransport,
+    }: {
+      sourceLanguages?: string[];
+      fileLanguages?: string[];
+      /** The server ceiling's transport, as SourceService.effectiveTransport would report it. */
+      ceilingTransport?: 'http' | 'torrent';
+    } = {}
   ) => {
     const audioHunt = { hunt: jest.fn().mockResolvedValue(found) };
     const source = { id: 1, ...(sourceLanguages ? { audioLangProbed: sourceLanguages } : {}) };
@@ -2192,6 +2449,12 @@ describe('PlaybackSessionService audio language hunt', () => {
         prepare: async () => ({ source, target: movie(source), state: 'cold' }),
       } as never,
       config: { getOrThrow: () => 60000 } as never,
+      users: {
+        findWatchOnceById: jest.fn().mockResolvedValue({ watchOnce: false }),
+      } as never,
+      ...(ceilingTransport
+        ? { sources: { effectiveTransport: () => ceilingTransport } as never }
+        : {}),
       audioPlaybackService: {
         knownDelivery: jest.fn().mockResolvedValue(delivery),
         knownProbe: jest.fn().mockResolvedValue(
@@ -2293,6 +2556,86 @@ describe('PlaybackSessionService audio language hunt', () => {
     await having.service.create('user', episode, english, { deferDownload: true });
     await new Promise(resolve => setImmediate(resolve));
     expect(having.audioHunt.hunt).not.toHaveBeenCalled();
+  });
+
+  it('keeps the hunt to http under a streaming-only ceiling, keyed apart from a torrent one', async () => {
+    const { service, audioHunt } = setup(japanese, { id: 7 }, { ceilingTransport: 'http' });
+    await service.create('user', episode, english);
+    await new Promise(resolve => setImmediate(resolve));
+    const request = audioHunt.hunt.mock.calls[0]![0];
+    expect(request.key).toBe('e:5:1:3:en:avc:http');
+    expect(request.acceptSource({ transport: 'http' })).toBe(true);
+    expect(request.acceptSource({ transport: 'torrent' })).toBe(false);
+    expect(request.acceptSource({})).toBe(false);
+  });
+
+  it('keeps the hunt to torrent sources under a torrent-only ceiling', async () => {
+    const { service, audioHunt } = setup(japanese, { id: 7 }, { ceilingTransport: 'torrent' });
+    await service.create('user', episode, english);
+    await new Promise(resolve => setImmediate(resolve));
+    const request = audioHunt.hunt.mock.calls[0]![0];
+    expect(request.key).toBe('e:5:1:3:en:avc:torrent');
+    expect(request.acceptSource({ transport: 'torrent' })).toBe(true);
+    expect(request.acceptSource({ transport: 'http' })).toBe(false);
+    // A source with no transport recorded counts as a torrent, as elsewhere.
+    expect(request.acceptSource({})).toBe(true);
+  });
+
+  it("keeps the hunt ahead for the next episode to the server's transport too", async () => {
+    const { service, audioHunt } = setup(japanese, { id: 7 }, { ceilingTransport: 'http' });
+    await service.create('user', episode, english, { deferDownload: true });
+    await new Promise(resolve => setImmediate(resolve));
+    const request = audioHunt.hunt.mock.calls[0]![0];
+    expect(request.key).toBe('e:5:1:3:en:avc:http');
+    expect(request.acceptSource({ transport: 'torrent' })).toBe(false);
+    expect(request.acceptSource({ transport: 'http' })).toBe(true);
+  });
+
+  it('leaves the hunt unscoped when the server allows both transports', async () => {
+    const { service, audioHunt } = setup(japanese);
+    await service.create('user', episode, english);
+    await new Promise(resolve => setImmediate(resolve));
+    const request = audioHunt.hunt.mock.calls[0]![0];
+    expect(request.key).toBe('e:5:1:3:en:avc');
+    expect(request).not.toHaveProperty('acceptSource');
+  });
+
+  it('passes the ceiling predicate through the hunt to preparation', async () => {
+    const prepare = jest.fn().mockResolvedValue({ source: null, target: null, state: 'cold' });
+    const audioHunt = new AudioHuntService({
+      preparation: { prepare } as never,
+      audio: {
+        knownProbe: jest.fn().mockResolvedValue(null),
+        probeFile: jest.fn(),
+      } as never,
+      mediaLoad: {
+        predownload: jest.fn(),
+        releaseClaims: jest.fn().mockResolvedValue(undefined),
+      } as never,
+    });
+    const source = { id: 1 };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+      preparation: {
+        prepare: async () => ({ source, target: movie(source), state: 'cold' }),
+      } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      users: {
+        findWatchOnceById: jest.fn().mockResolvedValue({ watchOnce: false }),
+      } as never,
+      sources: { effectiveTransport: () => 'http' } as never,
+      audioPlaybackService: {
+        knownDelivery: jest.fn().mockResolvedValue(japanese),
+        knownProbe: jest.fn().mockResolvedValue(null),
+      } as never,
+      audioHunt,
+    });
+    await service.create('user', episode, english);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(prepare).toHaveBeenCalled();
+    const acceptSource = prepare.mock.calls[0]![1].acceptSource;
+    expect(acceptSource({ transport: 'torrent' })).toBe(false);
+    expect(acceptSource({ transport: 'http' })).toBe(true);
   });
 });
 

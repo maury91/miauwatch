@@ -25,6 +25,26 @@ export interface SourceMediaRef {
   isAnime?: boolean;
 }
 /**
+ * A provider-supplied subtitle track for an http source (since 1.9). Its `url` (and
+ * `headers`) are short-lived secrets like the media link's: sealed inside the `httpRef`,
+ * resolved at playback time, never persisted raw or sent to the client.
+ */
+export interface HttpSubtitle {
+  /** Provider-side id when it gives one (Stremio subtitle id). */
+  id?: string;
+  /** ISO/BCP47 language code when known; absent renders as undetermined. */
+  language?: string;
+  label?: string;
+  format: 'vtt' | 'srt';
+  url: string;
+  headers?: Record<string, string>;
+}
+/** A skip window in seconds (since 1.9), resolved at playback like the media link. */
+export interface SkipWindow {
+  start: number;
+  end: number;
+}
+/**
  * Where an http source's bytes are, and the headers its host wants (`Referer`, a clearance
  * cookie). Short-lived: never stored, asked for again with `resolveHttp` when it stops working.
  */
@@ -49,7 +69,19 @@ export interface HttpLink {
    * them); each is cut at its first run of TS sync bytes.
    */
   stripPrefixUntilTsSync?: boolean;
+  /**
+   * Provider-supplied subtitle tracks (since 1.9): resolved at playback time with the
+   * link, sealed inside the `httpRef`, never persisted raw or sent to the client.
+   */
+  subtitles?: HttpSubtitle[];
+  /**
+   * Provider-supplied intro/credits skip windows in seconds (since 1.9): resolved at
+   * playback time with the link, never persisted raw.
+   */
+  skip?: { intro?: SkipWindow; credits?: SkipWindow };
 }
+/** How a source's bytes are fetched: a swarm download, or a direct http link. */
+export type SourceTransport = 'torrent' | 'http';
 export interface SourceSearchRequest {
   media: SourceMediaRef;
   season?: number;
@@ -88,6 +120,12 @@ export interface SourceSearchRequest {
    * only when this is set, so an older backend never takes one for a torrent.
    */
   acceptHttp?: boolean;
+  /**
+   * Ask only for this transport (since 1.8): providers that cannot serve it are not asked at
+   * all, and candidates of the other transport are dropped. Absent means either (background
+   * searches collect both for the shared pool).
+   */
+  transport?: SourceTransport;
 }
 export type MatchedBy = 'imdb' | 'tmdb' | 'tvdb' | 'anidb' | 'anilist' | 'kitsu' | 'title';
 export type Accuracy = 'high' | 'medium' | 'low';
@@ -101,7 +139,7 @@ export interface SourceCandidate {
   /** Built with merged trackers; empty for an http source. */
   magnetLink: string;
   /** How the source is fetched (since 1.7); absent means a torrent. */
-  transport?: 'torrent' | 'http';
+  transport?: SourceTransport;
   /** Http sources: the opaque reference `resolveHttp` turns into a link; never a raw URL. */
   httpRef?: string;
   /** Http sources: the file's name, as a torrent's file list would give it. */
@@ -295,7 +333,7 @@ export interface CardigannCatalog {
   sync: CardigannSyncStatus;
 }
 
-export const sources = contract('sources', '1.7', {
+export const sources = contract('sources', '1.9', {
   search: stream<SourceSearchRequest, SourceSearchItem, 'vpn_required'>(),
   /** Bytes of the .torrent (base64), or null. Tries fileRef → itorrents → torrage. */
   torrentFile: call<{ hash: string; fileRef?: string }, string | null, 'vpn_required'>(),

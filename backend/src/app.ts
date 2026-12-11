@@ -258,6 +258,8 @@ try {
     watchOnce: watchOnceService,
     users: db.getUserRepository(),
     audioHunt: audioHuntService,
+    sources: sourceService,
+    sourcesClient: sourcesClientService,
   });
   const nextEpisodePrefetchService = new NextEpisodePrefetchService({
     sessions: playbackSessionService,
@@ -276,6 +278,7 @@ try {
     audioHunt: audioHuntService,
     audio: audioPlaybackService,
     remux: tvRemuxService,
+    sources: sourceService,
     ttlMs: configurationService.getOrThrow('STREAM_TOKEN_EXPIRATION'),
   });
   const audioSourcesService = new AudioSourcesService(
@@ -310,6 +313,7 @@ try {
     playbackSessionService,
     streamService,
     sourceSubtitles: sourceSubtitlesService,
+    sourcesClient: sourcesClientService,
   });
 
   const serverService = {
