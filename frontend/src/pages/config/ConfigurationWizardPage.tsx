@@ -110,6 +110,9 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
   const [saveServiceConfig] = useSaveServiceConfigMutation();
   const { values, dirtyServices, handleChange, getServiceEntries, markServiceSaved } =
     useConfigForm(entries);
+  // Read after a save settles: an edit made while it ran keeps the step open.
+  const dirtyServicesRef = useRef(dirtyServices);
+  dirtyServicesRef.current = dirtyServices;
   const [step, setStep] = useState(0);
   const [optionalService, setOptionalService] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, ConfigServiceActionResult>>({});
@@ -231,10 +234,12 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
     async (service: string, action: 'test' | 'save') => {
       const startedAt = Date.now();
       setActions(current => ({ ...current, [service]: action === 'save' ? 'saving' : 'testing' }));
+      // What was sent: an edit made while it saves stays to be saved
+      const submitted = getServiceEntries(service);
       const response =
         action === 'test'
-          ? await testServiceConfig({ service, entries: getServiceEntries(service) })
-          : await saveServiceConfig({ service, entries: getServiceEntries(service) });
+          ? await testServiceConfig({ service, entries: submitted })
+          : await saveServiceConfig({ service, entries: submitted });
       const responseData = 'data' in response ? response.data : undefined;
       const consumerResults = responseData?.services ?? [];
       const reactivatedServices: string[] =
@@ -272,11 +277,12 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
       }));
       const savedSuccessfully = action === 'save' && Boolean(responseData?.success);
       if (savedSuccessfully) {
-        markServiceSaved(service);
+        markServiceSaved(service, submitted);
         setSavedServices(current => new Set(current).add(service));
         setActions(current => ({ ...current, [service]: 'saved' }));
         await wait(1500);
-        if (!optionalService) setStep(current => current + 1);
+        if (!optionalService && !dirtyServicesRef.current.has(service))
+          setStep(current => current + 1);
       }
       setActions(current => {
         const next = { ...current };
@@ -433,8 +439,8 @@ export const ConfigurationWizardPage: FC<Props> = ({ onDismiss, onSourcesChosen 
   );
   const canContinue =
     isOptionalStep ||
-    savedServices.has(currentName) ||
-    (!dirtyServices.has(currentName) && hasCompleteRequiredValues);
+    (!dirtyServices.has(currentName) &&
+      (savedServices.has(currentName) || hasCompleteRequiredValues));
   const hasPreviousStep = isOptionalStep || step > 0;
   const currentResult = results[currentName];
   const nextStepHint = !canContinue

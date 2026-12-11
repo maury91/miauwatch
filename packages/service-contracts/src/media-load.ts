@@ -225,8 +225,9 @@ export interface StorageInventory {
 
 /**
  * `claimed`: the removal named the claim kinds it may ignore (`allowClaims`) and the storage has
- * another live claim. `recently_used`: the removal named a time (`unusedSince`) and the storage
- * was used after it. Both since 1.4.
+ * another live claim, or named a time (`unclaimedSince`) and the storage was created or claimed
+ * after it. `recently_used`: the removal named a time (`unusedSince`) and the storage was used
+ * after it. Both since 1.4.
  */
 export type StorageRemovalResult =
   | {
@@ -432,11 +433,13 @@ export const mediaLoad = contract('media-load', '1.4', {
   /**
    * Remove a source's storage. With `allowClaims` (since 1.4), only when its live claims are all
    * of those kinds; with `unusedSince` (an ISO date, since 1.4), only when it was not used
-   * after it (its `lastActiveAt`). Both are checked as it is removed: a cleanup working from an
-   * older inventory must not take storage someone started to use since.
+   * after it (its `lastActiveAt`); with `unclaimedSince` (an ISO date, since 1.4), only when the
+   * storage was not created and got no claim, new or renewed, after it. All are checked as it is
+   * removed: a cleanup working from an older inventory, or a decision read from older playback
+   * state, must not take storage someone started to use or admitted since.
    */
   removeStorage: call<
-    SourceInput & { allowClaims?: ClaimKind[]; unusedSince?: string },
+    SourceInput & { allowClaims?: ClaimKind[]; unusedSince?: string; unclaimedSince?: string },
     StorageRemovalResult
   >(),
 

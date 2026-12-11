@@ -1110,7 +1110,8 @@ export class SourceService {
    * Returns how many were dropped.
    */
   public async pruneSourceFiles(): Promise<number> {
-    // A download's source keeps its file; without the list, nothing is dropped this time.
+    // Media-load's downloads keep their files; when it can't answer, the prune fails and drops
+    // nothing. Without media-load (no `storage`), no source is protected as downloaded.
     const stored = this.storage
       ? (await this.storage.getInventory()).items.map(item => item.sourceId)
       : [];

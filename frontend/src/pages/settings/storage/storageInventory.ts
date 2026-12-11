@@ -79,6 +79,8 @@ const videoBytes = (item: StorageItemView) =>
 export interface UsageDraft {
   limitBytes: number | null;
   reserveBytes: number | null;
+  /** Whether the limit is an edit not saved yet; without it, a limit unlike the saved one is. */
+  limitEdited?: boolean;
 }
 
 export function computeUsage(
@@ -145,7 +147,7 @@ export function computeUsage(
     usedBytes,
     freeBytes: filesystem ? filesystem.freeBytes : null,
     limitBytes,
-    limitDraft: draftLimit !== null && draftLimit !== savedLimit,
+    limitDraft: draftLimit !== null && (draft?.limitEdited ?? draftLimit !== savedLimit),
     reserveBytes,
     capacityBytes: filesystem ? filesystem.freeBytes + miauwatchBytes : null,
     chargedBytes: summary.chargedBytes,

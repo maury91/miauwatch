@@ -34,42 +34,20 @@ export class PlaybackGrantRepository {
       .getOne();
   }
 
-  /**
-   * The newest watch-once grant for a playable, used to release storage on completion. Expired
-   * ones count: a viewer may finish a title after its grant ran out.
-   */
-  async findWatchOnceForCompletion(
-    userId: string,
-    playableKind: PlaybackGrant['playableKind'],
-    playableKey: string
-  ): Promise<PlaybackGrant | null> {
-    return this.repository
-      .createQueryBuilder('grant')
-      .where('grant.userId = :userId', { userId })
-      .andWhere('grant.playableKind = :playableKind', { playableKind })
-      .andWhere('grant.playableKey = :playableKey', { playableKey })
-      .andWhere('grant.watchOnce = :watchOnce', { watchOnce: true })
-      .orderBy('grant.createdAt', 'DESC')
-      .addOrderBy('grant.id', 'DESC')
-      .getOne();
+  /** The grant a streaming key was issued with, expired or not: a viewer may finish late. */
+  async findByHash(keyHash: string): Promise<PlaybackGrant | null> {
+    return this.repository.findOneBy({ keyHash });
   }
 
-  /** Active grants of a user for a playable on one source, so stale grants on other files survive. */
-  async findActiveForCompletion(
-    userId: string,
-    playableKind: PlaybackGrant['playableKind'],
-    playableKey: string,
-    sourceId: number,
-    now: Date
-  ): Promise<PlaybackGrant[]> {
-    return this.repository
-      .createQueryBuilder('grant')
-      .where('grant.userId = :userId', { userId })
-      .andWhere('grant.playableKind = :playableKind', { playableKind })
-      .andWhere('grant.playableKey = :playableKey', { playableKey })
-      .andWhere('grant.sourceId = :sourceId', { sourceId })
-      .andWhere('grant.expiresAt > :now', { now })
-      .getMany();
+  /** Record that this grant's session finished its title; an earlier time is kept. */
+  async markCompleted(id: number, completedAt: Date): Promise<void> {
+    await this.repository
+      .createQueryBuilder()
+      .update(PlaybackGrant)
+      .set({ completedAt })
+      .where('id = :id', { id })
+      .andWhere('completedAt IS NULL')
+      .execute();
   }
 
   /** All grants for a source, regardless of watch-once flag or expiry: storage is shared. */

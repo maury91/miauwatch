@@ -363,8 +363,12 @@ export class ContentSourceRepository {
    * title's level keeps under `quota`: the sources that keep their torrent file. A source judged
    * to hold no video, or that belongs to no title, is not.
    */
-  async isAmongKeptFiles(sourceId: number, quota: SourceFileQuota): Promise<boolean> {
-    const rows: unknown[] = await this.repository.query(
+  async isAmongKeptFiles(
+    sourceId: number,
+    quota: SourceFileQuota,
+    repository: Pick<Repository<ContentSource>, 'query'> = this.repository
+  ): Promise<boolean> {
+    const rows: unknown[] = await repository.query(
       `
 WITH mine AS (
   SELECT id, streamingScore AS score, ${notFetched('content_source')} AS late
@@ -429,7 +433,7 @@ ORDER BY cs.id`,
     const surplus = await this.findSurplusFileIds(quota, stored);
     let cleared = 0;
     for (let at = 0; at < surplus.length; at += CLEAR_BATCH) {
-      cleared += await this.clearSourceFiles(surplus.slice(at, at + CLEAR_BATCH));
+      cleared += await this.clearSourceFiles(surplus.slice(at, at + CLEAR_BATCH), quota);
     }
     return cleared;
   }
@@ -437,10 +441,11 @@ ORDER BY cs.id`,
   /**
    * Drop the torrent files of `sourceIds`, giving each source a magnet link (with the file's
    * trackers) to fetch it by again: storing the file cleared the link. A source that played well
-   * since it was picked keeps its file: that is checked in the write itself. Returns how many
-   * dropped.
+   * since it was picked keeps its file, and so, with `quota`, does one that became one of its
+   * title's kept sources since (another lost its place): both are checked in the write itself.
+   * Returns how many dropped.
    */
-  async clearSourceFiles(sourceIds: number[]): Promise<number> {
+  async clearSourceFiles(sourceIds: number[], quota?: SourceFileQuota): Promise<number> {
     if (!sourceIds.length) return 0;
     const sources = await this.repository.find({
       select: ['id', 'hash', 'magnetLink', 'file'],
@@ -464,6 +469,7 @@ ORDER BY cs.id`,
           [id]
         );
         if (protectedSource) continue;
+        if (quota && (await this.isAmongKeptFiles(id, quota, repository))) continue;
         // The magnet link goes first: a source with neither could not be fetched again.
         await repository.update(id, { magnetLink });
         // The column's transformer writes nothing for an empty file: clear it directly.

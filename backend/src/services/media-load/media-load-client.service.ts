@@ -400,15 +400,15 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
   }
 
   /**
-   * Remove a source's storage; with `allowClaims`, only while its live claims are of those kinds,
-   * and with `unusedSince` (an ISO date), only when it was not used after it.
+   * Remove a source's storage; with `allowClaims`, only while its live claims are of those kinds;
+   * with `unusedSince` (an ISO date), only when it was not used after it; with `unclaimedSince`
+   * (an ISO date), only when it was not created or claimed (new or renewed) after it.
    */
   removeStorageWithResult(
     sourceId: number,
-    allowClaims?: ClaimKind[],
-    unusedSince?: string
+    conditions: { allowClaims?: ClaimKind[]; unusedSince?: string; unclaimedSince?: string } = {}
   ): Promise<StorageRemovalResult> {
-    return this.engine(() => this.client.removeStorage({ sourceId, allowClaims, unusedSince }));
+    return this.engine(() => this.client.removeStorage({ sourceId, ...conditions }));
   }
 
   /**

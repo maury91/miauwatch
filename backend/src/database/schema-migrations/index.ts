@@ -1,5 +1,6 @@
 import type { MigrationInterface } from 'typeorm';
 
+import { AddGrantCompletedAt1797120000000 } from './AddGrantCompletedAt1797120000000';
 import { AddLanguagePreferences1795286483967 } from './AddLanguagePreferences1795286483967';
 import { AddMediaProbeVersion1795936251934 } from './AddMediaProbeVersion1795936251934';
 import { AddMediaVariant1794649236030 } from './AddMediaVariant1794649236030';
@@ -23,4 +24,5 @@ export const schemaMigrations: SchemaMigration[] = [
   AddMediaProbeVersion1795936251934,
   AddSourceLanguages1796515200000,
   AddProviderLanguageStats1796835683659,
+  AddGrantCompletedAt1797120000000,
 ];

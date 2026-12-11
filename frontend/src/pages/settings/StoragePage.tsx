@@ -96,11 +96,21 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
   const [dialogError, setDialogError] = useState('');
   const [sort, setSort] = useState<StorageSort>('size');
   const settings = useStorageSettings({ onSaved: () => void refetch() });
-  const { limitBytes: draftLimit, reserveBytes: draftReserve } = settings.draft;
+  const {
+    limitBytes: draftLimit,
+    reserveBytes: draftReserve,
+    limitEdited: draftLimitEdited,
+  } = settings.draft;
   const usage = useMemo(
     () =>
-      data ? computeUsage(data, { limitBytes: draftLimit, reserveBytes: draftReserve }) : null,
-    [data, draftLimit, draftReserve]
+      data
+        ? computeUsage(data, {
+            limitBytes: draftLimit,
+            reserveBytes: draftReserve,
+            limitEdited: draftLimitEdited,
+          })
+        : null,
+    [data, draftLimit, draftReserve, draftLimitEdited]
   );
   const savedSeeding = settings.entries.find(
     entry => entry.key === 'CONTENT_SEED_DURATION_SECONDS'

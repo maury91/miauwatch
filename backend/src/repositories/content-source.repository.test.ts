@@ -535,6 +535,20 @@ describe('ContentSourceRepository', () => {
       expect(kept.file).toEqual(torrentFile());
     });
 
+    it('keeps the file of a source picked as surplus that became a kept one since', async () => {
+      const setup = await setupTest();
+      const {
+        sources: [best, surplus],
+      } = await movieWithSources(setup, [900, 100]);
+      expect(await setup.repository.findSurplusFileIds(flatFileQuota(1))).toEqual([surplus.id]);
+      // The best source turns out to hold no video: the other takes its place.
+      await setup.database.getRepository(ContentSource).update(best.id, { hasVideo: false });
+
+      expect(await setup.repository.clearSourceFiles([surplus.id], flatFileQuota(1))).toBe(0);
+      // Without a quota (an explicit clearing) it still goes.
+      expect(await setup.repository.clearSourceFiles([surplus.id])).toBe(1);
+    });
+
     it('queues metadata only for the sources that keep a file', async () => {
       const setup = await setupTest();
       const movie = await setup.factory.createTestMovie();

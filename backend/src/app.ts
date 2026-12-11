@@ -242,7 +242,7 @@ try {
     listClient,
     new EpisodeNumberingService(db, catalogClient),
     db.getPlaybackGrantRepository(),
-    watchOnceService
+    watchOnceCleanup
   );
   const playbackSessionService = new PlaybackSessionService({
     db,

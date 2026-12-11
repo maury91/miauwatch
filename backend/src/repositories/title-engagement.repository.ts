@@ -145,7 +145,9 @@ WHERE saved.mediaType = 'tv' AND e.id IN (SELECT value FROM json_each(?))`,
       const viewers = shows.get(ref.showMediaId) ?? new Map<string, ShowPosition>();
       shows.set(ref.showMediaId, viewers);
       const latest = viewers.get(row.userId);
-      if (!latest || at > latest.at) {
+      const position = { season: ref.seasonNumber, episode: ref.episodeNumber };
+      // Saved in the same instant (a season marked at once): the furthest episode is the position.
+      if (!latest || at > latest.at || (at === latest.at && before(latest, position))) {
         viewers.set(row.userId, {
           season: ref.seasonNumber,
           episode: ref.episodeNumber,

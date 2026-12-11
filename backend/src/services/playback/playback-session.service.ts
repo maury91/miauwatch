@@ -434,6 +434,12 @@ export class PlaybackSessionService {
       preferences.allowHevc || preferences.supportedMseVideoCodecs?.includes('hevc') === true;
     let allowHevc = decodesHevc || (this.audioPlaybackService?.canConvertHevc?.() ?? false);
     let verifiedTarget: PlaybackTarget | undefined;
+    // This admission's watched claim is shared with the viewer's other tabs and sessions on the
+    // source: it is only released once none of them uses it.
+    const dropClaim = (target: PlaybackTarget) =>
+      this.watchOnce!.releaseClaim(target, watchOwner, () =>
+        this.ownerPlays(target.source.id, watchOwner)
+      );
     /**
      * Watch-once never serves bytes from an unverified file. Every target chosen for a session
      * passes here, including replacements picked by the audio-fallback/switch paths below.
@@ -443,7 +449,9 @@ export class PlaybackSessionService {
       // That claim never becomes a grant, so retire it before switching or it pins storage
       // forever. A same-target re-admission keeps the claim it already holds.
       if (verifiedTarget && !sameTarget(verifiedTarget, result.target))
-        await watchOnce?.releaseClaim(verifiedTarget, watchOwner);
+        await dropClaim(verifiedTarget);
+      // Same target: it is claimed again below, which counts it again; settle this count first.
+      else if (verifiedTarget) watchOnce?.claimSettled(verifiedTarget, watchOwner);
       verifiedTarget = undefined;
       if (!watchOnce) return result;
       for (let failures = 0; ; ) {
@@ -451,9 +459,13 @@ export class PlaybackSessionService {
           // No file resolved to verify: fail closed instead of serving unverified bytes later.
           throw new PlaybackUnavailableError('not_found');
         }
+        // Whether this attempt counted a claim: a failure before it has none of its own to drop,
+        // and dropping one would settle another admission's count.
+        let claimed = false;
         try {
           // Before claiming: an oversized file can never pass the scan, so download nothing.
           await watchOnce.checkSize(result.target);
+          claimed = true;
           await watchOnce.claim(result.target, watchOwner);
           await watchOnce.verify(result.target);
           verifiedTarget = result.target;
@@ -464,7 +476,7 @@ export class PlaybackSessionService {
             // pre-claim check usually throws before claiming, but the post-claim re-check can too.
             const skippedId = result.source?.id;
             if (skippedId === undefined) throw new PlaybackUnavailableError('not_found');
-            if (result.target) await watchOnce.releaseClaim(result.target, watchOwner);
+            if (result.target && claimed) await dropClaim(result.target);
             logger.info(
               'PlaybackSessionService',
               `Source ${skippedId} is larger than the antivirus scan limit; skipping it`
@@ -482,7 +494,7 @@ export class PlaybackSessionService {
             const failedId = result.source?.id;
             if (failedId === undefined || !result.target)
               throw new PlaybackUnavailableError('not_found');
-            await watchOnce.releaseClaim(result.target, watchOwner);
+            await dropClaim(result.target);
             logger.warn(
               'PlaybackSessionService',
               `ClamAV scan of source ${failedId} failed: ${error.message}`
@@ -500,7 +512,7 @@ export class PlaybackSessionService {
             const timedOutId = result.source?.id;
             if (timedOutId === undefined || !result.target)
               throw new PlaybackUnavailableError('not_found');
-            await watchOnce.releaseClaim(result.target, watchOwner);
+            await dropClaim(result.target);
             logger.warn(
               'PlaybackSessionService',
               `Download of source ${timedOutId} timed out; skipping it`
@@ -517,7 +529,7 @@ export class PlaybackSessionService {
             // Any other error (e.g. media-load unreachable during the isFileComplete poll) must
             // drop the claim we took, or the non-expiring `watched` claim pins storage forever and
             // `inFlight` blocks the sweep until a restart.
-            if (result.target) await watchOnce.releaseClaim(result.target, watchOwner);
+            if (result.target && claimed) await dropClaim(result.target);
             throw error;
           }
           if (!result.source) throw new PlaybackUnavailableError('not_found');
@@ -527,7 +539,7 @@ export class PlaybackSessionService {
           const pack =
             result.target.matchKind === 'combined' ||
             (await watchOnce.hasSiblingVideoFiles(rejectedId).catch(() => true));
-          if (pack) await watchOnce.releaseClaim(result.target, watchOwner);
+          if (pack) await dropClaim(result.target);
           else {
             watchOnce.claimSettled(result.target, watchOwner);
             await watchOnce.release(rejectedId);
@@ -719,15 +731,7 @@ export class PlaybackSessionService {
       if (verifiedTarget) {
         const claimed = verifiedTarget;
         verifiedTarget = undefined;
-        await watchOnce
-          ?.releaseClaim(claimed, watchOwner)
-          .catch(releaseError =>
-            logger.warn(
-              'PlaybackSessionService',
-              'Could not release a watch-once claim',
-              releaseError
-            )
-          );
+        await dropClaim(claimed);
       }
       throw error;
     }
@@ -992,12 +996,8 @@ export class PlaybackSessionService {
       .catch(error => logger.warn('PlaybackSessionService', 'Failed to release backup', error));
   }
 
-  /**
-   * Stop keeping a source this viewer was promoted to and no longer plays, so it does not take
-   * room from the source played instead. Kept while another of their sessions still plays it.
-   */
-  private async releaseWatched(sourceId: number, ownerKey: string): Promise<boolean> {
-    if (!this.downloads) return false;
+  /** Whether one of the owner's live sessions plays the source. */
+  private ownerPlays(sourceId: number, ownerKey: string): boolean {
     const now = Date.now();
     for (const live of this.liveSessions.values())
       if (
@@ -1006,7 +1006,19 @@ export class PlaybackSessionService {
         live.sourceId === sourceId &&
         this.watchOwnerKey(live.userId, live.playable) === ownerKey
       )
-        return false;
+        return true;
+    return false;
+  }
+
+  /**
+   * Stop keeping a source this viewer was promoted to and no longer plays, so it does not take
+   * room from the source played instead. Kept while another of their sessions still plays it.
+   */
+  private async releaseWatched(sourceId: number, ownerKey: string): Promise<boolean> {
+    if (!this.downloads) return false;
+    // An admission of theirs between its claim and its grant shares the claim too.
+    if (this.ownerPlays(sourceId, ownerKey) || this.watchOnce?.ownerInFlight(sourceId, ownerKey))
+      return false;
     try {
       await this.downloads.releaseClaims(sourceId, ownerKey, 'watched');
       return true;

@@ -158,6 +158,16 @@ describe('TitleEngagementRepository', () => {
     expect(notStartedTitles.sort()).toEqual(['3:1', '3:2'].map(series.key).sort());
   });
 
+  it('places a viewer at the furthest episode among those saved in the same instant', async () => {
+    const { progress, show, levels } = await setupTest();
+    const series = await show([1, 1, 1]);
+    await progress(`e:${series.mediaId}:1:1`, 'completed', 2);
+    await progress(`e:${series.mediaId}:3:1`, 'completed', 2);
+
+    // At S3E1, not S1E1: season 2 is behind the viewer, not coming up.
+    expect((await levels()).engagedTitles).toEqual([]);
+  });
+
   it('keeps the coming episodes of every viewer of a show', async () => {
     const { database, progress, show, levels, user } = await setupTest();
     const series = await show([3, 1, 1, 1]);

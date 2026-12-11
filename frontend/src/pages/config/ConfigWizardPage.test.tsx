@@ -107,6 +107,56 @@ describe('ConfigWizardPage', () => {
     expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeInTheDocument();
   }, 10_000);
 
+  const savedCatalog = {
+    data: {
+      success: true,
+      services: [{ service: 'CATALOG', success: true, testMode: 'live', message: 'Saved' }],
+      restarted: [],
+      needsProcessRestart: [],
+      changed: ['CATALOG'],
+      recovered: [],
+    },
+  };
+
+  it('lets an edit made while a service saves be saved after it', async () => {
+    let answer!: (value: typeof savedCatalog) => void;
+    const save = vi.fn(() => new Promise(resolve => (answer = resolve)));
+    mocks.useSaveServiceConfigMutation.mockReturnValue([save]);
+
+    render(<ConfigWizardPage onDismiss={vi.fn()} />);
+
+    const field = screen.getByRole('textbox', { name: 'Catalog Service URL' });
+    fireEvent.change(field, { target: { value: 'http://catalog:3001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+    fireEvent.change(field, { target: { value: 'http://catalog:3002' } });
+    await act(async () => answer(savedCatalog));
+
+    // The later value is still to save, from the group or from the page
+    expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
+  });
+
+  it('stays on a setup step edited while it saved', async () => {
+    let answer!: (value: typeof savedCatalog) => void;
+    const save = vi.fn(() => new Promise(resolve => (answer = resolve)));
+    mocks.useSaveServiceConfigMutation.mockReturnValue([save]);
+
+    render(<ConfigurationWizardPage onDismiss={vi.fn()} onSourcesChosen={vi.fn()} />);
+
+    const field = screen.getByRole('textbox', { name: 'Catalog Service URL' });
+    fireEvent.change(field, { target: { value: 'http://catalog:3001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+    fireEvent.change(field, { target: { value: 'http://catalog:3002' } });
+    await act(async () => {
+      answer(savedCatalog);
+      await new Promise(resolve => setTimeout(resolve, 2_100));
+    });
+
+    expect(screen.queryByRole('heading', { name: 'Optional settings' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next step' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  }, 10_000);
+
   it('renders shared Trakt settings as one group and reports every consumer test', async () => {
     const test = vi.fn().mockResolvedValue({
       data: {

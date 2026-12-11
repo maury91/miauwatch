@@ -73,10 +73,17 @@ const isIdle = (item: StorageItem, allowed: readonly ClaimKind[]) =>
   item.claimKinds.every(kind => allowed.includes(kind));
 
 /**
- * The copy of a title to keep, best first: a complete video, then the one played last, then the
- * one used last, then the best ranked.
+ * Whether a copy is a complete copy of each title it holds. A complete video of a source holding
+ * several titles (a season pack) may not be this title's file, so only a single-title one is.
+ */
+const coversTitle = (copy: Copy) => copy.item.videoComplete && titlesOf(copy.source).length === 1;
+
+/**
+ * The copy of a title to keep, best first: a complete copy of that title alone, then any
+ * complete video, then the one played last, then the one used last, then the best ranked.
  */
 const byKeeping = (a: Copy, b: Copy): number =>
+  Number(coversTitle(b)) - Number(coversTitle(a)) ||
   Number(b.item.videoComplete) - Number(a.item.videoComplete) ||
   (b.source?.lastPlayedOn ?? '').localeCompare(a.source?.lastPlayedOn ?? '') ||
   time(b.item.lastActiveAt) - time(a.item.lastActiveAt) ||
@@ -125,14 +132,12 @@ export class StorageCleanupService {
     }
 
     const kept = new Set<number>();
-    // Titles with a complete copy; the others keep every copy they have. A complete video of a
-    // source holding several titles (a season pack) may not be this title's file, so only a
-    // single-title keeper covers its title.
+    // Titles with a complete copy of their own; the others keep every copy they have.
     const covered = new Set<string>();
     for (const [title, copies] of copiesByTitle) {
       const [keeper] = copies.sort(byKeeping);
       kept.add(keeper!.item.sourceId);
-      if (keeper!.item.videoComplete && titlesOf(keeper!.source).length === 1) covered.add(title);
+      if (coversTitle(keeper!)) covered.add(title);
     }
 
     return items
@@ -232,11 +237,10 @@ export class StorageCleanupService {
     let bytes = 0;
     const since = new Date(unusedSince).toISOString();
     for (const sourceId of sourceIds) {
-      const result = await this.mediaLoadClient.removeStorageWithResult(
-        sourceId,
-        [...allowClaims],
-        since
-      );
+      const result = await this.mediaLoadClient.removeStorageWithResult(sourceId, {
+        allowClaims: [...allowClaims],
+        unusedSince: since,
+      });
       if (result.status !== 'removed') continue;
       ids.add(sourceId);
       bytes += result.bytes;

@@ -13,6 +13,7 @@ const storageApi = vi.hoisted(() => ({
         kind: 'server' | 'backups' | 'media-load';
         bytes: number;
         files: number;
+        onDownloadsDisk?: boolean;
       }>;
     };
     items: Array<{
@@ -330,12 +331,9 @@ describe('Storage settings page', () => {
     expect(configApi.save).toHaveBeenCalledTimes(1);
     expect(configApi.save).toHaveBeenCalledWith({
       service: 'SOURCE',
+      // Only what changed: the rest, as last read, could undo a value saved elsewhere since
       entries: [
-        { key: 'DUPLICATE_DOWNLOAD_GRACE', value: '3d' },
-        { key: 'DOWNLOAD_ABANDONED_AFTER', value: '14d' },
-        { key: 'WATCH_ONCE_ABANDONED_HOURS', value: '48' },
         { key: 'SOURCE_FILES_ENGAGED', value: '6' },
-        { key: 'SOURCE_FILES_NOT_STARTED', value: '2' },
         { key: 'SOURCE_FILES_UNLIKELY', value: '0' },
       ],
     });
@@ -424,6 +422,17 @@ describe('Storage settings page', () => {
     const sent = configApi.save.mock.calls[0]![0] as { entries: { key: string }[] };
     expect(sent.entries.map(entry => entry.key)).not.toContain('CONTENT_DOWNLOAD_LIMIT');
     expect(storageApi.refetch).toHaveBeenCalled();
+    // Saved: the bar keeps the new limit before the inventory and settings are read again
+    expect(screen.getByText('Limit 30 GiB')).toBeInTheDocument();
+  });
+
+  it('warns when only the reserve changes and it takes the whole saved limit', () => {
+    render(<StoragePage onDismiss={vi.fn()} />);
+    const reserve = screen.getByLabelText('Reserved for playback');
+    fireEvent.focus(reserve);
+    fireEvent.change(reserve, { target: { value: '50' } });
+    fireEvent.blur(reserve);
+    expect(screen.getByText(/All storage is reserved for playback/)).toBeInTheDocument();
   });
 
   it('warns when the limit is more than the disk can hold', () => {

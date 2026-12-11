@@ -26,7 +26,7 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
     [form.dirtyServices]
   );
   const hasChanges = dirtyGroups.length > 0;
-  const { handleChange, getServiceEntries, markServiceSaved } = form;
+  const { handleChange, getServiceEntries, markServiceSaved, dirtyFields } = form;
 
   const change = useCallback(
     (key: string, value: string) => {
@@ -41,7 +41,9 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
     let savedAny = false;
     // One group at a time: a failure stops before the next, and the saved ones stay saved
     for (const group of dirtyGroups) {
-      const submitted = getServiceEntries(group);
+      // Only what was changed: the others, as last read, could undo a newer value saved
+      // elsewhere since
+      const submitted = getServiceEntries(group).filter(entry => dirtyFields.has(entry.key));
       const response = await saveServiceConfig({ service: group, entries: submitted });
       const result = 'data' in response ? response.data : undefined;
       if (!result?.success) {
@@ -65,7 +67,7 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
     }
     setOutcome({ tone: 'success', message: t('storage.saved') });
     onSaved?.();
-  }, [dirtyGroups, getServiceEntries, markServiceSaved, onSaved, saveServiceConfig]);
+  }, [dirtyFields, dirtyGroups, getServiceEntries, markServiceSaved, onSaved, saveServiceConfig]);
 
   return {
     entries,
@@ -78,13 +80,12 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
     loading: config.isLoading,
     failed: Boolean(config.error) && !config.data,
     /**
-     * The limit while edited and the playback reserve as typed, for the disk bar (null while not
-     * a size). A saved limit shows from the refreshed inventory.
+     * The limit and playback reserve as the form holds them (null while not a size): typed, else
+     * as saved, else as stored. `limitEdited` says whether the limit is an edit not saved yet.
      */
     draft: {
-      limitBytes: form.dirtyFields.has('STORAGE_THRESHOLD')
-        ? parseSize(form.values['STORAGE_THRESHOLD'])
-        : null,
+      limitBytes: parseSize(form.values['STORAGE_THRESHOLD']),
+      limitEdited: dirtyFields.has('STORAGE_THRESHOLD'),
       reserveBytes: parseSize(form.values['STORAGE_PLAYBACK_RESERVE']),
     },
   };

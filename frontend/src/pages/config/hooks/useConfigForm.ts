@@ -127,7 +127,9 @@ export function useConfigForm(entries: ConfigEntryView[]) {
       setAcknowledged(current => {
         const values = current.entries === entries ? { ...current.values } : {};
         for (const entry of serviceEntries) {
-          if (!entry.isSecret) values[entry.key] = valuesRef.current[entry.key] ?? '';
+          // What the save sent; without it, what the form holds
+          if (!entry.isSecret)
+            values[entry.key] = sent?.get(entry.key) ?? valuesRef.current[entry.key] ?? '';
         }
         return { entries, values };
       });

@@ -50,54 +50,51 @@ describe('PlaybackGrantRepository', () => {
     );
   });
 
-  it('findWatchOnceForCompletion returns the newest grant for the playable, expired or not', async () => {
-    await createGrant('1', 'user-1', { createdAt: new Date('2026-11-28T00:00:00Z') });
-    const newest = await createGrant('2', 'user-1', {
-      createdAt: new Date('2026-11-29T00:00:00Z'),
-      expiresAt: new Date(now.getTime() - 1),
-    });
+  it('findByHash returns the grant a streaming key was issued with, expired or not', async () => {
+    await createGrant('1', 'user-1');
+    const expired = await createGrant('2', 'user-1', { expiresAt: new Date(now.getTime() - 1) });
 
-    await expect(
-      database.getPlaybackGrantRepository().findWatchOnceForCompletion('user-1', 'movie', 'm:1')
-    ).resolves.toMatchObject({ id: newest.id });
-  });
-
-  it('orders grants created within the same second by creation', async () => {
     const repository = database.getPlaybackGrantRepository();
-    const base = { expiresAt: now, playableKey: 'm:1', playableKind: 'movie' as const };
-    await repository.create({
-      ...base,
-      keyHash: 'a',
-      sourceId: 1,
-      userId: 'user-1',
-      watchOnce: true,
-    });
-    await new Promise(resolve => setTimeout(resolve, 5));
-    const later = await repository.create({
-      ...base,
-      keyHash: 'b',
-      sourceId: 2,
-      userId: 'user-1',
-      watchOnce: true,
-    });
-    await expect(
-      repository.findWatchOnceForCompletion('user-1', 'movie', 'm:1')
-    ).resolves.toMatchObject({ id: later.id });
+    await expect(repository.findByHash('hash-2')).resolves.toMatchObject({ id: expired.id });
+    await expect(repository.findByHash('hash-9')).resolves.toBeNull();
   });
 
-  it('findActiveForCompletion returns the user active grants for a playable on one source', async () => {
-    const first = await createGrant('1', 'user-1', { sourceId: 42 });
-    const second = await createGrant('2', 'user-1', { sourceId: 42, watchOnce: false });
-    await createGrant('3', 'user-2', { sourceId: 42 });
-    await createGrant('4', 'user-1', { sourceId: 42, playableKey: 'm:2' });
-    await createGrant('5', 'user-1', { sourceId: 42, expiresAt: new Date(now.getTime() - 1) });
-    await createGrant('6', 'user-1', { sourceId: 43 });
+  it('keeps milliseconds, so grants of the same second compare by creation', async () => {
+    await createGrant('1', 'user-1', { createdAt: new Date('2026-11-28T10:00:00.900Z') });
+    await createGrant('2', 'user-1', { createdAt: new Date('2026-11-28T10:00:00.100Z') });
+    const repository = database.getPlaybackGrantRepository();
 
-    const found = await database
-      .getPlaybackGrantRepository()
-      .findActiveForCompletion('user-1', 'movie', 'm:1', 42, now);
-    expect(found).toHaveLength(2);
-    expect(found).toEqual(expect.arrayContaining([first, second]));
+    const [later] = await repository.findAllForSource(1);
+    const [earlier] = await repository.findAllForSource(2);
+    expect(later!.createdAt.toISOString()).toBe('2026-11-28T10:00:00.900Z');
+    expect(earlier!.createdAt.toISOString()).toBe('2026-11-28T10:00:00.100Z');
+  });
+
+  it('stamps a new grant with the current time, milliseconds included', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-28T10:00:00.456Z') });
+    try {
+      const grant = await createGrant('1', 'user-1');
+      const [stored] = await database.getPlaybackGrantRepository().findAllForSource(grant.sourceId);
+      expect(stored!.createdAt.toISOString()).toBe('2026-11-28T10:00:00.456Z');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('markCompleted stamps one grant once and leaves the others unmarked', async () => {
+    const grant = await createGrant('1', 'user-1');
+    const other = await createGrant('2', 'user-1');
+    const repository = database.getPlaybackGrantRepository();
+    const first = new Date('2026-11-29T10:00:00.000Z');
+
+    await repository.markCompleted(grant.id, first);
+    await repository.markCompleted(grant.id, new Date('2026-11-29T11:00:00.000Z'));
+
+    await expect(repository.findByHash('hash-1')).resolves.toMatchObject({ completedAt: first });
+    await expect(repository.findByHash('hash-2')).resolves.toMatchObject({
+      id: other.id,
+      completedAt: null,
+    });
   });
 
   it('findAllForSource returns every grant for a source regardless of flag or expiry', async () => {
