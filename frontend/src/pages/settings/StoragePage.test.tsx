@@ -426,6 +426,13 @@ describe('Storage settings page', () => {
     expect(screen.getByText('Limit 30 GiB')).toBeInTheDocument();
   });
 
+  it('shows the limit media-load applies while the field is not edited', () => {
+    // Saved elsewhere since these settings were read
+    storageApi.data!.summary.storageBudgetBytes = 40 * 1024 ** 3;
+    render(<StoragePage onDismiss={vi.fn()} />);
+    expect(screen.getByText('Limit 40 GiB')).toBeInTheDocument();
+  });
+
   it('warns when only the reserve changes and it takes the whole saved limit', () => {
     render(<StoragePage onDismiss={vi.fn()} />);
     const reserve = screen.getByLabelText('Reserved for playback');

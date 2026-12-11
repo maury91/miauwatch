@@ -541,8 +541,12 @@ export class PlaybackSessionService {
             (await watchOnce.hasSiblingVideoFiles(rejectedId).catch(() => true));
           if (pack) await dropClaim(result.target);
           else {
-            watchOnce.claimSettled(result.target, watchOwner);
-            await watchOnce.release(rejectedId);
+            const removal = await watchOnce.release(rejectedId).catch(() => null);
+            // Kept (still streamed, its files could not be deleted, media-load unreachable): its
+            // claim goes instead, so the rejected file is not held forever.
+            if (removal?.status === 'removed' || removal?.status === 'not_found')
+              watchOnce.claimSettled(result.target, watchOwner);
+            else await dropClaim(result.target);
           }
           if (!avoidSourceIds.includes(rejectedId)) avoidSourceIds.push(rejectedId);
           if (++failures >= 3) throw new PlaybackUnavailableError('not_found');

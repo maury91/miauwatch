@@ -10,7 +10,7 @@ export const WATCH_ONCE_SWEEP_BATCH = 500;
 export class PlaybackGrantRepository {
   private readonly repository: Repository<PlaybackGrant>;
 
-  constructor(db: Database) {
+  constructor(private readonly db: Database) {
     this.repository = db.getRepository(PlaybackGrant);
   }
 
@@ -41,13 +41,16 @@ export class PlaybackGrantRepository {
 
   /** Record that this grant's session finished its title; an earlier time is kept. */
   async markCompleted(id: number, completedAt: Date): Promise<void> {
-    await this.repository
-      .createQueryBuilder()
-      .update(PlaybackGrant)
-      .set({ completedAt })
-      .where('id = :id', { id })
-      .andWhere('completedAt IS NULL')
-      .execute();
+    // In the write lane: a query-builder write would otherwise land inside another's transaction.
+    await this.db.write(() =>
+      this.repository
+        .createQueryBuilder()
+        .update(PlaybackGrant)
+        .set({ completedAt })
+        .where('id = :id', { id })
+        .andWhere('completedAt IS NULL')
+        .execute()
+    );
   }
 
   /** All grants for a source, regardless of watch-once flag or expiry: storage is shared. */

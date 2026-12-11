@@ -27,7 +27,12 @@ export const MAX_CLAMAV_SCAN_BYTES = 2_000_000_000;
 export interface WatchOnceServiceOptions {
   mediaLoad: Pick<
     MediaLoadClientService,
-    'getMediaFiles' | 'isFileComplete' | 'predownload' | 'releaseClaims' | 'removeStorageWithResult'
+    | 'getMediaFiles'
+    | 'getStorageState'
+    | 'isFileComplete'
+    | 'predownload'
+    | 'releaseClaims'
+    | 'removeStorageWithResult'
   >;
   audio: Pick<AudioPlaybackService, 'probeFresh'>;
   /** The stored sources: a source named to media-load is described in full (with its hash). */
@@ -186,6 +191,11 @@ export class WatchOnceService {
   /** One of the owner's admissions of this source is between its claim and its grant. */
   ownerInFlight(sourceId: number, ownerKey: string): boolean {
     return this.inFlight.get(sourceId)?.has(ownerKey) ?? false;
+  }
+
+  /** Whether media-load stores the source, asked without creating anything. */
+  async isStored(sourceId: number): Promise<boolean> {
+    return (await this.mediaLoad.getStorageState(sourceId)) !== null;
   }
 
   /**

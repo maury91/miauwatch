@@ -1843,6 +1843,30 @@ describe('PlaybackSessionService', () => {
       expect(releaseClaim).not.toHaveBeenCalled();
     });
 
+    it.each(['cleanup_failed', 'active_playback'] as const)(
+      'drops the claim of a rejected source its removal kept (%s)',
+      async status => {
+        const prepare = jest
+          .fn()
+          .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+          .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+        const { service, verify, release, releaseClaim } = setup(true, prepare);
+        release.mockResolvedValueOnce({ status });
+        verify.mockImplementation(async (target: { source: { id: number } }) => {
+          if (target.source.id === 1) throw new WatchOnceRejectedError('not a video');
+        });
+
+        await service.create('user', playable, preferences);
+
+        expect(release).toHaveBeenCalledWith(1);
+        expect(releaseClaim).toHaveBeenCalledWith(
+          movie({ id: 1 }),
+          'user:user:m:1',
+          expect.any(Function)
+        );
+      }
+    );
+
     it('reports not_found when every prepared source is rejected', async () => {
       const prepare = jest.fn(
         async (_playable: unknown, options: { avoidSourceIds?: number[] }) => {

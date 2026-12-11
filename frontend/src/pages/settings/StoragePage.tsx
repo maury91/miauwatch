@@ -95,7 +95,10 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
   const [notice, setNotice] = useState('');
   const [dialogError, setDialogError] = useState('');
   const [sort, setSort] = useState<StorageSort>('size');
-  const settings = useStorageSettings({ onSaved: () => void refetch() });
+  const settings = useStorageSettings({
+    onSaved: () => void refetch(),
+    budgetBytes: data?.summary.storageBudgetBytes,
+  });
   const {
     limitBytes: draftLimit,
     reserveBytes: draftReserve,

@@ -73,6 +73,9 @@ export class StorageHandoffBlockedError extends Error {}
 
 const HANDOFF_RETRY_MS = 30_000;
 
+/** The contract minor whose `removeStorage` honours its conditions. */
+const MIN_GUARDED_REMOVAL = 4;
+
 const targetRef = (target: PlaybackTarget): TargetRef => ({
   sourceId: target.source.id,
   filePath: target.filePath,
@@ -408,6 +411,12 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     sourceId: number,
     conditions: { allowClaims?: ClaimKind[]; unusedSince?: string; unclaimedSince?: string } = {}
   ): Promise<StorageRemovalResult> {
+    // A media-load before 1.4 ignores the conditions and would remove the storage regardless.
+    const guarded = Object.values(conditions).some(value => value !== undefined);
+    if (guarded && (this.peerMinor() ?? MIN_GUARDED_REMOVAL) < MIN_GUARDED_REMOVAL)
+      return Promise.reject(
+        new ContractError('unsupported', 'Conditional removal needs media-load 1.4')
+      );
     return this.engine(() => this.client.removeStorage({ sourceId, ...conditions }));
   }
 

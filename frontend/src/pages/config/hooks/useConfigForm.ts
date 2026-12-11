@@ -119,9 +119,15 @@ export function useConfigForm(entries: ConfigEntryView[]) {
   const markServiceSaved = useCallback(
     (serviceGroup: string, submitted?: { key: string; value: string }[]) => {
       const sent = submitted && new Map(submitted.map(entry => [entry.key, entry.value]));
-      const saved = (key: string) => !sent || sent.get(key) === (valuesRef.current[key] ?? '');
+      const saved = (entry: ConfigEntryView) => {
+        const current = valuesRef.current[entry.key] ?? '';
+        if (!sent || sent.get(entry.key) === current) return true;
+        // A blank secret is left out of a save and keeps its stored value: unchanged, unless
+        // something was typed into it while the save ran.
+        return entry.isSecret && !sent.has(entry.key) && current.trim() === '';
+      };
       const serviceEntries = entries.filter(
-        entry => entry.serviceGroup === serviceGroup && saved(entry.key)
+        entry => entry.serviceGroup === serviceGroup && saved(entry)
       );
       const serviceKeys = new Set(serviceEntries.map(entry => entry.key));
       setAcknowledged(current => {

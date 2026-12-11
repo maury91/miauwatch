@@ -1,7 +1,7 @@
 import { useGetConfigQuery, useSaveServiceConfigMutation } from '@features/config/api/config.api';
 import { useConfigForm } from '@pages/config/hooks/useConfigForm';
 import { t } from '@shared/i18n';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { parseSize, STORAGE_SETTINGS_GROUPS, storageSettingEntries } from './storageSettingsFields';
 
@@ -15,7 +15,14 @@ export type StorageSettingsOutcome =
  * turn, with only these keys sent. Both keep their other settings and apply these without a
  * restart.
  */
-export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
+export function useStorageSettings({
+  onSaved,
+  budgetBytes,
+}: {
+  onSaved?: () => void;
+  /** The limit media-load applies now (the inventory's), which a clean field shows. */
+  budgetBytes?: number;
+} = {}) {
   const config = useGetConfigQuery(undefined);
   const [saveServiceConfig, saving] = useSaveServiceConfigMutation();
   const entries = useMemo(() => storageSettingEntries(config.data ?? []), [config.data]);
@@ -27,6 +34,11 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
   );
   const hasChanges = dirtyGroups.length > 0;
   const { handleChange, getServiceEntries, markServiceSaved, dirtyFields } = form;
+  // A limit just saved, shown until media-load reports it (its inventory is read again after)
+  const [savedLimit, setSavedLimit] = useState<number | null>(null);
+  useEffect(() => {
+    if (savedLimit !== null && budgetBytes === savedLimit) setSavedLimit(null);
+  }, [budgetBytes, savedLimit]);
 
   const change = useCallback(
     (key: string, value: string) => {
@@ -63,6 +75,8 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
       }
       // Edits made while it was saving stay to be saved
       markServiceSaved(group, submitted);
+      const limit = submitted.find(entry => entry.key === 'STORAGE_THRESHOLD');
+      if (limit) setSavedLimit(parseSize(limit.value));
       savedAny = true;
     }
     setOutcome({ tone: 'success', message: t('storage.saved') });
@@ -80,11 +94,16 @@ export function useStorageSettings({ onSaved }: { onSaved?: () => void } = {}) {
     loading: config.isLoading,
     failed: Boolean(config.error) && !config.data,
     /**
-     * The limit and playback reserve as the form holds them (null while not a size): typed, else
-     * as saved, else as stored. `limitEdited` says whether the limit is an edit not saved yet.
+     * The limit and playback reserve (null while not a size, or to use media-load's own limit).
+     * `limitBytes` is the limit typed, else the one just saved until media-load reports it, else
+     * null; `formLimitBytes` is the field's value either way, for its warnings. `limitEdited`
+     * says whether the limit is an edit not saved yet.
      */
     draft: {
-      limitBytes: parseSize(form.values['STORAGE_THRESHOLD']),
+      limitBytes: dirtyFields.has('STORAGE_THRESHOLD')
+        ? parseSize(form.values['STORAGE_THRESHOLD'])
+        : savedLimit,
+      formLimitBytes: parseSize(form.values['STORAGE_THRESHOLD']),
       limitEdited: dirtyFields.has('STORAGE_THRESHOLD'),
       reserveBytes: parseSize(form.values['STORAGE_PLAYBACK_RESERVE']),
     },

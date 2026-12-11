@@ -58,6 +58,7 @@ const setup = ({
       decide && !(await decide()) ? { status: 'held' as const } : remove()
     ),
     hasSiblingVideoFiles: jest.fn(async (): Promise<boolean> => false),
+    isStored: jest.fn(async (): Promise<boolean> => true),
     retryReleases: jest.fn(async () => undefined),
   };
   const service = new WatchOnceCleanupService({
@@ -239,6 +240,20 @@ describe('WatchOnceCleanupService', () => {
 
     expect(remove).not.toHaveBeenCalled();
     expect(grantRepository.deleteByIds).not.toHaveBeenCalled();
+  });
+
+  it('clears the grants of a source no longer stored without asking for its files', async () => {
+    const { service, grantRepository, watchOnce, remove } = setup({
+      grants: [grant(1, { completedAt: finished })],
+    });
+    watchOnce.isStored.mockResolvedValueOnce(false);
+    remove.mockResolvedValueOnce({ status: 'not_found' });
+
+    await service.cleanup();
+
+    // Asking for the files would store the source again to fetch its metadata.
+    expect(watchOnce.hasSiblingVideoFiles).not.toHaveBeenCalled();
+    expect(grantRepository.deleteByIds).toHaveBeenCalledWith([1]);
   });
 
   it('clears the grants when storage is already gone', async () => {

@@ -12,7 +12,10 @@ import type { WatchOnceReleaseResult, WatchOnceService } from './watch-once.serv
 export interface WatchOnceCleanupOptions {
   grants: Pick<PlaybackGrantRepository, 'deleteByIds' | 'findAllForSource' | 'findWatchOnceGrants'>;
   progress: Pick<ProgressRepository, 'findByKey'>;
-  watchOnce: Pick<WatchOnceService, 'hasSiblingVideoFiles' | 'release' | 'retryReleases'>;
+  watchOnce: Pick<
+    WatchOnceService,
+    'hasSiblingVideoFiles' | 'isStored' | 'release' | 'retryReleases'
+  >;
   /** Read on every sweep, so a saved setting applies without a restart. */
   abandonedHours: number | (() => number);
   now?: () => Date;
@@ -74,7 +77,14 @@ export class WatchOnceCleanupService {
       if (sourceGrants.some(grant => grant.expiresAt > now && !grant.completedAt)) return false;
       const pending = sourceGrants.some(grant => grant.watchOnce && grant.completedAt);
       if (!pending && !(await this.abandoned(sourceGrants, now))) return false;
-      if (await this.watchOnce.hasSiblingVideoFiles(sourceId)) return false;
+      // Asking for the files of a source no longer stored would store it again (to fetch its
+      // metadata). Gone, the removal finds nothing and the grants go; created since, the removal
+      // is refused for it.
+      if (
+        (await this.watchOnce.isStored(sourceId)) &&
+        (await this.watchOnce.hasSiblingVideoFiles(sourceId))
+      )
+        return false;
       decided = sourceGrants;
       return true;
     });

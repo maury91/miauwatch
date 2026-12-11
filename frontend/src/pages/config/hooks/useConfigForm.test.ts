@@ -107,6 +107,29 @@ describe('useConfigForm', () => {
     });
   });
 
+  it('counts a blank configured secret left out of a save as saved, unless typed into since', () => {
+    const entries = [
+      entry({ key: 'URL', value: 'https://old.example.com' }),
+      entry({ key: 'TOKEN', value: 'abcd****', isSecret: true }),
+      entry({ key: 'KEY', value: 'efgh****', isSecret: true }),
+    ];
+    const { result } = renderHook(() => useConfigForm(entries));
+    act(() => result.current.handleChange('URL', 'https://new.example.com'));
+    // Typed and cleared again: the stored secret stays, so it is not sent
+    act(() => result.current.handleChange('TOKEN', 'x'));
+    act(() => result.current.handleChange('TOKEN', ''));
+    act(() => result.current.handleChange('KEY', ''));
+    const submitted = result.current.getServiceEntries('SERVICE');
+    expect(submitted.map(item => item.key)).toEqual(['URL']);
+    // Typed into while the save ran
+    act(() => result.current.handleChange('KEY', 'new-key'));
+
+    act(() => result.current.markServiceSaved('SERVICE', submitted));
+    expect(result.current.dirtyFields.has('TOKEN')).toBe(false);
+    expect(result.current.dirtyFields.has('KEY')).toBe(true);
+    expect(result.current.values.KEY).toBe('new-key');
+  });
+
   it('shows a saved value until the configuration is read again', () => {
     const stale = [entry({ key: 'URL', value: 'https://old.example.com' })];
     const { result, rerender } = renderHook(
