@@ -318,7 +318,8 @@ export class SourceService {
     /** Look for releases in this language (ISO 639-1) instead: see `searchInLanguage`. */
     language?: string,
     /** The audio language the viewer wants: the providers bringing it for movies go first. */
-    audioLanguage?: string
+    audioLanguage?: string,
+    onSourcesStored?: () => void
   ): Promise<{ directory: string; sources: ContentSource[] } | void> {
     try {
       const previousSources = await this.contentSourceRepository.findByMovieId(movie.id);
@@ -343,6 +344,7 @@ export class SourceService {
             const rows = providerSourcesToEntities(batch, undefined, languageContext());
             const stored = await this.contentSourceRepository.upsertForMovie(movie.id, rows);
             createdSources.push(...stored);
+            if (stored.length) onSourcesStored?.();
             for (const source of stored) {
               const candidate = providersOf.get(source.hash);
               if (candidate)
@@ -1219,11 +1221,22 @@ export class SourceService {
         this.pendingOnDemandSearches.set(movie.id, pending);
       }
       const searches = pending;
-      search = this.searchSourcesForMovie(movie, true, 20, undefined, audioLanguage).finally(() => {
+      // Wake all callers on the first committed batch. Keep the search registered until
+      // providers finish so verification and concurrent lookups still see it in progress.
+      const firstBatch = Promise.withResolvers<void>();
+      const finished = this.searchSourcesForMovie(
+        movie,
+        true,
+        20,
+        undefined,
+        audioLanguage,
+        firstBatch.resolve
+      ).finally(() => {
         searches.delete(languageKey);
         if (!searches.size && this.pendingOnDemandSearches.get(movie.id) === searches)
           this.pendingOnDemandSearches.delete(movie.id);
       });
+      search = Promise.race([firstBatch.promise, finished]);
       searches.set(languageKey, search);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;

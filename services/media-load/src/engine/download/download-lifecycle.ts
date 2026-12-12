@@ -38,7 +38,7 @@ import type { GreedyDownload } from './types';
 type StartedDownload = GreedyDownload & { shouldDetach: boolean };
 
 export interface StartDownloadOptions {
-  /** Admission charge used only while the source's file list is still unknown. */
+  /** Warmup payload including resume header and container index, before piece alignment. */
   reservedBytes?: number;
 }
 
@@ -75,7 +75,7 @@ export class DownloadLifecycle {
 
       await this.admitStorage(target, claim, speculative, options);
       const start = await this.storageService.withSourceLock(source.id, () =>
-        this.claimAndAttach(target, claim, speculative)
+        this.claimAndAttach(target, claim, speculative, options)
       );
 
       // An explicit request resumes a paused source; background callers pause again if needed.
@@ -128,11 +128,13 @@ export class DownloadLifecycle {
     const knownLayout =
       existingStorage?.encryptedLayout ?? (await recoverEncryptedLayout(source).catch(() => null));
     if (knownLayout) assertFileInLayout(knownLayout, filePath);
-    const claimedPaths = await this.storageService.getClaimedPaths(source.id);
     const reservation = await this.getSelectedFilesReservation(
       source,
-      [...new Set([...claimedPaths, filePath])],
-      existingStorage?.encryptedLayout ?? undefined
+      filePath,
+      claim,
+      options,
+      existingStorage,
+      knownLayout
     );
 
     await this.storageService.createStorage({
@@ -157,7 +159,8 @@ export class DownloadLifecycle {
   private async claimAndAttach(
     target: PlaybackTarget,
     claim: ClaimRequest,
-    speculative: boolean
+    speculative: boolean,
+    options: StartDownloadOptions
   ): Promise<StartedDownload> {
     const { source, filePath } = target;
     let current = await this.storageService.getStorageBySource(source.id);
@@ -182,7 +185,7 @@ export class DownloadLifecycle {
     // Fenced off the network, no torrent can be attached, but what is stored can still be read.
     if (savedLayout && !this.torrents.isNetworkAllowed)
       return this.useFencedFile(source, current, savedLayout);
-    return this.attachForClaim(target, claim, speculative, current);
+    return this.attachForClaim(target, claim, speculative, current, options);
   }
 
   /**
@@ -240,7 +243,8 @@ export class DownloadLifecycle {
     { source, filePath }: PlaybackTarget,
     claim: ClaimRequest,
     speculative: boolean,
-    current: Storage
+    current: Storage,
+    options: StartDownloadOptions
   ): Promise<StartedDownload> {
     // Serialize torrent startup against expiry detachment and storage deletion.
     const torrent = await this.torrents.addTorrentWithLock(
@@ -262,7 +266,10 @@ export class DownloadLifecycle {
     await this.storageService.recordFiles(source.id, layout);
     const required = await this.getSelectedFilesReservation(
       source,
-      await this.storageService.getClaimedPaths(source.id),
+      filePath,
+      claim,
+      options,
+      current,
       layout
     );
     if (required.known)
@@ -307,20 +314,18 @@ export class DownloadLifecycle {
     await this.tracker.recordCompletion(torrent, sourceId, layout);
   }
 
-  /** Estimate pack storage from selected files plus two boundary pieces per file. */
+  /** Size the incoming claim together with the other files this source still serves. */
   private async getSelectedFilesReservation(
     source: ContentSource,
-    paths: string[],
-    knownLayout?: EncryptedStorageLayout
+    filePath: string,
+    claim: ClaimRequest,
+    options: StartDownloadOptions,
+    storage: Storage | null,
+    layout: EncryptedStorageLayout | null
   ): Promise<{ bytes: number; known: boolean }> {
-    let layout: EncryptedStorageLayout | null | undefined = knownLayout;
-    try {
-      layout ??= await recoverEncryptedLayout(source);
-    } catch {
-      return { bytes: source.size || 0, known: false };
-    }
-    if (!layout || !paths.length) return { bytes: source.size || 0, known: false };
-    const uniquePaths = [...new Set(paths)];
+    if (!layout) return { bytes: source.size || 0, known: false };
+    const live = await this.storageService.getLiveClaims(source.id);
+    const uniquePaths = [...new Set([filePath, ...live.map(item => item.path)])];
     const files = uniquePaths.map(filePath => layout.files.find(file => file.path === filePath));
     if (files.some(file => !file)) return { bytes: source.size || 0, known: false };
     // Padded files take their padded size on disk. v1 files are never padded; a layout without a
@@ -328,7 +333,26 @@ export class DownloadLifecycle {
     const pad =
       this.config.getOrThrow('STORAGE_PAD_FILE_SIZES') && (layout.encryptionVersion ?? 2) !== 1;
     const onDisk = (length: number) => (pad && length > 0 ? paddedLength(length) : length);
-    const contentBytes = files.reduce((total, file) => total + onDisk(file?.length ?? 0), 0);
+    let contentBytes = files.reduce((total, file) => total + onDisk(file?.length ?? 0), 0);
+    // A sparse warmup writes only its windows and padding. Keep the whole-file estimate
+    // for other owners, promotion, and filesystems that may allocate holes physically.
+    if (
+      claim.kind === 'warmup' &&
+      claim.rangeEnd != null &&
+      options.reservedBytes !== undefined &&
+      this.storageService.getAllocationMode() === 'sparse' &&
+      !live.some(
+        item =>
+          item.path === filePath && (item.kind !== claim.kind || item.ownerKey !== claim.ownerKey)
+      )
+    ) {
+      const file = files[0]!;
+      const held = Math.max(0, (storage?.allocatedBytes ?? 0) - (storage?.remuxBytes ?? 0));
+      // The boundary allowance below covers the main range. Allow two more boundaries
+      // each for the optional header and tail. Keep already written data on a resume.
+      const payload = held + options.reservedBytes + 4 * layout.pieceLength;
+      contentBytes -= Math.max(0, file.length - payload);
+    }
     const boundaryBytes = layout.pieceLength * 2 * uniquePaths.length;
     const packBytes = layout.files.reduce((total, file) => total + onDisk(file.length), 0);
     return {

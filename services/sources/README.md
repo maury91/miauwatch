@@ -10,8 +10,7 @@ From the repository root:
 
 ```sh
 bun install
-npm run build:libs
-npm run start:sources
+npm run dev        # the whole development stack, in Docker
 npm test --workspace @miauwatch/sources-service
 ```
 

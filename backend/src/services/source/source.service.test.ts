@@ -419,6 +419,8 @@ describe('SourceService', () => {
         5_000,
         'it'
       );
+      // Provider credit finishes in the background after the first batch is readable.
+      await jest.advanceTimersByTimeAsync(0);
 
       expect(providerStats.planMovie).toHaveBeenCalledWith('it');
       expect(mockSourcesClient.search.mock.calls[0][0].preferProviders).toEqual(['ilcorsaronero']);
@@ -1006,7 +1008,7 @@ describe('SourceService', () => {
     expect(mockSourcesClient.search).not.toHaveBeenCalled();
   });
 
-  it('returns persisted partial candidates at the deadline and continues draining', async () => {
+  it('returns the first persisted batch before the deadline and continues draining', async () => {
     const {
       service,
       mockMovie,
@@ -1025,8 +1027,8 @@ describe('SourceService', () => {
       yield summaryItem;
     });
     const result = service.getSourcesForMovieWithOnDemandSearch(mockMovie, 500);
-    await jest.advanceTimersByTimeAsync(500);
-    expect(await result).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(250);
+    expect(await Promise.race([result, Promise.resolve(null)])).toHaveLength(2);
     expect(mockContentSourceRepository.upsertForMovie).toHaveBeenCalledTimes(1);
     expect(service.isOnDemandSearchPending(mockMovie.id)).toBe(true);
     release();

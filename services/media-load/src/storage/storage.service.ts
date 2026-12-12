@@ -74,6 +74,17 @@ export interface RemovalConditions {
 /** Disk space admission always leaves free. */
 const FILESYSTEM_HEADROOM_BYTES = 256n * 1024n * 1024n;
 
+async function getFilesystemCapacity(downloadPath: string) {
+  const filesystem: Awaited<ReturnType<typeof statfs>> & { frsize?: number } =
+    await statfs(downloadPath);
+  // Block counts use the fundamental block size. Docker Desktop mounts can report a larger I/O size.
+  const blockSize = BigInt(filesystem.frsize || filesystem.bsize);
+  return {
+    totalBytes: BigInt(filesystem.blocks) * blockSize,
+    freeBytes: BigInt(filesystem.bavail) * blockSize,
+  };
+}
+
 /** Name prefix of the allocation probe's temporary file in the download directory. */
 const ALLOCATION_PROBE_PREFIX = '.allocation-probe-';
 const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'];
@@ -951,8 +962,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     let filesystem: StorageInventory['filesystem'] = null;
     try {
       const downloadPath = this.config.getOrThrow('DOWNLOAD_PATH');
-      const [result, { dev }, host] = await Promise.all([
-        statfs(downloadPath),
+      const [capacity, { dev }, host] = await Promise.all([
+        getFilesystemCapacity(downloadPath),
         stat(downloadPath),
         readFile(BOOT_ID_PATH, 'utf8').then(
           id => id.trim() || null,
@@ -960,8 +971,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         ),
       ]);
       filesystem = {
-        totalBytes: Number(BigInt(result.blocks) * BigInt(result.bsize)),
-        freeBytes: Number(BigInt(result.bavail) * BigInt(result.bsize)),
+        totalBytes: Number(capacity.totalBytes),
+        freeBytes: Number(capacity.freeBytes),
         device: dev,
         host,
       };
@@ -1199,11 +1210,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     const budget = Number(this.maxStorageBytes) - pinnedCharge;
     let disk = Number.POSITIVE_INFINITY;
     try {
-      const filesystem = await statfs(this.config.getOrThrow('DOWNLOAD_PATH'));
-      disk =
-        Number(BigInt(filesystem.bavail) * BigInt(filesystem.bsize)) +
-        evictableAllocated -
-        Number(FILESYSTEM_HEADROOM_BYTES);
+      const { freeBytes } = await getFilesystemCapacity(this.config.getOrThrow('DOWNLOAD_PATH'));
+      disk = Number(freeBytes) + evictableAllocated - Number(FILESYSTEM_HEADROOM_BYTES);
     } catch {
       // Unknown free space: the threshold alone decides, as admission does
     }
@@ -1267,12 +1275,9 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
 
     try {
       const downloadPath = this.config.getOrThrow('DOWNLOAD_PATH');
-      const filesystem = await statfs(downloadPath);
+      const { freeBytes } = await getFilesystemCapacity(downloadPath);
       const filesystemReserve = FILESYSTEM_HEADROOM_BYTES + reserve;
-      if (
-        BigInt(filesystem.bavail) * BigInt(filesystem.bsize) <
-        BigInt(bytes) + filesystemReserve
-      ) {
+      if (freeBytes < BigInt(bytes) + filesystemReserve) {
         throw new Error('Insufficient filesystem capacity');
       }
     } catch (error) {

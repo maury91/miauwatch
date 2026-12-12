@@ -16,7 +16,9 @@ mock.module('node:fs/promises', () => ({
   ...fsPromises,
   statfs: async (...args: Parameters<typeof realStatfs>) => {
     const result = await realStatfs(...args);
-    return freeBytes === null ? result : { ...result, bsize: 1, bavail: freeBytes };
+    if (freeBytes === null) return result;
+    const frsize = 4096;
+    return { ...result, bsize: 1024 ** 2, frsize, blocks: 262_144, bavail: freeBytes / frsize };
   },
 }));
 
@@ -146,6 +148,9 @@ describe('StorageService.playbackFits', () => {
     await holdOnDisk(storageService, stored, 6 * MB);
     // Less free space than the 256 MiB headroom: nothing new can be allocated...
     freeBytes = 128 * MB;
+    expect(await storageService.getInventory()).toMatchObject({
+      filesystem: { totalBytes: 1024 * MB, freeBytes },
+    });
     expect(await storageService.playbackFits([{ sourceId: other, bytes: MB }])).toEqual([false]);
     // ...but the stored source already holds its file and needs no new room
     expect(

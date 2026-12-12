@@ -277,8 +277,15 @@ export class PlayablePreparationService {
       bitrate,
       complete
     );
+    const slot = options.through === 'warm' ? this.warmup?.getState?.() : null;
+    const warmSourceId =
+      slot?.playableKey === playableKey(playable) &&
+      (slot.state === 'ready' || slot.state === 'warming')
+        ? slot.sourceId
+        : undefined;
     const usableSource =
-      localSource ?? this.select(sources, options.preferences, true, bitrate, complete);
+      localSource ??
+      this.select(sources, options.preferences, true, bitrate, complete, warmSourceId);
     if (options.through === 'sources') {
       const source =
         usableSource ?? this.select(sources, options.preferences, false, bitrate, complete);
@@ -788,9 +795,17 @@ export class PlayablePreparationService {
     preferences: PlaybackPreferences,
     requireFile = true,
     bitrate?: BitrateBudget,
-    stored?: ReadonlySet<number>
+    stored?: ReadonlySet<number>,
+    warmSourceId?: number
   ): ContentSource | null {
-    const compatible = this.sortCandidates(sources, preferences, requireFile, bitrate, stored);
+    const compatible = this.sortCandidates(
+      sources,
+      preferences,
+      requireFile,
+      bitrate,
+      stored,
+      warmSourceId
+    );
     if (!compatible.length) return null;
     if (preferences.quality === 'auto') return compatible[0];
     // As `sortCandidates` ranks them: the chosen audio language first of all, even in a release
@@ -823,7 +838,8 @@ export class PlayablePreparationService {
     preferences: PlaybackPreferences,
     requireFile: boolean,
     bitrate?: BitrateBudget,
-    stored?: ReadonlySet<number>
+    stored?: ReadonlySet<number>,
+    warmSourceId?: number
   ): ContentSource[] {
     const compatible = requireFile
       ? filterSources([...sources], preferences)
@@ -833,6 +849,11 @@ export class PlayablePreparationService {
     const real = compatible.filter(isUsableSource);
     const healthy = real.filter(source => !this.hasFailed(source.id, stored));
     const ranked = healthy.length ? healthy : real;
+    // Keep the live buffer ahead of a better score, subject to all playback preferences below.
+    if (warmSourceId !== undefined) {
+      const index = ranked.findIndex(source => source.id === warmSourceId);
+      if (index > 0) ranked.unshift(...ranked.splice(index, 1));
+    }
     // Releases named as needing video conversion (Hi10P, H.265 the client does not decode) go
     // after the rest. A release made for another language's market (a French dub) plays last,
     // whatever its quality or bitrate: the viewer may not understand it.
