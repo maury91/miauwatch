@@ -232,6 +232,18 @@ interface LiveSession {
 type ConversionAvoided = 'any' | 'video';
 
 /** The source that needs converting, which another must stand in for (see `standsIn`). */
+/** The stream a viewer watches, as `liveStream` reports it. */
+export interface LiveStream {
+  playbackId: string;
+  userId: string;
+  sessionId?: string;
+  playable: PlayableRef;
+  preferences: AudioPlaybackPreferences & PlaybackPreferences;
+  sourceId: number;
+  /** The file played; unknown until the stream route resolves it. */
+  filePath?: string;
+}
+
 interface ConversionReference {
   source: Parameters<typeof standsIn>[0]['reference'] & { id: number };
   avoid: ConversionAvoided;
@@ -292,7 +304,10 @@ export class PlaybackSessionService {
    * The source each viewer's next episode is downloading on, by `userId` and playable key, so
    * the session started when it plays opens on that download rather than ranking afresh.
    */
-  private readonly prefetchedSources = new Map<string, { sourceId: number; expiresAt: number }>();
+  private readonly prefetchedSources = new Map<
+    string,
+    { sourceId: number; expiresAt: number; conversionSettled: boolean }
+  >();
   /** Sessions whose viewer position is being compared with their remux's progress. */
   private readonly checkingRemux = new Set<string>();
   /** The latest remux status heard while a session was being checked, checked next. */
@@ -404,9 +419,10 @@ export class PlaybackSessionService {
       watchOnce?.avScanActive && playable.kind === 'movie'
         ? (source: ContentSource) => source.size <= MAX_CLAMAV_SCAN_BYTES
         : undefined;
-    const prefetched = options.deferDownload
+    const prefetchedEntry = options.deferDownload
       ? undefined
       : this.prefetchedSource(userId, playable, avoidSourceIds);
+    const prefetched = prefetchedEntry?.sourceId;
     // `sourceId` pins a source validated as a stand-in, which the plain ranking may not pick.
     const prepare = (
       allowHevc: boolean,
@@ -658,8 +674,12 @@ export class PlaybackSessionService {
       // that needs no conversion is preferred: of audio when the client asks, of video when
       // conversion is automatic.
       const avoid = this.avoidedConversion(delivery, preferences);
+      // The prefetch already looked for a source that plays as it is and kept this one.
+      const settledAhead =
+        prefetchedEntry?.conversionSettled === true && prepared.source?.id === prefetched;
       if (
         avoid &&
+        !settledAhead &&
         !options.sourceId &&
         prepared.source &&
         this.audioPlaybackService &&
@@ -1585,14 +1605,23 @@ export class PlaybackSessionService {
     return remuxPlayable(status, (fraction ?? 0) * status.durationSeconds);
   }
 
-  /** Remember the source a viewer's next episode started downloading on (see `create`). */
-  notePrefetched(userId: string, playableKey: string, sourceId: number): void {
+  /**
+   * Remember the source a viewer's next episode started downloading on (see `create`), and
+   * whether the prefetch already looked for one that plays without conversion.
+   */
+  notePrefetched(
+    userId: string,
+    playableKey: string,
+    sourceId: number,
+    conversionSettled = false
+  ): void {
     const now = Date.now();
     for (const [key, entry] of this.prefetchedSources)
       if (entry.expiresAt <= now) this.prefetchedSources.delete(key);
     this.prefetchedSources.set(`${userId}:${playableKey}`, {
       sourceId,
       expiresAt: now + this.ttlMs,
+      conversionSettled,
     });
   }
 
@@ -1600,30 +1629,73 @@ export class PlaybackSessionService {
     userId: string,
     playable: PlayableRef,
     avoid: readonly number[]
-  ): number | undefined {
+  ): { sourceId: number; conversionSettled: boolean } | undefined {
     const entry = this.prefetchedSources.get(`${userId}:${this.playableKey(playable)}`);
     if (!entry || entry.expiresAt <= Date.now() || avoid.includes(entry.sourceId)) return;
-    return entry.sourceId;
+    return entry;
   }
 
-  /** The prepared next episode a streaming key belongs to, with the preferences it was prepared with. */
-  preparedSession(streamingKey: string): {
-    userId: string;
-    sessionId?: string;
-    playable: PlayableRef;
-    preferences: AudioPlaybackPreferences & PlaybackPreferences;
-  } | null {
+  /**
+   * For a file prepared ahead (the next episode), the source `create` would play instead to
+   * avoid converting it; null when it plays as it is, its streams are unknown, or nothing stands
+   * in. Run while it downloads, so the session started on it skips that search.
+   */
+  async conversionFreeAhead(
+    playable: PlayableRef,
+    target: PlaybackTarget,
+    preferences: AudioPlaybackPreferences & PlaybackPreferences
+  ): Promise<{ sourceId: number; avoided: number[] } | null> {
+    if (!this.audioPlaybackService) return null;
+    const delivery = await this.audioPlaybackService
+      .knownDelivery(target, preferences)
+      .catch(() => null);
+    const avoid = delivery && this.avoidedConversion(delivery, preferences);
+    if (!avoid || (await this.hasUsableRemux(target, delivery, preferences))) return null;
+    return this.conversionFreeCandidate(playable, preferences, [target.source.id], 'background', {
+      source: target.source,
+      avoid,
+      decodesHevc: preferences.decodesHevc === true,
+      target,
+    });
+  }
+
+  /**
+   * The stream a viewer is watching under a streaming key (not a prepared next episode), with
+   * what it plays and how, while it lives.
+   */
+  liveStream(streamingKey: string): LiveStream | null {
     const keyHash = this.hash(streamingKey);
-    for (const live of this.liveSessions.values()) {
-      if (live.keyHash !== keyHash || !live.deferred || live.expiresAt <= Date.now()) continue;
+    const now = Date.now();
+    for (const [playbackId, live] of this.liveSessions) {
+      if (live.keyHash !== keyHash || live.deferred || live.expiresAt <= now) continue;
       return {
+        playbackId,
         userId: live.userId,
         ...(live.sessionId ? { sessionId: live.sessionId } : {}),
         playable: live.playable,
         preferences: live.preferences,
+        sourceId: live.sourceId,
+        ...(live.filePath !== undefined ? { filePath: live.filePath } : {}),
       };
     }
     return null;
+  }
+
+  /** The source a viewer's prepared (deferred) session of a playable was given, while it lives. */
+  preparedSourceFor(userId: string, playable: PlayableRef): number | undefined {
+    const key = this.playableKey(playable);
+    const now = Date.now();
+    let latest: LiveSession | undefined;
+    for (const live of this.liveSessions.values())
+      if (
+        live.deferred &&
+        live.userId === userId &&
+        live.expiresAt > now &&
+        this.playableKey(live.playable) === key &&
+        (!latest || live.createdAt > latest.createdAt)
+      )
+        latest = live;
+    return latest?.sourceId;
   }
 
   async verify(streamingKey: string): Promise<PlaybackGrant | null> {

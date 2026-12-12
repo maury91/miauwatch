@@ -1,16 +1,21 @@
 import { logger } from '@logger';
 
-import type { PlaybackGrant } from '@entities/playback-grant.entity';
-import { playableFromKey, type PlayableRef } from '@mytypes/playable.types';
+import type { PlayableRef } from '@mytypes/playable.types';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import type {
   PlayablePreparationService,
   PlaybackPreferences,
 } from '@services/preload/playable-preparation.service';
+import type { SourceSubtitlesService } from '@services/subtitles/source-subtitles.service';
 import { probedLanguages } from '@utils/stream-language.util';
 
 import { type AudioHuntBudget, type AudioHuntService, audioVerdict } from './audio-hunt.service';
-import type { AudioPlaybackService } from './audio-playback.service';
+import type {
+  AudioPlaybackPreferences,
+  AudioPlaybackService,
+  ProbeResult,
+} from './audio-playback.service';
+import type { AudioSourcesService } from './audio-sources.service';
 import type { PlaybackTarget } from './playback-target';
 import type { TvRemuxService } from './tv-remux.service';
 
@@ -43,28 +48,49 @@ export interface NextEpisodePrefetchEvent {
   hasAudioLanguage?: boolean;
 }
 
-/** The prepared session a prefetch was asked for: who prepared it, and how. */
-export interface PreparedNextEpisode {
+/** What the viewer's stream plays with: its ranking and what the client decodes. */
+export type PrefetchPreferences = AudioPlaybackPreferences & PlaybackPreferences;
+
+/** The next episode to download for a viewer, with what their current stream plays with. */
+export interface NextEpisodePrefetchRequest {
   userId: string;
+  /** The client session watching, told over the realtime socket. */
   sessionId?: string;
-  playable: PlayableRef;
-  preferences: PlaybackPreferences;
+  playable: Extract<PlayableRef, { kind: 'episode' }>;
+  preferences: PrefetchPreferences;
+  /** The source the viewer's prepared session of the episode was given: tried first. */
+  preparedSourceId?: number;
+  /** The TV plays the episode's remux once built (AVPlay). */
+  remux: boolean;
 }
 
 export interface NextEpisodePrefetchDependencies {
   sessions: {
-    /** The prepared (deferred) session a streaming key belongs to, while it lives. */
-    preparedSession(streamingKey: string): PreparedNextEpisode | null;
     /** The source the episode is downloading on, so its session opens on it. */
-    notePrefetched(userId: string, playableKey: string, sourceId: number): void;
+    notePrefetched(
+      userId: string,
+      playableKey: string,
+      sourceId: number,
+      conversionSettled?: boolean
+    ): void;
+    /** The source a session would play instead of converting `target`; null when it stays. */
+    conversionFreeAhead?(
+      playable: PlayableRef,
+      target: PlaybackTarget,
+      preferences: PrefetchPreferences
+    ): Promise<{ sourceId: number } | null>;
   };
-  /** The grant's own file; null when its source cannot play (a fake, or the episode isn't in it). */
-  resolveGrant(grant: PlaybackGrant): Promise<PlaybackTarget | null>;
   preparation: Pick<PlayablePreparationService, 'prepare'>;
   downloads: Pick<MediaLoadClientService, 'predownload' | 'releaseClaims'>;
   audioHunt?: Pick<AudioHuntService, 'hunt'>;
-  audio?: Pick<AudioPlaybackService, 'knownProbe'>;
-  remux?: Pick<TvRemuxService, 'requestWhenDownloaded'>;
+  /**
+   * Asks the providers for the episode's releases in a language, as the Audio menu does: used
+   * when none of the sources already known has it.
+   */
+  languageSearch?: Pick<AudioSourcesService, 'search'>;
+  audio?: Pick<AudioPlaybackService, 'probeFile'>;
+  subtitles?: Pick<SourceSubtitlesService, 'discover'>;
+  remux?: Pick<TvRemuxService, 'requestAhead'>;
   /** How long a finished prefetch keeps answering for its episode: a streaming key's lifetime. */
   ttlMs: number;
 }
@@ -98,18 +124,21 @@ interface PrefetchJob {
   sessionId?: string;
   playable: PlayableRef;
   playableKey: string;
-  preferences: PlaybackPreferences;
+  preferences: PrefetchPreferences;
+  preparedSourceId?: number;
   /** The TV asked for the episode's remux once downloaded. */
   remux: boolean;
   expiresAt: number;
   slot: DownloadSlot;
+  /** The first request for the remux of what this job admitted, when the TV asked for one. */
+  remuxAsked?: Promise<void>;
   /** The file this job's own handoff admitted. */
   admitted?: PlaybackTarget;
   done: Promise<void>;
 }
 
 /**
- * Downloads the episode after the one being watched, from the moment the player asks for it.
+ * Downloads the episode after the one being watched, once `NextEpisodeTrigger` asks for it.
  * The server owns the choice of source: when the prepared one cannot play, or lacks the viewer's
  * audio language, it keeps looking until it finds one that does or runs out of sources, and
  * tells the player over the realtime socket. Asking again for the same episode joins the
@@ -132,11 +161,10 @@ export class NextEpisodePrefetchService {
   }
 
   /**
-   * Start downloading the episode a prepared session's grant is for. Idempotent: the same
-   * viewer's episode in the same language joins the prefetch already started; another language
-   * replaces it.
+   * Start downloading a viewer's next episode. Idempotent: the same viewer's episode in the same
+   * language joins the prefetch already started; another language replaces it.
    */
-  start(grant: PlaybackGrant, streamingKey: string, options: { remux?: boolean } = {}): void {
+  start(request: NextEpisodePrefetchRequest): void {
     const now = Date.now();
     for (const [key, job] of this.jobs) if (job.expiresAt <= now) this.jobs.delete(key);
     // Retired only while idle (no job, no handoff queued), so no handoff can claim meanwhile.
@@ -147,27 +175,19 @@ export class NextEpisodePrefetchService {
         (!slot.claimed.size || now - slot.claimedAt >= PREFETCH_CLAIM_TTL_MS)
       )
         this.slots.delete(key);
-    const prepared = this.deps.sessions.preparedSession(streamingKey);
-    const preferences: PlaybackPreferences = prepared?.preferences ?? {
-      // The prepared session is gone (a restart): what any client plays, in no particular language.
-      quality: 'auto',
-      allowHevc: false,
-    };
-    const key = `${grant.userId}:${grant.playableKey}`;
+    const { playable, preferences } = request;
+    const playableKey = `e:${playable.showMediaId}:${playable.seasonNumber}:${playable.episodeNumber}`;
+    const key = `${request.userId}:${playableKey}`;
     const running = this.jobs.get(key);
-    // A prepared session gone since (a source judged fake fails it over) says nothing about the
-    // language: the prefetch under way stands.
-    if (running && (!prepared || running.preferences.audioLanguage === preferences.audioLanguage)) {
-      if (options.remux && !running.remux) {
+    if (running && running.preferences.audioLanguage === preferences.audioLanguage) {
+      if (request.remux && !running.remux) {
         running.remux = true;
         // Not yet admitted (or replaced since by another job's): its handoff asks once it is.
         if (running.admitted && running.admitted === running.slot.downloading)
-          this.deps.remux?.requestWhenDownloaded(running.admitted);
+          running.remuxAsked = this.deps.remux?.requestAhead(running.admitted);
       }
       return;
     }
-    const playable = prepared?.playable ?? playableFromKey(grant.playableKey);
-    if (playable?.kind !== 'episode') return;
     // The replaced prefetch's download is handed over, released once another source is chosen.
     let slot = this.slots.get(key);
     if (!slot) {
@@ -176,21 +196,24 @@ export class NextEpisodePrefetchService {
     }
     const job: PrefetchJob = {
       key,
-      userId: grant.userId,
-      ...(prepared?.sessionId ? { sessionId: prepared.sessionId } : {}),
+      userId: request.userId,
+      ...(request.sessionId ? { sessionId: request.sessionId } : {}),
       playable,
-      playableKey: grant.playableKey,
+      playableKey,
       preferences,
-      remux: options.remux === true,
+      ...(request.preparedSourceId !== undefined
+        ? { preparedSourceId: request.preparedSourceId }
+        : {}),
+      remux: request.remux,
       expiresAt: now + this.deps.ttlMs,
       slot,
       done: Promise.resolve(),
     };
     this.jobs.set(key, job);
-    job.done = this.run(job, grant).catch(error => {
+    job.done = this.run(job).catch(error => {
       // A failed prefetch does not answer for the episode: asking again retries it.
       if (this.jobs.get(key) === job) this.jobs.delete(key);
-      logger.warn('NextEpisodePrefetch', `Prefetching ${grant.playableKey} failed`, error);
+      logger.warn('NextEpisodePrefetch', `Prefetching ${playableKey} failed`, error);
     });
   }
 
@@ -198,12 +221,11 @@ export class NextEpisodePrefetchService {
     return this.jobs.get(job.key) === job && Date.now() < job.expiresAt;
   }
 
-  private async run(job: PrefetchJob, grant: PlaybackGrant): Promise<void> {
+  private async run(job: PrefetchJob): Promise<void> {
     const language = job.preferences.audioLanguage;
-    // The prepared source only had its file list checked now; download it while it plays. Null
-    // rules it out; an error (it could not be checked now) fails the job, so asking again retries.
-    let target = await this.deps.resolveGrant(grant);
-    if (!target) target = await this.firstPlayable(job, [grant.sourceId]);
+    // The prepared session's source first, while it is a candidate; then the ranking. A source
+    // that could not be checked now fails the job, so asking again retries.
+    let target = await this.firstPlayable(job, [], job.preparedSourceId);
     if (!this.current(job)) return;
     if (!target) {
       this.emit(job, { state: 'exhausted' });
@@ -212,75 +234,197 @@ export class NextEpisodePrefetchService {
       return;
     }
     if (!(await this.download(job, target))) return;
-    if (!language) {
-      this.emit(job, { state: 'ready', sourceId: target.source.id });
-      return;
-    }
-    // The file's own probe decides: a season pack's languages merge every episode's.
-    const known = await this.deps.audio?.knownProbe(target).catch(() => null);
+    // Everything the session started on it would wait for is done now, while it downloads:
+    // probed while peers are around (ffprobe reads the container index, often at the end of the
+    // file), its subtitles listed, and the choice between converting it and another source made.
+    let known = await this.prepareFile(job, target);
     if (!this.current(job)) return;
-    if (known && audioVerdict(probedLanguages(known).audio, language) === 'has') {
-      this.emit(job, { state: 'ready', sourceId: target.source.id, hasAudioLanguage: true });
-      return;
-    }
-    // The download under way stays whatever the search for the language comes to: a search,
-    // check or admission that fails keeps it, reported without the language confirmed.
-    let found: { id: number } | null = null;
-    try {
-      found = this.deps.audioHunt
-        ? await this.deps.audioHunt.hunt({
-            key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
-            playable: job.playable,
-            preferences: { ...job.preferences, audioLanguage: language },
-            budget: NEXT_EPISODE_HUNT,
-            wanted: () => this.current(job),
-          })
-        : null;
-      if (!this.current(job)) return;
-      if (found && found.id !== target.source.id) {
-        const prepared = await this.deps.preparation.prepare(job.playable, {
-          through: 'warm',
-          resolveOnly: true,
-          sourceId: found.id,
-          preferences: job.preferences,
-          workClass: 'background',
-        });
+    let hasAudioLanguage: boolean | undefined;
+    if (language) {
+      // The file's own probe decides: a season pack's languages merge every episode's.
+      hasAudioLanguage = !!known && audioVerdict(probedLanguages(known).audio, language) === 'has';
+      if (!hasAudioLanguage) {
+        const found = await this.findLanguage(job, target, language);
         if (!this.current(job)) return;
-        if (prepared.target?.source.id === found.id) {
-          logger.info(
-            'NextEpisodePrefetch',
-            `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
-          );
-          if (!(await this.download(job, prepared.target))) return;
-          target = prepared.target;
+        if (found && found !== target) {
+          target = found;
+          known = await this.prepareFile(job, target);
+          if (!this.current(job)) return;
         }
+        hasAudioLanguage = found !== null;
       }
+    }
+    // Unprobed, nothing was decided: the session decides once the streams are known.
+    const standIn = known ? await this.avoidConversion(job, target) : null;
+    if (!this.current(job)) return;
+    if (standIn) {
+      target = standIn;
+      known = await this.prepareFile(job, target);
+      if (!this.current(job)) return;
+      if (language)
+        hasAudioLanguage =
+          !!known && audioVerdict(probedLanguages(known).audio, language) === 'has';
+    }
+    // Probed, the session opens on it without looking again for a source that converts less.
+    if (known)
+      this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id, true);
+    this.emit(job, {
+      state: 'ready',
+      sourceId: target.source.id,
+      ...(language ? { hasAudioLanguage } : {}),
+    });
+  }
+
+  /**
+   * A source with the viewer's language, downloading instead of `target`; null when none is
+   * found, or when looking or switching fails (the download under way stays).
+   */
+  private async findLanguage(
+    job: PrefetchJob,
+    target: PlaybackTarget,
+    language: string
+  ): Promise<PlaybackTarget | null> {
+    try {
+      const hunt = this.deps.audioHunt;
+      if (!hunt) return null;
+      const huntFor = () =>
+        hunt.hunt({
+          key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
+          playable: job.playable,
+          preferences: { ...job.preferences, audioLanguage: language },
+          budget: NEXT_EPISODE_HUNT,
+          wanted: () => this.current(job),
+        });
+      let found = await huntFor();
+      if (!found && this.deps.languageSearch && this.current(job)) {
+        // None of the known sources has it: the providers are asked for releases in it, and
+        // the new ones looked through (the ones inspected already are known by now).
+        const searched = await this.deps.languageSearch
+          .search(job.playable, language)
+          .then(() => true)
+          .catch(error => {
+            logger.warn(
+              'NextEpisodePrefetch',
+              `${job.playableKey}: searching providers for ${language} releases failed`,
+              error
+            );
+            return false;
+          });
+        if (searched && this.current(job)) found = await huntFor();
+      }
+      if (!found || !this.current(job)) return null;
+      if (found.id === target.source.id) return target;
+      const switched = await this.switchTo(job, found.id);
+      if (switched)
+        logger.info(
+          'NextEpisodePrefetch',
+          `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
+        );
+      return switched;
     } catch (error) {
       logger.warn(
         'NextEpisodePrefetch',
         `${job.playableKey}: looking for ${language} audio failed; keeping ${target.source.id}`,
         error
       );
-      if (!this.current(job)) return;
+      return null;
     }
-    this.emit(job, {
-      state: 'ready',
-      sourceId: target.source.id,
-      hasAudioLanguage: found?.id === target.source.id,
+  }
+
+  /**
+   * The source the viewer's session would play instead of converting `target`, downloading
+   * instead of it; null when `target` stays.
+   */
+  private async avoidConversion(
+    job: PrefetchJob,
+    target: PlaybackTarget
+  ): Promise<PlaybackTarget | null> {
+    try {
+      // A TV version being built keeps the file: it is recorded once asked for.
+      await job.remuxAsked;
+      const standIn = await this.deps.sessions.conversionFreeAhead?.(
+        job.playable,
+        target,
+        job.preferences
+      );
+      if (!standIn || !this.current(job)) return null;
+      const switched = await this.switchTo(job, standIn.sourceId);
+      if (switched)
+        logger.info(
+          'NextEpisodePrefetch',
+          `${job.playableKey}: source ${target.source.id} needs conversion; downloading ${standIn.sourceId} instead`
+        );
+      return switched;
+    } catch (error) {
+      logger.warn(
+        'NextEpisodePrefetch',
+        `${job.playableKey}: looking for a source that plays as it is failed; keeping ${target.source.id}`,
+        error
+      );
+      return null;
+    }
+  }
+
+  /** Download `sourceId` instead of the file under way; null when it cannot be (that one stays). */
+  private async switchTo(job: PrefetchJob, sourceId: number): Promise<PlaybackTarget | null> {
+    const prepared = await this.deps.preparation.prepare(job.playable, {
+      through: 'warm',
+      resolveOnly: true,
+      sourceId,
+      preferences: job.preferences,
+      workClass: 'background',
     });
+    if (!this.current(job) || prepared.target?.source.id !== sourceId) return null;
+    return (await this.download(job, prepared.target)) ? prepared.target : null;
+  }
+
+  /** Probe the file and list its subtitles; its streams, null when they could not be read now. */
+  private async prepareFile(job: PrefetchJob, target: PlaybackTarget): Promise<ProbeResult | null> {
+    const [probe] = await Promise.all([
+      this.probe(job, target),
+      this.deps.subtitles?.discover(target, true).catch(error => {
+        logger.debug(
+          'NextEpisodePrefetch',
+          `${job.playableKey}: listing subtitles of ${target.source.id} failed`,
+          error
+        );
+      }),
+    ]);
+    return probe;
+  }
+
+  /** The file's streams, probed unless known; null when they could not be read now. */
+  private async probe(job: PrefetchJob, target: PlaybackTarget): Promise<ProbeResult | null> {
+    if (!this.deps.audio) return null;
+    try {
+      return await this.deps.audio.probeFile(target);
+    } catch (error) {
+      logger.debug(
+        'NextEpisodePrefetch',
+        `${job.playableKey}: probing ${target.source.id} failed`,
+        error
+      );
+      return null;
+    }
   }
 
   /**
    * The best source that plays, after `avoid`; null once every source was ruled out. Throws when
    * none played but one could not be checked now, so asking again checks it again.
    */
-  private async firstPlayable(job: PrefetchJob, avoid: number[]): Promise<PlaybackTarget | null> {
+  private async firstPlayable(
+    job: PrefetchJob,
+    avoid: number[],
+    sourceId?: number
+  ): Promise<PlaybackTarget | null> {
     let unresolved = false;
     while (this.current(job)) {
       const prepared = await this.deps.preparation.prepare(job.playable, {
         through: 'warm',
         resolveOnly: true,
         avoidSourceIds: avoid,
+        // Only the first round: once ruled out, it is avoided.
+        ...(sourceId !== undefined && !avoid.length ? { sourceId } : {}),
         preferences: job.preferences,
         workClass: 'background',
       });
@@ -348,7 +492,7 @@ export class NextEpisodePrefetchService {
       for (const sourceId of [...slot.claimed])
         if (sourceId !== target.source.id) await release(sourceId);
       if (!this.current(job)) return false;
-      if (job.remux) this.deps.remux?.requestWhenDownloaded(target);
+      if (job.remux) job.remuxAsked = this.deps.remux?.requestAhead(target);
       return true;
     });
     slot.handoff = handoff.then(

@@ -9,6 +9,7 @@ import {
   MATROSKA_TAIL_BYTES,
   RESUME_HEADER_BYTES,
   TAIL_INDEXED_FILE,
+  TAIL_PRIORITY_BOOST,
 } from './constants';
 import { getTorrentPieceCount, prefixPieces } from './layout';
 import type { TorrentAttacher } from './torrent-attacher';
@@ -93,7 +94,7 @@ export class ClaimSelection {
         if (claim.rangeEnd === null) entry.whole = true;
         else entry.ranges.push([rangeStart, claim.rangeEnd]);
         if (claim.kind === 'warmup' && rangeStart > 0) entry.ranges.push([0, RESUME_HEADER_BYTES]);
-        if (claim.kind === 'warmup' && TAIL_INDEXED_FILE.test(claim.path)) entry.tail = true;
+        if (TAIL_INDEXED_FILE.test(claim.path)) entry.tail = true;
         wanted.set(claim.path, entry);
       }
       const pieceCount = getTorrentPieceCount(torrent);
@@ -102,18 +103,20 @@ export class ClaimSelection {
         if (!file) continue;
         if (want.whole) {
           file.select(want.priority);
-          continue;
+        } else {
+          for (const [rangeStart, rangeEnd] of want.ranges) {
+            const start = Math.min(rangeStart, file.length - 1);
+            const { firstPiece, lastPiece } = prefixPieces(
+              Number(file.offset ?? 0) + start,
+              Math.min(rangeEnd, file.length) - start,
+              torrent.pieceLength,
+              pieceCount
+            );
+            torrent.select(firstPiece, lastPiece, want.priority);
+          }
         }
-        for (const [rangeStart, rangeEnd] of want.ranges) {
-          const start = Math.min(rangeStart, file.length - 1);
-          const { firstPiece, lastPiece } = prefixPieces(
-            Number(file.offset ?? 0) + start,
-            Math.min(rangeEnd, file.length) - start,
-            torrent.pieceLength,
-            pieceCount
-          );
-          torrent.select(firstPiece, lastPiece, want.priority);
-        }
+        // The player reads the index at the end before it plays anything, so the tail comes
+        // first: a half-downloaded file then starts from local pieces even with no peers.
         if (want.tail) {
           const tailBytes = Math.min(file.length, MATROSKA_TAIL_BYTES);
           const tail = prefixPieces(
@@ -122,7 +125,7 @@ export class ClaimSelection {
             torrent.pieceLength,
             pieceCount
           );
-          torrent.select(tail.firstPiece, tail.lastPiece, want.priority);
+          torrent.select(tail.firstPiece, tail.lastPiece, want.priority + TAIL_PRIORITY_BOOST);
         }
       }
     }).finally(() => this.onSelectionChanged());

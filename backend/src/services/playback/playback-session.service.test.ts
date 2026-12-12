@@ -1460,6 +1460,42 @@ describe('PlaybackSessionService', () => {
       expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 2 }));
     });
 
+    it('plays a prefetched source as settled ahead, without searching again', async () => {
+      const { service, create, preparation } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      service.notePrefetched('user', 'm:7', 1, true);
+      const session = await create();
+      expect(session?.source.id).toBe(1);
+      expect(session?.delivery?.mode).toBe('audio-transcode');
+      expect(preparation.prepare).toHaveBeenCalledTimes(1);
+    });
+
+    it('still looks for a stand-in for a prefetched source it was not settled for', async () => {
+      const { service, create } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      service.notePrefetched('user', 'm:7', 1);
+      expect((await create())?.source.id).toBe(2);
+    });
+
+    it('finds the stand-in ahead for a file prepared ahead, and none for one that plays as it is', async () => {
+      const { service } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      const preferences = { quality: 'auto' as const, allowHevc: true, avoidAudioConversion: true };
+      const playable = { kind: 'movie' as const, mediaId: 7 };
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 1 }) as never, preferences)
+      ).resolves.toEqual(expect.objectContaining({ sourceId: 2 }));
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 2 }) as never, preferences)
+      ).resolves.toBeNull();
+    });
+
     it('skips other sources known to need conversion, and tries an unprobed one directly', async () => {
       const { create } = setupTest({
         1: { mode: 'audio-transcode' },
@@ -2518,23 +2554,28 @@ describe('PlaybackSessionService next-episode prefetch', () => {
   };
   const preferences = { quality: 'auto' as const, allowHevc: false, audioLanguage: 'en' };
 
-  it('describes the prepared next episode a streaming key belongs to', async () => {
+  it('describes the stream a key plays, and the source a prepared next episode was given', async () => {
     const { service } = setupTest([2200579]);
     const prepared = await service.create('viewer', episode, preferences, {
       deferDownload: true,
       sessionId: 'tv',
     });
-    const playing = await service.create('viewer', episode, preferences);
+    const playing = await service.create('viewer', episode, preferences, { sessionId: 'tv' });
 
-    expect(service.preparedSession(prepared!.streamingKey)).toEqual({
+    expect(service.liveStream(playing!.streamingKey)).toEqual({
+      playbackId: playing!.playbackId,
       userId: 'viewer',
       sessionId: 'tv',
       playable: episode,
       preferences: expect.objectContaining({ audioLanguage: 'en', allowHevc: false }),
+      sourceId: 2200579,
+      filePath: expect.any(String),
     });
-    // Only prepared sessions: one being watched is not prefetched.
-    expect(service.preparedSession(playing!.streamingKey)).toBeNull();
-    expect(service.preparedSession('unknown')).toBeNull();
+    // A prepared session is no stream being watched.
+    expect(service.liveStream(prepared!.streamingKey)).toBeNull();
+    expect(service.liveStream('unknown')).toBeNull();
+    expect(service.preparedSourceFor('viewer', episode)).toBe(2200579);
+    expect(service.preparedSourceFor('someone else', episode)).toBeUndefined();
   });
 
   it('opens the episode on the source its prefetch downloads', async () => {

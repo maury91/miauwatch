@@ -153,8 +153,7 @@ describe('remuxPlayable', () => {
 
 describe('TvRemuxService', () => {
   const target = { source: { id: 4 }, filePath: 'S01E02.mkv', matchKind: 'single' } as never;
-  const setupTest = (options: { complete?: boolean[]; probe?: ProbeResult | null } = {}) => {
-    const complete = [...(options.complete ?? [true])];
+  const setupTest = (options: { probe?: ProbeResult | null } = {}) => {
     const mediaLoad = {
       requestRemux: jest.fn(
         async (_target: unknown, plan: { durationSeconds: number }, priority: string) => ({
@@ -164,7 +163,6 @@ describe('TvRemuxService', () => {
         })
       ),
       getRemuxStatus: jest.fn(async () => null),
-      isFileComplete: jest.fn(async () => complete.shift() ?? true),
       onRemuxChanged: jest.fn(() => () => undefined),
     };
     const audio = {
@@ -192,19 +190,18 @@ describe('TvRemuxService', () => {
     expect(await service.request(target, 'watching')).toBeNull();
   });
 
-  it('remuxes a prefetched episode once it is downloaded', async () => {
+  it('queues a prefetched episode’s remux at once, while it still downloads', async () => {
     jest.useFakeTimers();
     try {
-      const { service, mediaLoad, audio } = setupTest({ complete: [false, false, true] });
-      service.requestWhenDownloaded(target);
-      service.requestWhenDownloaded(target);
+      const { service, mediaLoad, audio } = setupTest();
+      service.requestAhead(target);
+      service.requestAhead(target);
       await jest.advanceTimersByTimeAsync(0);
-      expect(mediaLoad.isFileComplete).toHaveBeenCalledTimes(1);
-      await jest.advanceTimersByTimeAsync(120_000);
+      expect(audio.probeFile).toHaveBeenCalledTimes(1);
       expect(audio.probeFile).toHaveBeenCalledWith(target);
-      expect(mediaLoad.requestRemux).toHaveBeenCalledWith(target, expect.anything(), 'next');
+      expect(mediaLoad.requestRemux.mock.calls).toEqual([[target, expect.anything(), 'next']]);
       await jest.advanceTimersByTimeAsync(600_000);
-      expect(mediaLoad.isFileComplete).toHaveBeenCalledTimes(3);
+      expect(mediaLoad.requestRemux).toHaveBeenCalledTimes(1);
       service.close();
     } finally {
       jest.useRealTimers();
@@ -216,7 +213,7 @@ describe('TvRemuxService', () => {
     try {
       const { service, mediaLoad } = setupTest();
       mediaLoad.requestRemux.mockRejectedValueOnce(new Error('media-load restarting'));
-      service.requestWhenDownloaded(target);
+      service.requestAhead(target);
       await jest.advanceTimersByTimeAsync(0);
       expect(mediaLoad.requestRemux).toHaveBeenCalledTimes(1);
       await jest.advanceTimersByTimeAsync(60_000);
@@ -234,7 +231,7 @@ describe('TvRemuxService', () => {
     try {
       const { service, mediaLoad } = setupTest();
       mediaLoad.requestRemux.mockRejectedValue(new Error('media-load unavailable'));
-      service.requestWhenDownloaded(target);
+      service.requestAhead(target);
       await jest.advanceTimersByTimeAsync(4 * 60 * 60_000);
       expect(mediaLoad.requestRemux).toHaveBeenCalledTimes(180);
       service.close();

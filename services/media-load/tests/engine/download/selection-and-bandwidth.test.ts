@@ -94,6 +94,31 @@ describe('ClaimSelection', () => {
     await expect(selection.resumeDownload(1)).resolves.toBe(true);
     expect(torrent.files[0].select).toHaveBeenCalledTimes(1);
   });
+
+  it('fetches a whole-file claim’s tail ahead of its body', async () => {
+    const { selection, storageService, torrent } = setup();
+    storageService.getLiveClaims.mockResolvedValue([
+      { path: 'a.mkv', kind: 'prefetch', rangeStart: 0, rangeEnd: null },
+    ]);
+
+    await selection.reconcileSelection(1);
+
+    expect(torrent.files[0].select).toHaveBeenCalledWith(1);
+    expect(torrent.select).toHaveBeenCalledWith(0, 3, 2);
+  });
+
+  it('leaves the tail of a file whose index is not at the end to the body', async () => {
+    const { selection, storageService, torrent } = setup();
+    (torrent.files[0] as { path: string }).path = 'a.avi';
+    storageService.getLiveClaims.mockResolvedValue([
+      { path: 'a.avi', kind: 'prefetch', rangeStart: 0, rangeEnd: null },
+    ]);
+
+    await selection.reconcileSelection(1);
+
+    expect(torrent.files[0].select).toHaveBeenCalledWith(1);
+    expect(torrent.select).not.toHaveBeenCalled();
+  });
 });
 
 describe('PlaybackBandwidth', () => {

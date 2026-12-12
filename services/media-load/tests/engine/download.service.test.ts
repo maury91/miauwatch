@@ -2744,7 +2744,7 @@ describe('DownloadService', () => {
       ]);
       await reconcile(7);
       expect(torrent.select).toHaveBeenCalledWith(8, 8, 1);
-      expect(torrent.select).toHaveBeenCalledWith(14, 15, 1);
+      expect(torrent.select).toHaveBeenCalledWith(14, 15, 2);
       mocked(torrent.select).mockClear();
       mockStorageService.getLiveClaims.mockResolvedValue([]);
       await reconcile(7);
@@ -2765,7 +2765,7 @@ describe('DownloadService', () => {
 
       expect(torrent.select).toHaveBeenCalledWith(94, 103, 1);
       expect(torrent.select).toHaveBeenCalledWith(64, 67, 1);
-      expect(torrent.select).toHaveBeenCalledWith(126, 127, 1);
+      expect(torrent.select).toHaveBeenCalledWith(126, 127, 2);
     });
 
     it('keeps a file selected while another owner still claims it', async () => {
@@ -3997,7 +3997,7 @@ describe('DownloadService', () => {
 
       // Get the delete event handler that was registered
       const deleteCall = mockStorageService.on.mock.calls.find(call => call[0] === 'delete');
-      const deleteHandler = deleteCall?.[1];
+      const deleteHandler = deleteCall?.[1] as ((storage: Storage) => unknown) | undefined;
       if (!deleteHandler) {
         throw new Error('Delete event handler not found');
       }
@@ -4025,7 +4025,7 @@ describe('DownloadService', () => {
 
       // Get the delete event handler that was registered
       const deleteCall = mockStorageService.on.mock.calls.find(call => call[0] === 'delete');
-      const deleteHandler = deleteCall?.[1];
+      const deleteHandler = deleteCall?.[1] as ((storage: Storage) => unknown) | undefined;
       if (!deleteHandler) {
         throw new Error('Delete event handler not found');
       }
@@ -4051,7 +4051,7 @@ describe('DownloadService', () => {
 
       // Get the delete event handler that was registered
       const deleteCall = mockStorageService.on.mock.calls.find(call => call[0] === 'delete');
-      const deleteHandler = deleteCall?.[1];
+      const deleteHandler = deleteCall?.[1] as ((storage: Storage) => unknown) | undefined;
       if (!deleteHandler) {
         throw new Error('Delete event handler not found');
       }

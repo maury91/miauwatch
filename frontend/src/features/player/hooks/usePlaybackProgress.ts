@@ -1,4 +1,5 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
+import type { LanguageChoice } from '@features/player/lib/language-choice';
 import { progressForPlayable, useGetProgressQuery } from '@features/progress/api/progress.api';
 import { saveProgressWithRealtime } from '@features/realtime/realtime.middleware';
 import type { PlayableRef, PlaybackDelivery, ProgressRequest } from '@miauwatch/backend';
@@ -82,6 +83,8 @@ interface PlaybackProgressOptions {
    * server needs it to tell which session finished a watch-once title.
    */
   streamingKey: string | undefined;
+  /** The languages chosen for this playable, sent with its progress for the show's next episode. */
+  languageChoice?: RefObject<LanguageChoice>;
 }
 
 /**
@@ -97,6 +100,7 @@ export function usePlaybackProgress({
   audioDelivery,
   resume: { resume, hasProgress, resumeApplied },
   streamingKey,
+  languageChoice,
 }: PlaybackProgressOptions) {
   const dispatch = useDispatch<AppDispatch>();
   const deliveryRef = useRef(delivery);
@@ -147,10 +151,11 @@ export function usePlaybackProgress({
         ...snapshot,
         state,
         ...(streamingKeyRef.current ? { streamingKey: streamingKeyRef.current } : {}),
+        ...languageChoice?.current,
       };
       void dispatch(saveProgressWithRealtime(update));
     },
-    [dispatch, playable, readProgressSnapshot]
+    [dispatch, languageChoice, playable, readProgressSnapshot]
   );
 
   /** A new session request starts: nothing is resumed, reported or completed yet. */
@@ -177,6 +182,7 @@ export function usePlaybackProgress({
         deliveryRef.current?.creditsEndSeconds
       );
       const streamingKey = streamingKeyRef.current;
+      const languages = languageChoice?.current;
       const targetKey = JSON.stringify(target);
       // Runs after the next render's effects: by then the player shows another target, or closed.
       // completedRef is left alone: the next target's request has reset it.
@@ -190,13 +196,14 @@ export function usePlaybackProgress({
                   ...snapshot,
                   state: 'completed',
                   ...(streamingKey ? { streamingKey } : {}),
+                  ...languages,
                 }
-              : { playable: target, ...snapshot, state: 'paused' }
+              : { playable: target, ...snapshot, state: 'paused', ...languages }
           )
         );
       };
     },
-    [dispatch, readProgressSnapshot]
+    [dispatch, languageChoice, readProgressSnapshot]
   );
 
   /** Mark the target finished, once; skipping the credits finishes it before `ended` fires. */

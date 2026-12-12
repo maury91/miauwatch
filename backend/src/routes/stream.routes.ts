@@ -15,7 +15,6 @@ export const createStreamRoutes = ({
   rateLimitGuard,
   audioPlaybackService,
   mediaLoadClient,
-  nextEpisodePrefetchService,
   playbackSessionService,
   seekThumbnailService,
   streamService,
@@ -38,27 +37,6 @@ export const createStreamRoutes = ({
   };
 
   return new Hono()
-    .post(
-      '/:token/prefetch',
-      rateLimitGuard(60),
-      zValidator('param', z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })),
-      zValidator('query', z.object({ remux: z.enum(['true', 'false']).optional() })),
-      async c => {
-        const token = c.req.valid('param').token;
-        const grant = await playbackSessionService.verify(token);
-        if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        // Only the next episode is prefetched; movie grants never reach source resolution.
-        if (grant.playableKind !== 'episode')
-          throw new HttpError(404, 'Episode file is unavailable');
-        // The server picks the source (the prepared one, or another when it cannot play or lacks
-        // the viewer's language) and tells the player over the realtime socket. Asking again
-        // joins the prefetch under way.
-        nextEpisodePrefetchService.start(grant, token, {
-          remux: c.req.valid('query').remux === 'true',
-        });
-        return c.body(null, 202);
-      }
-    )
     .get(
       '/:token/remux/:name',
       // AVPlay reads the playlist again every segment, and segments quickly while it buffers.

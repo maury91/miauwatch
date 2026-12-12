@@ -37,7 +37,7 @@ afterEach(async () => {
   delete process.env.FAKE_FFMPEG_RELEASE;
 });
 
-const setup = async (options: { complete?: boolean } = {}) => {
+const setup = async (options: { complete?: boolean; retryMs?: number } = {}) => {
   const root = await mkdtemp(join(tmpdir(), 'remux-test-'));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const ffmpeg = join(root, 'ffmpeg');
@@ -64,6 +64,7 @@ const setup = async (options: { complete?: boolean } = {}) => {
     });
   }
   let deleteListener: ((storage: Storage) => void) | null = null;
+  let completeListener: (() => void) | null = null;
   const complete = {
     value: options.complete ?? true,
     /** Sources whose file is still downloading, whatever `value` says. */
@@ -80,8 +81,9 @@ const setup = async (options: { complete?: boolean } = {}) => {
         storage.released
     ),
     markAsAccessed: jest.fn(async () => undefined),
-    on: jest.fn((_event: 'delete', listener: (storage: Storage) => void) => {
-      deleteListener = listener;
+    on: jest.fn((event: string, listener: (...args: never[]) => void) => {
+      if (event === 'delete') deleteListener = listener as (storage: Storage) => void;
+      else completeListener = listener as () => void;
     }),
   };
   const service = new RemuxService({
@@ -95,7 +97,7 @@ const setup = async (options: { complete?: boolean } = {}) => {
     },
     readSource: async () => new Response('source bytes'),
     ffmpegPath: ffmpeg,
-    retryMs: 20,
+    retryMs: options.retryMs ?? 20,
   });
   cleanups.push(() => service.close());
   const events: RemuxStatus[] = [];
@@ -123,6 +125,7 @@ const setup = async (options: { complete?: boolean } = {}) => {
     settled,
     complete,
     removeStorage: (s: Storage) => deleteListener?.(s),
+    filesComplete: () => completeListener?.(),
   };
 };
 
@@ -242,6 +245,20 @@ describe('RemuxService', () => {
     expect((await done).state).toBe('complete');
   });
 
+  it('starts a waiting remux as soon as its file is recorded complete', async () => {
+    const { service, settled, complete, filesComplete } = await setup({
+      complete: false,
+      retryMs: 60_000,
+    });
+    const done = settled(1);
+    await service.request(1, 'Show/E01.mkv', plan, 'next');
+    await Bun.sleep(20);
+    expect(service.find(1, 'Show/E01.mkv')?.state).toBe('queued');
+    complete.value = true;
+    filesComplete();
+    expect((await done).state).toBe('complete');
+  });
+
   it('stops a background remux for one a viewer waits for, and runs it again after', async () => {
     const { service, settled, events } = await setup();
     process.env.FAKE_FFMPEG_HANG = '1';
@@ -252,6 +269,21 @@ describe('RemuxService', () => {
     const background = settled(1);
     await service.request(2, 'Show/E01.mkv', plan, 'watching');
     expect(await watched).toMatchObject({ state: 'complete', priority: 'watching' });
+    expect((await background).state).toBe('complete');
+    const order = events.filter(event => event.state === 'complete').map(event => event.sourceId);
+    expect(order).toEqual([2, 1]);
+  });
+
+  it('stops a background remux for the next episode’s, and runs it again after', async () => {
+    const { service, settled, events } = await setup();
+    process.env.FAKE_FFMPEG_HANG = '1';
+    await service.request(1, 'Show/E01.mkv', plan, 'background');
+    while (service.find(1, 'Show/E01.mkv')?.state !== 'running') await Bun.sleep(5);
+    delete process.env.FAKE_FFMPEG_HANG;
+    const next = settled(2);
+    const background = settled(1);
+    await service.request(2, 'Show/E01.mkv', plan, 'next');
+    expect(await next).toMatchObject({ state: 'complete', priority: 'next' });
     expect((await background).state).toBe('complete');
     const order = events.filter(event => event.state === 'complete').map(event => event.sourceId);
     expect(order).toEqual([2, 1]);

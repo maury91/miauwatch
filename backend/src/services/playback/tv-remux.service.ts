@@ -40,7 +40,7 @@ const SUBTITLE_KINDS: Record<string, RemuxSubtitleKind> = {
 };
 /** A remux still being built plays once this many seconds are ready past the start. */
 const READY_AHEAD_SECONDS = 60;
-/** How often a prefetched next episode is checked for a finished download, and for how long. */
+/** How often a prefetched next episode's remux is asked for again after failing, and how many times. */
 const DOWNLOAD_POLL_MS = 60_000;
 const DOWNLOAD_POLL_LIMIT = 180;
 
@@ -245,7 +245,7 @@ export class TvRemuxService {
   constructor(
     private readonly mediaLoad: Pick<
       MediaLoadClientService,
-      'getRemuxStatus' | 'isFileComplete' | 'onRemuxChanged' | 'requestRemux'
+      'getRemuxStatus' | 'onRemuxChanged' | 'requestRemux'
     >,
     private readonly audio: Pick<AudioPlaybackService, 'knownProbe' | 'probeFile'>,
     /** Where TV versions are recorded as versions of their file; none in tests that skip it. */
@@ -393,20 +393,22 @@ export class TvRemuxService {
   }
 
   /**
-   * Remux a prefetched next episode once its download finishes, if it needs one, so it plays
-   * natively when the viewer gets to it. Checked every minute for three hours.
+   * Queue a prefetched next episode's remux, if it needs one, while it still downloads:
+   * media-load runs it as soon as the file is complete, so it plays natively when the viewer
+   * gets to it. A probe or request that fails is tried again every minute for three hours.
+   * Resolves once the first try is over (recorded when it asked); never rejects.
    */
-  requestWhenDownloaded(target: PlaybackTarget): void {
+  requestAhead(target: PlaybackTarget): Promise<void> {
     const key = `${target.source.id}:${target.filePath}`;
-    if (this.waiting.has(key)) return;
+    if (this.waiting.has(key)) return Promise.resolve();
+    let firstTry!: () => void;
+    const tried = new Promise<void>(resolve => (firstTry = resolve));
     let polls = 0;
     const check = async (): Promise<boolean> => {
-      if (await this.mediaLoad.isFileComplete(target.source.id, target.filePath)) {
-        const probe = await this.audio.probeFile(target);
-        const plan = remuxPlan(probe);
-        // Needs no remux, or asked for: done. A request that failed is tried again later.
-        if (!plan || (await this.requestFor(target, probe, plan, 'next'))) return true;
-      }
+      const probe = await this.audio.probeFile(target);
+      const plan = remuxPlan(probe);
+      // Needs no remux, or asked for: done. A request that failed is tried again later.
+      if (!plan || (await this.requestFor(target, probe, plan, 'next'))) return true;
       return ++polls >= DOWNLOAD_POLL_LIMIT;
     };
     const run = () => {
@@ -416,6 +418,7 @@ export class TvRemuxService {
           return ++polls >= DOWNLOAD_POLL_LIMIT;
         })
         .then(done => {
+          firstTry();
           if (done || this.closed) {
             this.waiting.delete(key);
             return;
@@ -427,6 +430,7 @@ export class TvRemuxService {
     };
     this.waiting.set(key, null);
     run();
+    return tried;
   }
 
   /** Hear remuxes progress and finish; returns the unsubscribe function. */

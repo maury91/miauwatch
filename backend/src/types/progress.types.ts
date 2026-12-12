@@ -8,7 +8,18 @@ export interface PlaybackProgressState {
   state: 'completed' | 'paused' | 'playing';
 }
 
-export interface ProgressUpdateRequest extends PlaybackProgressState {
+/**
+ * The languages the viewer chose for a show, carried by its episodes' progress: the next episode
+ * (prefetched and played) follows the latest one's.
+ */
+export interface ProgressLanguages {
+  /** The audio language chosen (ISO 639-1); absent while none was chosen. */
+  audioLanguage?: string;
+  /** The subtitle language chosen (ISO 639-1), null for subtitles turned off; absent while none was chosen. */
+  subtitleLanguage?: string | null;
+}
+
+export interface ProgressUpdateRequest extends PlaybackProgressState, ProgressLanguages {
   /**
    * The streaming key of the playback session reporting this progress. A completion uses it to
    * tell which session finished a watch-once title; without it the file waits for the sweep.
@@ -23,7 +34,7 @@ export interface ProgressResponse {
   message: string;
 }
 
-export interface ProgressEntry extends PlaybackProgressState {
+export interface ProgressEntry extends PlaybackProgressState, ProgressLanguages {
   updatedAt: string;
   nextEpisode?: true;
 }
