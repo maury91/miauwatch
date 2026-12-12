@@ -126,7 +126,10 @@ window.addEventListener('load', function () {
     return Array.from(pixel);
   }
   let mode = 'idle';
+  /** The pending frame: one chain at a time, cancelled on idle. */
+  let frame = 0;
   function tick(t) {
+    frame = 0;
     if (mode === 'idle') return;
     gl.disable(gl.BLEND);
     if (mode !== 'row') base(0, 0);
@@ -135,16 +138,18 @@ window.addEventListener('load', function () {
       hero(0, 0, 0.5 - 0.5 * Math.cos((t * Math.PI) / 600));
     }
     row(-320 * ((t % 600) / 600), 635);
-    requestAnimationFrame(tick);
+    frame = requestAnimationFrame(tick);
   }
   window.canvasTest = function (next) {
     if (next === 'row') {
       gl.disable(gl.BLEND);
       base(0, 0);
     }
-    const start = mode === 'idle';
     mode = next;
-    if (start) requestAnimationFrame(tick);
+    if (mode === 'idle') {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    } else if (!frame) frame = requestAnimationFrame(tick);
     return [
       mode,
       canvas.width,

@@ -210,6 +210,8 @@ export class PlayablePreparationService {
           !noRoom.has(source.id) &&
           (options.acceptSource?.(source) ?? true)
       );
+    const pickable = (source: ContentSource) =>
+      isUsableSource(source) && filterVideoCodecSources([source], options.preferences).length > 0;
     /** Every eligible source: the fallbacks when the viewer's choice turns out unplayable. */
     let eligible = await this.sourceService
       .getSourcesForMovieWithOnDemandSearch(
@@ -222,7 +224,9 @@ export class PlayablePreparationService {
           contentDirectoriesSearched: media.local.contentDirectoriesSearched,
         },
         options.workClass === 'interactive' ? 3_000 : 500,
-        options.preferences.audioLanguage
+        options.preferences.audioLanguage,
+        // A batch with nothing this client can play waits for the next one
+        found => avoid(found).some(pickable)
       )
       .then(avoid);
     this.throwIfAborted(options.signal);
@@ -244,8 +248,6 @@ export class PlayablePreparationService {
       eligible = avoid(eligible);
       if (!eligible.some(isUsableSource)) return withoutRoomResult(playable);
     }
-    const pickable = (source: ContentSource) =>
-      isUsableSource(source) && filterVideoCodecSources([source], options.preferences).length > 0;
     let sources = chosen(eligible, options.sourceId, undefined, pickable);
     if (!sources.some(source => source.hasVideo === true)) {
       // Nothing verified yet: check the candidates in the background, well before Watch.

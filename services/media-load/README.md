@@ -11,6 +11,7 @@ From the repository root:
 ```sh
 bun install
 npm run dev        # the whole development stack, in Docker
+npm run build:libs  # once, and after changing packages/: tests import their dist/
 npm test --workspace @miauwatch/media-load-service
 ```
 

@@ -17,9 +17,9 @@ bun install
 npm run dev
 ```
 
-`npm run dev` builds and starts the stack in the background: the backend, the frontend, bunqueue, and the catalog, list, sources and media-load services. Open <https://localhost:4173>.
+`npm run dev` builds and starts the stack in the background: the backend, the frontend, bunqueue, and the catalog, list, sources and media-load services. Open <https://localhost:4173>, or <http://localhost:4173> without the certificate (on Linux, for now).
 
-On an empty `data/` folder the backend creates an administrator and prints its email and password in its log (`npm run dev:logs -- backend`). To pick them yourself in the browser instead, start with `ALLOW_CREATE_ADMIN_ON_FIRST_RUN=true npm run dev`. The setup screens then ask for a TMDB token and the optional services.
+On an empty `data/` folder the backend creates an administrator and prints its email and password in its log (`npm run dev:logs -- backend`). To pick them yourself in the browser instead, start with `ALLOW_CREATE_ADMIN_ON_FIRST_RUN=true npm run dev`. The setup screens then ask for a TMDB token and the optional services; that is how the development stack is configured, and it keeps the settings in `data/`. `npm run config` configures the production stack instead, whose data lives in Docker volumes.
 
 The certificate goes to `.certs/`; set `MIAUWATCH_DEV_CERT_DIR` for both the script and `npm run dev` to keep it elsewhere. The stack keeps its data in `data/`, created private to your user. If an existing `data/` folder isn't readable and writable by you, `npm run dev` names the path and stops without touching it.
 
@@ -27,18 +27,18 @@ Source folders are mounted into the containers, so code changes reload on their 
 
 ## Everyday commands
 
-| Command                    | What it does                                                                  |
-| -------------------------- | ----------------------------------------------------------------------------- |
-| `npm run dev`              | Build and start the stack (app on <https://localhost:4173>, API on port 5000) |
-| `npm run dev:logs`         | Follow the logs; add `-- backend` (or another service) for one container      |
-| `npm run dev:stop`         | Stop the stack; `data/` is kept                                               |
-| `npm run check`            | Type-check, lint and check formatting, like CI                                |
-| `npm run fix`              | Fix what ESLint can fix and format everything with Prettier                   |
-| `npm test`                 | Unit tests of every workspace. One workspace: `npm test -w backend`           |
-| `npm run test:e2e`         | Backend and browser E2E tests in Docker                                       |
-| `npm run test:visual`      | Storybook screenshot tests in the Linux image CI uses                         |
-| `npm run snapshots:update` | Regenerate committed screenshots                                              |
-| `npm run config`           | Terminal configuration wizard                                                 |
+| Command                    | What it does                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------- |
+| `npm run dev`              | Build and start the stack (app on <https://localhost:4173>, API on port 5000)                  |
+| `npm run dev:logs`         | Follow the logs; add `-- backend` (or another service) for one container                       |
+| `npm run dev:stop`         | Stop the stack; `data/` is kept                                                                |
+| `npm run check`            | Type-check, lint and check formatting, like CI                                                 |
+| `npm run fix`              | Fix what ESLint can fix and format everything with Prettier                                    |
+| `npm test`                 | Unit tests of every workspace. One workspace: `npm run build:libs`, then `npm test -w backend` |
+| `npm run test:e2e`         | Backend and browser E2E tests in Docker                                                        |
+| `npm run test:visual`      | Storybook screenshot tests in the Linux image CI uses                                          |
+| `npm run snapshots:update` | Regenerate committed screenshots                                                               |
+| `npm run config`           | Terminal configuration wizard for the production stack (`npm run prod`)                        |
 
 The rest (`build`, `prod`, `dev:mock`, the Samsung TV packaging) is in [Project layout](docs/development/project-layout.md#root-commands).
 

@@ -229,10 +229,13 @@ if (appId === undefined) {
   stage = 'finding the installed app';
   const installed = await sdb.shell('0 vd_applist');
   // Apps2Samsung can replace the package prefix while keeping the web app's Mauflix suffix.
+  // Firmwares list the launch ID as app_id or app_tizen_id.
   const appIds = [
     ...new Set(
       Array.from(
-        installed.matchAll(/^[- ]*app_id\s*=\s*([a-zA-Z0-9]{10}\.Mauflix)[ \t-]*\r?$/gm),
+        installed.matchAll(
+          /^[- ]*(?:app_id|app_tizen_id)\s*=\s*([a-zA-Z0-9]{10}\.Mauflix)[ \t-]*\r?$/gm
+        ),
         match => match[1]
       )
     ),

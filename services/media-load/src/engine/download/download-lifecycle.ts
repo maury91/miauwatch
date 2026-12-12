@@ -13,6 +13,7 @@ import {
   SPECULATIVE_CLAIMS,
   type Storage,
 } from '../../storage/types';
+import { isPieceInBitfield, pieceRangeOf } from '../download.utils';
 import type { EngineConfig } from '../engine-config';
 import { claimStartPriority } from '../torrent-priority';
 import { claimInput, type ClaimSelection } from './claim-selection';
@@ -333,7 +334,6 @@ export class DownloadLifecycle {
     const pad =
       this.config.getOrThrow('STORAGE_PAD_FILE_SIZES') && (layout.encryptionVersion ?? 2) !== 1;
     const onDisk = (length: number) => (pad && length > 0 ? paddedLength(length) : length);
-    let contentBytes = files.reduce((total, file) => total + onDisk(file?.length ?? 0), 0);
     // A sparse warmup writes only its windows and padding. Keep the whole-file estimate
     // for other owners, promotion, and filesystems that may allocate holes physically.
     if (
@@ -346,13 +346,47 @@ export class DownloadLifecycle {
           item.path === filePath && (item.kind !== claim.kind || item.ownerKey !== claim.ownerKey)
       )
     ) {
+      // The reservation is a target for the whole source (charged as the larger of it and what
+      // is on disk), so start from what the source already holds, unclaimed files and this
+      // file's earlier windows included, and add what the claimed files may still write.
+      const written = (target: (typeof layout.files)[number]) => {
+        const range = pieceRangeOf(layout.pieceLength, target.offset, target.length);
+        let verified = 0;
+        if (range)
+          for (let piece = range.first; piece <= range.last; piece++)
+            if (isPieceInBitfield(storage?.downloadedPieces, piece)) verified += 1;
+        return Math.min(target.length, verified * layout.pieceLength);
+      };
+      const padding = (target: (typeof layout.files)[number]) =>
+        onDisk(target.length) - target.length;
       const file = files[0]!;
+      const pieces = pieceRangeOf(layout.pieceLength, file.offset, file.length);
+      // The boundary allowance below covers the main range. Allow two more boundaries each for
+      // the optional header and tail. Padding is written when a file is first opened.
+      let pending = options.reservedBytes + 4 * layout.pieceLength;
+      if (!written(file)) pending += padding(file);
+      for (const other of files.slice(1))
+        pending += Math.max(0, onDisk(other!.length) - written(other!));
+      // The file's first and last pieces can open the files next to it. Their data stays within
+      // the boundary allowance; their padding does not.
+      if (pad && pieces) {
+        const sharesEdge = (other: (typeof layout.files)[number]) => {
+          const range = pieceRangeOf(layout.pieceLength, other.offset, other.length);
+          return (
+            !!range &&
+            [pieces.first, pieces.last].some(piece => range.first <= piece && piece <= range.last)
+          );
+        };
+        for (const other of layout.files)
+          if (!uniquePaths.includes(other.path) && sharesEdge(other) && !written(other))
+            pending += padding(other);
+      }
       const held = Math.max(0, (storage?.allocatedBytes ?? 0) - (storage?.remuxBytes ?? 0));
-      // The boundary allowance below covers the main range. Allow two more boundaries
-      // each for the optional header and tail. Keep already written data on a resume.
-      const payload = held + options.reservedBytes + 4 * layout.pieceLength;
-      contentBytes -= Math.max(0, file.length - payload);
+      const boundaries = layout.pieceLength * 2 * uniquePaths.length;
+      const pack = layout.files.reduce((total, item) => total + onDisk(item.length), 0);
+      return { bytes: Math.max(1, Math.min(pack, held + pending + boundaries)), known: true };
     }
+    const contentBytes = files.reduce((total, file) => total + onDisk(file?.length ?? 0), 0);
     const boundaryBytes = layout.pieceLength * 2 * uniquePaths.length;
     const packBytes = layout.files.reduce((total, file) => total + onDisk(file.length), 0);
     return {

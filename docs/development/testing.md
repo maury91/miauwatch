@@ -60,7 +60,7 @@ npm run test:e2e -- --initial-setup                   # the first-run setup flow
 To iterate on E2E tests, keep the stack running instead. `dev:mock` picks a free port and prints it:
 
 ```bash
-npm run dev:mock                     # start the E2E stack with hot reload (attached; -d detaches)
+npm run dev:mock -- -d               # start the E2E stack with hot reload, in the background
 npm -w backend-e2e run test:only     # run the API tests against it
 BACKEND_URL=http://localhost:<port> npm -w frontend run test:e2e -- --ui  # or the browser tests, in Playwright's UI
 npm run dev:mock:stop

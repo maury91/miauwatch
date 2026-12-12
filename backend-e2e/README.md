@@ -4,7 +4,7 @@ The E2E stack and the backend's API tests. It runs the real backend and services
 
 ```bash
 npm run test:e2e -- --backend-only          # from the repository root: start, test, tear down
-npm run dev:mock                            # or keep the stack running (-- -d to detach)
+npm run dev:mock -- -d                      # or keep the stack running in the background
 npm -w backend-e2e run test:only            # and test against it
 npm run dev:mock:stop
 ```
@@ -48,8 +48,8 @@ Both `env.sh dev` and `env.sh test` do this. If auth tests fail for missing cred
 Each run writes `logs/<date>_<time>.log`, and only the 10 newest are kept (`scripts/cleanup-logs.sh`). After a backend run, `env.sh` prints the server-side traces of failed requests. Container logs:
 
 ```bash
-docker compose -p miauwatch-tests -f docker/docker-compose.test.yml logs backend
-docker compose -p miauwatch-dev -f docker/docker-compose.dev.yml logs tmdb-mock
+docker compose -p miauwatch-tests -f backend-e2e/docker/docker-compose.test.yml logs backend
+docker compose -p miauwatch-dev -f backend-e2e/docker/docker-compose.dev.yml logs tmdb-mock
 ```
 
 In CI, a failed run uploads `e2e-test-logs` with the container logs and `admin-credentials.json`.

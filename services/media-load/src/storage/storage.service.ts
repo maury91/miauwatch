@@ -1426,9 +1426,14 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     let currentUsage = await this.storageRepository.getChargedStorageUsage();
     const requested = BigInt(additionalBytes);
     const reserve = preservePlaybackReserve ? this.playbackReserveBytes : 0n;
-    if (requested > this.maxStorageBytes) throw new Error('Insufficient storage capacity');
     if (currentUsage + requested + reserve <= this.maxStorageBytes) {
       return; // No cleanup needed
+    }
+    // Reject impossible admissions before evicting anything. Periodic cleanup has no target.
+    if (excludeSourceId !== undefined) {
+      const excluded = await this.storageRepository.getExcludedCharge(excludeSourceId);
+      if (excluded + requested + reserve > this.maxStorageBytes)
+        throw new Error('Insufficient storage capacity');
     }
 
     logger.warn(
