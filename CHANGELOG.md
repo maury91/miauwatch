@@ -21,6 +21,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Video conversion is automatic by default. If your device can't play a format such as 10-bit H.264 or H.265, Miauwatch looks for a comparable source in your language. If it needs to convert, it uses 720p when the server has enough CPU for that but can't manage 1080p. You can set Video conversion to Always or Never. Servers with “Convert H.265 to H.264” enabled keep converting in Always mode. Conversion can use multiple CPU threads and preserves frame rates up to 30 fps.
 - Releases whose names indicate an incompatible codec rank behind other options. Failed file inspections retry in the background, so the player can apply conversion when it learns the file needs it.
 - Continue watching and the show's details page follow the latest episode you moved on to, even if you only just opened it. Briefly revisiting an earlier episode leaves that choice in place. Leaving once the credits start counts as watched. For titles over five minutes, the last 90 seconds count too. If there's a post-credits scene, the completion point moves to the start of that scene or the last 90 seconds, whichever comes later.
+- With many open sessions, the server notices a struggling source sooner. Viewers watching the same file share one health check, and a session that has already switched source no longer gets a backup started for it.
 
 ### Home
 

@@ -1,7 +1,12 @@
+import { stat } from 'node:fs/promises';
+
 import type { ClaimRequest } from '@miauwatch/service-contracts';
 import type { Torrent } from 'webtorrent';
 
-import { paddedLength } from '../../chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
+import {
+  paddedLength,
+  storedFilePath,
+} from '../../chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
 import { ErrorWithStatus } from '../../lib/errors';
 import { logger } from '../../lib/logger';
 import type { StorageService } from '../../storage/storage.service';
@@ -357,16 +362,30 @@ export class DownloadLifecycle {
             if (isPieceInBitfield(storage?.downloadedPieces, piece)) verified += 1;
         return Math.min(target.length, verified * layout.pieceLength);
       };
-      const padding = (target: (typeof layout.files)[number]) =>
-        onDisk(target.length) - target.length;
+      // Padding is written when a file is first opened, and only then: a file stored while
+      // padding was off, or opened by nothing yet, is padded by this warmup. Its size on disk
+      // tells, whatever its pieces say.
+      const salt = layout.filenameSalt;
+      const key = this.config.getOrThrow('SOURCE_SECURITY_KEY');
+      const missingPadding = async (target: (typeof layout.files)[number]) => {
+        const padded = onDisk(target.length);
+        if (padded === target.length) return 0;
+        const size =
+          storage?.location && salt
+            ? await stat(storedFilePath(storage.location, target.path, key, salt)).then(
+                entry => entry.size,
+                () => 0
+              )
+            : 0;
+        return size >= padded ? 0 : padded - target.length;
+      };
       const file = files[0]!;
       const pieces = pieceRangeOf(layout.pieceLength, file.offset, file.length);
       // The boundary allowance below covers the main range. Allow two more boundaries each for
-      // the optional header and tail. Padding is written when a file is first opened.
-      let pending = options.reservedBytes + 4 * layout.pieceLength;
-      if (!written(file)) pending += padding(file);
+      // the optional header and tail.
+      let pending = options.reservedBytes + 4 * layout.pieceLength + (await missingPadding(file));
       for (const other of files.slice(1))
-        pending += Math.max(0, onDisk(other!.length) - written(other!));
+        pending += Math.max(0, other!.length - written(other!)) + (await missingPadding(other!));
       // The file's first and last pieces can open the files next to it. Their data stays within
       // the boundary allowance; their padding does not.
       if (pad && pieces) {
@@ -378,8 +397,8 @@ export class DownloadLifecycle {
           );
         };
         for (const other of layout.files)
-          if (!uniquePaths.includes(other.path) && sharesEdge(other) && !written(other))
-            pending += padding(other);
+          if (!uniquePaths.includes(other.path) && sharesEdge(other))
+            pending += await missingPadding(other);
       }
       const held = Math.max(0, (storage?.allocatedBytes ?? 0) - (storage?.remuxBytes ?? 0));
       const boundaries = layout.pieceLength * 2 * uniquePaths.length;

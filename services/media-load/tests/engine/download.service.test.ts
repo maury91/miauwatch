@@ -1,7 +1,14 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { Torrent } from 'webtorrent';
 
+import EncryptedChunkStore, {
+  paddedLength,
+  storedFilePath,
+} from '../../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
 import { ErrorWithStatus } from '../../src/lib/errors';
 import { logger } from '../../src/lib/logger';
 import type { StorageService } from '../../src/storage/storage.service';
@@ -2503,6 +2510,78 @@ describe('DownloadService', () => {
           layout
         );
         expect(bytes).toBeLessThan(2 * GB + 64 * MB);
+      });
+
+      describe('padding on disk', () => {
+        // 4 GiB + 1 byte pads to 4 GiB + 64 MiB
+        const movie = { path: 'movie.mkv', offset: 0, length: 4 * GB + 1 };
+        const layout = {
+          pieceLength: MB,
+          encryptionVersion: 2,
+          filenameSalt: 'name-salt',
+          contentSalt: 'content-salt',
+          files: [movie],
+        } as EncryptedStorageLayout;
+        let location: string;
+        beforeEach(() => {
+          location = mkdtempSync(join(tmpdir(), 'reservation-'));
+        });
+        afterEach(() => rmSync(location, { recursive: true, force: true }));
+
+        const reserve = async (downloadedPieces: Uint8Array) => {
+          const { service, configService, mockStorageService } = setupTest();
+          configService.set('STORAGE_PAD_FILE_SIZES', true);
+          mockStorageService.getAllocationMode.mockReturnValue('sparse');
+          const lifecycle = (service as unknown as Record<string, unknown>).lifecycle as {
+            getSelectedFilesReservation(...args: unknown[]): Promise<{ bytes: number }>;
+          };
+          const { bytes } = await lifecycle.getSelectedFilesReservation(
+            target({ id: 12, size: movie.length }),
+            'movie.mkv',
+            { kind: 'warmup', ownerKey: 'lease-a', rangeEnd: 32 * MB },
+            { reservedBytes: 32 * MB },
+            { location, allocatedBytes: 0, remuxBytes: 0, downloadedPieces } as Storage,
+            layout
+          );
+          return bytes;
+        };
+        const fileOnDisk = () =>
+          storedFilePath(
+            location,
+            movie.path,
+            testConfig().getOrThrow('SOURCE_SECURITY_KEY'),
+            'name-salt'
+          );
+        const padding = paddedLength(movie.length) - movie.length;
+
+        it('finds the file where the store keeps it', () => {
+          const store = new EncryptedChunkStore(MB, {
+            path: location,
+            files: [{ ...movie }],
+            encryptionKey: testConfig().getOrThrow('SOURCE_SECURITY_KEY'),
+            encryptionVersion: 2,
+            filenameSalt: 'name-salt',
+            contentSalt: 'content-salt',
+          });
+          expect((store as unknown as { files: Array<{ path: string }> }).files[0]!.path).toBe(
+            fileOnDisk()
+          );
+        });
+
+        it('reserves the padding of a file stored while padding was off', async () => {
+          // Its first window is verified, but the file on disk stops at the data
+          writeFileSync(fileOnDisk(), '');
+          truncateSync(fileOnDisk(), 32 * MB);
+          const bytes = await reserve(new Uint8Array([0xff, 0xff, 0xff, 0xff]));
+          expect(bytes).toBeGreaterThanOrEqual(32 * MB + padding);
+        });
+
+        it('leaves out padding the file already has, even before any piece is verified', async () => {
+          writeFileSync(fileOnDisk(), '');
+          truncateSync(fileOnDisk(), paddedLength(movie.length));
+          const bytes = await reserve(new Uint8Array(0));
+          expect(bytes).toBeLessThan(padding);
+        });
       });
 
       it('reserves its windows on top of the unclaimed data the source already holds', async () => {

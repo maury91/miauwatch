@@ -451,7 +451,11 @@ describe('SeekThumbnailService with mpv', () => {
       const giveUp = new AbortController();
       const first = outcome(service.thumbnail(target, 10, giveUp.signal));
       // Give up once mpv is starting, not after a fixed delay a slow runner may not reach it in
-      while (spawn.mock.calls.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
+      const deadline = Date.now() + 2_000;
+      while (spawn.mock.calls.length === 0) {
+        if (Date.now() > deadline) throw new Error('mpv was never started');
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
       giveUp.abort();
 
       expect(await first).toBe('rejected');

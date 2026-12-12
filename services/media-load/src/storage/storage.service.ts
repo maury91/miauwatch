@@ -77,8 +77,12 @@ const FILESYSTEM_HEADROOM_BYTES = 256n * 1024n * 1024n;
 async function getFilesystemCapacity(downloadPath: string) {
   const filesystem: Awaited<ReturnType<typeof statfs>> & { frsize?: number } =
     await statfs(downloadPath);
-  // Block counts use the fundamental block size. Docker Desktop mounts can report a larger I/O size.
-  const blockSize = BigInt(filesystem.frsize || filesystem.bsize);
+  // Block counts use the fundamental block size. Docker Desktop mounts can report a larger I/O size
+  // (`bsize`), which would overstate free space, so a runtime without `frsize` (Bun before 1.4)
+  // must not guess.
+  if (!filesystem.frsize)
+    throw new Error('statfs reports no fundamental block size (frsize): run on Bun 1.4 or later');
+  const blockSize = BigInt(filesystem.frsize);
   return {
     totalBytes: BigInt(filesystem.blocks) * blockSize,
     freeBytes: BigInt(filesystem.bavail) * blockSize,
