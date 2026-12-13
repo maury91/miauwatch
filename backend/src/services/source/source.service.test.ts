@@ -731,6 +731,21 @@ describe('SourceService', () => {
       expect(releases).toHaveBeenCalledTimes(1);
     });
 
+    it('skips weak swarm discovery only while the local file can play', async () => {
+      const { search, releases, episodeSources } = setupEpisodeTest(true);
+      const match = {
+        episodeId: 5,
+        sourceId: 11,
+        matchKind: 'single',
+        source: { id: 11, broadcasters: 0 },
+      };
+      episodeSources.findByEpisodeId.mockReset().mockResolvedValue([match]);
+      expect(await search({ locallyPlayable: async () => true })).toEqual([match]);
+      expect(releases).not.toHaveBeenCalled();
+      await search({ locallyPlayable: async () => false });
+      expect(releases).toHaveBeenCalledTimes(1);
+    });
+
     it('searches again when every stored match is weak, at most every six hours', async () => {
       const { search, releases, episodeSources } = setupEpisodeTest(true);
       episodeSources.findByEpisodeId

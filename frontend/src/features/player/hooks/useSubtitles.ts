@@ -116,7 +116,21 @@ interface SubtitlesOptions {
   preferredLanguage?: string;
   /** Turn a track in `preferredLanguage` on when nothing is remembered for the title. */
   autoEnable?: boolean;
+  /**
+   * The subtitle language the viewer chose for the show (null: turned off), undefined while they
+   * chose none. It wins over the title's own remembered choice, which is restored (its file and
+   * offset) only when it agrees.
+   */
+  showLanguage?: string | null;
 }
+
+/** Whether a title's remembered subtitles agree with the show's choice (null: turned off). */
+const agreesWith = (remembered: MediaSubtitles, showLanguage: string | null | undefined) =>
+  showLanguage === undefined ||
+  (showLanguage === null
+    ? remembered.selectedFileId === null
+    : remembered.selectedFileId !== null &&
+      mediaLanguage(remembered.language) === mediaLanguage(showLanguage));
 
 /**
  * Subtitle search, choice and timing for the current session: restores the remembered choice
@@ -137,6 +151,7 @@ export function useSubtitles({
   audioTrackIndex,
   preferredLanguage,
   autoEnable = false,
+  showLanguage,
 }: SubtitlesOptions) {
   const [searchSubtitles] = useSearchSubtitlesMutation();
   const rememberedSubtitles = useRef<MediaSubtitles | null>(readMediaSubtitles(storageKey));
@@ -343,10 +358,16 @@ export function useSubtitles({
   preferredLanguageRef.current = preferredLanguage ?? (navigator.language.split('-')[0] || 'en');
   const autoEnableRef = useRef(autoEnable);
   autoEnableRef.current = autoEnable;
+  const showLanguageRef = useRef(showLanguage);
+  showLanguageRef.current = showLanguage;
 
   useEffect(() => {
     if (!session || sessionStorageKey.current !== storageKey) return;
-    rememberedSubtitles.current = readMediaSubtitles(storageKey);
+    const stored = readMediaSubtitles(storageKey);
+    // A title remembered otherwise than the show's latest choice follows the show (the record
+    // stays, until the viewer picks here): `autoEnable` and `preferredLanguage` carry it.
+    rememberedSubtitles.current =
+      stored && agreesWith(stored, showLanguageRef.current) ? stored : null;
     const remembered = rememberedSubtitles.current;
     const saved = resumeRef.current;
     if (remembered && saved && saved.state !== 'completed' && saved.positionSeconds > 5)

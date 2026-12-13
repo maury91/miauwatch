@@ -66,12 +66,16 @@ export interface NextEpisodePrefetchRequest {
 
 export interface NextEpisodePrefetchDependencies {
   sessions: {
-    /** The source the episode is downloading on, so its session opens on it. */
+    /**
+     * The source the episode is downloading on, so its session opens on it; `settledFor`, the
+     * preferences it was found to play with as it is (or with nothing better to switch to).
+     */
     notePrefetched(
       userId: string,
       playableKey: string,
       sourceId: number,
-      conversionSettled?: boolean
+      audioLanguage?: string,
+      settledFor?: PrefetchPreferences
     ): void;
     /** The source a session would play instead of converting `target`; null when it stays. */
     conversionFreeAhead?(
@@ -117,6 +121,16 @@ interface DownloadSlot {
    */
   claimedAt: number;
 }
+
+/**
+ * What looking for a source that plays without conversion came to: `kept` the file (it plays as
+ * it is, or nothing does better), `switched` to another, or `incomplete` when looking or switching
+ * failed, so the session or a later prefetch looks again.
+ */
+type ConversionOutcome =
+  | { state: 'incomplete' }
+  | { state: 'kept' }
+  | { state: 'switched'; target: PlaybackTarget };
 
 interface PrefetchJob {
   key: string;
@@ -240,11 +254,14 @@ export class NextEpisodePrefetchService {
     let known = await this.prepareFile(job, target);
     if (!this.current(job)) return;
     let hasAudioLanguage: boolean | undefined;
+    /** Looking for the language failed somewhere: asking again looks again. */
+    let languageIncomplete = false;
     if (language) {
       // The file's own probe decides: a season pack's languages merge every episode's.
       hasAudioLanguage = !!known && audioVerdict(probedLanguages(known).audio, language) === 'has';
       if (!hasAudioLanguage) {
-        const found = await this.findLanguage(job, target, language);
+        const { found, incomplete } = await this.findLanguage(job, target, language);
+        languageIncomplete = incomplete;
         if (!this.current(job)) return;
         if (found && found !== target) {
           target = found;
@@ -255,38 +272,53 @@ export class NextEpisodePrefetchService {
       }
     }
     // Unprobed, nothing was decided: the session decides once the streams are known.
-    const standIn = known ? await this.avoidConversion(job, target) : null;
+    const conversion = known ? await this.avoidConversion(job, target) : null;
     if (!this.current(job)) return;
-    if (standIn) {
-      target = standIn;
+    if (conversion?.state === 'switched') {
+      target = conversion.target;
       known = await this.prepareFile(job, target);
       if (!this.current(job)) return;
       if (language)
         hasAudioLanguage =
           !!known && audioVerdict(probedLanguages(known).audio, language) === 'has';
     }
-    // Probed, the session opens on it without looking again for a source that converts less.
-    if (known)
-      this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id, true);
+    // Only a file kept as it is was settled: a stand-in's own delivery is checked by the session
+    // that plays it (it may not play as it is either), and an incomplete search is made again.
+    if (conversion?.state === 'kept')
+      this.deps.sessions.notePrefetched(
+        job.userId,
+        job.playableKey,
+        target.source.id,
+        job.preferences.audioLanguage,
+        job.preferences
+      );
     this.emit(job, {
       state: 'ready',
       sourceId: target.source.id,
       ...(language ? { hasAudioLanguage } : {}),
     });
+    // Not kept either: asking again for the episode finishes the search (the download stays).
+    if (
+      (conversion?.state === 'incomplete' || languageIncomplete) &&
+      this.jobs.get(job.key) === job
+    )
+      this.jobs.delete(job.key);
   }
 
   /**
    * A source with the viewer's language, downloading instead of `target`; null when none is
-   * found, or when looking or switching fails (the download under way stays).
+   * found, or when looking or switching fails (the download under way stays). `incomplete` when
+   * the look itself failed (not when it found nothing), so a later request looks again.
    */
   private async findLanguage(
     job: PrefetchJob,
     target: PlaybackTarget,
     language: string
-  ): Promise<PlaybackTarget | null> {
+  ): Promise<{ found: PlaybackTarget | null; incomplete: boolean }> {
+    let incomplete = false;
     try {
       const hunt = this.deps.audioHunt;
-      if (!hunt) return null;
+      if (!hunt) return { found: null, incomplete };
       const huntFor = () =>
         hunt.hunt({
           key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
@@ -311,34 +343,35 @@ export class NextEpisodePrefetchService {
             return false;
           });
         if (searched && this.current(job)) found = await huntFor();
+        incomplete = !searched;
       }
-      if (!found || !this.current(job)) return null;
-      if (found.id === target.source.id) return target;
+      if (!found || !this.current(job)) return { found: null, incomplete };
+      if (found.id === target.source.id) return { found: target, incomplete };
       const switched = await this.switchTo(job, found.id);
       if (switched)
         logger.info(
           'NextEpisodePrefetch',
           `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
         );
-      return switched;
+      return { found: switched, incomplete: incomplete || !switched };
     } catch (error) {
       logger.warn(
         'NextEpisodePrefetch',
         `${job.playableKey}: looking for ${language} audio failed; keeping ${target.source.id}`,
         error
       );
-      return null;
+      return { found: null, incomplete: true };
     }
   }
 
   /**
-   * The source the viewer's session would play instead of converting `target`, downloading
-   * instead of it; null when `target` stays.
+   * Look for the source the viewer's session would play instead of converting `target`, and
+   * download it instead; see `ConversionOutcome`.
    */
   private async avoidConversion(
     job: PrefetchJob,
     target: PlaybackTarget
-  ): Promise<PlaybackTarget | null> {
+  ): Promise<ConversionOutcome> {
     try {
       // A TV version being built keeps the file: it is recorded once asked for.
       await job.remuxAsked;
@@ -347,21 +380,28 @@ export class NextEpisodePrefetchService {
         target,
         job.preferences
       );
-      if (!standIn || !this.current(job)) return null;
+      if (!standIn) return { state: 'kept' };
+      if (!this.current(job)) return { state: 'incomplete' };
       const switched = await this.switchTo(job, standIn.sourceId);
-      if (switched)
+      if (!switched) {
         logger.info(
           'NextEpisodePrefetch',
-          `${job.playableKey}: source ${target.source.id} needs conversion; downloading ${standIn.sourceId} instead`
+          `${job.playableKey}: source ${standIn.sourceId} plays without conversion but could not be downloaded; keeping ${target.source.id} for now`
         );
-      return switched;
+        return { state: 'incomplete' };
+      }
+      logger.info(
+        'NextEpisodePrefetch',
+        `${job.playableKey}: source ${target.source.id} needs conversion; downloading ${standIn.sourceId} instead`
+      );
+      return { state: 'switched', target: switched };
     } catch (error) {
       logger.warn(
         'NextEpisodePrefetch',
-        `${job.playableKey}: looking for a source that plays as it is failed; keeping ${target.source.id}`,
+        `${job.playableKey}: looking for a source that plays as it is failed; keeping ${target.source.id} for now`,
         error
       );
-      return null;
+      return { state: 'incomplete' };
     }
   }
 
@@ -488,7 +528,12 @@ export class NextEpisodePrefetchService {
       slot.downloading = target;
       job.admitted = target;
       // The episode's session opens on what is downloading, whichever job admitted it.
-      this.deps.sessions.notePrefetched(job.userId, job.playableKey, target.source.id);
+      this.deps.sessions.notePrefetched(
+        job.userId,
+        job.playableKey,
+        target.source.id,
+        job.preferences.audioLanguage
+      );
       for (const sourceId of [...slot.claimed])
         if (sourceId !== target.source.id) await release(sourceId);
       if (!this.current(job)) return false;

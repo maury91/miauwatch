@@ -17,9 +17,11 @@ const setupTest = () => {
     expiresAt: new Date(Date.now() + 60_000),
   };
   const playbackSessionService = {
+    prebufferTarget: jest.fn(),
     verify: jest.fn().mockResolvedValue(grant),
     reportStreamStage: jest.fn(),
     noteStreamRequested: jest.fn(),
+    noteStreamFile: jest.fn(),
   };
   const streamService = {
     getSourceById: jest.fn(),
@@ -56,6 +58,32 @@ const setupTest = () => {
     grant,
   };
 };
+
+describe('TV prebuffer', () => {
+  it('reads the verified file speculatively until a playback grant takes over', async () => {
+    const { app, mediaLoadClient, playbackSessionService, source, grant } = setupTest();
+    playbackSessionService.prebufferTarget.mockReturnValueOnce({
+      ...grant,
+      filePath: source.filePath,
+    });
+    mediaLoadClient.streamFile.mockImplementation(
+      async () => new Response('data', { status: 206 })
+    );
+    const headers = { range: 'bytes=0-3' };
+    expect((await app.request('/' + token, { headers })).status).toBe(206);
+    expect(mediaLoadClient.streamFile).toHaveBeenLastCalledWith(source, headers.range, true);
+    expect(playbackSessionService.noteStreamRequested).not.toHaveBeenCalled();
+    expect((await app.request('/' + token, { headers })).status).toBe(206);
+    expect(mediaLoadClient.streamFile).toHaveBeenLastCalledWith(source, headers.range);
+    expect(playbackSessionService.noteStreamRequested).toHaveBeenCalledWith(token);
+  });
+  it('rejects a changed file before reading any bytes', async () => {
+    const { app, mediaLoadClient, playbackSessionService, grant } = setupTest();
+    playbackSessionService.prebufferTarget.mockReturnValue({ ...grant, filePath: 'different.mkv' });
+    expect((await app.request('/' + token)).status).toBe(403);
+    expect(mediaLoadClient.streamFile).not.toHaveBeenCalled();
+  });
+});
 
 describe('direct streaming errors', () => {
   it.each([

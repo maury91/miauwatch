@@ -236,8 +236,14 @@ export interface RemuxRequest {
  * watched after.
  */
 export class TvRemuxService {
-  /** Prefetched files waiting for their download to finish, with the next check. */
-  private readonly waiting = new Map<string, ReturnType<typeof setTimeout> | null>();
+  /**
+   * Prefetched files whose remux is being asked for: the first try (which joined calls wait for)
+   * and the next one's timer.
+   */
+  private readonly waiting = new Map<
+    string,
+    { tried: Promise<void>; timer: ReturnType<typeof setTimeout> | null }
+  >();
   /** The last recording of each file's TV version: the next one waits for it. */
   private readonly recordings = new Map<string, Promise<void>>();
   private closed = false;
@@ -396,13 +402,19 @@ export class TvRemuxService {
    * Queue a prefetched next episode's remux, if it needs one, while it still downloads:
    * media-load runs it as soon as the file is complete, so it plays natively when the viewer
    * gets to it. A probe or request that fails is tried again every minute for three hours.
-   * Resolves once the first try is over (recorded when it asked); never rejects.
+   * Resolves once the first try is over (recorded when it asked), for a call joining one under
+   * way too; never rejects.
    */
   requestAhead(target: PlaybackTarget): Promise<void> {
     const key = `${target.source.id}:${target.filePath}`;
-    if (this.waiting.has(key)) return Promise.resolve();
+    const joined = this.waiting.get(key);
+    if (joined) return joined.tried;
     let firstTry!: () => void;
     const tried = new Promise<void>(resolve => (firstTry = resolve));
+    const entry: { tried: Promise<void>; timer: ReturnType<typeof setTimeout> | null } = {
+      tried,
+      timer: null,
+    };
     let polls = 0;
     const check = async (): Promise<boolean> => {
       const probe = await this.audio.probeFile(target);
@@ -420,15 +432,14 @@ export class TvRemuxService {
         .then(done => {
           firstTry();
           if (done || this.closed) {
-            this.waiting.delete(key);
+            if (this.waiting.get(key) === entry) this.waiting.delete(key);
             return;
           }
-          const timer = setTimeout(run, DOWNLOAD_POLL_MS);
-          timer.unref?.();
-          this.waiting.set(key, timer);
+          entry.timer = setTimeout(run, DOWNLOAD_POLL_MS);
+          entry.timer.unref?.();
         });
     };
-    this.waiting.set(key, null);
+    this.waiting.set(key, entry);
     run();
     return tried;
   }
@@ -447,7 +458,7 @@ export class TvRemuxService {
 
   close(): void {
     this.closed = true;
-    for (const timer of this.waiting.values()) if (timer) clearTimeout(timer);
+    for (const { timer } of this.waiting.values()) if (timer) clearTimeout(timer);
     this.waiting.clear();
   }
 }

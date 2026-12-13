@@ -208,6 +208,26 @@ describe('TvRemuxService', () => {
     }
   });
 
+  it('makes a call joining a prefetch remux under way wait for its first request', async () => {
+    const { service, mediaLoad } = setupTest();
+    let answer!: () => void;
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    mediaLoad.requestRemux.mockImplementationOnce(async (_target, plan, priority) => {
+      await answered;
+      return { state: 'queued', priority, durationSeconds: plan.durationSeconds };
+    });
+    let joinedDone = false;
+    const first = service.requestAhead(target);
+    const joined = service.requestAhead(target).then(() => (joinedDone = true));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(mediaLoad.requestRemux).toHaveBeenCalledTimes(1);
+    expect(joinedDone).toBe(false);
+    answer();
+    await Promise.all([first, joined]);
+    expect(joinedDone).toBe(true);
+    service.close();
+  });
+
   it('asks again later for a prefetched episode whose remux request failed', async () => {
     jest.useFakeTimers();
     try {

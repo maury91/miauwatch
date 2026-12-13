@@ -22,7 +22,7 @@ import {
 import type { SourceService } from '@services/source/source.service';
 import { isUsableSource } from '@services/source/source-availability.service';
 import type { SourceHealthService } from '@services/source/source-health.service';
-import { isVideoFile, mainVideoPath } from '@services/source/video-files';
+import { containsPlayableVideo, isVideoFile, mainVideoPath } from '@services/source/video-files';
 import {
   likelyHasAudio,
   madeForOtherLanguage,
@@ -75,6 +75,8 @@ export interface PreparedPlayable {
   warmup: PreloadWarmupSnapshot;
   /** Sources were found, but every one is known to hold no playable video. */
   exhausted?: boolean;
+  /** Verified local data for this exact file, independent of the speculative warmup slot. */
+  localStart?: 'complete' | 'opening';
   /** Sources were found, but none fits in storage, even after freeing what can be freed. */
   noRoom?: boolean;
   /** The source's file could not be checked now (an error, not a verdict): it is not ruled out. */
@@ -89,7 +91,7 @@ export interface SourceAttempt {
 }
 
 export interface PreparationOptions {
-  through: 'catalog' | 'metadata' | 'sources' | 'warm';
+  through: 'catalog' | 'local' | 'metadata' | 'sources' | 'warm';
   preferences: PlaybackPreferences;
   workClass: 'background' | 'interactive';
   ownerKey?: string;
@@ -147,7 +149,12 @@ export interface PlayablePreparationServiceOptions {
 }
 
 /** Stored copies, and whether a playback has room (an engine without the check skips it). */
-type PreparationStorage = Partial<Pick<MediaLoadClientService, 'isFileComplete' | 'playbackFits'>> &
+type PreparationStorage = Partial<
+  Pick<
+    MediaLoadClientService,
+    'getWarmupTargetBytes' | 'isFileComplete' | 'isRangeVerified' | 'playbackFits'
+  >
+> &
   Pick<MediaLoadClientService, 'getStorageStates'>;
 
 /** Shared inline preparation seam for focus, details, and Watch. */
@@ -213,22 +220,25 @@ export class PlayablePreparationService {
     const pickable = (source: ContentSource) =>
       isUsableSource(source) && filterVideoCodecSources([source], options.preferences).length > 0;
     /** Every eligible source: the fallbacks when the viewer's choice turns out unplayable. */
-    let eligible = await this.sourceService
-      .getSourcesForMovieWithOnDemandSearch(
-        {
-          id: media.local.id,
-          mediaId: media.local.mediaId,
-          releaseDate: media.local.releaseDate,
-          imdbId: media.local.imdbId,
-          title: media.local.title,
-          contentDirectoriesSearched: media.local.contentDirectoriesSearched,
-        },
-        options.workClass === 'interactive' ? 3_000 : 500,
-        options.preferences.audioLanguage,
-        // A batch with nothing this client can play waits for the next one
-        found => avoid(found).some(pickable)
-      )
-      .then(avoid);
+    let eligible =
+      options.through === 'local'
+        ? avoid(await this.sourceService.getSourcesForMovie(media.local.id))
+        : await this.sourceService
+            .getSourcesForMovieWithOnDemandSearch(
+              {
+                id: media.local.id,
+                mediaId: media.local.mediaId,
+                releaseDate: media.local.releaseDate,
+                imdbId: media.local.imdbId,
+                title: media.local.title,
+                contentDirectoriesSearched: media.local.contentDirectoriesSearched,
+              },
+              options.workClass === 'interactive' ? 3_000 : 500,
+              options.preferences.audioLanguage,
+              // A batch with nothing this client can play waits for the next one
+              found => avoid(found).some(pickable)
+            )
+            .then(avoid);
     this.throwIfAborted(options.signal);
     if (!eligible.length) {
       return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
@@ -249,7 +259,7 @@ export class PlayablePreparationService {
       if (!eligible.some(isUsableSource)) return withoutRoomResult(playable);
     }
     let sources = chosen(eligible, options.sourceId, undefined, pickable);
-    if (!sources.some(source => source.hasVideo === true)) {
+    if (options.through !== 'local' && !sources.some(source => source.hasVideo === true)) {
       // Nothing verified yet: check the candidates in the background, well before Watch.
       this.sourceService.requestMovieVerification(media.local.id, 10);
     }
@@ -279,7 +289,8 @@ export class PlayablePreparationService {
       bitrate,
       complete
     );
-    const slot = options.through === 'warm' ? this.warmup?.getState?.() : null;
+    const slot =
+      options.through === 'warm' || options.through === 'local' ? this.warmup?.getState?.() : null;
     const warmSourceId =
       slot?.playableKey === playableKey(playable) &&
       (slot.state === 'ready' || slot.state === 'warming')
@@ -288,6 +299,27 @@ export class PlayablePreparationService {
     const usableSource =
       localSource ??
       this.select(sources, options.preferences, true, bitrate, complete, warmSourceId);
+    if (options.through === 'local') {
+      if (usableSource) {
+        const file = await this.movieFile(usableSource);
+        const stored = complete.has(usableSource.id);
+        if (
+          file?.playable &&
+          (stored ||
+            (!options.resumeFraction && (await this.openingVerified(usableSource.id, file))))
+        ) {
+          return {
+            playable,
+            source: usableSource,
+            target: { source: usableSource, filePath: file.path, matchKind: 'movie' },
+            state: 'ready',
+            localStart: stored ? 'complete' : 'opening',
+            warmup: emptyWarmup('ready'),
+          };
+        }
+      }
+      return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
+    }
     if (options.through === 'sources') {
       const source =
         usableSource ?? this.select(sources, options.preferences, false, bitrate, complete);
@@ -381,14 +413,60 @@ export class PlayablePreparationService {
       return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
     if (options.through === 'catalog')
       return { playable, source: null, target: null, state: 'metadata', warmup: emptyWarmup() };
-    await this.mediaService.markShowAsWatching(show.local.id);
-    const season = await this.mediaService.getSeason(playable.showMediaId, playable.seasonNumber);
+    const [season] = await Promise.all([
+      this.mediaService.getSeason(playable.showMediaId, playable.seasonNumber),
+      options.through !== 'local' ? this.mediaService.markShowAsWatching(show.local.id) : undefined,
+    ]);
     this.throwIfAborted(options.signal);
     const episode = season?.episodes.find(item => item.episodeNumber === playable.episodeNumber);
     if (!episode)
       return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
 
+    const activating =
+      options.through === 'warm' && options.workClass === 'interactive' && !options.resolveOnly;
+    const eligibleMatch = (match: EpisodeSource) =>
+      !!match.videoFilePath &&
+      !options.avoidSourceIds?.includes(match.source.id) &&
+      (options.acceptSource?.(match.source) ?? true) &&
+      filterVideoCodecSources([match.source], options.preferences).length > 0;
+    let local: Map<number, EpisodeSource> | undefined;
+    const verifiedOpenings = new Set<EpisodeSource>();
+    const hasOpening = async (match: EpisodeSource, file: PlayedFile) => {
+      if (options.resumeFraction) return false;
+      if (verifiedOpenings.has(match)) return true;
+      if (!(await this.openingVerified(match.source.id, file))) return false;
+      verifiedOpenings.add(match);
+      return true;
+    };
     const matches = await this.sourceService.getSourcesForEpisodeWithOnDemandSearch({
+      ...(options.through === 'local' ? { localOnly: true } : {}),
+      locallyPlayable:
+        options.through === 'warm' && !options.resolveOnly
+          ? async candidates => {
+              const usable = candidates.filter(
+                match => eligibleMatch(match) && isUsableSource(match.source)
+              );
+              const stored = await this.storedEpisodeMatches(usable);
+              const complete =
+                options.sourceId !== undefined ? stored.has(options.sourceId) : stored.size > 0;
+              if (!complete) {
+                const slot = this.warmup?.getState?.();
+                const focused =
+                  slot?.playableKey === playableKey(playable) ? slot.sourceId : undefined;
+                const ahead = usable.find(match =>
+                  options.sourceId !== undefined
+                    ? match.source.id === options.sourceId
+                    : options.preferSourceIds?.includes(match.source.id) ||
+                      focused === match.source.id
+                );
+                if (!ahead || this.hasFailed(ahead.source.id)) return false;
+                const file = (await this.episodeFiles([ahead]))(ahead.source);
+                if (!file?.playable || !(await hasOpening(ahead, file))) return false;
+              }
+              local = stored;
+              return true;
+            }
+          : undefined,
       episodeId: episode.id,
       showMediaId: show.local.mediaId,
       showTitle: show.local.name,
@@ -408,13 +486,7 @@ export class PlayablePreparationService {
     });
     this.throwIfAborted(options.signal);
     /** Every eligible match: the fallbacks when the viewer's choice turns out unplayable. */
-    const eligible = matches.filter(
-      match =>
-        match.videoFilePath &&
-        !options.avoidSourceIds?.includes(match.source.id) &&
-        (options.acceptSource?.(match.source) ?? true) &&
-        filterVideoCodecSources([match.source], options.preferences).length
-    );
+    const eligible = matches.filter(eligibleMatch);
     if (eligible.length && !eligible.some(match => isUsableSource(match.source)))
       return exhausted(playable);
     if (options.through === 'warm' && eligible.length) {
@@ -442,9 +514,11 @@ export class PlayablePreparationService {
       match => isUsableSource(match.source)
     );
     // A downloaded episode plays first, even if its swarm was judged failed: the file is here.
-    const storedMatches = await this.storedEpisodeMatches(
-      eligible.filter(match => match.matchKind === 'single' && isUsableSource(match.source))
-    );
+    const storedMatches =
+      local ??
+      (await this.storedEpisodeMatches(
+        eligible.filter(match => match.matchKind === 'single' && isUsableSource(match.source))
+      ));
     const stored = new Set(storedMatches.keys());
     const runtimeMinutes = show.local.episodeRuntime;
     // Each source is measured by the file it would play: its stored one, else its first single
@@ -543,6 +617,24 @@ export class PlayablePreparationService {
         options,
         stored
       );
+      // A verified file already has a resolved torrent path. Adopt it without adding or
+      // pausing a torrent in the speculative slot. Session admission and promotion still run.
+      if ((activating || options.through === 'local') && match.matchKind === 'single') {
+        const file = (await this.episodeFiles([match]))(selected);
+        if (file?.playable && (match === storedMatch || (await hasOpening(match, file)))) {
+          this.throwIfAborted(options.signal);
+          return {
+            playable,
+            source: selected,
+            target: { ...target, filePath: file.path },
+            state: 'ready',
+            localStart: match === storedMatch ? 'complete' : 'opening',
+            warmup: emptyWarmup('ready'),
+          };
+        }
+      }
+      if (options.through === 'local')
+        return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
       const result = await this.finish(playable, selected, options, async () =>
         this.targets ? this.targets.forEpisode(match) : target
       );
@@ -891,9 +983,19 @@ export class PlayablePreparationService {
     let played = this.episodeFileSizeCache.get(key);
     if (played === undefined) {
       try {
-        const files = (await parseTorrent(source.file)).files ?? [];
+        const torrent = await parseTorrent(source.file);
+        const files = torrent.files ?? [];
         const path = mainVideoPath(files);
-        played = playedFile(files.find(file => file.path === path));
+        const file = files.find(item => item.path === path);
+        played = file
+          ? {
+              path: file.path,
+              length: file.length,
+              offset: file.offset,
+              pieceLength: torrent.pieceLength,
+              playable: containsPlayableVideo(files),
+            }
+          : null;
       } catch {
         played = null;
       }
@@ -902,6 +1004,26 @@ export class PlayablePreparationService {
       this.episodeFileSizeCache.set(key, played);
     }
     return played;
+  }
+
+  /** Check the opening buffer and the final piece (container indexes can live at EOF). */
+  private async openingVerified(sourceId: number, file: PlayedFile): Promise<boolean> {
+    const { offset, pieceLength, length, path } = file;
+    if (!this.storage?.isRangeVerified || offset === undefined || !pieceLength || length <= 0)
+      return false;
+    const first = Math.floor(offset / pieceLength);
+    const last = Math.floor((offset + length - 1) / pieceLength);
+    const buffer = this.storage.getWarmupTargetBytes?.() ?? 64 * 1024 * 1024;
+    if (!(buffer > 0)) return false;
+    const end = Math.floor((offset + Math.min(length, buffer) - 1) / pieceLength);
+    try {
+      return (
+        (await this.storage.isRangeVerified(sourceId, path, first, end)) &&
+        (end === last || (await this.storage.isRangeVerified(sourceId, path, last, last)))
+      );
+    } catch {
+      return false;
+    }
   }
 
   private async episodeFileSizes(matches: EpisodeSource[]): Promise<PlayedSize> {
@@ -924,7 +1046,8 @@ export class PlayablePreparationService {
       let entry = this.episodeFileSizeCache.get(key);
       if (entry === undefined && match.source.file) {
         try {
-          const files = (await parseTorrent(match.source.file)).files ?? [];
+          const torrent = await parseTorrent(match.source.file);
+          const files = torrent.files ?? [];
           const videos = files.filter(file => isVideoFile(file.path));
           const exact = match.videoFilePath
             ? files.find(item => item.path === match.videoFilePath)
@@ -938,7 +1061,15 @@ export class PlayablePreparationService {
             : videos.length === 1
               ? videos[0]
               : undefined;
-          entry = file ? { ...playedFile(file)!, onlyVideo: videos.length === 1 } : null;
+          entry = file
+            ? {
+                ...playedFile(file)!,
+                playable: isVideoFile(file.path) && containsPlayableVideo(files),
+                offset: file.offset,
+                pieceLength: torrent.pieceLength,
+                onlyVideo: videos.length === 1,
+              }
+            : null;
         } catch {
           entry = null;
         }
@@ -962,6 +1093,9 @@ interface PlayedFile {
   length: number;
   /** The torrent holds no other video: its completion is this file's. */
   onlyVideo?: boolean;
+  playable?: boolean;
+  offset?: number;
+  pieceLength?: number;
 }
 
 const playedFile = (file?: { path: string; length: number }): PlayedFile | null =>

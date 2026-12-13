@@ -189,10 +189,10 @@ export class RemuxService {
     const record = this.deps.repository.find(sourceId, filePath)!;
     const job = this.job;
     if (job?.record.id === record.id) {
-      if (priority === 'watching') {
-        job.record.priority = 'watching';
-        if (job.child?.pid) this.renice(job.child.pid, WATCHING_NICE);
-      }
+      // The stored priority only rises: the running job ranks as it does now, so a queued remux
+      // of a priority it was promoted past does not stop it.
+      job.record.priority = record.priority;
+      if (priority === 'watching' && job.child?.pid) this.renice(job.child.pid, WATCHING_NICE);
     } else if (job && record.state === 'queued') {
       await this.preempt(job, record);
     }

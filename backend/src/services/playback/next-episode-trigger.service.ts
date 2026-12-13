@@ -22,6 +22,8 @@ export const TRIGGER_CHECK_MS = 30_000;
  * or retries one that failed or found no source.
  */
 export const TRIGGER_RETRY_MS = 5 * 60_000;
+/** A stream whose episode had no next one looks again after this long: it may have aired since. */
+export const NEXT_EPISODE_RECHECK_MS = 30 * 60_000;
 /** Streams not heard from for this long are forgotten. */
 const STREAM_IDLE_MS = 6 * 60 * 60_000;
 
@@ -43,8 +45,13 @@ interface StreamState {
   askedAt?: number;
   /** The audio language the prefetch was asked for in. */
   askedLanguage?: string;
-  /** The episode after this one; null when there is none. Looked up once. */
+  /** The audio language of the latest update: a check started for another one is outdated. */
+  latestLanguage?: string;
+  /** The episode after this one; null when there was none at `nextCheckedAt`, looked up again later. */
   next?: EpisodeRef | null;
+  nextCheckedAt?: number;
+  /** Counts the checks that got past the throttle: only the latest may ask for the prefetch. */
+  generation: number;
   /** The played file's pieces, once its layout was read. */
   pieces?: { first: number; last: number };
 }
@@ -93,24 +100,58 @@ export class NextEpisodeTrigger {
     const now = this.now();
     for (const [id, state] of this.streams)
       if (now - state.seenAt > STREAM_IDLE_MS) this.streams.delete(id);
-    const state = this.streams.get(stream.playbackId) ?? { seenAt: now, checkedAt: 0 };
+    // The language chosen comes first among the ones the delivery picks its track by, as the
+    // player's own session requests list it.
+    const preferences = update.audioLanguage
+      ? {
+          ...stream.preferences,
+          audioLanguage: update.audioLanguage,
+          audioLanguages: [
+            update.audioLanguage,
+            ...(stream.preferences.audioLanguages ?? []).filter(
+              language => language !== update.audioLanguage
+            ),
+          ].slice(0, 20),
+        }
+      : stream.preferences;
+    const state = this.streams.get(stream.playbackId) ?? {
+      seenAt: now,
+      checkedAt: 0,
+      generation: 0,
+      latestLanguage: preferences.audioLanguage,
+    };
     state.seenAt = now;
     this.streams.set(stream.playbackId, state);
-    const preferences = update.audioLanguage
-      ? { ...stream.preferences, audioLanguage: update.audioLanguage }
-      : stream.preferences;
+    // A check under way for another language is outdated, even when this update asks for nothing
+    // (the viewer went back to the language already asked for).
+    if (state.latestLanguage !== preferences.audioLanguage) {
+      state.latestLanguage = preferences.audioLanguage;
+      state.generation++;
+    }
     // A language chosen since the prefetch was asked for asks again at once (it replaces the job).
     const languageChanged =
       state.askedAt !== undefined && state.askedLanguage !== preferences.audioLanguage;
     if (!languageChanged && state.askedAt !== undefined && now - state.askedAt < TRIGGER_RETRY_MS)
       return;
     if (!languageChanged && now - state.checkedAt < TRIGGER_CHECK_MS) return;
-    // Set before anything is awaited: updates arriving meanwhile wait for the next window.
+    // Set before anything is awaited: updates arriving meanwhile wait for the next window, unless
+    // they change the language; then this check is outdated, and asks for nothing once done.
     state.checkedAt = now;
+    const generation = ++state.generation;
     if ((await this.downloadedFraction(stream, state)) < PREFETCH_WHEN_DOWNLOADED) return;
-    if (state.next === undefined) state.next = await this.nextEpisode(playable);
+    if (
+      state.next === undefined ||
+      (state.next === null && now - (state.nextCheckedAt ?? 0) >= NEXT_EPISODE_RECHECK_MS)
+    ) {
+      const next = await this.nextEpisode(playable);
+      // A newer lookup may have settled it meanwhile.
+      if (state.generation === generation) {
+        state.next = next;
+        state.nextCheckedAt = now;
+      }
+    }
     const next = state.next;
-    if (!next) return;
+    if (!next || state.generation !== generation) return;
     state.askedAt = now;
     state.askedLanguage = preferences.audioLanguage;
     const preparedSourceId = this.deps.sessions.preparedSourceFor(userId, next);

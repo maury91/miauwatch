@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AVPLAY_CAPABILITIES, avplayCapabilities, AvplayMedia } from './avplay-media';
+import {
+  bufferOwner,
+  leavePrebuffer,
+  prebufferDelay,
+  prebufferKey,
+  retainPrebuffer,
+  startPrebuffer,
+} from './tv-prebuffer';
 
 import type { AVPlay, AVPlayListeners, TrackInfo } from '@/types/tizen';
 
@@ -361,6 +369,139 @@ describe('AvplayMedia', () => {
     avplay.setBufferingParam.mockClear();
     media.open('https://miauwatch.example/api/stream/key', element);
     expect(avplay.setBufferingParam).not.toHaveBeenCalled();
+  });
+
+  it('takes an admitted second player only after preparation and buffering, without reopening', () => {
+    const active = setupTest(),
+      next = setupTest();
+    const playable = {
+      kind: 'episode' as const,
+      showMediaId: 1,
+      seasonNumber: 1,
+      episodeNumber: 6,
+    };
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    const owner = bufferOwner('tv', playable, 'en');
+    const cancel = startPrebuffer(owner, {
+      key: 'next',
+      streamUrl: '/next',
+      startSeconds: 12,
+      lifetime: 60000,
+    });
+    expect(next.avplay.setStreamingProperty).toHaveBeenCalledWith('PREBUFFER_MODE', '12000');
+    expect(active.avplay.stop).not.toHaveBeenCalled();
+    next.prepare();
+    expect(prebufferKey('tv', playable, 'en')).toBe('next');
+    next.listener().onbufferingcomplete?.();
+    expect(prebufferKey('tv', playable, 'en')).toBe('next');
+    expect(prebufferKey('other', playable, 'en')).toBeUndefined();
+    expect(prebufferKey('tv', playable, 'ja')).toBeUndefined();
+    expect(next.avplay.play).not.toHaveBeenCalled();
+    leavePrebuffer(owner);
+    active.media.autoplay = true;
+    active.media.open('/next', active.element);
+    cancel?.();
+    expect(next.avplay.play).toHaveBeenCalledTimes(1);
+    expect(next.avplay.open).toHaveBeenCalledTimes(1);
+    expect(next.avplay.close).not.toHaveBeenCalled();
+    next.listener().oncurrentplaytime?.(12500);
+    expect(active.media.currentTime).toBe(12.5);
+    expect(active.media.duration).toBe(120);
+    expect(active.events).toContain('playing');
+    active.media.close();
+    expect(next.avplay.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the next episode across Back and joins native preparation on Play', () => {
+    const active = setupTest(),
+      next = setupTest();
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    startPrebuffer(
+      'six',
+      { key: 'six', streamUrl: '/six', startSeconds: 0, lifetime: 60000 },
+      'five'
+    );
+    leavePrebuffer('six');
+    vi.advanceTimersByTime(1400);
+    expect(prebufferDelay('five')).toBe(3600);
+    expect(prebufferDelay('seven')).toBe(0);
+    expect(retainPrebuffer('six')).toBeDefined();
+    vi.advanceTimersByTime(4000);
+    expect(next.avplay.close).not.toHaveBeenCalled();
+    active.media.autoplay = true;
+    active.media.open('/six', active.element);
+    next.listener().oncurrentplaytime?.(0);
+    expect(active.events).not.toContain('playing');
+    next.listener().onbufferingcomplete?.();
+    vi.advanceTimersByTime(4000);
+    expect(next.avplay.play).not.toHaveBeenCalled();
+    next.prepare();
+    expect(next.avplay.play).toHaveBeenCalledTimes(1);
+    expect(active.avplay.open).not.toHaveBeenCalled();
+    next.listener().oncurrentplaytime?.(100);
+    expect(active.events).toContain('playing');
+    active.media.close();
+  });
+
+  it('reopens immediately if the joined player fails preparation', () => {
+    const active = setupTest(),
+      next = setupTest();
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    startPrebuffer('movie', {
+      key: 'movie',
+      streamUrl: '/movie',
+      startSeconds: 0,
+      lifetime: 60000,
+    });
+    active.media.autoplay = true;
+    active.media.open('/movie', active.element);
+    next.failPrepare();
+    expect(active.avplay.open).toHaveBeenCalledWith('/movie');
+    expect(next.avplay.close).toHaveBeenCalledTimes(1);
+    active.media.close();
+  });
+
+  it('falls back when preparation stalls and ignores late readiness', () => {
+    const active = setupTest(),
+      next = setupTest();
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    startPrebuffer('movie', {
+      key: 'movie',
+      streamUrl: '/movie',
+      startSeconds: 0,
+      lifetime: 60000,
+    });
+    active.media.autoplay = true;
+    active.media.open('/movie', active.element);
+    vi.advanceTimersByTime(8100);
+    expect(active.avplay.open).toHaveBeenCalledWith('/movie');
+    next.prepare();
+    next.listener().onbufferingcomplete?.();
+    expect(next.avplay.play).not.toHaveBeenCalled();
+    active.media.close();
+  });
+
+  it('falls back to the main player if a prepared movie never starts', () => {
+    const active = setupTest(),
+      next = setupTest();
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    startPrebuffer('movie', {
+      key: 'movie',
+      streamUrl: '/movie',
+      startSeconds: 0,
+      lifetime: 60000,
+    });
+    next.listener().onbufferingcomplete?.();
+    next.prepare();
+    active.media.autoplay = true;
+    active.media.open('/movie', active.element);
+    vi.advanceTimersByTime(3100);
+    expect(next.avplay.close).toHaveBeenCalledTimes(1);
+    expect(active.avplay.open).toHaveBeenCalledWith('/movie');
+    active.prepare();
+    expect(active.avplay.play).toHaveBeenCalledTimes(1);
+    next.listener().oncurrentplaytime?.(10000);
+    expect(active.media.currentTime).toBe(0);
   });
 
   it('ignores the old position while a seek is in flight', () => {

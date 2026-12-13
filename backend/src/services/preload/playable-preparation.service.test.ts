@@ -1,6 +1,6 @@
 // A test torrent file is its file list as JSON
 jest.mock('parse-torrent', () =>
-  jest.fn(async (file: Buffer) => ({ files: JSON.parse(file.toString()) }))
+  jest.fn(async (file: Buffer) => ({ files: JSON.parse(file.toString()), pieceLength: 1024 ** 2 }))
 );
 
 import { Language, Quality, Source, VideoCodec } from '@miauwatch/source-metadata-extractor';
@@ -98,6 +98,46 @@ describe('PlayablePreparationService', () => {
     );
     expect(warmup.warm).toHaveBeenCalledWith(movieTarget(downloaded), 'm:42', 'm:42', {});
     expect(sourceService.processSourceMetadata).not.toHaveBeenCalled();
+  });
+
+  it('prebuffers local movies without starting discovery or a download', async () => {
+    const source = {
+      id: 1,
+      hasVideo: true,
+      file: Buffer.from(JSON.stringify([{ path: 'Movie.mkv', length: 1024 ** 3, offset: 0 }])),
+    };
+    const warm = jest.fn();
+    const isRangeVerified = jest.fn().mockResolvedValue(false);
+    let complete = false;
+    const service = new PlayablePreparationService({
+      mediaService: { getMovieByMediaId: async () => ({ local: { id: 42 } }) } as never,
+      sourceService: { getSourcesForMovie: async () => [source] } as never,
+      warmup: { warm } as never,
+      storage: {
+        ...storageOf(() => (complete ? { videoCompletedAt: new Date() } : null)),
+        isRangeVerified,
+      },
+    });
+    const check = (resumeFraction = 0) =>
+      service.prepare(
+        { kind: 'movie', mediaId: 42 },
+        {
+          through: 'local',
+          preferences: { quality: 'auto', allowHevc: true },
+          workClass: 'background',
+          resumeFraction,
+        }
+      );
+    expect((await check()).target).toBeNull();
+    isRangeVerified.mockResolvedValue(true);
+    expect(await check()).toMatchObject({
+      localStart: 'opening',
+      target: { filePath: 'Movie.mkv' },
+    });
+    expect((await check(0.5)).target).toBeNull();
+    complete = true;
+    expect((await check(0.5)).localStart).toBe('complete');
+    expect(warm).not.toHaveBeenCalled();
   });
 
   it('does not take rounded progress for a stored copy', async () => {
@@ -609,6 +649,65 @@ describe('PlayablePreparationService', () => {
     expect((await service([1])).source).toBe(downloaded);
     // Not downloaded: the failed swarm is skipped for the healthy one.
     expect((await service([])).source).toBe(better);
+  });
+
+  it('adopts only verified data for the exact episode and start position', async () => {
+    const path = 'Show/S01E05.mkv';
+    const source = {
+      id: 10,
+      hasVideo: true,
+      file: Buffer.from(
+        JSON.stringify([
+          { path: 'Show/S01E04.mkv', offset: 0, length: 1024 ** 3 },
+          { path, offset: 1024 ** 3, length: 1024 ** 3 },
+        ])
+      ),
+    };
+    const match = { source, videoFilePath: 'S01E05.mkv', matchKind: 'single' };
+    const isFileComplete = jest.fn().mockResolvedValue(false);
+    const isRangeVerified = jest.fn().mockResolvedValue(true);
+    const forEpisode = jest.fn().mockResolvedValue({ source, filePath: path, matchKind: 'single' });
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getTVShowByMediaId: async () => ({ local: { id: 3, mediaId: 900, name: 'Show' } }),
+        markShowAsWatching: jest.fn(),
+        getSeason: async () => ({ episodes: [{ id: 85, episodeNumber: 5 }] }),
+      } as never,
+      sourceService: { getSourcesForEpisodeWithOnDemandSearch: async () => [match] } as never,
+      storage: {
+        ...storageOf(() => ({ videoCompletedAt: new Date() })),
+        isFileComplete,
+        isRangeVerified,
+      },
+      targets: { forEpisode, forMovie: jest.fn() },
+    });
+    const prepare = (resumeFraction = 0, through: 'local' | 'warm' = 'warm') =>
+      service.prepare(
+        { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 5 },
+        {
+          through,
+          preferences: { quality: 'auto', allowHevc: true },
+          workClass: 'interactive',
+          resumeFraction,
+        }
+      );
+    expect(await prepare()).toMatchObject({ localStart: 'opening', target: { filePath: path } });
+    expect(isRangeVerified.mock.calls).toEqual([
+      [10, path, 1024, 1087],
+      [10, path, 2047, 2047],
+    ]);
+    expect(forEpisode).not.toHaveBeenCalled();
+    expect((await prepare(0, 'local')).localStart).toBe('opening');
+    isRangeVerified.mockResolvedValueOnce(false);
+    expect((await prepare(0, 'local')).target).toBeNull();
+    expect(forEpisode).not.toHaveBeenCalled();
+    expect((await prepare(0.5)).localStart).toBeUndefined();
+    isRangeVerified.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect((await prepare()).localStart).toBeUndefined();
+    expect(forEpisode).toHaveBeenCalledTimes(2);
+    isFileComplete.mockResolvedValue(true);
+    expect((await prepare(0.5)).localStart).toBe('complete');
+    expect(forEpisode).toHaveBeenCalledTimes(2);
   });
 
   describe("a season pack's stored episode", () => {

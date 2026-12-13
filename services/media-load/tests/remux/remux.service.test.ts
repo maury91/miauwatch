@@ -289,6 +289,20 @@ describe('RemuxService', () => {
     expect(order).toEqual([2, 1]);
   });
 
+  it('ranks a running remux promoted to next above a queued next one', async () => {
+    const { service, events } = await setup();
+    process.env.FAKE_FFMPEG_HANG = '1';
+    await service.request(1, 'Show/E01.mkv', plan, 'background');
+    while (service.find(1, 'Show/E01.mkv')?.state !== 'running') await Bun.sleep(5);
+    delete process.env.FAKE_FFMPEG_HANG;
+    expect((await service.request(1, 'Show/E01.mkv', plan, 'next')).priority).toBe('next');
+    await service.request(2, 'Show/E01.mkv', plan, 'next');
+    await Bun.sleep(50);
+    expect(service.find(1, 'Show/E01.mkv')?.state).toBe('running');
+    expect(service.find(2, 'Show/E01.mkv')?.state).toBe('queued');
+    expect(events.some(event => event.sourceId === 1 && event.state === 'queued')).toBe(false);
+  });
+
   it('releases the reservation before a remux on the same source starts or retries', async () => {
     const { service, settled, storage } = await setup();
     let held = false;

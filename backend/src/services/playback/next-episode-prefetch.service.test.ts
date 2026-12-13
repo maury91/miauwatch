@@ -138,7 +138,7 @@ describe('NextEpisodePrefetchService', () => {
       ownerKey,
       ttlMs: PREFETCH_CLAIM_TTL_MS,
     });
-    expect(sessions.notePrefetched).toHaveBeenCalledWith('viewer', playableKey, 10);
+    expect(sessions.notePrefetched).toHaveBeenCalledWith('viewer', playableKey, 10, undefined);
     expect(events).toEqual([
       { userId: 'viewer', sessionId: 'tv', playable: episode, state: 'ready', sourceId: 10 },
     ]);
@@ -167,7 +167,7 @@ describe('NextEpisodePrefetchService', () => {
     expect(subtitles.discover).toHaveBeenCalledWith(target(10), true);
   });
 
-  it('moves the download to a source that plays without conversion, settling it for the session', async () => {
+  it('moves the download to a source that plays without conversion, leaving its check to the session', async () => {
     const { start, sessions, downloads, events } = setupTest({
       playable: [10, 30],
       probes: { 10: ['ja'], 30: ['ja'] },
@@ -179,8 +179,49 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
 
     expect(downloads.predownload).toHaveBeenLastCalledWith(target(30), expect.anything());
-    expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 30, true);
+    // The stand-in's own delivery is not known to play: the session checks it.
+    expect(sessions.notePrefetched.mock.calls).toEqual([
+      ['viewer', playableKey, 10, undefined],
+      ['viewer', playableKey, 30, undefined],
+    ]);
     expect(events.map(event => event.sourceId)).toEqual([30]);
+  });
+
+  it('settles a probed file that plays as it is, for the preferences it was checked with', async () => {
+    const { start, sessions } = setupTest({ playable: [10], probes: { 10: ['ja'] } });
+
+    start(10);
+    await settle();
+    await settle();
+
+    expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 10, undefined, {
+      quality: 'auto',
+      allowHevc: false,
+    });
+  });
+
+  it('leaves the conversion choice open when the stand-in cannot be downloaded, and retries it', async () => {
+    const { start, sessions, downloads, events } = setupTest({
+      playable: [10, 30],
+      probes: { 10: ['ja'], 30: ['ja'] },
+    });
+    sessions.conversionFreeAhead.mockResolvedValue({ sourceId: 30 });
+    downloads.predownload.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('no room'));
+
+    start(10);
+    await settle();
+    await settle();
+
+    // 10 keeps downloading, not settled: the session still looks for a stand-in.
+    expect(sessions.notePrefetched.mock.calls).toEqual([['viewer', playableKey, 10, undefined]]);
+    expect(events.map(event => event.sourceId)).toEqual([10]);
+
+    // Asked again in the same language, the prefetch looks again instead of joining.
+    start(10);
+    await settle();
+    await settle();
+    expect(downloads.predownload).toHaveBeenLastCalledWith(target(30), expect.anything());
+    expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 30, undefined);
   });
 
   it('asks for the TV version before deciding the file needs another source', async () => {
@@ -210,7 +251,7 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
 
     expect(sessions.conversionFreeAhead).not.toHaveBeenCalled();
-    expect(sessions.notePrefetched.mock.calls).toEqual([['viewer', playableKey, 10]]);
+    expect(sessions.notePrefetched.mock.calls).toEqual([['viewer', playableKey, 10, undefined]]);
     expect(events.map(event => event.sourceId)).toEqual([10]);
   });
 
@@ -334,7 +375,7 @@ describe('NextEpisodePrefetchService', () => {
     expect(downloads.predownload).toHaveBeenNthCalledWith(1, target(10), expect.anything());
     expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
     expect(downloads.predownload).toHaveBeenNthCalledWith(2, target(20), expect.anything());
-    expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 20);
+    expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 20, 'en');
     expect(events).toEqual([
       expect.objectContaining({ state: 'ready', sourceId: 20, hasAudioLanguage: true }),
     ]);
@@ -362,6 +403,33 @@ describe('NextEpisodePrefetchService', () => {
     expect(events).toEqual([
       expect.objectContaining({ state: 'ready', sourceId: 30, hasAudioLanguage: true }),
     ]);
+  });
+
+  it('searches the providers again when asked again after their search failed', async () => {
+    const { start, languageSearch, downloads, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10],
+      probes: { 10: ['ja'] },
+      huntFinds: null,
+    });
+    languageSearch.search.mockRejectedValueOnce(new Error('provider down'));
+
+    start(10);
+    await settle();
+    // The playable source downloads meanwhile
+    expect(downloads.predownload).toHaveBeenCalledWith(target(10), expect.anything());
+    expect(events).toEqual([
+      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
+    ]);
+
+    start(10);
+    await settle();
+    expect(languageSearch.search).toHaveBeenCalledTimes(2);
+
+    // A search that ran and found nothing is not repeated
+    start(10);
+    await settle();
+    expect(languageSearch.search).toHaveBeenCalledTimes(2);
   });
 
   it('asks no provider when a known source has the language', async () => {
@@ -457,9 +525,9 @@ describe('NextEpisodePrefetchService', () => {
     // The session follows what is downloading; only the current job tells the player.
     // Probed, the last one also tells the session the conversion choice is made.
     expect(sessions.notePrefetched.mock.calls).toEqual([
-      ['viewer', playableKey, 10],
-      ['viewer', playableKey, 20],
-      ['viewer', playableKey, 20, true],
+      ['viewer', playableKey, 10, undefined],
+      ['viewer', playableKey, 20, 'en'],
+      ['viewer', playableKey, 20, 'en', { quality: 'auto', allowHevc: false, audioLanguage: 'en' }],
     ]);
     expect(events.map(event => event.sourceId)).toEqual([20]);
   });

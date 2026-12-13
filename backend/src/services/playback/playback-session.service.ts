@@ -266,6 +266,7 @@ export interface PlaybackSession {
   sourceAttempt?: { position: number; total: number };
   preparation: {
     state: 'cold' | 'warm' | 'warming';
+    localStart?: 'complete' | 'opening';
     verifiedBytes: number;
     allocatedBytes: number;
   };
@@ -293,6 +294,33 @@ export interface PlaybackSessionServiceOptions {
   audioHunt?: Pick<AudioHuntService, 'hunt'>;
 }
 
+/** The source a viewer's next episode is downloading on; see `notePrefetched`. */
+interface PrefetchedSource {
+  sourceId: number;
+  expiresAt: number;
+  audioLanguage?: string;
+  /** The preferences it was found to play with as it is; unset while that is not settled. */
+  settledFor?: AudioPlaybackPreferences & PlaybackPreferences;
+}
+
+/** A value with its keys sorted and lists of names in order, unset fields dropped. */
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value))
+    return value.every(item => typeof item === 'string') ? [...value].sort() : value.map(canonical);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, field]) => field !== undefined)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, field]) => [key, canonical(field)])
+    );
+  return value;
+};
+
+/** Whether two clients' playback preferences are the same, whatever their order. */
+const samePreferences = (left: object, right: object): boolean =>
+  JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+
 export class PlaybackSessionService {
   private readonly grants: PlaybackGrantRepository;
   private readonly deliveryListeners = new Set<(event: PlaybackDeliveryUpdate) => void>();
@@ -304,10 +332,7 @@ export class PlaybackSessionService {
    * The source each viewer's next episode is downloading on, by `userId` and playable key, so
    * the session started when it plays opens on that download rather than ranking afresh.
    */
-  private readonly prefetchedSources = new Map<
-    string,
-    { sourceId: number; expiresAt: number; conversionSettled: boolean }
-  >();
+  private readonly prefetchedSources = new Map<string, PrefetchedSource>();
   /** Sessions whose viewer position is being compared with their remux's progress. */
   private readonly checkingRemux = new Set<string>();
   /** The latest remux status heard while a session was being checked, checked next. */
@@ -389,6 +414,91 @@ export class PlaybackSessionService {
     }
   }
 
+  // The TV may read an already stored file before Play. No watched grant, health
+  // monitoring or progress until create() independently admits this exact file.
+  private readonly buffers = new Map<
+    string,
+    {
+      userId: string;
+      sessionId: string;
+      playableKey: string;
+      playableKind: PlayableRef['kind'];
+      sourceId: number;
+      filePath: string;
+      expiresAt: number;
+      resumeFraction?: number;
+      activating?: boolean;
+      preferences: AudioPlaybackPreferences & PlaybackPreferences;
+    }
+  >();
+
+  async prebuffer(
+    userId: string,
+    sessionId: string,
+    playable: PlayableRef,
+    preferences: AudioPlaybackPreferences & PlaybackPreferences
+  ) {
+    if (!sessionId || !preferences.nativeAudioTracks) return null;
+    const [user, resumeFraction] = await Promise.all([
+      this.users?.findWatchOnceById(userId),
+      findResumeFraction(this.progress, userId, playable),
+    ]);
+    if (user?.watchOnce) return null;
+    const ahead = this.prefetchedSource(userId, playable, [], preferences.audioLanguage);
+    const prepared = await this.preparation.prepare(playable, {
+      through: 'local',
+      workClass: 'background',
+      preferences,
+      resumeFraction,
+      ...(ahead ? { preferSourceIds: [ahead.sourceId] } : {}),
+    });
+    const target = prepared.target;
+    if (!prepared.localStart || !target || target.matchKind === 'combined') return null;
+    const delivery = await this.audioPlaybackService
+      ?.inspect(target, preferences, true)
+      .catch(() => null);
+    if (delivery?.mode !== 'direct' || !(delivery.durationSeconds > 0)) return null;
+    const now = Date.now();
+    // Focus requests can finish out of order. Keep the last two keys per TV
+    // and never interrupt a grant being written for an admitted player.
+    let previous: string | undefined;
+    for (const [hash, item] of this.buffers) {
+      if (item.activating) continue;
+      if (item.expiresAt <= now) this.buffers.delete(hash);
+      else if (item.sessionId === sessionId && item.userId === userId) {
+        if (previous) this.buffers.delete(previous);
+        previous = hash;
+      }
+    }
+    const key = randomBytes(32).toString('base64url');
+    const lifetime = Math.min(this.ttlMs, 45 * 60_000);
+    this.buffers.set(this.hash(key), {
+      userId,
+      sessionId,
+      playableKey: this.playableKey(playable),
+      playableKind: playable.kind,
+      sourceId: target.source.id,
+      filePath: target.filePath,
+      expiresAt: now + lifetime,
+      resumeFraction,
+      preferences,
+    });
+    return {
+      key,
+      streamUrl: this.streamUrl(key),
+      lifetime,
+      startSeconds: Math.min(
+        (resumeFraction ?? 0) * delivery.durationSeconds,
+        Math.max(0, delivery.durationSeconds - 1)
+      ),
+    };
+  }
+
+  prebufferTarget(key: string) {
+    const item = this.buffers.get(this.hash(key));
+    return item && item.expiresAt > Date.now() ? item : undefined;
+  }
+
   async create(
     userId: string,
     playable: PlayableRef,
@@ -398,17 +508,19 @@ export class PlaybackSessionService {
       /** The source the viewer chose; played while it is a candidate. */
       sourceId?: number;
       deferDownload?: boolean;
+      prebufferKey?: string;
+      onStage?: (name: string) => void;
       sessionId?: string;
     } = {}
   ): Promise<PlaybackSession | null> {
     // Prefetches never download or download-verify a file, so watch-once does not apply to them.
-    const user = options.deferDownload ? undefined : await this.users?.findWatchOnceById(userId);
+    const [user, resumeFraction] = await Promise.all([
+      options.deferDownload ? undefined : this.users?.findWatchOnceById(userId),
+      options.deferDownload ? undefined : findResumeFraction(this.progress, userId, playable),
+    ]);
+    options.onStage?.('profile');
     const watchOnce = user?.watchOnce === true ? this.watchOnce : undefined;
     const watchOwner = this.watchOwnerKey(userId, playable);
-    // Warm where the player will resume, as the details warmup did, not over it from the start.
-    const resumeFraction = options.deferDownload
-      ? undefined
-      : await findResumeFraction(this.progress, userId, playable);
     let lastAttempt: SourceAttempt | undefined;
     const avoidSourceIds = [...(options.avoidSourceIds ?? [])];
     // With the antivirus scan on, a file over its ceiling can never be admitted. Sources are not
@@ -421,7 +533,7 @@ export class PlaybackSessionService {
         : undefined;
     const prefetchedEntry = options.deferDownload
       ? undefined
-      : this.prefetchedSource(userId, playable, avoidSourceIds);
+      : this.prefetchedSource(userId, playable, avoidSourceIds, preferences.audioLanguage);
     const prefetched = prefetchedEntry?.sourceId;
     // `sourceId` pins a source validated as a stand-in, which the plain ranking may not pick.
     const prepare = (
@@ -583,15 +695,18 @@ export class PlaybackSessionService {
     let awaitingRemux = false;
     try {
       prepared = await prepare(allowHevc);
+      options.onStage?.('prepare');
       if (prepared.exhausted) throw new PlaybackUnavailableError('exhausted');
       if (prepared.noRoom) throw new PlaybackUnavailableError('insufficient_storage');
       if (!prepared.source) return null;
       prepared = await admit(prepared, allowHevc);
+      options.onStage?.('admit');
       // Each viewer keeps what they started watching; another viewer's claim is independent.
       const ownerKey = watchOwner;
       if (prepared.target && (prepared.state === 'ready' || prepared.state === 'warming')) {
         await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
       }
+      options.onStage?.('promote');
       for (let attempt = 0; !options.deferDownload && attempt < 2; attempt++) {
         const { source, target } = prepared;
         if (!source) return null;
@@ -674,9 +789,12 @@ export class PlaybackSessionService {
       // that needs no conversion is preferred: of audio when the client asks, of video when
       // conversion is automatic.
       const avoid = this.avoidedConversion(delivery, preferences);
-      // The prefetch already looked for a source that plays as it is and kept this one.
+      // The prefetch already looked for a source that plays as it is and kept this one, for a
+      // client that plays what this one does (another client still opens on its download).
       const settledAhead =
-        prefetchedEntry?.conversionSettled === true && prepared.source?.id === prefetched;
+        !!prefetchedEntry?.settledFor &&
+        prepared.source?.id === prefetched &&
+        samePreferences(prefetchedEntry.settledFor, { ...preferences, allowHevc, decodesHevc });
       if (
         avoid &&
         !settledAhead &&
@@ -737,21 +855,50 @@ export class PlaybackSessionService {
         else awaitingRemux = !!requested && remuxFits(requested, preferences);
       }
       if (!prepared.source) return null;
+      options.onStage?.('delivery');
       // Download state is informational here: an unreachable engine reports nothing stored.
-      storage = await this.storage?.getStorageState(prepared.source.id).catch(() => null);
+      const storageState = this.storage?.getStorageState(prepared.source.id).catch(() => null);
 
-      streamingKey = randomBytes(32).toString('base64url');
+      const key = options.prebufferKey;
+      const buffer = key && this.prebufferTarget(key);
+      if (
+        key &&
+        buffer &&
+        !buffer.activating &&
+        !options.deferDownload &&
+        !user?.watchOnce &&
+        delivery?.mode === 'direct' &&
+        buffer.userId === userId &&
+        buffer.sessionId === options.sessionId &&
+        buffer.playableKey === this.playableKey(playable) &&
+        buffer.sourceId === prepared.source.id &&
+        buffer.filePath === prepared.target?.filePath &&
+        buffer.resumeFraction === resumeFraction &&
+        samePreferences(buffer.preferences, preferences)
+      ) {
+        streamingKey = key;
+        // Keep serving speculative range requests until the durable grant is visible.
+        buffer.activating = true;
+      } else streamingKey = randomBytes(32).toString('base64url');
       expiresAt = new Date(Date.now() + this.ttlMs);
-      await this.grants.create({
-        keyHash: this.hash(streamingKey),
-        userId,
-        sourceId: prepared.source.id,
-        playableKind: playable.kind,
-        playableKey: this.playableKey(playable),
-        expiresAt,
-        watchOnce: verifiedTarget !== undefined && verifiedTarget === prepared.target,
-        matchKind: prepared.target?.matchKind ?? 'single',
-      });
+      const keyHash = this.hash(streamingKey);
+      try {
+        await this.grants.create({
+          keyHash,
+          userId,
+          sourceId: prepared.source.id,
+          playableKind: playable.kind,
+          playableKey: this.playableKey(playable),
+          expiresAt,
+          watchOnce: verifiedTarget !== undefined && verifiedTarget === prepared.target,
+          matchKind: prepared.target?.matchKind ?? 'single',
+        });
+      } finally {
+        if (key === streamingKey) this.buffers.delete(keyHash);
+      }
+      options.onStage?.('grant');
+      storage = await storageState;
+      options.onStage?.('storage');
     } catch (error) {
       // The admitted source never got its grant: its non-expiring watched claim would pin it.
       if (verifiedTarget) {
@@ -822,6 +969,7 @@ export class PlaybackSessionService {
       preparation: {
         state:
           prepared.state === 'ready' ? 'warm' : prepared.state === 'warming' ? 'warming' : 'cold',
+        ...(prepared.localStart ? { localStart: prepared.localStart } : {}),
         verifiedBytes: storage?.verifiedBytes ?? 0,
         allocatedBytes: storage?.allocatedBytes ?? 0,
       },
@@ -1172,6 +1320,19 @@ export class PlaybackSessionService {
       if (live.keyHash !== keyHash || !live.deferred) continue;
       live.deferred = false;
       live.createdAt = Date.now();
+      return;
+    }
+  }
+
+  /**
+   * The file a session's stream resolved to: a session created before its file was known (a
+   * season pack whose file list was still being fetched) learns it here.
+   */
+  noteStreamFile(streamingKey: string, filePath: string): void {
+    const keyHash = this.hash(streamingKey);
+    for (const live of this.liveSessions.values()) {
+      if (live.keyHash !== keyHash) continue;
+      live.filePath ??= filePath;
       return;
     }
   }
@@ -1606,14 +1767,15 @@ export class PlaybackSessionService {
   }
 
   /**
-   * Remember the source a viewer's next episode started downloading on (see `create`), and
-   * whether the prefetch already looked for one that plays without conversion.
+   * Remember the source a viewer's next episode started downloading on (see `create`), and the
+   * preferences the prefetch found it plays with without conversion (or with nothing better).
    */
   notePrefetched(
     userId: string,
     playableKey: string,
     sourceId: number,
-    conversionSettled = false
+    audioLanguage?: string,
+    settledFor?: AudioPlaybackPreferences & PlaybackPreferences
   ): void {
     const now = Date.now();
     for (const [key, entry] of this.prefetchedSources)
@@ -1621,17 +1783,25 @@ export class PlaybackSessionService {
     this.prefetchedSources.set(`${userId}:${playableKey}`, {
       sourceId,
       expiresAt: now + this.ttlMs,
-      conversionSettled,
+      ...(audioLanguage !== undefined ? { audioLanguage } : {}),
+      ...(settledFor ? { settledFor } : {}),
     });
   }
 
   private prefetchedSource(
     userId: string,
     playable: PlayableRef,
-    avoid: readonly number[]
-  ): { sourceId: number; conversionSettled: boolean } | undefined {
+    avoid: readonly number[],
+    audioLanguage?: string
+  ): PrefetchedSource | undefined {
     const entry = this.prefetchedSources.get(`${userId}:${this.playableKey(playable)}`);
-    if (!entry || entry.expiresAt <= Date.now() || avoid.includes(entry.sourceId)) return;
+    if (
+      !entry ||
+      entry.audioLanguage !== audioLanguage ||
+      entry.expiresAt <= Date.now() ||
+      avoid.includes(entry.sourceId)
+    )
+      return;
     return entry;
   }
 

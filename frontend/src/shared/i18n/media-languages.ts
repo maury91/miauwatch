@@ -55,11 +55,16 @@ const ISO_639_2: Record<string, string> = {
   zho: 'zh',
 };
 
-/** A media language tag as the ISO 639-1 code the preferences use, when there is one. */
+/**
+ * A media language tag as the ISO 639-1 code the preferences use, when there is one; otherwise
+ * its two- or three-letter code. Undefined for anything else (a long subtag such as `chinese`),
+ * which saved progress would reject.
+ */
 export function mediaLanguage(code: string | null | undefined): string | undefined {
   const primary = primaryLanguage(code)?.toLowerCase();
   if (!primary) return undefined;
-  return ISO_639_2[primary] ?? primary;
+  const language = ISO_639_2[primary] ?? primary;
+  return /^[a-z]{2,3}$/.test(language) ? language : undefined;
 }
 
 /**

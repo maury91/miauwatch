@@ -81,10 +81,14 @@ export function usePlaybackPrompts({
   const [nextCountdown, setNextCountdown] = useState<{
     remaining: number;
     duration: number;
+    /** The viewer stopped the countdown: the next episode plays only when they choose it. */
+    cancelled?: true;
   } | null>(null);
   const nextCancelled = useRef(false);
   const cancelNextCountdown = useCallback(() => {
     nextCancelled.current = true;
+    // Kept here, not in the prompt: the prompt is drawn again when the player changes engine.
+    setNextCountdown(current => current && { ...current, cancelled: true });
   }, []);
   /** Seconds before the credits are skipped to the scene after them; null while not offered. */
   const [skipCountdown, setSkipCountdown] = useState<number | null>(null);

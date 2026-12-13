@@ -29,7 +29,7 @@ import { useKeyboardNavigation } from '@shared/hooks/useKeyboardNavigation';
 import { languageName, mediaLanguage } from '@shared/i18n';
 import { useT } from '@shared/i18n';
 import { FocusScope, NavigationProvider, useNavigation } from '@shared/navigation';
-import { selectCurrentUser } from '@store/slices/auth';
+import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 
@@ -45,6 +45,7 @@ import { LanguageButtons } from './LanguageButtons';
 import { PlayerControls, PlayerHeader, PlayerPrompt } from './PlayerControls';
 import * as styles from './playerView.css';
 import { SubtitleCaption } from './SubtitleCaption';
+import { TvPrebuffer } from './TvPrebuffer';
 
 import BellIcon from '~icons/mdi/bell-ring-outline';
 
@@ -102,6 +103,8 @@ function PlayerScreen({
 }: PlayerViewProps) {
   const t = useT();
   const currentUser = useSelector(selectCurrentUser);
+  const sessionId = useSelector(selectCurrentSessionId);
+  const [started, setStarted] = useState<string>();
   const languages = titleLanguages(
     languagePreferencesOf(currentUser),
     titleLanguage?.anime ?? false
@@ -149,11 +152,35 @@ function PlayerScreen({
   // here): reported with progress, so the next episode is prefetched and played in them.
   const progressList = useGetProgressQuery(undefined);
   const playableKey = JSON.stringify(playable);
-  const [choice, setChoice] = useState<{ key: string; value: LanguageChoice } | null>(null);
-  if (progressList.data && choice?.key !== playableKey)
+  const [choice, setChoice] = useState<{
+    key: string;
+    /** The show the playable belongs to: its next episode carries the choice over. */
+    show?: number;
+    value: LanguageChoice;
+    /** The saved choice was merged in (the progress list had loaded). */
+    stored: boolean;
+  } | null>(null);
+  const show = playable.kind === 'episode' ? playable.showMediaId : undefined;
+  if (choice?.key !== playableKey) {
+    // The episode before it, in this player: what was chosen there is newer than the cached
+    // list, which may not have its last report yet.
+    const carried = show !== undefined && choice && choice.show === show ? choice.value : undefined;
+    if (progressList.data || carried)
+      setChoice({
+        key: playableKey,
+        show,
+        value: {
+          ...(progressList.data ? storedLanguageChoice(progressList.data.progress, playable) : {}),
+          ...carried,
+        },
+        stored: !!progressList.data,
+      });
+  } else if (progressList.data && !choice.stored)
+    // Chosen before the saved choice loaded: what was chosen here wins.
     setChoice({
-      key: playableKey,
-      value: storedLanguageChoice(progressList.data.progress, playable),
+      ...choice,
+      value: { ...storedLanguageChoice(progressList.data.progress, playable), ...choice.value },
+      stored: true,
     });
   const languageChoice = choice?.key === playableKey ? choice.value : NO_CHOICE;
   // Without the saved progress (it failed to load), the profile's languages apply.
@@ -162,11 +189,16 @@ function PlayerScreen({
   languageChoiceRef.current = languageChoice;
   const choose = useCallback(
     (update: LanguageChoice) =>
-      setChoice(current => ({
-        key: playableKey,
-        value: { ...(current?.key === playableKey ? current.value : {}), ...update },
-      })),
-    [playableKey]
+      setChoice(current => {
+        const same = current?.key === playableKey;
+        return {
+          key: playableKey,
+          show,
+          value: { ...(same ? current.value : {}), ...update },
+          stored: same ? current.stored : false,
+        };
+      }),
+    [playableKey, show]
   );
   const audioLanguage =
     languageChoice.audioLanguage ?? preferredAudioLanguage(languages, originalLanguage);
@@ -237,11 +269,13 @@ function PlayerScreen({
     audioSeek: audio.audioSeek,
     audioTrackIndex: audio.audioTrackIndex,
     preferredLanguage: languageChoice.subtitleLanguage ?? mediaLanguage(languages.subtitles),
-    // Remembered choices for the title win, subtitles turned off included; then the show's
+    // The show's choice wins, subtitles turned off included (the title's own remembered track is
+    // kept only when it agrees); then the profile's
     autoEnable:
       languageChoice.subtitleLanguage !== undefined
         ? languageChoice.subtitleLanguage !== null
         : languages.autoSubtitles || foreignAudio,
+    showLanguage: languageChoice.subtitleLanguage,
   });
   const showLanguageSubtitles = useSubtitleLanguage(subtitles);
   /** Subtitles in a language, or none: the viewer's choice, kept for the show. */
@@ -447,6 +481,7 @@ function PlayerScreen({
     onPlaying: () => {
       if (!audioPreparing.current) {
         source.setStatus('ready');
+        if (avplay && session) setStarted(session.playbackId);
         progress.handlePlaying();
       }
     },
@@ -507,6 +542,20 @@ function PlayerScreen({
 
   return (
     <main ref={pageRef} className={styles.page} aria-label={t('player.label')}>
+      {avplay &&
+        window.webapis?.avplaystore &&
+        sessionId &&
+        session &&
+        started === session.playbackId &&
+        session.episodeMatchKind !== 'combined' &&
+        nextEpisode && (
+          <TvPrebuffer
+            from={playable}
+            session={sessionId}
+            playable={nextEpisode.playable}
+            audioLanguage={audioLanguage}
+          />
+        )}
       <FocusScope id={NAV.scope}>
         {!session && <PlayerHeader onBack={onBack} />}
         {session ? (

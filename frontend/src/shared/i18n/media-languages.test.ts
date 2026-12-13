@@ -37,3 +37,12 @@ describe('primaryLanguage', () => {
     });
   });
 });
+
+describe('mediaLanguage', () => {
+  it('gives only codes saved progress accepts: two or three lowercase letters', () => {
+    expect(mediaLanguage('it-IT')).toBe('it');
+    expect(mediaLanguage('fil')).toBe('fil');
+    expect(mediaLanguage('chinese')).toBeUndefined();
+    expect(mediaLanguage('not a language')).toBeUndefined();
+  });
+});

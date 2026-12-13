@@ -109,6 +109,26 @@ export function usePlaybackProgress({
   streamingKeyRef.current = streamingKey;
   const playableKeyRef = useRef(JSON.stringify(playable));
   playableKeyRef.current = JSON.stringify(playable);
+  /**
+   * The language choice of the target shown, and of the one before it: by the time the target
+   * left is saved, `languageChoice` already holds the next target's.
+   */
+  const choices = useRef<{
+    current: { key: string; value: LanguageChoice | undefined };
+    previous: { key: string; value: LanguageChoice | undefined } | null;
+  }>({ current: { key: playableKeyRef.current, value: undefined }, previous: null });
+  if (choices.current.current.key !== playableKeyRef.current)
+    choices.current = {
+      current: { key: playableKeyRef.current, value: languageChoice?.current },
+      previous: choices.current.current,
+    };
+  else choices.current.current.value = languageChoice?.current;
+  /** The languages chosen for `targetKey`, while it is the target shown or the one just left. */
+  const choiceFor = (targetKey: string): LanguageChoice | undefined => {
+    const { current, previous } = choices.current;
+    if (current.key === targetKey) return current.value;
+    return previous?.key === targetKey ? previous.value : undefined;
+  };
   /** Unset once the player closes: a leave save then knows the viewer left. */
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -182,8 +202,8 @@ export function usePlaybackProgress({
         deliveryRef.current?.creditsEndSeconds
       );
       const streamingKey = streamingKeyRef.current;
-      const languages = languageChoice?.current;
       const targetKey = JSON.stringify(target);
+      const languages = choiceFor(targetKey);
       // Runs after the next render's effects: by then the player shows another target, or closed.
       // completedRef is left alone: the next target's request has reset it.
       return () => {
@@ -203,7 +223,7 @@ export function usePlaybackProgress({
         );
       };
     },
-    [dispatch, languageChoice, readProgressSnapshot]
+    [dispatch, readProgressSnapshot]
   );
 
   /** Mark the target finished, once; skipping the credits finishes it before `ended` fires. */

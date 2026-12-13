@@ -258,6 +258,25 @@ describe('usePlaybackPrompts', () => {
     expect(onPlayNext).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a stopped countdown stopped, for a prompt drawn again', async () => {
+    createNextSession.mockReturnValue({
+      unwrap: () => Promise.resolve({ streamUrl: '/api/stream/next' }),
+    });
+    const { result, videoRef, onPlayNext } = renderPrompts(sessionWith({}), 950, nextEpisode);
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => result.current.updatePrompts());
+    act(() => result.current.cancelNextCountdown());
+    expect(result.current.nextCountdown).toEqual({ remaining: 50, duration: 90, cancelled: true });
+
+    videoRef.current.currentTime = 1000;
+    act(() => result.current.updatePrompts());
+    expect(onPlayNext).not.toHaveBeenCalled();
+    expect(result.current.nextCountdown).toMatchObject({ cancelled: true });
+  });
+
   it('prepares a new next episode while the previous one is still being prepared', async () => {
     createNextSession.mockReturnValue({ unwrap: () => new Promise(() => {}) });
     const session = sessionWith({});

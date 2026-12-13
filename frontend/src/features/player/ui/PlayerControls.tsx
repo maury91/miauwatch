@@ -156,32 +156,47 @@ export function PlayerPrompt({ label, children }: { label: string; children: Rea
 interface NextEpisodePromptProps {
   remaining: number;
   duration: number;
+  /** The countdown was stopped (this prompt or one before it): the button plays on Confirm only. */
+  cancelled?: boolean;
   play: () => void;
   stay: () => void;
   cancel: () => void;
 }
 
-function NextEpisodePrompt({ remaining, duration, play, stay, cancel }: NextEpisodePromptProps) {
+function NextEpisodePrompt({
+  remaining,
+  duration,
+  cancelled = false,
+  play,
+  stay,
+  cancel,
+}: NextEpisodePromptProps) {
   const t = useT();
-  const [cancelled, setCancelled] = useState(false);
+  // Stopped before this prompt was drawn (the controls are drawn again when the player changes
+  // engine): a plain button. Stopped here, the ProgressButton stays, its countdown ended, so the
+  // focused element is not replaced.
+  const [countdownShown] = useState(!cancelled);
   return (
     <PlayerPrompt label={t('player.nextEpisode')}>
-      {/* Sample the CSS animation at the playhead. Only playback can advance or finish it. */}
-      <ProgressButton
-        navId={PLAYER_NAV.next}
-        duration={duration * 1000}
-        paused
-        initialProgress={1 - remaining / duration}
-        onAction={play}
-        onCountdownCancel={() => {
-          cancel();
-          setCancelled(true);
-        }}
-      >
-        {cancelled
-          ? t('player.nextEpisode')
-          : t('player.playNext', { seconds: Math.ceil(remaining) })}
-      </ProgressButton>
+      {countdownShown ? (
+        // Sample the CSS animation at the playhead. Only playback can advance or finish it.
+        <ProgressButton
+          navId={PLAYER_NAV.next}
+          duration={duration * 1000}
+          paused
+          initialProgress={1 - remaining / duration}
+          onAction={play}
+          onCountdownCancel={cancel}
+        >
+          {cancelled
+            ? t('player.nextEpisode')
+            : t('player.playNext', { seconds: Math.ceil(remaining) })}
+        </ProgressButton>
+      ) : (
+        <Button navId={PLAYER_NAV.next} onClick={play}>
+          {t('player.nextEpisode')}
+        </Button>
+      )}
       <Button navId="player-stay" onClick={stay}>
         {t('player.stay')}
       </Button>

@@ -2707,7 +2707,10 @@ describe('DownloadService', () => {
         pieceLength: 4,
         select: jest.fn(),
         deselect: jest.fn(),
-      } as unknown as Torrent;
+        _select: jest.fn(),
+        _deselect: jest.fn(),
+        bitfield: { get: () => false },
+      } as unknown as Torrent & { _select: AnyMock; _deselect: AnyMock };
       (setup.service.client as unknown as { torrents: Torrent[] }).torrents = [torrent];
       const stored = createMockStorage({ sourceId: 7, location: '/tmp/test-downloads/pack' });
       setup.mockStorageService.getStorageBySource.mockImplementation(async () => stored);
@@ -2744,11 +2747,15 @@ describe('DownloadService', () => {
       ]);
       await reconcile(7);
       expect(torrent.select).toHaveBeenCalledWith(8, 8, 1);
-      expect(torrent.select).toHaveBeenCalledWith(14, 15, 2);
+      // A region of its own: a plain selection would merge with the file's at its priority.
+      expect(torrent._select).toHaveBeenCalledWith(14, 15, 2, undefined, true);
       mocked(torrent.select).mockClear();
+      torrent._select.mockClear();
       mockStorageService.getLiveClaims.mockResolvedValue([]);
       await reconcile(7);
       expect(torrent.select).not.toHaveBeenCalled();
+      expect(torrent._select).not.toHaveBeenCalled();
+      expect(torrent._deselect).toHaveBeenCalledWith(14, 15, true);
     });
 
     it('selects a resume window with the file header and tail', async () => {
@@ -2765,7 +2772,7 @@ describe('DownloadService', () => {
 
       expect(torrent.select).toHaveBeenCalledWith(94, 103, 1);
       expect(torrent.select).toHaveBeenCalledWith(64, 67, 1);
-      expect(torrent.select).toHaveBeenCalledWith(126, 127, 2);
+      expect(torrent._select).toHaveBeenCalledWith(126, 127, 2, undefined, true);
     });
 
     it('keeps a file selected while another owner still claims it', async () => {

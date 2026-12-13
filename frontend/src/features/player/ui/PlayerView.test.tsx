@@ -1430,6 +1430,53 @@ describe('PlayerView', () => {
     );
   });
 
+  it('carries the audio chosen in an episode to the next one before its report is saved', async () => {
+    const episode = (episodeNumber: number) => ({
+      kind: 'episode' as const,
+      showMediaId: 9001,
+      seasonNumber: 1,
+      episodeNumber,
+    });
+    const track = (index: number, language: string) => ({
+      index,
+      language,
+      title: null,
+      codec: 'ac3',
+      channels: 6,
+      isDefault: index === 0,
+    });
+    progressEntries.current = [];
+    createSession.mockReturnValue({
+      unwrap: () =>
+        Promise.resolve({
+          ...session,
+          delivery: {
+            mode: 'audio-transcode',
+            audioCodec: 'ac3',
+            durationSeconds: 120,
+            mimeType: 'video/mp4',
+            defaultAudioTrackIndex: 0,
+            audioTracks: [track(0, 'fra'), track(1, 'eng')],
+          },
+        }),
+    });
+    const view = render(<PlayerView playable={episode(3)} title="Episode 3" onBack={vi.fn()} />);
+    await screen.findByLabelText('Episode 3');
+    await waitFor(() => expect(startAudioPlayback).toHaveBeenCalled());
+    act(() => startAudioPlayback.mock.lastCall?.[0].onReady());
+    fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
+
+    // The cached progress list doesn't have the choice yet
+    const requests = createSession.mock.calls.length;
+    view.rerender(<PlayerView playable={episode(4)} title="Episode 4" onBack={vi.fn()} />);
+    await waitFor(() => expect(createSession.mock.calls.length).toBeGreaterThan(requests));
+    expect(createSession.mock.lastCall![0]).toMatchObject({
+      playable: episode(4),
+      preferences: expect.objectContaining({ audioLanguage: 'en' }),
+    });
+  });
+
   it('keeps subtitles off for a show whose subtitles were turned off', async () => {
     const episode = (episodeNumber: number) => ({
       kind: 'episode' as const,

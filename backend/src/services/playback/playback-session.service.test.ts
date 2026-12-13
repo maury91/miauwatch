@@ -1465,11 +1465,33 @@ describe('PlaybackSessionService', () => {
         1: { mode: 'audio-transcode' },
         2: { mode: 'direct' },
       });
-      service.notePrefetched('user', 'm:7', 1, true);
+      // As the stream the prefetch followed stored them, in another order.
+      service.notePrefetched('user', 'm:7', 1, undefined, {
+        decodesHevc: true,
+        avoidAudioConversion: true,
+        allowHevc: true,
+        quality: 'auto',
+      });
       const session = await create();
       expect(session?.source.id).toBe(1);
       expect(session?.delivery?.mode).toBe('audio-transcode');
       expect(preparation.prepare).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks again for a prefetched source settled for a client that plays something else', async () => {
+      const { service, create, grants } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      // Settled for a client that converts no audio: this one avoids converting it.
+      service.notePrefetched('user', 'm:7', 1, undefined, {
+        quality: 'auto',
+        allowHevc: true,
+        decodesHevc: true,
+      });
+      expect((await create())?.source.id).toBe(2);
+      // The download is still where the session looks first.
+      expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 2 }));
     });
 
     it('still looks for a stand-in for a prefetched source it was not settled for', async () => {
@@ -2578,15 +2600,125 @@ describe('PlaybackSessionService next-episode prefetch', () => {
     expect(service.preparedSourceFor('someone else', episode)).toBeUndefined();
   });
 
+  it('learns the file of a stream created before its file was known', async () => {
+    const { service, preparation } = setupTest([2200579]);
+    // A season pack whose file list was still being fetched
+    preparation.prepare.mockResolvedValueOnce({
+      source: { id: 2200579 },
+      target: null,
+      state: 'cold',
+    } as never);
+    const playing = await service.create('viewer', episode, preferences, { sessionId: 'tv' });
+    expect(service.liveStream(playing!.streamingKey)?.filePath).toBeUndefined();
+
+    service.noteStreamFile(playing!.streamingKey, 'Pack/E02.mkv');
+    service.noteStreamFile(playing!.streamingKey, 'Pack/E03.mkv');
+
+    // The first file resolved stays: a session plays one file.
+    expect(service.liveStream(playing!.streamingKey)?.filePath).toBe('Pack/E02.mkv');
+  });
+
+  it('keeps prebuffer reads speculative until normal admission of the same file and session', async () => {
+    const source = { id: 42 };
+    const prepared = { source, target: target(source), state: 'ready', localStart: 'complete' };
+    const prepare = jest.fn().mockResolvedValue(prepared);
+    const promote = jest.fn().mockResolvedValue(true);
+    const grants = { create: jest.fn() };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => grants } as never,
+      preparation: { prepare } as never,
+      warmup: { promote } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      audioPlaybackService: {
+        inspect: jest.fn().mockResolvedValue({ mode: 'direct', durationSeconds: 120 }),
+        knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct', durationSeconds: 120 }),
+      } as never,
+    });
+    const prefs = { ...preferences, nativeAudioTracks: true };
+    prepare.mockResolvedValueOnce({ ...prepared, localStart: undefined });
+    expect(await service.prebuffer('viewer', 'tv', episode, prefs)).toBeNull();
+    const older = await service.prebuffer('viewer', 'tv', episode, prefs);
+    const buffer = await service.prebuffer('viewer', 'tv', episode, prefs);
+    expect(buffer).toBeTruthy();
+    await service.prebuffer('viewer', 'tv', episode, prefs);
+    expect(service.prebufferTarget(older!.key)).toBeUndefined();
+    expect(service.prebufferTarget(buffer!.key)?.filePath).toBe(prepared.target.filePath);
+    expect(grants.create).not.toHaveBeenCalled();
+    expect(promote).not.toHaveBeenCalled();
+    const options = { prebufferKey: buffer!.key, sessionId: 'tv' };
+    expect(
+      (await service.create('viewer', episode, prefs, { ...options, sessionId: 'another' }))
+        ?.streamingKey
+    ).not.toBe(buffer!.key);
+    expect(
+      (await service.create('viewer', episode, { ...prefs, audioLanguage: 'it' }, options))
+        ?.streamingKey
+    ).not.toBe(buffer!.key);
+    prepare.mockResolvedValueOnce({
+      ...prepared,
+      target: { ...prepared.target, filePath: 'other.mkv' },
+    });
+    expect((await service.create('viewer', episode, prefs, options))?.streamingKey).not.toBe(
+      buffer!.key
+    );
+    const stages: string[] = [];
+    const active = await service.create('viewer', episode, prefs, {
+      ...options,
+      onStage: name => stages.push(name),
+    });
+    expect(stages).toEqual([
+      'profile',
+      'prepare',
+      'admit',
+      'promote',
+      'delivery',
+      'grant',
+      'storage',
+    ]);
+    expect(active?.streamUrl).toBe(buffer!.streamUrl);
+    expect(service.prebufferTarget(buffer!.key)).toBeUndefined();
+    expect(service.liveStream(buffer!.key)?.playbackId).toBe(active!.playbackId);
+    expect((await service.create('viewer', episode, prefs, options))?.streamingKey).not.toBe(
+      buffer!.key
+    );
+  });
+
+  it('promotes a verified episode and issues a fresh grant even while inspection is pending', async () => {
+    const source = { id: 42 };
+    const prepared = { source, target: target(source), state: 'ready', localStart: 'opening' };
+    const promote = jest.fn().mockResolvedValue(true);
+    const grants = { create: jest.fn() };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => grants } as never,
+      preparation: { prepare: jest.fn().mockResolvedValue(prepared) } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      warmup: { promote } as never,
+      audioPlaybackService: {
+        knownDelivery: jest.fn().mockResolvedValue(null),
+        inspect: jest.fn().mockReturnValue(new Promise(() => {})),
+      } as never,
+    });
+    const result = await service.create('viewer', episode, preferences);
+    expect(result?.preparation.localStart).toBe('opening');
+    expect(result?.deliveryPending).toBe(true);
+    expect(promote).toHaveBeenCalledWith(prepared.target, 'e:321518:1:7', expect.any(String));
+    expect(grants.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'viewer', sourceId: 42 })
+    );
+  });
+
   it('opens the episode on the source its prefetch downloads', async () => {
     const { service, preparation } = setupTest([1, 2]);
-    service.notePrefetched('viewer', 'e:321518:1:7', 2);
+    service.notePrefetched('viewer', 'e:321518:1:7', 2, 'en');
 
     await service.create('viewer', episode, preferences);
     expect(preparation.prepare).toHaveBeenLastCalledWith(
       episode,
       expect.objectContaining({ through: 'warm', preferSourceIds: [2] })
     );
+
+    await service.create('viewer', episode, { ...preferences, audioLanguage: 'it' });
+    expect(preparation.prepare.mock.lastCall?.[1]).not.toHaveProperty('preferSourceIds');
 
     // Not for another viewer, nor once the viewer's player has failed that source.
     await service.create('other', episode, preferences);
