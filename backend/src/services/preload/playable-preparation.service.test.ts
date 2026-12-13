@@ -849,6 +849,7 @@ describe('PlayablePreparationService', () => {
       videoCodec: null,
       streamingScore,
       hasVideo: true,
+      audioLangProbed: null as string[] | null,
     });
     const prefetched = episodeSource(1, 10);
     const better = episodeSource(2, 100);
@@ -857,7 +858,8 @@ describe('PlayablePreparationService', () => {
       stored: number[],
       preferSourceIds?: number[],
       failed: number[] = [],
-      languagePrefetchSourceId?: number
+      languagePrefetchSourceId?: number,
+      audioLanguage?: string
     ) =>
       new PlayablePreparationService({
         mediaService: {
@@ -884,7 +886,11 @@ describe('PlayablePreparationService', () => {
         { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 4 },
         {
           through: 'sources',
-          preferences: { quality: 'auto', allowHevc: true },
+          preferences: {
+            quality: 'auto',
+            allowHevc: true,
+            ...(audioLanguage ? { audioLanguage } : {}),
+          },
           workClass: 'interactive',
           ...(preferSourceIds ? { preferSourceIds } : {}),
           languagePrefetchSourceId,
@@ -898,6 +904,18 @@ describe('PlayablePreparationService', () => {
     expect((await prepare([])).source).toBe(better);
     // Its swarm failed since: the ranking's healthy source plays instead.
     expect((await prepare([], [1], [1])).source).toBe(better);
+
+    // The language search fell back to a Japanese file: a stored English one plays first
+    prefetched.audioLangProbed = ['ja'];
+    downloaded.audioLangProbed = ['en'];
+    expect((await prepare([3], [1], [], 1, 'en')).source).toBe(downloaded);
+    // Confirmed in English, the search's pick stays first
+    prefetched.audioLangProbed = ['en'];
+    expect((await prepare([3], [1], [], 1, 'en')).source).toBe(prefetched);
+    // No stored file has English either: the fallback still plays
+    prefetched.audioLangProbed = ['ja'];
+    downloaded.audioLangProbed = ['ja'];
+    expect((await prepare([3], [1], [], 1, 'en')).source).toBe(prefetched);
   });
 
   /** Sources whose target resolution proves them fake, the way PlaybackTargetService does. */

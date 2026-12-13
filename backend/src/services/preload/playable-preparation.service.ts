@@ -30,6 +30,7 @@ import {
   viewerLanguages,
   wantedAudioFirst,
 } from '@utils/release-language.util';
+import { streamLanguageCode } from '@utils/stream-language.util';
 import { byPlaybackRank } from '@utils/streaming-score.util';
 
 import type { SourceWarmupController } from './source-warmup.controller';
@@ -561,6 +562,11 @@ export class PlayablePreparationService {
       fitsBitrate(source, maxBitrateKbps, bitrate.runtimeSeconds, bitrate.sizeOf);
     // The last attempt's result, so running out of candidates still reports the source tried.
     let lastResult: PreparedPlayable | null = null;
+    const audioLanguage = options.preferences.audioLanguage;
+    /** Its file was probed and has the requested audio language. */
+    const confirmed = (source: ContentSource) =>
+      !!audioLanguage &&
+      (source.audioLangProbed?.includes(streamLanguageCode(audioLanguage)) ?? false);
     for (;;) {
       const untried = (list: typeof eligible) =>
         list.filter(match => !tried.has(match.source.id) && isUsableSource(match.source));
@@ -568,13 +574,24 @@ export class PlayablePreparationService {
       const candidates = preferred.length ? preferred : untried(eligible);
       const exactCandidates = candidates.filter(match => match.matchKind === 'single');
       const usableCandidates = exactCandidates.length ? exactCandidates : candidates;
+      const storedInLanguage = (item: EpisodeSource) =>
+        stored.has(item.source.id) &&
+        withinCap(item.source) &&
+        !!audioLanguage &&
+        likelyHasAudio(item.source, audioLanguage);
+      const languagePrefetch = usableCandidates.find(
+        ({ source }) =>
+          source.id === options.languagePrefetchSourceId &&
+          withinCap(source) &&
+          !this.hasFailed(source.id, stored)
+      )?.source;
+      // The language search's pick may be a fallback that lacks the language: a stored file that
+      // has it goes first then (the stored tier below picks it), the fallback otherwise.
       const selected =
-        usableCandidates.find(
-          ({ source }) =>
-            source.id === options.languagePrefetchSourceId &&
-            withinCap(source) &&
-            !this.hasFailed(source.id, stored)
-        )?.source ??
+        (languagePrefetch &&
+        (confirmed(languagePrefetch) || !usableCandidates.some(storedInLanguage))
+          ? languagePrefetch
+          : undefined) ??
         this.select(
           usableCandidates
             .filter(item => stored.has(item.source.id) && withinCap(item.source))

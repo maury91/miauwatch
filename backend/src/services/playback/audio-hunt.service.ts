@@ -10,6 +10,7 @@ import type {
 import { probedLanguages, streamLanguageCode } from '@utils/stream-language.util';
 
 import {
+  AudioConversionRequiredError,
   type AudioPlaybackService,
   deliveryFromProbe,
   type ProbeResult,
@@ -58,10 +59,10 @@ export const PLAYING_HUNT: AudioHuntBudget = {
 };
 
 /** How long one source may take to be reached and inspected. */
-const SOURCE_TIMEOUT_MS = 60_000;
+export const SOURCE_TIMEOUT_MS = 60_000;
 
 /** The head of the file a source is claimed for while inspected: its container header. */
-const HEAD_BYTES = 4 * PROBE_SIZE_BYTES;
+export const HEAD_BYTES = 4 * PROBE_SIZE_BYTES;
 
 export interface AudioHuntRequest {
   /** The hunt's identity (playable and language): concurrent requests for it share one hunt. */
@@ -102,11 +103,17 @@ export function betterFallback(current?: AudioFallback, candidate?: AudioFallbac
   return candidate.delivery === 'direct' && current.delivery !== 'direct' ? candidate : current;
 }
 
+/**
+ * A file as a fallback, ranked by its languages and delivery; undefined when it has no audio, or
+ * when it cannot play here at all (it needs a conversion `canConvert` rules out). Incomplete
+ * stream metadata only leaves its delivery unknown.
+ */
 function fallbackFor(
   target: PlaybackTarget,
   probe: ProbeResult,
   preferences: PlaybackPreferences,
-  languages: ReturnType<typeof probedLanguages>
+  languages: ReturnType<typeof probedLanguages>,
+  canConvert: boolean
 ): AudioFallback | undefined {
   if (!languages.audio.length) return;
   const preferred = preferences.audioLanguages ?? [];
@@ -117,8 +124,12 @@ function fallbackFor(
   const subtitle = streamLanguageCode(preferences.subtitleLanguage ?? preferences.audioLanguage);
   let delivery: AudioFallback['delivery'] = 'unknown';
   try {
-    delivery = deliveryFromProbe(probe, preferences, true).mode === 'direct' ? 'direct' : 'convert';
-  } catch {
+    // `auto` converts when the CPU has room: that may be so by the time it plays
+    delivery =
+      deliveryFromProbe(probe, preferences, canConvert).mode === 'direct' ? 'direct' : 'convert';
+  } catch (error) {
+    // Unplayable here (`VIDEO_CONVERSION=never`, a codec nothing decodes): no fallback at all
+    if (error instanceof AudioConversionRequiredError) return;
     // Incomplete stream metadata cannot establish decoder compatibility.
   }
   return {
@@ -129,15 +140,26 @@ function fallbackFor(
   };
 }
 
-interface HuntResult {
+export interface HuntResult {
   fallback?: AudioFallback;
   target: PlaybackTarget | null;
   incomplete: boolean;
+  /** Sources whose file was judged (it has the language, or not), or ruled out. */
+  settled?: number[];
+  /**
+   * Sources whose file could not be checked (unreachable, unresolved): not judged. Unset when the
+   * hunt also stopped short of its candidates (its deadline, peers unreachable, a failed lookup,
+   * no room), so more than these went unchecked.
+   */
+  unsettled?: number[];
+  /** Every candidate was taken: the hunt ran out of sources, not out of budget or time. */
+  covered?: boolean;
 }
 
 export interface AudioHuntDependencies {
   preparation: Pick<PlayablePreparationService, 'prepare'>;
-  audio: Pick<AudioPlaybackService, 'knownProbe' | 'probeFile'>;
+  audio: Partial<Pick<AudioPlaybackService, 'canConvertHevc'>> &
+    Pick<AudioPlaybackService, 'knownProbe' | 'probeFile'>;
   mediaLoad: Pick<
     MediaLoadClientService,
     'getStorageState' | 'predownload' | 'releaseClaims' | 'removeStorageWithResult'
@@ -195,10 +217,13 @@ export class AudioHuntService {
     wanted: () => boolean
   ): Promise<HuntResult> {
     let incomplete = false;
+    /** Stopped short of its candidates: not only the sources in `unsettled` went unchecked. */
+    let stoppedShort = false;
     const language = preferences.audioLanguage;
     const stop = new AbortController();
     const timer = setTimeout(() => {
       incomplete = true;
+      stoppedShort = true;
       stop.abort();
     }, budget.timeoutMs);
     timer.unref?.();
@@ -209,6 +234,9 @@ export class AudioHuntService {
     let inspected = 0;
     let estimateRight = 0;
     let found = null as PlaybackTarget | null;
+    const settled = new Set<number>();
+    const unsettled = new Set<number>();
+    let covered = false;
     const take = (target: PlaybackTarget) => {
       if (found) return;
       found = target;
@@ -222,7 +250,13 @@ export class AudioHuntService {
       const languages = probedLanguages(probe);
       const verdict = audioVerdict(languages.audio, language);
       if (discardRejected && verdict !== 'has') {
-        const candidate = fallbackFor(target, probe, preferences, languages);
+        const candidate = fallbackFor(
+          target,
+          probe,
+          preferences,
+          languages,
+          this.deps.audio.canConvertHevc?.() ?? true
+        );
         if (candidate) {
           const best =
             order < fallbackOrder
@@ -258,27 +292,32 @@ export class AudioHuntService {
         // Counted before any wait, so workers waiting at once stay within the budget.
         inspected++;
         if (this.deps.canReachPeers && !(await this.deps.canReachPeers())) {
-          incomplete = true;
+          incomplete = stoppedShort = true;
           inspected--;
           return;
         }
         const candidate = await next().catch(() => {
-          incomplete = true;
+          incomplete = stoppedShort = true;
           return null;
         });
-        if (!candidate || !keepGoing()) {
+        // No room to store a source: a hunt that could not finish, not one that found nothing
+        if (candidate && 'noRoom' in candidate) incomplete = stoppedShort = true;
+        if (candidate === null) covered = true;
+        if (!candidate || 'noRoom' in candidate || !keepGoing()) {
           inspected--;
           return;
         }
         const { source, target } = candidate;
         if (!target) {
           incomplete ||= candidate.unresolved;
+          (candidate.unresolved ? unsettled : settled).add(source.id);
           inspected--;
           continue;
         }
         // The file's own probe decides; the source's (a pack's files merged) only ranked it.
         const known = await this.deps.audio.knownProbe(target).catch(() => null);
         if (known) {
+          settled.add(source.id);
           inspected--;
           if (evaluate(target, known, candidate.order).verdict === 'has' && keepGoing())
             take(target);
@@ -304,8 +343,10 @@ export class AudioHuntService {
           const probe = await this.inspect(target, admission, stop.signal);
           if (!probe) {
             incomplete = true;
+            unsettled.add(source.id);
             continue;
           }
+          settled.add(source.id);
           const { verdict, audio: probed } = evaluate(target, probe, candidate.order);
           if (
             (verdict === 'has') ===
@@ -324,8 +365,18 @@ export class AudioHuntService {
           void admitted
             .then(() => this.deps.mediaLoad.releaseClaims(source.id, ownerKey, 'warmup'))
             .then(async () => {
-              if (fresh && found !== target)
-                await this.deps.mediaLoad.removeStorageWithResult(source.id, { allowClaims: [] });
+              if (!fresh || found === target) return;
+              const removal = await this.deps.mediaLoad.removeStorageWithResult(source.id, {
+                allowClaims: [],
+              });
+              // Claimed or playing since: someone else's now, kept. A failed cleanup keeps its
+              // record, so eviction can free it later; not retried here, where it may have been
+              // claimed meanwhile.
+              if (removal.status === 'cleanup_failed')
+                logger.warn(
+                  'AudioHunt',
+                  `Removing the probe data of source ${source.id} failed; its storage stays until evicted`
+                );
             })
             .catch(error =>
               logger.warn('AudioHunt', `Cleaning up probe of source ${source.id} failed`, error)
@@ -356,18 +407,28 @@ export class AudioHuntService {
     return {
       target: found,
       incomplete: !found && incomplete,
+      settled: [...settled],
+      ...(stoppedShort ? {} : { unsettled: [...unsettled].filter(id => !settled.has(id)) }),
+      covered,
       ...(fallback && !found ? { fallback } : {}),
     };
   }
 
-  /** The likeliest source not taken yet, taken; null when none is left. */
+  /**
+   * The likeliest source not taken yet, taken; null when none is left, `noRoom` when there are
+   * some but none fits in storage now (storage may be freed later).
+   */
   private async nextCandidate(
     playable: PlayableRef,
     preferences: PlaybackPreferences & { audioLanguage: string },
     taken: Set<number>,
     signal: AbortSignal,
     preparedSourceId?: number
-  ): Promise<{ source: ContentSource; target: PlaybackTarget | null; unresolved: boolean } | null> {
+  ): Promise<
+    | { noRoom: true }
+    | { source: ContentSource; target: PlaybackTarget | null; unresolved: boolean }
+    | null
+  > {
     const prepared = await this.deps.preparation.prepare(playable, {
       through: 'warm',
       resolveOnly: true,
@@ -377,7 +438,7 @@ export class AudioHuntService {
       workClass: 'background',
       signal,
     });
-    if (!prepared.source) return null;
+    if (!prepared.source) return prepared.noRoom ? { noRoom: true } : null;
     taken.add(prepared.source.id);
     return { source: prepared.source, target: prepared.target, unresolved: !!prepared.unresolved };
   }

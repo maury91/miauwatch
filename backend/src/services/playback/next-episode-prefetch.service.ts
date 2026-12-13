@@ -14,6 +14,9 @@ import {
   type AudioHuntService,
   audioVerdict,
   betterFallback,
+  HEAD_BYTES,
+  type HuntResult,
+  SOURCE_TIMEOUT_MS,
 } from './audio-hunt.service';
 import type {
   AudioPlaybackPreferences,
@@ -100,7 +103,8 @@ export interface NextEpisodePrefetchDependencies {
    * when none of the sources already known has it.
    */
   languageSearch?: Pick<AudioSourcesService, 'search'>;
-  audio?: Pick<AudioPlaybackService, 'probeFile'>;
+  audio?: Partial<Pick<AudioPlaybackService, 'knownProbe'>> &
+    Pick<AudioPlaybackService, 'probeFile'>;
   subtitles?: Pick<SourceSubtitlesService, 'discover'>;
   remux?: Pick<TvRemuxService, 'requestAhead'>;
   /** How long a finished prefetch keeps answering for its episode: a streaming key's lifetime. */
@@ -289,6 +293,14 @@ export class NextEpisodePrefetchService {
   }
 
   private async findLanguage(job: PrefetchJob, language: string) {
+    /**
+     * Whether a complete later hunt answers for what an earlier one could not check: it ran out of
+     * candidates, or judged every source the earlier one could not (which must be known).
+     */
+    const covers = (later: HuntResult, earlier: HuntResult) =>
+      later.covered === true ||
+      (!!earlier.unsettled?.length &&
+        earlier.unsettled.every(id => later.settled?.includes(id) ?? false));
     const hunt = this.deps.audioHunt;
     if (!hunt) throw new Error('Audio inspection unavailable');
     const inspect = () =>
@@ -311,7 +323,7 @@ export class NextEpisodePrefetchService {
       const second = await inspect();
       if (second.target) return { target: second.target, matched: true };
       fallback = betterFallback(fallback, second.fallback);
-      incomplete ||= second.incomplete;
+      incomplete = second.incomplete || (incomplete && !covers(second, first));
     }
     // A failed inspection is retried by the next trigger. Only an exhausted search falls back.
     if (incomplete && this.current(job)) this.jobs.delete(job.key);
@@ -378,7 +390,7 @@ export class NextEpisodePrefetchService {
     if (!this.current(job) || prepared.target?.source.id !== sourceId) return null;
     const language = job.preferences.audioLanguage;
     if (language) {
-      const probe = await this.probe(job, prepared.target);
+      const probe = await this.standInProbe(job, prepared.target);
       if (
         !probe ||
         !this.current(job) ||
@@ -387,6 +399,54 @@ export class NextEpisodePrefetchService {
         return null;
     }
     return (await this.download(job, prepared.target)) ? prepared.target : null;
+  }
+
+  /**
+   * A stand-in's streams, before it replaces the download: a known probe as it is, else probed
+   * under a short claim on the file's head (its data needs storage to be read), released once
+   * done, failed or abandoned. Null when they could not be read now, or the job was replaced.
+   */
+  private async standInProbe(
+    job: PrefetchJob,
+    target: PlaybackTarget
+  ): Promise<ProbeResult | null> {
+    const audio = this.deps.audio;
+    if (!audio) return null;
+    const known = await audio.knownProbe?.(target).catch(() => null);
+    if (known) return known;
+    if (!this.current(job)) return null;
+    const ownerKey = `next-probe:${job.userId}:${job.playableKey}`;
+    const admission = this.deps.downloads.predownload(target, {
+      kind: 'warmup',
+      ownerKey,
+      rangeStart: 0,
+      rangeEnd: HEAD_BYTES,
+      // Bounded: a claim this release misses (media-load unreachable) lapses on its own
+      ttlMs: 2 * SOURCE_TIMEOUT_MS,
+    });
+    try {
+      if (!(await admission) || !this.current(job)) return null;
+      return await audio.probeFile(target, AbortSignal.timeout(SOURCE_TIMEOUT_MS));
+    } catch (error) {
+      logger.debug(
+        'NextEpisodePrefetch',
+        `${job.playableKey}: probing stand-in ${target.source.id} failed`,
+        error
+      );
+      return null;
+    } finally {
+      // After its admission settles, so the release can't race the claim it undoes
+      void admission
+        .catch(() => undefined)
+        .then(() => this.deps.downloads.releaseClaims(target.source.id, ownerKey, 'warmup'))
+        .catch(error =>
+          logger.debug(
+            'NextEpisodePrefetch',
+            `${job.playableKey}: releasing the probe claim on ${target.source.id} failed`,
+            error
+          )
+        );
+    }
   }
 
   /** Probe the file and list its subtitles; its streams, null when they could not be read now. */

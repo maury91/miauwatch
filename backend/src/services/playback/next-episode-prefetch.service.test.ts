@@ -76,23 +76,35 @@ const setupTest = ({
     releaseClaims: jest.fn().mockResolvedValue(undefined),
   };
   const audioHunt = {
-    huntWithStatus: jest.fn(async () => ({
-      ...(playable.length ? { fallback: fallback(playable[0]) } : {}),
-      target: huntFinds === null ? null : target(huntFinds),
-      incomplete: false,
-    })),
-  };
-  const audio = {
-    probeFile: jest.fn(async (file: { source: { id: number } }) =>
-      probes[file.source.id]
-        ? {
-            streams: probes[file.source.id].map(language => ({
-              codec_type: 'audio',
-              tags: { language },
-            })),
-          }
-        : null
+    huntWithStatus: jest.fn(
+      async (): Promise<{
+        target: ReturnType<typeof target> | null;
+        incomplete: boolean;
+        fallback?: ReturnType<typeof fallback>;
+        settled?: number[];
+        unsettled?: number[];
+        covered?: boolean;
+      }> => ({
+        ...(playable.length ? { fallback: fallback(playable[0]) } : {}),
+        target: huntFinds === null ? null : target(huntFinds),
+        incomplete: false,
+      })
     ),
+  };
+  const stored = (file: { source: { id: number } }) =>
+    probes[file.source.id]
+      ? {
+          streams: probes[file.source.id].map(language => ({
+            codec_type: 'audio',
+            tags: { language },
+          })),
+        }
+      : null;
+  const audio = {
+    probeFile: jest.fn(async (file: { source: { id: number } }, _signal?: AbortSignal) =>
+      stored(file)
+    ),
+    knownProbe: jest.fn(async (file: { source: { id: number } }) => stored(file)),
   };
   const subtitles = { discover: jest.fn(async () => []) };
   const languageSearch = { search: jest.fn(async () => ({ sources: [] })) };
@@ -443,6 +455,77 @@ describe('NextEpisodePrefetchService', () => {
     expect(events.at(-1)).toMatchObject({ sourceId: 10, hasAudioLanguage: true });
   });
 
+  it('claims a stand-in only while probing it, keeping the download until it is confirmed', async () => {
+    const { start, sessions, downloads, audio, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 20, 30],
+      probes: { 10: ['en'], 20: ['ja'], 30: ['en'] },
+      huntFinds: 10,
+    });
+    audio.knownProbe.mockResolvedValue(null);
+    const probeClaim = expect.objectContaining({ kind: 'warmup', rangeStart: 0 });
+    // A stand-in without English: probed under a claim, released, the download kept
+    sessions.conversionFreeAhead.mockResolvedValueOnce({ sourceId: 20 });
+    start(10);
+    await settle();
+    await settle();
+    expect(downloads.predownload.mock.calls.map(([file]) => file.source.id)).toEqual([10, 20]);
+    expect(downloads.predownload).toHaveBeenLastCalledWith(target(20), probeClaim);
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(20, expect.any(String), 'warmup');
+    expect(downloads.releaseClaims).not.toHaveBeenCalledWith(10, expect.anything(), 'prefetch');
+    expect(events.at(-1)).toMatchObject({ sourceId: 10 });
+  });
+
+  it('takes a confirmed stand-in, releasing its probe claim and then the download it replaces', async () => {
+    const { start, sessions, downloads, audio, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 30],
+      probes: { 10: ['en'], 30: ['en'] },
+      huntFinds: 10,
+    });
+    audio.knownProbe.mockResolvedValue(null);
+    sessions.conversionFreeAhead.mockResolvedValueOnce({ sourceId: 30 });
+    start(10);
+    await settle();
+    await settle();
+    expect(
+      downloads.predownload.mock.calls.map(([file, claim]) => [file.source.id, claim.kind])
+    ).toEqual([
+      [10, 'prefetch'],
+      [30, 'warmup'],
+      [30, 'prefetch'],
+    ]);
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(30, expect.any(String), 'warmup');
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(10, expect.any(String), 'prefetch');
+    expect(events.at(-1)).toMatchObject({ sourceId: 30 });
+  });
+
+  it('releases the probe claim of a stand-in whose job was replaced meanwhile', async () => {
+    const { start, sessions, downloads, audio, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 30],
+      probes: { 10: ['en'], 30: ['en'] },
+      huntFinds: 10,
+    });
+    audio.knownProbe.mockResolvedValue(null);
+    let admit!: (ok: boolean) => void;
+    downloads.predownload
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(new Promise(resolve => (admit = resolve)));
+    sessions.conversionFreeAhead.mockResolvedValueOnce({ sourceId: 30 });
+    start(10);
+    await settle();
+    await settle();
+    // Another language replaces the job while the stand-in's claim is pending
+    start(10, { preferences: { quality: 'auto', allowHevc: false, audioLanguage: 'it' } });
+    admit(true);
+    await settle();
+    await settle();
+    expect(audio.probeFile).not.toHaveBeenCalledWith(target(30), expect.anything());
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(30, expect.any(String), 'warmup');
+    expect(events.some(event => event.sourceId === 30)).toBe(false);
+  });
+
   it('asks the providers for releases in the language when no known source has it', async () => {
     const { start, audioHunt, languageSearch, downloads, events } = setupTest({
       audioLanguage: 'en',
@@ -547,6 +630,42 @@ describe('NextEpisodePrefetchService', () => {
     expect(events).toEqual([
       expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
     ]);
+  });
+
+  it('settles on the Japanese fallback once a later hunt checked what the first could not', async () => {
+    const { start, audioHunt, downloads, events, service } = setupTest({
+      audioLanguage: 'en',
+      playable: [10],
+      probes: { 10: ['ja'] },
+    });
+    const first = { target: null, fallback: fallback(10), incomplete: true, unsettled: [20] };
+    audioHunt.huntWithStatus
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ target: null, incomplete: false, settled: [10, 20] });
+    start(10);
+    await settle();
+    expect(downloads.predownload).toHaveBeenCalledWith(target(10), expect.anything());
+    expect(events).toEqual([
+      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
+    ]);
+    service['jobs'].clear();
+    events.length = 0;
+
+    // The later hunt judged other sources but not 20: still incomplete, retried when asked again
+    audioHunt.huntWithStatus
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ target: null, incomplete: false, settled: [10, 30] });
+    start(10);
+    await settle();
+    expect(events).toEqual([]);
+    // An earlier hunt that stopped short (no `unsettled`) is answered for only by one that ran out
+    // of candidates
+    audioHunt.huntWithStatus
+      .mockResolvedValueOnce({ target: null, fallback: fallback(10), incomplete: true })
+      .mockResolvedValueOnce({ target: null, incomplete: false, settled: [10], covered: true });
+    start(10);
+    await settle();
+    expect(events).toEqual([expect.objectContaining({ state: 'ready', sourceId: 10 })]);
   });
 
   it('prefers a newly discovered fallback with matching subtitles over the original file', async () => {
