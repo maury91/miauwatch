@@ -44,7 +44,9 @@ const setupTest = ({
 } = {}) => {
   const sessions = {
     notePrefetched: jest.fn(),
-    conversionFreeAhead: jest.fn(async (): Promise<{ sourceId: number } | null> => null),
+    conversionFreeAhead: jest.fn(
+      async (): Promise<{ incomplete: true } | { sourceId: number } | null> => null
+    ),
   };
   const preparation = {
     prepare: jest.fn(
@@ -222,6 +224,36 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
     expect(downloads.predownload).toHaveBeenLastCalledWith(target(30), expect.anything());
     expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 30, undefined);
+  });
+
+  it('leaves the conversion choice open when the search for a stand-in could not finish', async () => {
+    const { start, sessions, downloads, events } = setupTest({
+      playable: [10],
+      probes: { 10: ['ja'] },
+    });
+    sessions.conversionFreeAhead.mockResolvedValueOnce({ incomplete: true });
+
+    start(10);
+    await settle();
+    await settle();
+
+    // 10 keeps downloading, not settled: the session still looks for a stand-in.
+    expect(sessions.notePrefetched.mock.calls).toEqual([['viewer', playableKey, 10, undefined]]);
+    expect(events.map(event => event.sourceId)).toEqual([10]);
+    expect(downloads.releaseClaims).not.toHaveBeenCalled();
+
+    // Asked again, the prefetch looks again, and settles what it found this time.
+    start(10);
+    await settle();
+    await settle();
+    expect(sessions.conversionFreeAhead).toHaveBeenCalledTimes(2);
+    expect(sessions.notePrefetched).toHaveBeenLastCalledWith(
+      'viewer',
+      playableKey,
+      10,
+      undefined,
+      expect.anything()
+    );
   });
 
   it('asks for the TV version before deciding the file needs another source', async () => {

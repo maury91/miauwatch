@@ -1801,6 +1801,55 @@ describe('PlayablePreparationService', () => {
       expect((await prepare({ preferSourceIds: [41] }, 8_000)).source).toBe(pack);
     });
 
+    it('searches the providers when the stored episode is over the bitrate cap', async () => {
+      const locally = async (stored: number[], cap?: number) => {
+        let answer: boolean | undefined;
+        await new PlayablePreparationService({
+          mediaService: {
+            getTVShowByMediaId: jest.fn().mockResolvedValue({
+              local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: 45 },
+            }),
+            markShowAsWatching: jest.fn(),
+            getSeason: jest
+              .fn()
+              .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 2, airDate: null }] }),
+          } as never,
+          sourceService: {
+            getSourcesForEpisodeWithOnDemandSearch: jest.fn(
+              async (options: { locallyPlayable?: (found: unknown[]) => Promise<boolean> }) => {
+                const found = [
+                  { source: pack, videoFilePath: 'Show S01/Show.S01E02.mkv', matchKind: 'single' },
+                  { source: heavy, videoFilePath: 'Show.S01E02.2160p.mkv', matchKind: 'single' },
+                ];
+                answer = await options.locallyPlayable?.(found);
+                return found;
+              }
+            ),
+          } as never,
+          storage: {
+            ...storageOf(id => (stored.includes(id) ? { videoCompletedAt: new Date() } : null)),
+            // The pack's own episode file is complete as well.
+            isFileComplete: jest.fn(async (id: number) => stored.includes(id)),
+          } as never,
+        }).prepare(
+          { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 2 },
+          {
+            through: 'warm',
+            preferences: { quality: 'auto', allowHevc: true, maxBitrateKbps: cap },
+            workClass: 'interactive',
+          }
+        );
+        return answer;
+      };
+
+      // The stored 19 Mbit/s file plays without a cap: no need to search.
+      expect(await locally([41])).toBe(true);
+      // Over an 8 Mbit/s cap it would not be played: the providers are searched.
+      expect(await locally([41], 8_000)).toBe(false);
+      // A stored episode within the cap still plays without searching.
+      expect(await locally([42], 8_000)).toBe(true);
+    });
+
     it('checks the bitrate cap against the stored file of a source linked twice', async () => {
       // The stored E02 is the 6 GB file; the same torrent's 1.2 GB E02 isn't stored.
       const twice = {

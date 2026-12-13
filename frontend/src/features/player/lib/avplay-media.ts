@@ -226,6 +226,10 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   private lastTimeUpdate = 0;
   /** Bumped on every open and close, so callbacks of an earlier file are ignored. */
   private generation = 0;
+  /** The viewer paused since playback was last asked for (an autoplay start is not asked for). */
+  private pauseRequested = false;
+  /** The next open prepares paused despite `autoplay`: a reopen of a file the viewer paused. */
+  private reopenPaused = false;
 
   private avplay: AVPlay;
   private activationTimer?: ReturnType<typeof setTimeout>;
@@ -288,6 +292,9 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   open(url: string, element: HTMLElement, durationSeconds?: number, startSeconds?: number): void {
     this.close();
     const generation = ++this.generation;
+    const startPaused = this.reopenPaused;
+    this.reopenPaused = false;
+    this.pauseRequested = false;
     // A detail from the stream before must not be reported for this one
     this.errorDetail = null;
     this.opened = true;
@@ -399,7 +406,8 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
       if (start !== null) this.currentTime = start;
       this.startedAt = null;
       const play = (): void => {
-        if (generation === this.generation && (this.autoplay || !this.isPaused)) this.start();
+        if (generation === this.generation && ((this.autoplay && !startPaused) || !this.isPaused))
+          this.start();
       };
       // Playing before the seek lands shows where AVPlay opened first: wait for it.
       if (this.seeking) this.addEventListener('seeked', play, { once: true });
@@ -421,7 +429,10 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
     this.position = buffered.start;
     this.startedAt = buffered.start;
     const fallback = () => {
-      if (generation === this.generation) this.open(url, element, duration, buffered.start);
+      if (generation !== this.generation) return;
+      // Reopened as the viewer left it: paused during the handoff, it stays paused.
+      this.reopenPaused = this.pauseRequested && this.isPaused;
+      this.open(url, element, duration, buffered.start);
     };
     const error = listener.onerror;
     listener.onerror = fallback;
@@ -480,6 +491,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   }
 
   play(): Promise<void> {
+    this.pauseRequested = false;
     if (this.isPaused) {
       this.isPaused = false;
       this.emit('play');
@@ -495,6 +507,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
 
   pause(): void {
     if (this.isPaused) return;
+    this.pauseRequested = true;
     if (this.prepared) {
       try {
         this.avplay.pause();

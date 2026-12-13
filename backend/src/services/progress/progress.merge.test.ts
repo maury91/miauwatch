@@ -41,7 +41,14 @@ describe('two-way playback progress merge', () => {
     };
     const remote = { ...entry('2026-10-04T11:00:00Z', 'completed'), positionSeconds: 90 };
     expect(mergeProgress([local], [remote])).toEqual([
-      { ...remote, audioLanguage: 'it', subtitleLanguage: null },
+      {
+        ...remote,
+        audioLanguage: 'it',
+        subtitleLanguage: null,
+        // Chosen with the local progress, not with the newer remote one.
+        audioLanguageAt: local.updatedAt,
+        subtitleLanguageAt: local.updatedAt,
+      },
     ]);
   });
 

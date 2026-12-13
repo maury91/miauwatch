@@ -1518,6 +1518,46 @@ describe('PlaybackSessionService', () => {
       ).resolves.toBeNull();
     });
 
+    it('tells a stand-in search ahead that could not finish from one that found none', async () => {
+      const { service, preparation } = setupTest({ 1: { mode: 'audio-transcode' } });
+      const preferences = { quality: 'auto' as const, allowHevc: true, avoidAudioConversion: true };
+      const playable = { kind: 'movie' as const, mediaId: 7 };
+      // Every other source looked at: none plays as it is.
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 1 }) as never, preferences)
+      ).resolves.toBeNull();
+      preparation.prepare.mockRejectedValueOnce(new Error('lookup failed'));
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 1 }) as never, preferences)
+      ).resolves.toEqual({ incomplete: true });
+    });
+
+    it('looks again for a prefetched source settled for languages in another order', async () => {
+      const { service, preparation } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      const preferences = {
+        quality: 'auto' as const,
+        allowHevc: true,
+        decodesHevc: true,
+        avoidAudioConversion: true,
+      };
+      service.notePrefetched('user', 'm:7', 1, undefined, {
+        ...preferences,
+        audioLanguages: ['en', 'it'],
+      });
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 7 },
+        { ...preferences, audioLanguages: ['it', 'en'] },
+        { sessionId: 'session' }
+      );
+      // The first language ranks the sources: settled for English first, it is checked again.
+      expect(session?.source.id).toBe(2);
+      expect(preparation.prepare.mock.calls.length).toBeGreaterThan(1);
+    });
+
     it('skips other sources known to need conversion, and tries an unprobed one directly', async () => {
       const { create } = setupTest({
         1: { mode: 'audio-transcode' },

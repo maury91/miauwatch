@@ -50,7 +50,7 @@ export class ClaimSelection {
    */
   private readonly tailSelections = new Map<
     number,
-    { torrent: StreamSelectingTorrent; ranges: Array<[number, number]> }
+    { torrent: StreamSelectingTorrent; tails: Array<{ range: [number, number]; tag: () => void }> }
   >();
 
   constructor(
@@ -66,16 +66,31 @@ export class ClaimSelection {
   }
 
   /**
-   * Drop the tails a source's last selection pass added. A tail already downloaded is left to
-   * WebTorrent, which drops it itself: a stream selection is removed by its range, and another
-   * one of that range (a reader's) must not go in its place.
+   * Drop the tails a source's last selection pass added. Each is removed as the selection it is
+   * (WebTorrent's `_deselect` removes the first stream selection of the range, which may be a
+   * reader's over the same pieces); one already downloaded is gone, dropped by WebTorrent.
    */
   private clearTails(sourceId: number): void {
     const applied = this.tailSelections.get(sourceId);
     this.tailSelections.delete(sourceId);
     if (!applied || applied.torrent.destroyed) return;
-    const { torrent, ranges } = applied;
-    for (const [first, last] of ranges) {
+    const { torrent, tails } = applied;
+    const items = torrent._selections?._items;
+    if (items && torrent._updateSelections) {
+      let removed = false;
+      for (const { tag } of tails) {
+        const index = items.findIndex(item => item.notify === tag);
+        if (index < 0) continue;
+        items.splice(index, 1);
+        removed = true;
+      }
+      if (removed) torrent._updateSelections();
+      return;
+    }
+    // A torrent that doesn't expose its selections: by range, unless already downloaded.
+    for (const {
+      range: [first, last],
+    } of tails) {
       let downloaded = true;
       for (let piece = first; piece <= last && downloaded; piece++)
         downloaded = torrent.bitfield?.get(piece) === true;
@@ -107,7 +122,7 @@ export class ClaimSelection {
       if (!torrent?.files?.length) return;
       clearSelection(torrent);
       if (this.pausedSources.has(sourceId)) return;
-      const tails: Array<[number, number]> = [];
+      const tails: Array<{ range: [number, number]; tag: () => void }> = [];
       const wanted = new Map<
         string,
         { priority: number; whole: boolean; ranges: Array<[number, number]>; tail: boolean }
@@ -156,21 +171,20 @@ export class ClaimSelection {
             torrent.pieceLength,
             pieceCount
           );
+          // Called by WebTorrent as the tail downloads; it is what tells this selection apart.
+          const tag = () => undefined;
           (torrent as StreamSelectingTorrent)._select(
             tail.firstPiece,
             tail.lastPiece,
             want.priority + TAIL_PRIORITY_BOOST,
-            undefined,
+            tag,
             true
           );
-          tails.push([tail.firstPiece, tail.lastPiece]);
+          tails.push({ range: [tail.firstPiece, tail.lastPiece], tag });
         }
       }
       if (tails.length)
-        this.tailSelections.set(sourceId, {
-          torrent: torrent as StreamSelectingTorrent,
-          ranges: tails,
-        });
+        this.tailSelections.set(sourceId, { torrent: torrent as StreamSelectingTorrent, tails });
     }).finally(() => this.onSelectionChanged());
   }
 

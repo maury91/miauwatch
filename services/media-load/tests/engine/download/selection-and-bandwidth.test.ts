@@ -162,7 +162,7 @@ describe('ClaimSelection', () => {
     await selection.reconcileSelection(1);
 
     expect(torrent.files[0].select).toHaveBeenCalledWith(1);
-    expect(torrent._select).toHaveBeenCalledWith(0, 3, 2, undefined, true);
+    expect(torrent._select).toHaveBeenCalledWith(0, 3, 2, expect.any(Function), true);
   });
 
   it('keeps the file at its claim’s priority beside its tail, until the claim goes', async () => {

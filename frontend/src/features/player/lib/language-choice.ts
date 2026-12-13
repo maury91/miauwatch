@@ -11,23 +11,49 @@ export interface LanguageChoice {
   subtitleLanguage?: string | null;
 }
 
+/** The entry whose language (`chosen`) was chosen last, by when it was chosen. */
+function latestChoice(
+  entries: readonly ProgressEntry[],
+  chosen: (entry: ProgressEntry) => boolean,
+  chosenAt: (entry: ProgressEntry) => string | undefined
+): ProgressEntry | undefined {
+  let latest: ProgressEntry | undefined;
+  let latestAt = Number.NEGATIVE_INFINITY;
+  for (const entry of entries) {
+    if (!chosen(entry)) continue;
+    const at = Date.parse(chosenAt(entry) ?? entry.updatedAt);
+    if (latest === undefined || at > latestAt) {
+      latest = entry;
+      latestAt = at;
+    }
+  }
+  return latest;
+}
+
 /**
- * The languages last chosen for a playable: for an episode, its show's latest episode with a
- * choice (each language on its own); for a movie, its own.
+ * The languages last chosen for a playable: for an episode, its show's episode where each was
+ * chosen last (a language carried over from an older report counts from when it was chosen);
+ * for a movie, its own.
  */
 export function storedLanguageChoice(
   entries: readonly ProgressEntry[],
   playable: PlayableRef
 ): LanguageChoice {
-  const related = entries
-    .filter(entry =>
-      playable.kind === 'episode'
-        ? entry.playable.kind === 'episode' && entry.playable.showMediaId === playable.showMediaId
-        : entry.playable.kind === 'movie' && entry.playable.mediaId === playable.mediaId
-    )
-    .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  const audio = related.find(entry => entry.audioLanguage !== undefined)?.audioLanguage;
-  const subtitles = related.find(entry => entry.subtitleLanguage !== undefined);
+  const related = entries.filter(entry =>
+    playable.kind === 'episode'
+      ? entry.playable.kind === 'episode' && entry.playable.showMediaId === playable.showMediaId
+      : entry.playable.kind === 'movie' && entry.playable.mediaId === playable.mediaId
+  );
+  const audio = latestChoice(
+    related,
+    entry => entry.audioLanguage !== undefined,
+    entry => entry.audioLanguageAt
+  )?.audioLanguage;
+  const subtitles = latestChoice(
+    related,
+    entry => entry.subtitleLanguage !== undefined,
+    entry => entry.subtitleLanguageAt
+  );
   return {
     ...(audio !== undefined ? { audioLanguage: audio } : {}),
     ...(subtitles ? { subtitleLanguage: subtitles.subtitleLanguage ?? null } : {}),

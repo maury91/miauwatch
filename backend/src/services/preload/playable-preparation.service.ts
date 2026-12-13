@@ -447,8 +447,21 @@ export class PlayablePreparationService {
                 match => eligibleMatch(match) && isUsableSource(match.source)
               );
               const stored = await this.storedEpisodeMatches(usable);
+              // Selection puts a stored or prefetched copy first only within the client's bitrate
+              // cap (a chosen source plays whatever its bitrate): one over it would not be played.
+              const maxBitrateKbps = options.preferences.maxBitrateKbps;
+              const runtimeMinutes = show.local.episodeRuntime;
+              const sizeOf =
+                maxBitrateKbps && runtimeMinutes && options.sourceId === undefined
+                  ? // Each source by the file selection measures: its stored one, else its first.
+                    await this.episodeFileSizes([...stored.values(), ...usable])
+                  : undefined;
+              const played = (match: EpisodeSource) =>
+                !sizeOf || fitsBitrate(match.source, maxBitrateKbps!, runtimeMinutes! * 60, sizeOf);
               const complete =
-                options.sourceId !== undefined ? stored.has(options.sourceId) : stored.size > 0;
+                options.sourceId !== undefined
+                  ? stored.has(options.sourceId)
+                  : [...stored.values()].some(played);
               if (!complete) {
                 const slot = this.warmup?.getState?.();
                 const focused =
@@ -456,8 +469,9 @@ export class PlayablePreparationService {
                 const ahead = usable.find(match =>
                   options.sourceId !== undefined
                     ? match.source.id === options.sourceId
-                    : options.preferSourceIds?.includes(match.source.id) ||
-                      focused === match.source.id
+                    : (options.preferSourceIds?.includes(match.source.id) ||
+                        focused === match.source.id) &&
+                      played(match)
                 );
                 if (!ahead || this.hasFailed(ahead.source.id)) return false;
                 const file = (await this.episodeFiles([ahead]))(ahead.source);

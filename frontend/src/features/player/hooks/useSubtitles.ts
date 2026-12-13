@@ -281,12 +281,18 @@ export function useSubtitles({
         setConfigured(result.configured);
         setAvailable(result.available);
         if (result.available && (result.configured || result.candidates.length > 0)) {
+          // Turned on automatically, a track is in the language asked for: the file's own tracks
+          // come back whatever their language, in the file's order.
+          const wanted = mediaLanguage(language);
           const selected =
             (remembered?.selectedFileId == null
               ? undefined
               : result.candidates.find(
                   candidate => candidate.fileId === remembered.selectedFileId
-                )) ?? (autoSelect ? result.candidates[0] : undefined);
+                )) ??
+            (autoSelect
+              ? result.candidates.find(candidate => mediaLanguage(candidate.language) === wanted)
+              : undefined);
           // The offset was tuned for the remembered file: another one (auto-selected) starts at 0
           const keepsOffset =
             selected !== undefined && selected.fileId === remembered?.selectedFileId;

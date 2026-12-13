@@ -77,12 +77,15 @@ export interface NextEpisodePrefetchDependencies {
       audioLanguage?: string,
       settledFor?: PrefetchPreferences
     ): void;
-    /** The source a session would play instead of converting `target`; null when it stays. */
+    /**
+     * The source a session would play instead of converting `target`; null when it stays,
+     * `incomplete` when the search could not finish (looked for again later).
+     */
     conversionFreeAhead?(
       playable: PlayableRef,
       target: PlaybackTarget,
       preferences: PrefetchPreferences
-    ): Promise<{ sourceId: number } | null>;
+    ): Promise<{ incomplete: true } | { sourceId: number } | null>;
   };
   preparation: Pick<PlayablePreparationService, 'prepare'>;
   downloads: Pick<MediaLoadClientService, 'predownload' | 'releaseClaims'>;
@@ -381,6 +384,8 @@ export class NextEpisodePrefetchService {
         job.preferences
       );
       if (!standIn) return { state: 'kept' };
+      // Not settled: the download stays, and the session (or a later prefetch) looks again.
+      if ('incomplete' in standIn) return { state: 'incomplete' };
       if (!this.current(job)) return { state: 'incomplete' };
       const switched = await this.switchTo(job, standIn.sourceId);
       if (!switched) {

@@ -72,13 +72,51 @@ describe('TV prebuffer focus', () => {
     expect(request).toHaveBeenCalledTimes(1);
     older.unmount();
   });
+  it('asks again soon for a buffer the TV could not prepare', async () => {
+    request.mockReturnValue({ unwrap: async () => ({ buffer }) });
+    const view = render(<TvPrebuffer session="tv" playable={movie} />);
+    await advance(0);
+    expect(start).toHaveBeenCalledTimes(1);
+    const failed = start.mock.calls[0]![3] as () => void;
+    act(() => failed());
+    // Not at the end of its 60 s lifetime: 10 s after the failure.
+    await advance(10000);
+    expect(request).toHaveBeenCalledTimes(2);
+    // A failure heard from a buffer since replaced schedules nothing more.
+    act(() => failed());
+    await advance(10000);
+    expect(request).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+  it('leaves a failure of a check since superseded without a retry of its own', async () => {
+    let fail!: (error: unknown) => void;
+    request
+      .mockReturnValueOnce({
+        unwrap: () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      })
+      .mockReturnValue({ unwrap: async () => ({ buffer: null }) });
+    const view = render(<TvPrebuffer session="tv" playable={movie} />);
+    await advance(0);
+    // Back in view: a new check starts while the first is still waiting.
+    document.dispatchEvent(new Event('visibilitychange'));
+    await advance(500);
+    expect(request).toHaveBeenCalledTimes(2);
+    fail({ status: 500 });
+    // Only the latest check's chain runs: one request every 10 s.
+    await advance(30000);
+    expect(request).toHaveBeenCalledTimes(5);
+    view.unmount();
+  });
   it('leaves the focused movie silent and releases its player when the page is hidden', async () => {
     const release = vi.fn();
     request.mockReturnValue({ unwrap: async () => ({ buffer }) });
     start.mockReturnValue(release);
     const view = render(<TvPrebuffer session="tv" playable={movie} />);
     await advance(400);
-    expect(start).toHaveBeenCalledWith(expect.any(String), buffer, undefined);
+    expect(start).toHaveBeenCalledWith(expect.any(String), buffer, undefined, expect.any(Function));
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     try {
       document.dispatchEvent(new Event('visibilitychange'));

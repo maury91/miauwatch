@@ -112,14 +112,13 @@ function searchScope(
 }
 
 /** What a search plan adds to a request: a search in a language already asks every provider. */
-function withPlan(
-  plan: SearchPlan | null,
-  scope: { language?: string }
-): { preferProviders?: string[]; exhaustive?: boolean } {
-  if (!plan) return {};
+function withPlan(plan: SearchPlan | null, scope: { language?: string }, audioLanguage?: string) {
+  const wanted = scope.language ?? audioLanguage;
   return {
-    ...(plan.preferProviders.length ? { preferProviders: plan.preferProviders } : {}),
-    ...(plan.exhaustive && !scope.language ? { exhaustive: true } : {}),
+    ...(wanted && /^[a-z]{2,3}$/.test(wanted) ? { audioLanguage: wanted } : {}),
+    ...(plan?.showPreferenceCount ? { showPreferenceCount: plan.showPreferenceCount } : {}),
+    ...(plan?.preferProviders.length ? { preferProviders: plan.preferProviders } : {}),
+    ...(plan?.exhaustive && !scope.language ? { exhaustive: true } : {}),
   };
 }
 
@@ -389,7 +388,7 @@ export class SourceService {
             },
             purpose: isOnDemand ? 'interactive' : 'background',
             ...scope,
-            ...withPlan(plan, scope),
+            ...withPlan(plan, scope, language ?? audioLanguage),
           },
           this.searchLifetime.signal
         )) {
@@ -966,7 +965,7 @@ export class SourceService {
           ...(episode.episodeTitle ? { episodeTitle: episode.episodeTitle } : {}),
           purpose: 'interactive',
           ...scope,
-          ...withPlan(plan, scope),
+          ...withPlan(plan, scope, language ?? episode.audioLanguage),
         },
         AbortSignal.any([this.searchLifetime.signal, timeout])
       )) {

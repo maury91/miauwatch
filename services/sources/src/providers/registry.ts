@@ -10,6 +10,7 @@ import { TorznabProvider, torznabSettings } from './torznab/torznab';
 import type { Provider } from './types';
 
 export interface ProviderDefinition {
+  targetLanguages?: string[];
   cardigann?: string;
   /** Key of the definition source the Cardigann definition came from; legacy rows have none. */
   source?: string;
@@ -49,6 +50,14 @@ export class Registry {
   settingsSchema(row: ProviderRow): ProviderSetting[] {
     const definition = this.definition(row);
     const schema = [...budgetSettings];
+    const settings = this.settings(row);
+    const automatic = this.automaticLanguages(definition, settings && this.base(row, settings));
+    schema.push({
+      name: 'targetLanguages',
+      type: 'text',
+      label: 'Target languages (ISO codes, comma-separated, * for any)',
+      default: automatic.join(',') || '*',
+    });
     if (row.kind === 'torznab') schema.push(...torznabSettings);
     if (row.kind === 'stremio') schema.push(...stremioSettings);
     if (row.kind === 'cardigann') {
@@ -103,6 +112,9 @@ export class Registry {
   }
   private base(row: ProviderRow, settings: Record<string, string | boolean>): Provider | null {
     const definition = this.definition(row);
+    // Ranking overrides do not change provider credentials, capabilities or cached manifests.
+    settings = { ...settings };
+    delete settings.targetLanguages;
     const key = JSON.stringify([row.version, definition, settings]);
     const hit = this.built.get(row.id);
     if (row.kind === 'cardigann') {
@@ -137,6 +149,21 @@ export class Registry {
     }
     return null;
   }
+  private automaticLanguages(definition: ProviderDefinition, base: Provider | null): string[] {
+    if (definition.targetLanguages) return definition.targetLanguages;
+    if (base instanceof TorznabProvider && definition.baseUrl) {
+      // Only a positive Jackett language filter, never a negation or an OR with another filter.
+      const path = new URL(definition.baseUrl).pathname.replace(/%3A/gi, ':');
+      const match = /\/indexers\/lang:([a-z]{2,3})\/results\/torznab/i.exec(path);
+      return match ? [match[1].toLowerCase()] : [];
+    }
+    if (base instanceof StremioProvider) return base.languages();
+    if (base instanceof CardigannProvider) {
+      const language = base.language?.split(/[-_]/)[0]?.toLowerCase();
+      return language && /^[a-z]{2,3}$/.test(language) ? [language] : [];
+    }
+    return [];
+  }
   /** Runnable instance for a row regardless of its enabled flag, or null when unsupported. */
   instance(row: ProviderRow): Provider | null {
     const settings = this.settings(row);
@@ -144,7 +171,18 @@ export class Registry {
     const base = this.base(row, settings);
     if (!base) return null;
     const budget = this.budget(row);
+    const override = settings.targetLanguages;
+    const definition = this.definition(row);
+    const hintOnly = !override && !definition.targetLanguages && row.kind === 'cardigann';
+    const targetLanguages =
+      typeof override === 'string' && override
+        ? override === '*'
+          ? []
+          : override.split(',')
+        : this.automaticLanguages(definition, base);
     return Object.assign(Object.create(base) as Provider, {
+      targetLanguages: hintOnly ? [] : targetLanguages,
+      languageHint: hintOnly ? targetLanguages[0] : undefined,
       id: row.id,
       name: row.name,
       rate: {

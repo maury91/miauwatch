@@ -303,16 +303,30 @@ interface PrefetchedSource {
   settledFor?: AudioPlaybackPreferences & PlaybackPreferences;
 }
 
-/** A value with its keys sorted and lists of names in order, unset fields dropped. */
-const canonical = (value: unknown): unknown => {
+/**
+ * The source a search found that plays without conversion; `incomplete` when the search could not
+ * finish, null when it finished without one.
+ */
+type ConversionFreeSearch = { incomplete: true } | { sourceId: number; avoided: number[] } | null;
+
+/** Lists whose order is a priority (the first language wins), kept as they are. */
+const ORDERED_PREFERENCES = new Set(['audioLanguages']);
+
+/**
+ * A value with its keys sorted and lists of names in order (codecs, containers: sets), unset fields
+ * dropped. A priority list keeps its order.
+ */
+const canonical = (value: unknown, key?: string): unknown => {
   if (Array.isArray(value))
-    return value.every(item => typeof item === 'string') ? [...value].sort() : value.map(canonical);
+    return value.every(item => typeof item === 'string') && !ORDERED_PREFERENCES.has(key ?? '')
+      ? [...value].sort()
+      : value.map(item => canonical(item));
   if (value && typeof value === 'object')
     return Object.fromEntries(
       Object.entries(value)
         .filter(([, field]) => field !== undefined)
         .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, field]) => [key, canonical(field)])
+        .map(([name, field]) => [name, canonical(field, name)])
     );
   return value;
 };
@@ -1401,6 +1415,28 @@ export class PlaybackSessionService {
     workClass: 'background' | 'interactive',
     reference: ConversionReference
   ): Promise<{ sourceId: number; avoided: number[] } | null> {
+    const found = await this.conversionFreeSearch(
+      playable,
+      preferences,
+      avoid,
+      workClass,
+      reference
+    );
+    return found && 'sourceId' in found ? found : null;
+  }
+
+  /**
+   * See `conversionFreeCandidate`; `incomplete` when the search could not finish (a lookup failed,
+   * or the deadline passed), null when it finished without a source.
+   */
+  private async conversionFreeSearch(
+    playable: PlayableRef,
+    preferences: AudioPlaybackPreferences & PlaybackPreferences,
+    avoid: readonly number[],
+    workClass: 'background' | 'interactive',
+    reference: ConversionReference
+  ): Promise<ConversionFreeSearch> {
+    const incomplete = { incomplete: true } as const;
     const avoided = [...avoid];
     try {
       const referenceSize = reference.target
@@ -1410,7 +1446,7 @@ export class PlaybackSessionService {
       const languages = viewerLanguages(preferences);
       for (let tries = 0; tries < MAX_CONVERSION_ALTERNATIVES; tries++) {
         const left = deadline - Date.now();
-        if (left <= 0) return null;
+        if (left <= 0) return incomplete;
         // Bounded by the deadline too, should a lookup inside not heed the signal.
         const candidate = await beforeDeadline(
           this.preparation.prepare(playable, {
@@ -1428,7 +1464,8 @@ export class PlaybackSessionService {
           }),
           deadline
         ).catch(() => null);
-        if (!candidate) return null;
+        // The lookup failed or ran out of time; no source at all is a search that finished.
+        if (!candidate) return incomplete;
         if (!candidate.source) return null;
         // Its file could not be resolved: the next source may still play as it is.
         if (!candidate.target) {
@@ -1448,12 +1485,12 @@ export class PlaybackSessionService {
           this.audioPlaybackService?.knownDelivery(candidate.target, preferences),
           deadline
         ).catch(() => undefined);
-        if (Date.now() >= deadline) return null;
+        if (Date.now() >= deadline) return incomplete;
         const storage = await beforeDeadline(
           this.storage?.getStorageState(candidate.source.id),
           deadline
         ).catch(() => null);
-        if (Date.now() >= deadline) return null;
+        if (Date.now() >= deadline) return incomplete;
         const fits = standsIn({
           candidate: candidate.source,
           storage: storage ?? null,
@@ -1473,7 +1510,7 @@ export class PlaybackSessionService {
               deadline
             ).catch(() => false)))
         )
-          return Date.now() < deadline ? { sourceId: candidate.source.id, avoided } : null;
+          return Date.now() < deadline ? { sourceId: candidate.source.id, avoided } : incomplete;
         avoided.push(candidate.source.id);
       }
     } catch (error) {
@@ -1482,6 +1519,7 @@ export class PlaybackSessionService {
         'Looking for a source without conversion failed',
         error
       );
+      return incomplete;
     }
     return null;
   }
@@ -1808,20 +1846,22 @@ export class PlaybackSessionService {
   /**
    * For a file prepared ahead (the next episode), the source `create` would play instead to
    * avoid converting it; null when it plays as it is, its streams are unknown, or nothing stands
-   * in. Run while it downloads, so the session started on it skips that search.
+   * in; `incomplete` when the search could not finish, so it is made again (by the session, or a
+   * later prefetch). Run while it downloads, so the session started on it skips that search.
    */
   async conversionFreeAhead(
     playable: PlayableRef,
     target: PlaybackTarget,
     preferences: AudioPlaybackPreferences & PlaybackPreferences
-  ): Promise<{ sourceId: number; avoided: number[] } | null> {
+  ): Promise<ConversionFreeSearch> {
     if (!this.audioPlaybackService) return null;
     const delivery = await this.audioPlaybackService
       .knownDelivery(target, preferences)
-      .catch(() => null);
+      .catch(() => undefined);
+    if (delivery === undefined) return { incomplete: true };
     const avoid = delivery && this.avoidedConversion(delivery, preferences);
     if (!avoid || (await this.hasUsableRemux(target, delivery, preferences))) return null;
-    return this.conversionFreeCandidate(playable, preferences, [target.source.id], 'background', {
+    return this.conversionFreeSearch(playable, preferences, [target.source.id], 'background', {
       source: target.source,
       avoid,
       decodesHevc: preferences.decodesHevc === true,

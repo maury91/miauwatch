@@ -18,6 +18,8 @@ interface Slot {
   leaveUntil?: number;
   departure?: ReturnType<typeof setTimeout>;
   onReady?: () => void;
+  /** Told when the TV could not prepare it, or took too long to: the owner tries again soon. */
+  onFailed?: () => void;
   prepared: boolean;
   buffered: boolean;
   timer: ReturnType<typeof setTimeout>;
@@ -46,7 +48,23 @@ function release(current: Slot) {
   }
 }
 
-export function startPrebuffer(owner: string, buffer: TvBuffer, origin?: string) {
+/** Release a buffer the TV failed to prepare, and tell its owner, while it still holds the slot. */
+function fail(current: Slot) {
+  if (slot !== current) return;
+  release(current);
+  current.onFailed?.();
+}
+
+/**
+ * Prepare `buffer` on a second player. `onFailed` hears when the TV could not prepare it (or not
+ * within 30 s), not when it is released otherwise.
+ */
+export function startPrebuffer(
+  owner: string,
+  buffer: TvBuffer,
+  origin?: string,
+  onFailed?: () => void
+) {
   const store = window.webapis?.avplaystore;
   if (!store || buffer.lifetime <= 0) return;
   if (slot) release(slot);
@@ -57,11 +75,12 @@ export function startPrebuffer(owner: string, buffer: TvBuffer, origin?: string)
     buffer,
     owner,
     origin,
+    onFailed,
     expiresAt: Date.now() + buffer.lifetime,
     prepared: false,
     buffered: false,
     listeners: {},
-    timer: setTimeout(() => release(current), Math.min(30000, buffer.lifetime)),
+    timer: setTimeout(() => fail(current), Math.min(30000, buffer.lifetime)),
   };
   slot = current;
 
@@ -97,7 +116,8 @@ export function startPrebuffer(owner: string, buffer: TvBuffer, origin?: string)
     onstreamcompleted: () => current.listeners.onstreamcompleted?.(),
     onerrormsg: (type, msg) => current.listeners.onerrormsg?.(type, msg),
     onerror: type => {
-      release(current);
+      // Still a prebuffer: its owner hears of it. Taken over, the player that took it does.
+      fail(current);
       current.listeners.onerror?.(type);
     },
   };
@@ -122,7 +142,7 @@ export function startPrebuffer(owner: string, buffer: TvBuffer, origin?: string)
       error => listener.onerror?.(String(error))
     );
   } catch {
-    release(current);
+    fail(current);
   }
   return () => release(current);
 }

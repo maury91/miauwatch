@@ -36,6 +36,13 @@ export interface ProgressResponse {
 
 export interface ProgressEntry extends PlaybackProgressState, ProgressLanguages {
   updatedAt: string;
+  /**
+   * When the audio language was chosen, where that was before `updatedAt`: an entry's language
+   * taken from an older one of the same playable (newer progress that carries none) keeps its time.
+   */
+  audioLanguageAt?: string;
+  /** As `audioLanguageAt`, for the subtitle language. */
+  subtitleLanguageAt?: string;
   nextEpisode?: true;
 }
 

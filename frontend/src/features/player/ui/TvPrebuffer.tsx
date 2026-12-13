@@ -12,6 +12,8 @@ import { useEffect, useRef } from 'react';
 
 /** A failed check (not a 4xx) is tried again after this long. */
 const PREBUFFER_RETRY_MS = 30000;
+/** A buffer the TV could not prepare is asked for again after this long. */
+const PREBUFFER_FAILED_RETRY_MS = 10000;
 
 /** One speculative TV player. A download may become ready during the current episode. */
 export function TvPrebuffer({
@@ -37,21 +39,29 @@ export function TvPrebuffer({
     let release: (() => void) | undefined;
     const check = async () => {
       if (cancelled || document.hidden) return;
+      const id = ++generation;
+      /** Still the latest check, with the app in view: a superseded one schedules nothing. */
+      const latest = () => !cancelled && !document.hidden && id === generation;
       try {
-        const id = ++generation;
         const { buffer } = await request({
           playable: target.current,
           preferences: playbackPreferences(true, audioLanguage),
         }).unwrap();
-        if (cancelled || document.hidden || id !== generation) return;
+        if (!latest()) return;
         if (buffer) {
+          // Keep the next episode ready through long movies and extended pauses.
+          timer = setTimeout(check, Math.max(20000, buffer.lifetime - 5000));
           release = startPrebuffer(
             owner,
             { ...buffer, streamUrl: backendUrl(buffer.streamUrl) },
-            origin
+            origin,
+            () => {
+              // The TV could not prepare it: asked for again soon, not once its lifetime is up.
+              if (!latest()) return;
+              clearTimeout(timer);
+              timer = setTimeout(check, PREBUFFER_FAILED_RETRY_MS);
+            }
           );
-          // Keep the next episode ready through long movies and extended pauses.
-          timer = setTimeout(check, Math.max(20000, buffer.lifetime - 5000));
           return;
         }
         timer = setTimeout(check, origin ? 20000 : 10000);
@@ -60,7 +70,7 @@ export function TvPrebuffer({
         // else (the network, a server error) is transient and checked again later.
         const status = (error as { status?: unknown } | null)?.status;
         if (typeof status === 'number' && status >= 400 && status < 500) return;
-        if (!cancelled) timer = setTimeout(check, PREBUFFER_RETRY_MS);
+        if (latest()) timer = setTimeout(check, PREBUFFER_RETRY_MS);
       }
     };
     const visibility = () => {

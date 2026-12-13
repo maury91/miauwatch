@@ -206,12 +206,22 @@ describe('useSubtitles', () => {
 
   it('shows the language chosen for the show over another remembered for the episode', async () => {
     saveMediaSubtitles(storageKey, { language: 'it', selectedFileId: 99, offset: 3 });
+    // The file's own Italian track comes back first, whatever language was asked for.
+    const english = { ...candidate, id: 'track-en', fileId: 12, language: 'eng' };
+    searchSubtitles.mockReturnValue({
+      unwrap: () =>
+        Promise.resolve({
+          configured: true,
+          available: true,
+          candidates: [embeddedCandidate, english],
+        }),
+    });
     const { result } = renderSubtitles({
       showLanguage: 'en',
       preferredLanguage: 'en',
       autoEnable: true,
     });
-    await waitFor(() => expect(result.current.selectedId).toBe('track-1'));
+    await waitFor(() => expect(result.current.selectedId).toBe('track-en'));
     expect(searchSubtitles.mock.calls[0]?.[0]).toMatchObject({ language: 'en' });
     expect(result.current.offset).toBe(0);
   });

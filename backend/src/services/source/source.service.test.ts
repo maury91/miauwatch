@@ -423,6 +423,7 @@ describe('SourceService', () => {
       await jest.advanceTimersByTimeAsync(0);
 
       expect(providerStats.planMovie).toHaveBeenCalledWith('it');
+      expect(mockSourcesClient.search.mock.calls[0][0].audioLanguage).toBe('it');
       expect(mockSourcesClient.search.mock.calls[0][0].preferProviders).toEqual(['ilcorsaronero']);
       expect(providerStats.addSourceProviders).toHaveBeenCalledWith(52, ['torrentio', 'nyaa']);
       expect(providerStats.addUnitSourceProviders).toHaveBeenCalledWith(`m:${mockMovie.id}`, 52, [

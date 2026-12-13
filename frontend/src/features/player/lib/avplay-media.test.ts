@@ -412,6 +412,63 @@ describe('AvplayMedia', () => {
     expect(next.avplay.close).toHaveBeenCalledTimes(1);
   });
 
+  it('reopens a handoff that never started as the viewer left it, paused or playing', () => {
+    const handOff = (pause: boolean) => {
+      const active = setupTest(),
+        next = setupTest();
+      window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+      startPrebuffer('six', { key: 'six', streamUrl: '/six', startSeconds: 0, lifetime: 60000 });
+      next.prepare();
+      next.listener().onbufferingcomplete?.();
+      active.media.autoplay = true;
+      active.media.open('/six', active.element);
+      expect(next.avplay.play).toHaveBeenCalledTimes(1);
+      if (pause) active.media.pause();
+      // Its clock never starts: the file is opened again on the TV's own player.
+      vi.advanceTimersByTime(3000);
+      expect(active.avplay.open).toHaveBeenCalledWith('/six');
+      active.prepare();
+      return active;
+    };
+
+    const paused = handOff(true);
+    expect(paused.avplay.play).not.toHaveBeenCalled();
+    expect(paused.media.paused).toBe(true);
+    // Played again, it plays.
+    void paused.media.play();
+    expect(paused.avplay.play).toHaveBeenCalledTimes(1);
+
+    const playing = handOff(false);
+    expect(playing.avplay.play).toHaveBeenCalledTimes(1);
+    expect(playing.media.paused).toBe(false);
+  });
+
+  it("tells a prebuffer's owner when the TV fails to prepare it, or takes too long", () => {
+    const active = setupTest(),
+      next = setupTest();
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    const buffer = { key: 'six', streamUrl: '/six', startSeconds: 0, lifetime: 60000 };
+
+    const failed = vi.fn();
+    startPrebuffer('six', buffer, undefined, failed);
+    next.failPrepare();
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(next.avplay.close).toHaveBeenCalledTimes(1);
+
+    const slow = vi.fn();
+    startPrebuffer('six', buffer, undefined, slow);
+    vi.advanceTimersByTime(30000);
+    expect(slow).toHaveBeenCalledTimes(1);
+
+    // Released by its owner, or replaced, it is no failure.
+    const released = vi.fn();
+    startPrebuffer('six', buffer, undefined, released)?.();
+    startPrebuffer('six', buffer, undefined, released);
+    startPrebuffer('seven', { ...buffer, key: 'seven', streamUrl: '/seven' });
+    vi.advanceTimersByTime(30000);
+    expect(released).not.toHaveBeenCalled();
+  });
+
   it('retains the next episode across Back and joins native preparation on Play', () => {
     const active = setupTest(),
       next = setupTest();
