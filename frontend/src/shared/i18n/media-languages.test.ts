@@ -35,6 +35,11 @@ describe('primaryLanguage', () => {
       expect(mediaLanguage('eng')).toBe('en');
       expect(mediaLanguage('jpn')).toBe('ja');
     });
+
+    it('matches a Dutch track, in either three-letter form, to the device language', () => {
+      expect(mediaLanguage('dut')).toBe(mediaLanguage('nl'));
+      expect(mediaLanguage('nld')).toBe('nl');
+    });
   });
 });
 

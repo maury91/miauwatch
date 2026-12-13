@@ -7,6 +7,7 @@ import type {
 
 import type { ProviderRow, Store } from '../db/store';
 import type { HttpClient } from '../http/http-client';
+import { languageCodes } from '../util/language';
 import type { DefinitionIndex, IndexRow } from './cardigann/definition-index';
 import {
   addonGuard,
@@ -153,7 +154,8 @@ export class ProviderAdmin {
             (value !== '*' && !/^[a-z]{2,3}(,[a-z]{2,3}){0,99}$/.test(value))
           )
             throw new AdminError('bad_request', 'Invalid target languages');
-          settings[name] = [...new Set(value.split(','))].join(',');
+          // As the codes preferences use: `eng` is saved as `en`, which the planner matches
+          settings[name] = value === '*' ? value : languageCodes(value.split(',')).join(',');
           continue;
         }
         if (setting.type === 'password' && value === MASK) {

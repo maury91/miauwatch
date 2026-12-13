@@ -347,12 +347,14 @@ it.each(['update', 'test'] as const)(
 
 it('uses repository languages and Jackett filters with validated, resettable overrides', async () => {
   const { client, ready } = setup(() =>
-    json([{ ...manifest('1')[0], targetLanguages: ['it', 'fr'] }])
+    json([{ ...manifest('1')[0], targetLanguages: ['ita', 'fr', 'fra', 'fil'] }])
   );
   await ready();
   await client.addRepository({ url: 'https://repo.invalid/providers.json' });
   const provider = (await client.providers()).find(p => p.id === 'mytorznab')!;
-  expect(provider.settingsSchema.find(s => s.name === 'targetLanguages')?.default).toBe('it,fr');
+  expect(provider.settingsSchema.find(s => s.name === 'targetLanguages')?.default).toBe(
+    'it,fr,fil'
+  );
   const jackett = await client.addTorznabProvider({
     name: 'French',
     baseUrl: 'https://example.org/api/v2.0/indexers/lang:fr/results/torznab',
@@ -363,6 +365,8 @@ it('uses repository languages and Jackett filters with validated, resettable ove
   await rejectsWith(set('en,invalid'), 'bad_request');
   await rejectsWith(set(true), 'bad_request');
   expect((await set('it,es,it')).settings.targetLanguages).toBe('it,es');
+  // Saved as the codes preferences use, so a search in English finds it
+  expect((await set('eng,ita,en,fil')).settings.targetLanguages).toBe('en,it,fil');
   expect((await set('*')).settings.targetLanguages).toBe('*');
   expect((await set('')).settings.targetLanguages).toBeUndefined();
 });

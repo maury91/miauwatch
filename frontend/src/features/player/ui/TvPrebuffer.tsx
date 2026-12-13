@@ -37,6 +37,15 @@ export function TvPrebuffer({
     let generation = 0;
     let timer: ReturnType<typeof setTimeout>;
     let release: (() => void) | undefined;
+    /**
+     * Told when the TV could not prepare the buffer: asked for again soon, not once its lifetime
+     * is up. Only while `id` is still the latest check, with the app in view.
+     */
+    const failed = (id: number) => () => {
+      if (cancelled || document.hidden || id !== generation) return;
+      clearTimeout(timer);
+      timer = setTimeout(check, PREBUFFER_FAILED_RETRY_MS);
+    };
     const check = async () => {
       if (cancelled || document.hidden) return;
       const id = ++generation;
@@ -55,12 +64,7 @@ export function TvPrebuffer({
             owner,
             { ...buffer, streamUrl: backendUrl(buffer.streamUrl) },
             origin,
-            () => {
-              // The TV could not prepare it: asked for again soon, not once its lifetime is up.
-              if (!latest()) return;
-              clearTimeout(timer);
-              timer = setTimeout(check, PREBUFFER_FAILED_RETRY_MS);
-            }
+            failed(id)
           );
           return;
         }
@@ -80,7 +84,8 @@ export function TvPrebuffer({
       else timer = setTimeout(check, 500);
     };
     document.addEventListener('visibilitychange', visibility);
-    const retained = !document.hidden && retainPrebuffer(owner);
+    // Kept from before a remount: still no check of this effect's own (generation 0)
+    const retained = !document.hidden && retainPrebuffer(owner, failed(generation));
     if (retained) {
       release = retained.release;
       timer = setTimeout(check, Math.max(0, retained.lifetime - 5000));

@@ -161,9 +161,14 @@ export function prebufferDelay(owner: string) {
   return slot?.origin === owner ? Math.max(0, (slot.leaveUntil ?? 0) - Date.now()) : 0;
 }
 
-export function retainPrebuffer(owner: string) {
+/**
+ * Keep the owner's buffer through a remount. `onFailed` replaces the one the buffer was started
+ * with: that owner is gone, and this one is told if the TV fails to prepare it.
+ */
+export function retainPrebuffer(owner: string, onFailed?: () => void) {
   const current = slot;
   if (current?.owner !== owner || current.expiresAt <= Date.now()) return;
+  current.onFailed = onFailed;
   clearTimeout(current.departure);
   current.departure = undefined;
   current.leaveUntil = undefined;

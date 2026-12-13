@@ -469,6 +469,25 @@ describe('AvplayMedia', () => {
     expect(released).not.toHaveBeenCalled();
   });
 
+  it('tells the owner that retained a prebuffer, not the one that left, when it fails', () => {
+    const active = setupTest(),
+      next = setupTest();
+    window.webapis = { avplay: active.avplay, avplaystore: { getPlayer: () => next.avplay } };
+    const left = vi.fn();
+    startPrebuffer(
+      'six',
+      { key: 'six', streamUrl: '/six', startSeconds: 0, lifetime: 60000 },
+      undefined,
+      left
+    );
+    leavePrebuffer('six');
+    const retained = vi.fn();
+    expect(retainPrebuffer('six', retained)).toBeDefined();
+    next.failPrepare();
+    expect(retained).toHaveBeenCalledTimes(1);
+    expect(left).not.toHaveBeenCalled();
+  });
+
   it('retains the next episode across Back and joins native preparation on Play', () => {
     const active = setupTest(),
       next = setupTest();

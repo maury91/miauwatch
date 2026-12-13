@@ -9,7 +9,12 @@ import type {
 import type { SourceSubtitlesService } from '@services/subtitles/source-subtitles.service';
 import { probedLanguages } from '@utils/stream-language.util';
 
-import { type AudioHuntBudget, type AudioHuntService, audioVerdict } from './audio-hunt.service';
+import {
+  type AudioHuntBudget,
+  type AudioHuntService,
+  audioVerdict,
+  betterFallback,
+} from './audio-hunt.service';
 import type {
   AudioPlaybackPreferences,
   AudioPlaybackService,
@@ -20,7 +25,7 @@ import type { PlaybackTarget } from './playback-target';
 import type { TvRemuxService } from './tv-remux.service';
 
 /**
- * Looking for the next episode in the viewer's language: every source, one after another, until
+ * Looking for the next episode in the viewer's language: up to three sources at a time, until
  * one is confirmed to have it. The hour bounds a search nobody is waiting on any more.
  */
 export const NEXT_EPISODE_HUNT: AudioHuntBudget = {
@@ -89,7 +94,7 @@ export interface NextEpisodePrefetchDependencies {
   };
   preparation: Pick<PlayablePreparationService, 'prepare'>;
   downloads: Pick<MediaLoadClientService, 'predownload' | 'releaseClaims'>;
-  audioHunt?: Pick<AudioHuntService, 'hunt'>;
+  audioHunt?: Pick<AudioHuntService, 'huntWithStatus'>;
   /**
    * Asks the providers for the episode's releases in a language, as the Audio menu does: used
    * when none of the sources already known has it.
@@ -156,10 +161,8 @@ interface PrefetchJob {
 
 /**
  * Downloads the episode after the one being watched, once `NextEpisodeTrigger` asks for it.
- * The server owns the choice of source: when the prepared one cannot play, or lacks the viewer's
- * audio language, it keeps looking until it finds one that does or runs out of sources, and
- * tells the player over the realtime socket. Asking again for the same episode joins the
- * download already under way.
+ * Prefer verified audio, ranking fallback files by their probes after a complete search.
+ * Asking again for the same episode joins the search or download already under way.
  */
 export class NextEpisodePrefetchService {
   private readonly jobs = new Map<string, PrefetchJob>();
@@ -240,13 +243,14 @@ export class NextEpisodePrefetchService {
 
   private async run(job: PrefetchJob): Promise<void> {
     const language = job.preferences.audioLanguage;
-    // The prepared session's source first, while it is a candidate; then the ranking. A source
-    // that could not be checked now fails the job, so asking again retries.
-    let target = await this.firstPlayable(job, [], job.preparedSourceId);
+    const selection = language ? await this.findLanguage(job, language) : undefined;
+    if (!this.current(job)) return;
+    let target = selection
+      ? selection.target
+      : await this.firstPlayable(job, [], job.preparedSourceId);
     if (!this.current(job)) return;
     if (!target) {
       this.emit(job, { state: 'exhausted' });
-      // Not kept: a search still running may find a source, checked when asked again.
       if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
       return;
     }
@@ -254,36 +258,15 @@ export class NextEpisodePrefetchService {
     // Everything the session started on it would wait for is done now, while it downloads:
     // probed while peers are around (ffprobe reads the container index, often at the end of the
     // file), its subtitles listed, and the choice between converting it and another source made.
-    let known = await this.prepareFile(job, target);
+    const known = await this.prepareFile(job, target);
     if (!this.current(job)) return;
-    let hasAudioLanguage: boolean | undefined;
-    /** Looking for the language failed somewhere: asking again looks again. */
-    let languageIncomplete = false;
-    if (language) {
-      // The file's own probe decides: a season pack's languages merge every episode's.
-      hasAudioLanguage = !!known && audioVerdict(probedLanguages(known).audio, language) === 'has';
-      if (!hasAudioLanguage) {
-        const { found, incomplete } = await this.findLanguage(job, target, language);
-        languageIncomplete = incomplete;
-        if (!this.current(job)) return;
-        if (found && found !== target) {
-          target = found;
-          known = await this.prepareFile(job, target);
-          if (!this.current(job)) return;
-        }
-        hasAudioLanguage = found !== null;
-      }
-    }
-    // Unprobed, nothing was decided: the session decides once the streams are known.
-    const conversion = known ? await this.avoidConversion(job, target) : null;
+    const conversion =
+      known && selection?.matched !== false ? await this.avoidConversion(job, target) : null;
     if (!this.current(job)) return;
     if (conversion?.state === 'switched') {
       target = conversion.target;
-      known = await this.prepareFile(job, target);
+      await this.prepareFile(job, target);
       if (!this.current(job)) return;
-      if (language)
-        hasAudioLanguage =
-          !!known && audioVerdict(probedLanguages(known).audio, language) === 'has';
     }
     // Only a file kept as it is was settled: a stand-in's own delivery is checked by the session
     // that plays it (it may not play as it is either), and an incomplete search is made again.
@@ -298,73 +281,46 @@ export class NextEpisodePrefetchService {
     this.emit(job, {
       state: 'ready',
       sourceId: target.source.id,
-      ...(language ? { hasAudioLanguage } : {}),
+      ...(selection ? { hasAudioLanguage: selection.matched } : {}),
     });
     // Not kept either: asking again for the episode finishes the search (the download stays).
-    if (
-      (conversion?.state === 'incomplete' || languageIncomplete) &&
-      this.jobs.get(job.key) === job
-    )
+    if (conversion?.state === 'incomplete' && this.jobs.get(job.key) === job)
       this.jobs.delete(job.key);
   }
 
-  /**
-   * A source with the viewer's language, downloading instead of `target`; null when none is
-   * found, or when looking or switching fails (the download under way stays). `incomplete` when
-   * the look itself failed (not when it found nothing), so a later request looks again.
-   */
-  private async findLanguage(
-    job: PrefetchJob,
-    target: PlaybackTarget,
-    language: string
-  ): Promise<{ found: PlaybackTarget | null; incomplete: boolean }> {
-    let incomplete = false;
-    try {
-      const hunt = this.deps.audioHunt;
-      if (!hunt) return { found: null, incomplete };
-      const huntFor = () =>
-        hunt.hunt({
-          key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
-          playable: job.playable,
-          preferences: { ...job.preferences, audioLanguage: language },
-          budget: NEXT_EPISODE_HUNT,
-          wanted: () => this.current(job),
-        });
-      let found = await huntFor();
-      if (!found && this.deps.languageSearch && this.current(job)) {
-        // None of the known sources has it: the providers are asked for releases in it, and
-        // the new ones looked through (the ones inspected already are known by now).
-        const searched = await this.deps.languageSearch
-          .search(job.playable, language)
-          .then(() => true)
-          .catch(error => {
-            logger.warn(
-              'NextEpisodePrefetch',
-              `${job.playableKey}: searching providers for ${language} releases failed`,
-              error
-            );
-            return false;
-          });
-        if (searched && this.current(job)) found = await huntFor();
-        incomplete = !searched;
-      }
-      if (!found || !this.current(job)) return { found: null, incomplete };
-      if (found.id === target.source.id) return { found: target, incomplete };
-      const switched = await this.switchTo(job, found.id);
-      if (switched)
-        logger.info(
-          'NextEpisodePrefetch',
-          `${job.playableKey}: source ${found.id} has ${language} audio; downloading it instead of ${target.source.id}`
-        );
-      return { found: switched, incomplete: incomplete || !switched };
-    } catch (error) {
-      logger.warn(
-        'NextEpisodePrefetch',
-        `${job.playableKey}: looking for ${language} audio failed; keeping ${target.source.id}`,
-        error
-      );
-      return { found: null, incomplete: true };
+  private async findLanguage(job: PrefetchJob, language: string) {
+    const hunt = this.deps.audioHunt;
+    if (!hunt) throw new Error('Audio inspection unavailable');
+    const inspect = () =>
+      hunt.huntWithStatus({
+        key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
+        playable: job.playable,
+        preferences: { ...job.preferences, audioLanguage: language },
+        preparedSourceId: job.preparedSourceId,
+        discardRejected: true,
+        budget: NEXT_EPISODE_HUNT,
+        wanted: () => this.current(job),
+      });
+    const first = await inspect();
+    if (first.target || !this.current(job)) return { target: first.target, matched: true };
+    let fallback = first.fallback;
+    let incomplete = first.incomplete;
+    if (this.deps.languageSearch) {
+      await this.deps.languageSearch.search(job.playable, language);
+      if (!this.current(job)) return { target: null, matched: false };
+      const second = await inspect();
+      if (second.target) return { target: second.target, matched: true };
+      fallback = betterFallback(fallback, second.fallback);
+      incomplete ||= second.incomplete;
     }
+    // A failed inspection is retried by the next trigger. Only an exhausted search falls back.
+    if (incomplete && this.current(job)) this.jobs.delete(job.key);
+    if (fallback && this.current(job))
+      logger.info(
+        'NextEpisodePrefetch',
+        `${job.playableKey}: fallback ${fallback.target.source.id}, audio preference index ${fallback.audioRank}, matching subtitles ${fallback.subtitles}, delivery ${fallback.delivery}`
+      );
+    return { target: fallback?.target ?? null, matched: false };
   }
 
   /**
@@ -420,6 +376,16 @@ export class NextEpisodePrefetchService {
       workClass: 'background',
     });
     if (!this.current(job) || prepared.target?.source.id !== sourceId) return null;
+    const language = job.preferences.audioLanguage;
+    if (language) {
+      const probe = await this.probe(job, prepared.target);
+      if (
+        !probe ||
+        !this.current(job) ||
+        audioVerdict(probedLanguages(probe).audio, language) !== 'has'
+      )
+        return null;
+    }
     return (await this.download(job, prepared.target)) ? prepared.target : null;
   }
 

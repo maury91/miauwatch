@@ -2747,6 +2747,22 @@ describe('PlaybackSessionService next-episode prefetch', () => {
     );
   });
 
+  it('uses the language search result for both speculative and admitted playback', async () => {
+    const { service, preparation } = setupTest([1, 2]);
+    const prefs = { ...preferences, nativeAudioTracks: true };
+    service.notePrefetched('viewer', 'e:321518:1:7', 2, 'en', prefs);
+    await service.prebuffer('viewer', 'tv', episode, prefs);
+    expect(preparation.prepare).toHaveBeenLastCalledWith(
+      episode,
+      expect.objectContaining({ through: 'local', languagePrefetchSourceId: 2 })
+    );
+    await service.create('viewer', episode, prefs);
+    expect(preparation.prepare).toHaveBeenLastCalledWith(
+      episode,
+      expect.objectContaining({ through: 'warm', languagePrefetchSourceId: 2 })
+    );
+  });
+
   it('opens the episode on the source its prefetch downloads', async () => {
     const { service, preparation } = setupTest([1, 2]);
     service.notePrefetched('viewer', 'e:321518:1:7', 2, 'en');

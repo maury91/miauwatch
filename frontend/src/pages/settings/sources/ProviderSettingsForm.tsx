@@ -10,7 +10,7 @@ import {
   Switch,
   TextField,
 } from '@shared/design-system';
-import { languageName, MEDIA_LANGUAGES, useT } from '@shared/i18n';
+import { KNOWN_LANGUAGES, languageName, useT } from '@shared/i18n';
 import { useOptionalNavigation } from '@shared/navigation';
 import { useEffect, useState } from 'react';
 
@@ -104,7 +104,7 @@ export function ProviderSettingsForm({
                 ? placeholder.split(',').map(languageName).join(', ')
                 : t('sources.anyLanguage');
             const selected = value && value !== '*' ? String(value).split(',') : [];
-            const languages = [...new Set([...MEDIA_LANGUAGES, ...selected])];
+            const languages = [...new Set([...KNOWN_LANGUAGES, ...selected])];
             control = (
               <>
                 <Select

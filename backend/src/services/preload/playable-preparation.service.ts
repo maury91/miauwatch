@@ -113,6 +113,8 @@ export interface PreparationOptions {
    * stored one and before the ranking, so playback opens on the data fetched ahead.
    */
   preferSourceIds?: readonly number[];
+  /** The file selected by the language search, including its highest-ranked fallback. */
+  languagePrefetchSourceId?: number;
   /** With `warm`: resolve the file to play but leave warming to the caller. */
   resolveOnly?: boolean;
   /** With `warm`: where playback will resume, as a fraction (0–1) of the playable's duration. */
@@ -567,6 +569,12 @@ export class PlayablePreparationService {
       const exactCandidates = candidates.filter(match => match.matchKind === 'single');
       const usableCandidates = exactCandidates.length ? exactCandidates : candidates;
       const selected =
+        usableCandidates.find(
+          ({ source }) =>
+            source.id === options.languagePrefetchSourceId &&
+            withinCap(source) &&
+            !this.hasFailed(source.id, stored)
+        )?.source ??
         this.select(
           usableCandidates
             .filter(item => stored.has(item.source.id) && withinCap(item.source))

@@ -853,7 +853,12 @@ describe('PlayablePreparationService', () => {
     const prefetched = episodeSource(1, 10);
     const better = episodeSource(2, 100);
     const downloaded = episodeSource(3, 5);
-    const prepare = (stored: number[], preferSourceIds?: number[], failed: number[] = []) =>
+    const prepare = (
+      stored: number[],
+      preferSourceIds?: number[],
+      failed: number[] = [],
+      languagePrefetchSourceId?: number
+    ) =>
       new PlayablePreparationService({
         mediaService: {
           getTVShowByMediaId: jest.fn().mockResolvedValue({
@@ -882,11 +887,14 @@ describe('PlayablePreparationService', () => {
           preferences: { quality: 'auto', allowHevc: true },
           workClass: 'interactive',
           ...(preferSourceIds ? { preferSourceIds } : {}),
+          languagePrefetchSourceId,
         }
       );
 
     expect((await prepare([], [1])).source).toBe(prefetched);
     expect((await prepare([3], [1])).source).toBe(downloaded);
+    expect((await prepare([3], [1], [], 1)).source).toBe(prefetched);
+    expect((await prepare([3], [1], [1], 1)).source).toBe(downloaded);
     expect((await prepare([])).source).toBe(better);
     // Its swarm failed since: the ranking's healthy source plays instead.
     expect((await prepare([], [1], [1])).source).toBe(better);

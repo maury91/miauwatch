@@ -3,6 +3,7 @@ import type { ProviderSetting } from '@miauwatch/service-contracts';
 import type { SourcesConfigService } from '../config/config.service';
 import type { ProviderRow, Store } from '../db/store';
 import type { HttpClient } from '../http/http-client';
+import { languageCode, languageCodes } from '../util/language';
 import type { DefinitionStore } from './cardigann/definition-store';
 import { CardigannProvider, settingsOf } from './cardigann/engine';
 import { normalizeManifestUrl, StremioProvider, stremioSettings } from './stremio/stremio';
@@ -149,7 +150,11 @@ export class Registry {
     }
     return null;
   }
+  /** The languages a provider is for, unless the admin set them, as preference codes. */
   private automaticLanguages(definition: ProviderDefinition, base: Provider | null): string[] {
+    return languageCodes(this.declaredLanguages(definition, base));
+  }
+  private declaredLanguages(definition: ProviderDefinition, base: Provider | null): string[] {
     if (definition.targetLanguages) return definition.targetLanguages;
     if (base instanceof TorznabProvider && definition.baseUrl) {
       // Only a positive Jackett language filter, never a negation or an OR with another filter.
@@ -159,8 +164,8 @@ export class Registry {
     }
     if (base instanceof StremioProvider) return base.languages();
     if (base instanceof CardigannProvider) {
-      const language = base.language?.split(/[-_]/)[0]?.toLowerCase();
-      return language && /^[a-z]{2,3}$/.test(language) ? [language] : [];
+      const language = languageCode(base.language);
+      return language ? [language] : [];
     }
     return [];
   }
@@ -178,7 +183,7 @@ export class Registry {
       typeof override === 'string' && override
         ? override === '*'
           ? []
-          : override.split(',')
+          : languageCodes(override.split(','))
         : this.automaticLanguages(definition, base);
     return Object.assign(Object.create(base) as Provider, {
       targetLanguages: hintOnly ? [] : targetLanguages,

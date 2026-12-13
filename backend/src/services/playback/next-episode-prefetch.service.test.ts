@@ -21,6 +21,12 @@ const target = (id: number) => ({
   filePath: `Show.S01E07.${id}.mkv`,
   matchKind: 'single' as const,
 });
+const fallback = (id: number, subtitles = false) => ({
+  target: target(id),
+  audioRank: 1,
+  subtitles,
+  delivery: 'direct' as const,
+});
 const ownerKey = `next:viewer:${playableKey}`;
 
 /** Lets the prefetch's awaited steps run. */
@@ -69,7 +75,13 @@ const setupTest = ({
     predownload: jest.fn().mockResolvedValue(true),
     releaseClaims: jest.fn().mockResolvedValue(undefined),
   };
-  const audioHunt = { hunt: jest.fn(async () => (huntFinds === null ? null : { id: huntFinds })) };
+  const audioHunt = {
+    huntWithStatus: jest.fn(async () => ({
+      ...(playable.length ? { fallback: fallback(playable[0]) } : {}),
+      target: huntFinds === null ? null : target(huntFinds),
+      incomplete: false,
+    })),
+  };
   const audio = {
     probeFile: jest.fn(async (file: { source: { id: number } }) =>
       probes[file.source.id]
@@ -308,6 +320,7 @@ describe('NextEpisodePrefetchService', () => {
       audioLanguage: 'en',
       playable: [10],
       probes: { 10: ['en'] },
+      huntFinds: 10,
     });
     start(10);
     await settle();
@@ -316,8 +329,8 @@ describe('NextEpisodePrefetchService', () => {
     start();
     await settle();
 
-    expect(preparation.prepare).toHaveBeenCalledTimes(1);
-    expect(audioHunt.hunt).not.toHaveBeenCalled();
+    expect(preparation.prepare).not.toHaveBeenCalled();
+    expect(audioHunt.huntWithStatus).toHaveBeenCalledTimes(1);
   });
 
   it('looks past every source that cannot play until one does', async () => {
@@ -375,12 +388,15 @@ describe('NextEpisodePrefetchService', () => {
       audioLanguage: 'en',
       playable: [10],
       probes: { 10: ['ja', 'en'] },
+      huntFinds: 10,
     });
 
     start(10);
     await settle();
 
-    expect(audioHunt.hunt).not.toHaveBeenCalled();
+    expect(audioHunt.huntWithStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ preparedSourceId: 10, discardRejected: true })
+    );
     expect(events[0]).toMatchObject({ sourceId: 10, audioLanguage: 'en', hasAudioLanguage: true });
   });
 
@@ -395,7 +411,7 @@ describe('NextEpisodePrefetchService', () => {
     start(10);
     await settle();
 
-    expect(audioHunt.hunt).toHaveBeenCalledWith(
+    expect(audioHunt.huntWithStatus).toHaveBeenCalledWith(
       expect.objectContaining({
         playable: episode,
         preferences: expect.objectContaining({ audioLanguage: 'en' }),
@@ -403,14 +419,28 @@ describe('NextEpisodePrefetchService', () => {
       })
     );
     expect(NEXT_EPISODE_HUNT.maxSources).toBe(Number.POSITIVE_INFINITY);
-    // The prepared source downloads while the search runs, then gives way.
-    expect(downloads.predownload).toHaveBeenNthCalledWith(1, target(10), expect.anything());
-    expect(downloads.releaseClaims).toHaveBeenCalledWith(10, ownerKey, 'prefetch');
-    expect(downloads.predownload).toHaveBeenNthCalledWith(2, target(20), expect.anything());
+    expect(downloads.predownload).toHaveBeenCalledTimes(1);
+    expect(downloads.predownload).toHaveBeenCalledWith(target(20), expect.anything());
+    expect(downloads.releaseClaims).not.toHaveBeenCalled();
     expect(sessions.notePrefetched).toHaveBeenLastCalledWith('viewer', playableKey, 20, 'en');
     expect(events).toEqual([
       expect.objectContaining({ state: 'ready', sourceId: 20, hasAudioLanguage: true }),
     ]);
+  });
+
+  it('does not replace confirmed English with a Japanese-only conversion alternative', async () => {
+    const { start, sessions, downloads, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 20],
+      probes: { 10: ['en'], 20: ['ja'] },
+      huntFinds: 10,
+    });
+    sessions.conversionFreeAhead.mockResolvedValue({ sourceId: 20 });
+    start(10);
+    await settle();
+    expect(downloads.predownload).toHaveBeenCalledTimes(1);
+    expect(downloads.predownload).toHaveBeenCalledWith(target(10), expect.anything());
+    expect(events.at(-1)).toMatchObject({ sourceId: 10, hasAudioLanguage: true });
   });
 
   it('asks the providers for releases in the language when no known source has it', async () => {
@@ -422,7 +452,7 @@ describe('NextEpisodePrefetchService', () => {
     });
     // The release the providers return is the one found next
     languageSearch.search.mockImplementationOnce(async () => {
-      audioHunt.hunt.mockResolvedValueOnce({ id: 30 });
+      audioHunt.huntWithStatus.mockResolvedValueOnce({ target: target(30), incomplete: false });
       return { sources: [] };
     });
 
@@ -430,7 +460,7 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
 
     expect(languageSearch.search).toHaveBeenCalledWith(episode, 'en');
-    expect(audioHunt.hunt).toHaveBeenCalledTimes(2);
+    expect(audioHunt.huntWithStatus).toHaveBeenCalledTimes(2);
     expect(downloads.predownload).toHaveBeenLastCalledWith(target(30), expect.anything());
     expect(events).toEqual([
       expect.objectContaining({ state: 'ready', sourceId: 30, hasAudioLanguage: true }),
@@ -448,11 +478,8 @@ describe('NextEpisodePrefetchService', () => {
 
     start(10);
     await settle();
-    // The playable source downloads meanwhile
-    expect(downloads.predownload).toHaveBeenCalledWith(target(10), expect.anything());
-    expect(events).toEqual([
-      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
-    ]);
+    expect(downloads.predownload).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
 
     start(10);
     await settle();
@@ -476,20 +503,65 @@ describe('NextEpisodePrefetchService', () => {
     expect(languageSearch.search).not.toHaveBeenCalled();
   });
 
-  it('keeps the playable source when no source has the language', async () => {
-    const { start, downloads, events } = setupTest({
+  it('retries an inconclusive language hunt and downloads only the confirmed English file', async () => {
+    const { start, audioHunt, downloads, events, sessions } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 20],
+      probes: { 10: ['ja'], 20: ['en'] },
+    });
+    audioHunt.huntWithStatus.mockResolvedValue({ target: null, incomplete: true });
+    start(10);
+    await settle();
+    expect(events).toEqual([]);
+    expect(downloads.predownload).not.toHaveBeenCalled();
+    expect(sessions.notePrefetched).not.toHaveBeenCalled();
+    expect(downloads.releaseClaims).not.toHaveBeenCalled();
+    audioHunt.huntWithStatus.mockResolvedValue({ target: target(20), incomplete: false });
+    start(10);
+    await settle();
+    expect(events.at(-1)).toMatchObject({ sourceId: 20, hasAudioLanguage: true });
+    expect(downloads.predownload).toHaveBeenCalledTimes(1);
+    expect(sessions.notePrefetched).toHaveBeenLastCalledWith(
+      'viewer',
+      playableKey,
+      20,
+      'en',
+      expect.objectContaining({ audioLanguage: 'en' })
+    );
+  });
+
+  it('returns to the original first file when the provider search also lacks English', async () => {
+    const { start, audioHunt, downloads, events } = setupTest({
       audioLanguage: 'en',
       playable: [10],
       probes: { 10: ['ja'] },
     });
 
+    audioHunt.huntWithStatus
+      .mockResolvedValueOnce({ target: null, fallback: fallback(10), incomplete: false })
+      .mockResolvedValueOnce({ target: null, fallback: fallback(20), incomplete: false });
     start(10);
     await settle();
-
-    expect(downloads.releaseClaims).not.toHaveBeenCalled();
+    expect(downloads.predownload).toHaveBeenCalledTimes(1);
+    expect(downloads.predownload).toHaveBeenCalledWith(target(10), expect.anything());
     expect(events).toEqual([
       expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
     ]);
+  });
+
+  it('prefers a newly discovered fallback with matching subtitles over the original file', async () => {
+    const { start, audioHunt, downloads, events } = setupTest({
+      audioLanguage: 'en',
+      playable: [10, 20],
+    });
+    audioHunt.huntWithStatus
+      .mockResolvedValueOnce({ target: null, fallback: fallback(10), incomplete: false })
+      .mockResolvedValueOnce({ target: null, fallback: fallback(20, true), incomplete: false });
+    start(10);
+    await settle();
+    expect(downloads.predownload).toHaveBeenCalledTimes(1);
+    expect(downloads.predownload).toHaveBeenCalledWith(target(20), expect.anything());
+    expect(events.at(-1)).toMatchObject({ sourceId: 20, hasAudioLanguage: false });
   });
 
   it('starts over in another language, handing the download over', async () => {
@@ -564,22 +636,18 @@ describe('NextEpisodePrefetchService', () => {
     expect(events.map(event => event.sourceId)).toEqual([20]);
   });
 
-  it('keeps the download under way when the next source is claimed while fenced', async () => {
+  it('releases a fenced language match without downloading the wrong language', async () => {
     const { start, sessions, downloads, events } = setupTest({
       audioLanguage: 'en',
       playable: [10, 20],
       huntFinds: 20,
     });
-    downloads.predownload.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-
+    downloads.predownload.mockResolvedValueOnce(false);
     start(10);
     await settle();
-    await settle();
-
-    // 20 downloads nothing until the network is back: its claim goes, 10 stays.
     expect(downloads.releaseClaims.mock.calls.map(call => call[0])).toEqual([20]);
-    expect(sessions.notePrefetched.mock.calls.map(call => call[2])).toEqual([10]);
-    expect(events).toEqual([expect.objectContaining({ state: 'ready', sourceId: 10 })]);
+    expect(sessions.notePrefetched).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
   });
 
   it('reports nothing for a first download claimed while fenced', async () => {
@@ -611,7 +679,7 @@ describe('NextEpisodePrefetchService', () => {
   });
 
   it('asks for the remux of a joined download only once it is admitted', async () => {
-    const { start, downloads, remux } = setupTest({ playable: [10, 20] });
+    const { start, downloads, remux } = setupTest({ playable: [10, 20], huntFinds: 20 });
     start(10);
     await settle();
 
@@ -676,20 +744,18 @@ describe('NextEpisodePrefetchService', () => {
     expect(sessions.notePrefetched).not.toHaveBeenCalled();
   });
 
-  it('keeps and reports the download under way when looking for the language fails', async () => {
+  it('downloads nothing when looking for the language fails', async () => {
     const { start, audioHunt, downloads, events } = setupTest({
       audioLanguage: 'en',
       playable: [10, 20],
       ranking: [20],
     });
-    audioHunt.hunt.mockRejectedValueOnce(new Error('hunt failed'));
+    audioHunt.huntWithStatus.mockRejectedValueOnce(new Error('hunt failed'));
     start(10);
     await settle();
 
-    expect(downloads.releaseClaims).not.toHaveBeenCalled();
-    expect(events).toEqual([
-      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
-    ]);
+    expect(downloads.predownload).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
   });
 
   it('releases what a failed job claimed when the retry picks another source', async () => {
@@ -709,9 +775,10 @@ describe('NextEpisodePrefetchService', () => {
   });
 
   it('retries a release that failed at the next handoff', async () => {
-    const { start, downloads } = setupTest({
+    const { start, downloads, audioHunt } = setupTest({
       playable: [10, 20, 30],
       probes: { 20: ['en'], 30: ['fr'] },
+      huntFinds: 20,
     });
     downloads.releaseClaims.mockRejectedValueOnce(new Error('engine down'));
     start(10);
@@ -722,6 +789,7 @@ describe('NextEpisodePrefetchService', () => {
     });
     start(20, prefer('en'));
     await settle();
+    audioHunt.huntWithStatus.mockResolvedValueOnce({ target: target(30), incomplete: false });
     start(30, prefer('fr'));
     await settle();
     await settle();
@@ -730,24 +798,18 @@ describe('NextEpisodePrefetchService', () => {
     // 10's first release failed; the next handoff releases it with 20.
     expect(released).toEqual([10, 10, 20]);
   });
-  it('keeps downloading the playable source when the switch to the language cannot start', async () => {
+  it('releases a failed language match without downloading the wrong language', async () => {
     const { start, sessions, downloads, events } = setupTest({
       audioLanguage: 'en',
       playable: [10, 20],
       huntFinds: 20,
     });
-    downloads.predownload.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('no room'));
-
+    downloads.predownload.mockRejectedValueOnce(new Error('no room'));
     start(10);
     await settle();
-    await settle();
-
-    // 20's partial claim is undone; 10 is never released and stays the session's.
     expect(downloads.releaseClaims.mock.calls.map(call => call[0])).toEqual([20]);
-    expect(sessions.notePrefetched.mock.calls.map(call => call[2])).toEqual([10]);
-    expect(events).toEqual([
-      expect.objectContaining({ state: 'ready', sourceId: 10, hasAudioLanguage: false }),
-    ]);
+    expect(sessions.notePrefetched).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
   });
 
   it('forgets an idle download slot once its claims have expired', async () => {

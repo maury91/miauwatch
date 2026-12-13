@@ -63,6 +63,8 @@ hint because a site's interface and its releases can use different languages.
 
 Admins can override the default in provider settings. The `targetLanguages` setting accepts
 comma-separated codes (`es,en`), `*` for any language, or an empty string to restore detection.
+Codes from every source are read as the two-letter codes language preferences use (`eng`, `en-US`
+→ `en`); a three-letter code with no two-letter form stays as it is (`fil`).
 The search request's `audioLanguage` orders providers without changing search queries. Evidence
 from this show comes first, then matching targets, category evidence, matching site locales,
 general providers, and finally other targets. Exhaustive searches retain all eligible providers.

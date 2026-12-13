@@ -465,6 +465,7 @@ export class PlaybackSessionService {
       preferences,
       resumeFraction,
       ...(ahead ? { preferSourceIds: [ahead.sourceId] } : {}),
+      ...(ahead?.audioLanguage ? { languagePrefetchSourceId: ahead.sourceId } : {}),
     });
     const target = prepared.target;
     if (!prepared.localStart || !target || target.matchKind === 'combined') return null;
@@ -561,7 +562,10 @@ export class PlaybackSessionService {
         ...(avoid.length ? { avoidSourceIds: avoid } : {}),
         ...(sourceId ? { sourceId } : {}),
         ...(prefetched !== undefined && !avoid.includes(prefetched)
-          ? { preferSourceIds: [prefetched] }
+          ? {
+              preferSourceIds: [prefetched],
+              ...(prefetchedEntry?.audioLanguage ? { languagePrefetchSourceId: prefetched } : {}),
+            }
           : {}),
         ...(acceptSource ? { acceptSource } : {}),
         preferences: { ...preferences, allowHevc, decodesHevc },

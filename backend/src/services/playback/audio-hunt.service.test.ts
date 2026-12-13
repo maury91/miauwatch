@@ -3,6 +3,7 @@ import { describe, expect, it, jest } from 'bun:test';
 import type { ContentSource } from '@entities/content-source.entity';
 
 import { AudioHuntService, audioVerdict } from './audio-hunt.service';
+import type { ProbeResult } from './audio-playback.service';
 
 const episode = {
   kind: 'episode' as const,
@@ -39,7 +40,7 @@ function huntWith(
       };
     }
   );
-  const probeFile = jest.fn(async (target: { source: { id: number } }) => {
+  const probeFile = jest.fn(async (target: { source: { id: number } }): Promise<ProbeResult> => {
     const languages = tracks[target.source.id];
     if (languages instanceof Error) throw languages;
     return {
@@ -53,6 +54,8 @@ function huntWith(
       : null;
   });
   const mediaLoad = {
+    getStorageState: jest.fn().mockResolvedValue(null),
+    removeStorageWithResult: jest.fn().mockResolvedValue({ status: 'removed' }),
     predownload: jest.fn().mockResolvedValue(true),
     releaseClaims: jest.fn().mockResolvedValue(undefined),
   };
@@ -120,6 +123,106 @@ describe('AudioHuntService', () => {
     const found = await service.hunt(request({ exclude: [1] }));
     expect(found?.id).toBe(4);
     expect(probeFile.mock.calls.map(([target]) => target.source.id)).toEqual([3]);
+  });
+
+  it('deletes only new rejected probe data, preserving existing storage and the exact winner', async () => {
+    const { service, mediaLoad, prepare } = huntWith([{ id: 1 }, { id: 2 }, { id: 3 }], {
+      1: ['ja'],
+      2: ['ja'],
+      3: ['eng'],
+    });
+    mediaLoad.getStorageState.mockResolvedValueOnce({ sourceId: 1 });
+    const result = await service.huntWithStatus(
+      request({ preparedSourceId: 1, discardRejected: true })
+    );
+    expect(prepare.mock.calls[0][1]).toMatchObject({ sourceId: 1 });
+    expect(result.target).toMatchObject({ source: { id: 3 }, filePath: 'e02.mkv' });
+    await Bun.sleep(0);
+    expect(mediaLoad.releaseClaims).toHaveBeenCalledTimes(3);
+    expect(mediaLoad.removeStorageWithResult.mock.calls).toEqual([[2, { allowClaims: [] }]]);
+  });
+
+  it('cleans up a losing probe admitted after the parallel winner', async () => {
+    const { service, mediaLoad } = huntWith([{ id: 1 }, { id: 2 }], { 2: ['en'] });
+    let admit!: (ok: boolean) => void;
+    mediaLoad.predownload.mockReturnValueOnce(
+      new Promise(resolve => {
+        admit = resolve;
+      })
+    );
+    const result = await service.huntWithStatus(
+      request({ discardRejected: true, budget: { concurrency: 2, maxSources: 2, timeoutMs: 1000 } })
+    );
+    expect(result.target?.source.id).toBe(2);
+    admit(true);
+    await Bun.sleep(0);
+    expect(mediaLoad.removeStorageWithResult.mock.calls).toEqual([[1, { allowClaims: [] }]]);
+  });
+
+  it('uses the next preferred audio language across cached and fresh probes', async () => {
+    const { service } = huntWith([{ id: 1 }, { id: 2 }], { 1: ['ja'] }, { known: { 2: ['ita'] } });
+    const result = await service.huntWithStatus(
+      request({
+        discardRejected: true,
+        preferences: { ...request().preferences, audioLanguages: ['en', 'it-IT', 'ja'] },
+      })
+    );
+    expect(result.fallback?.target.source.id).toBe(2);
+    expect(result.target).toBeNull();
+  });
+
+  it('prefers matching subtitles, then direct playback over conversion', async () => {
+    const { service, probeFile } = huntWith([{ id: 1 }, { id: 2 }, { id: 3 }], {});
+    probeFile.mockImplementation(async ({ source }) => ({
+      format: { duration: '1200', format_name: 'matroska' },
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', extradata: '00000000: 01640029' },
+        {
+          codec_type: 'audio',
+          codec_name: source.id === 2 ? 'dts' : 'aac',
+          tags: { language: 'jpn' },
+        },
+        { codec_type: 'subtitle', tags: { language: source.id === 1 ? 'fre' : 'eng' } },
+      ],
+    }));
+    const result = await service.huntWithStatus(request({ discardRejected: true }));
+    expect(result.fallback).toMatchObject({
+      target: { source: { id: 3 } },
+      subtitles: true,
+      delivery: 'direct',
+    });
+  });
+
+  it('remembers the first candidate even when its probe finishes last', async () => {
+    const { service, probeFile } = huntWith([{ id: 1 }, { id: 2 }], { 2: ['ja'] });
+    probeFile.mockImplementationOnce(async () => {
+      await Bun.sleep(5);
+      return { streams: [{ codec_type: 'audio', tags: { language: 'ja' } }] };
+    });
+    const result = await service.huntWithStatus(
+      request({
+        discardRejected: true,
+        budget: { concurrency: 2, maxSources: 10, timeoutMs: 1000 },
+      })
+    );
+    expect(result).toMatchObject({
+      target: null,
+      incomplete: false,
+      fallback: { target: { source: { id: 1 } } },
+    });
+  });
+
+  it('distinguishes an unreachable file from a file known to lack English', async () => {
+    const unavailable = huntWith([{ id: 1 }], { 1: new Error('no peers') });
+    const japanese = huntWith([{ id: 1 }], { 1: ['ja'] });
+    expect(await unavailable.service.huntWithStatus(request())).toEqual({
+      target: null,
+      incomplete: true,
+    });
+    expect(await japanese.service.huntWithStatus(request())).toEqual({
+      target: null,
+      incomplete: false,
+    });
   });
 
   it('moves on from sources that cannot be reached, and stops at its budget', async () => {
