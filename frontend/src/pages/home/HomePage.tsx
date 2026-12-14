@@ -5,9 +5,14 @@ import { useTraktPrompt } from '@features/integrations/hooks/useTraktPrompt';
 import { TraktModal } from '@features/integrations/ui/TraktModal';
 import type { NotificationItem } from '@features/notifications/api/notifications.api';
 import { notificationPlayable } from '@features/notifications/lib/notification-copy';
+import { storedLanguageChoice } from '@features/player/lib/language-choice';
+import { preferredAudioLanguage } from '@features/player/lib/language-options';
+import { getPlayerTitle } from '@features/player/lib/playback-copy';
 import { subtitleLanguageForMedia } from '@features/player/lib/subtitle-language';
 import { PlayerView } from '@features/player/ui/PlayerView';
-import type { MediaDto } from '@miauwatch/backend';
+import { TvPrebuffer } from '@features/player/ui/TvPrebuffer';
+import { languagePreferencesOf, titleLanguages } from '@features/profiles/lib/language-preferences';
+import type { MediaDto, PlayableRef } from '@miauwatch/backend';
 import { ErrorNotice } from '@shared/components';
 import { builtForTizen, glRowsEnabled, glTuningOverride } from '@shared/config/constants';
 import { getTvGlTextureBudget } from '@shared/config/tv-profile';
@@ -41,11 +46,14 @@ import { homeNavigationActions } from '@store/slices/homeNavigation';
 import type { AppDispatch, RootState } from '@store/store';
 import {
   type ComponentProps,
+  createContext,
   type FC,
   memo,
+  type ReactNode,
   type Ref,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -56,7 +64,7 @@ import { useDispatch, useSelector, useStore } from 'react-redux';
 import { CategoryRow, type CategoryRowHandle } from './components/CategoryRow';
 import { HomeBrowse } from './components/HomeBrowse';
 import { PreparedMediaDetails, PreparedMediaHero } from './components/PreparedViews';
-import { useFocusPrefetch } from './hooks/useFocusPrefetch';
+import { FocusPrefetch } from './hooks/useFocusPrefetch';
 import { useHomeArtwork } from './hooks/useHomeArtwork';
 import { useHomeFeed } from './hooks/useHomeFeed';
 import { useHomeNavigation } from './hooks/useHomeNavigation';
@@ -109,6 +117,13 @@ const HomeRow = memo(function HomeRow({
   );
 });
 
+// A new title updates the hero inside the retained browse layout, without
+// walking the navigation tree, GL layers and every mounted row.
+const HeroContext = createContext<ReactNode>(null);
+function BrowseHero() {
+  return useContext(HeroContext);
+}
+
 interface HomePageProps {
   route?: AppRoute;
   /** Keep browser interaction and focus disabled while Home is preloading behind the intro. */
@@ -150,7 +165,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   const currentUser = useSelector(selectCurrentUser);
   const activeCategory = useSelector((state: RootState) => state.homeNavigation.activeCategory);
 
-  const { view, playable, routeQuery, routeMedia, nextEpisode, titleLanguage } =
+  const { view, playable, routeQuery, routeMedia, nextEpisode, titleLanguage, episodeName } =
     useMediaRoute(activeRoute);
   const browsing = view === 'browse';
   // Only the rows need the renderer: details and the player don't wait for its chunk
@@ -165,7 +180,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     userId: currentUser?.id,
   });
   const { geometry, margin, rowHeight, windowWidth, windowHeight } = useMediaBoxSizes();
-  const layout = homeLayout({ width: windowWidth, height: windowHeight }, geometry);
+
   // The hero lines up with the rows' left edge (the app logo computes the same margin itself).
   useEffect(() => {
     document.body.style.setProperty('--home-content-left', `${margin}px`);
@@ -224,7 +239,20 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     [store]
   );
   const rowRefs = useRef(new Map<number, CategoryRowHandle>());
+  const [detailsEpisode, setDetailsEpisode] = useState<Extract<
+    PlayableRef,
+    { kind: 'episode' }
+  > | null>(null);
+  const episodeFocus =
+    view === 'details' &&
+    selectedMedia?._type === 'tvshow' &&
+    detailsEpisode?.showMediaId === selectedMedia.mediaId
+      ? detailsEpisode
+      : view === 'player' && playable?.kind === 'episode'
+        ? playable
+        : null;
   const publishInterestAfterScroll = useRealtimeInterest({
+    episodeFocus,
     sessionId,
     rowRefs,
     rowCount: displayCategories.length,
@@ -243,8 +271,9 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     selectedMedia,
     sessionId,
   });
-  useFocusPrefetch(selectedMedia, sessionId, progressEntries);
+
   const preparationInputs = useHomePreparation({
+    episodeFocus,
     sessionId,
     selectedMedia,
     view,
@@ -275,11 +304,11 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     progressReady: feed.progressReady,
     selectedMediaId: selectedMedia?.mediaId ?? null,
   });
-  const handleContentScroll = useCallback(() => {
+  const handleContentScroll = useStableCallback(() => {
     publishInterestAfterScroll();
     const position = glScroller.current ? glScroller.current.position() : content.position();
     setFirstShownRow(Math.floor(position / rowHeight));
-  }, [content, publishInterestAfterScroll, rowHeight]);
+  });
   contentRest.current = () => {
     handleContentScroll();
     rowsRested();
@@ -306,11 +335,6 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       content.scrollTo(activeCategory * rowHeight, { instant: true });
     wasGlRows.current = glRows;
   }, [activeCategory, content, glRows, rowHeight]);
-  const mountedRows = withRowsAround(
-    homeMountedRows(loadAnchor, firstShownRow, displayCategories.length, warmUntil),
-    activeCategory,
-    displayCategories.length
-  );
   // A row above the focused one leaving Home moves the rows below it up: follow the focused row.
   const followedRow = useRef({
     categories: displayCategories,
@@ -401,23 +425,6 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       }
     >()
   );
-  const callbacksForRow = (slug: string, index: number) => {
-    const key = `${slug}:${index}`;
-    let callbacks = rowCallbacks.current.get(key);
-    if (!callbacks) {
-      callbacks = {
-        ref: (handle: CategoryRowHandle | null) => {
-          if (handle) rowRefs.current.set(index, handle);
-          else rowRefs.current.delete(index);
-        },
-        onSelectionChange: (mediaIndex: number) =>
-          dispatch(homeNavigationActions.setCategorySelection({ slug, index: mediaIndex })),
-      };
-      rowCallbacks.current.set(key, callbacks);
-    }
-    return callbacks;
-  };
-
   const hero = (
     <PreparedMediaHero
       media={selectedMedia}
@@ -425,69 +432,193 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       onReady={onHeroReady}
     />
   );
-  const rowsContent = (
-    <div
-      ref={builtForTizen ? undefined : content.ref}
-      className={glRows ? styles.contentGl : builtForTizen ? styles.contentTv : styles.contentWeb}
-      onScroll={builtForTizen ? undefined : handleContentScroll}
-    >
-      <FocusGroup
-        id={HOME_NAV.rows}
-        layout="vertical"
-        // Past the last row loaded, Down waits for the next page of lists
-        more={{ end: feed.hasMoreRows }}
-        onMore={() => {
-          feed.requestNextPage();
-        }}
+  const { hasMoreRows, requestNextPage } = feed;
+  const contentRef = content.ref;
+  const browseInteractive = interactive && !trakt.open;
+  const browseLayout = useMemo(() => {
+    if (!browsing) return null;
+    const layout = homeLayout({ width: windowWidth, height: windowHeight }, geometry);
+    const mountedRows = withRowsAround(
+      homeMountedRows(loadAnchor, firstShownRow, displayCategories.length, warmUntil),
+      activeCategory,
+      displayCategories.length
+    );
+    const callbacksForRow = (slug: string, index: number) => {
+      const key = `${slug}:${index}`;
+      let callbacks = rowCallbacks.current.get(key);
+      if (!callbacks) {
+        callbacks = {
+          ref: (handle: CategoryRowHandle | null) => {
+            if (handle) rowRefs.current.set(index, handle);
+            else rowRefs.current.delete(index);
+          },
+          onSelectionChange: (mediaIndex: number) =>
+            dispatch(homeNavigationActions.setCategorySelection({ slug, index: mediaIndex })),
+        };
+        rowCallbacks.current.set(key, callbacks);
+      }
+      return callbacks;
+    };
+
+    const rowsContent = (
+      <div
+        ref={builtForTizen ? undefined : contentRef}
+        className={glRows ? styles.contentGl : builtForTizen ? styles.contentTv : styles.contentWeb}
+        onScroll={builtForTizen ? undefined : handleContentScroll}
       >
-        <div
-          ref={builtForTizen ? content.ref : undefined}
-          className={builtForTizen ? styles.rowsTv : styles.rows}
-          // Room for the last row to scroll to the top like the others: stopped short, the row
-          // above it showed under the fade
-          style={{
-            height: Math.max(
-              displayCategories.length * rowHeight,
-              (displayCategories.length - 1) * rowHeight + layout.rowsViewport
-            ),
+        <FocusGroup
+          id={HOME_NAV.rows}
+          layout="vertical"
+          // Past the last row loaded, Down waits for the next page of lists
+          more={{ end: hasMoreRows }}
+          onMore={() => {
+            requestNextPage();
           }}
         >
-          {mountedRows.map(index => {
-            const category = displayCategories[index];
-            return (
-              <HomeRow
-                key={category.slug}
-                top={index * rowHeight}
-                rowHeight={rowHeight}
-                rowRef={callbacksForRow(category.slug, index).ref}
-                category={category}
-                categoryIndex={index}
-                initialIndexOf={initialIndexOf}
-                onSelectionChange={callbacksForRow(category.slug, index).onSelectionChange}
-                loadIntent={
-                  rowLoadState.visible.has(index)
-                    ? 'visible'
-                    : rowLoadState.prefetch.has(index) || rowLoadState.warm.has(index)
-                      ? 'prefetch'
-                      : 'dormant'
-                }
-                visible={rowLoadState.visible.has(index)}
-                geometry={geometry}
-                isCurrentRow={activeCategory === index}
-                onDataReady={onRowReady}
-                onActive={onRowActive}
-                onInterest={publishInterestAfterScroll}
-                onMediaLoaded={onRowMediaLoaded}
-                progress={progressEntries}
-                mediaOverride={category.slug === CONTINUE_CATEGORY.slug ? continueMedia : undefined}
-                onSelect={onRowSelect}
-              />
-            );
-          })}
-        </div>
-      </FocusGroup>
-    </div>
-  );
+          <div
+            ref={builtForTizen ? contentRef : undefined}
+            className={builtForTizen ? styles.rowsTv : styles.rows}
+            // Room for the last row to scroll to the top like the others: stopped short, the row
+            // above it showed under the fade
+            style={{
+              height: Math.max(
+                displayCategories.length * rowHeight,
+                (displayCategories.length - 1) * rowHeight + layout.rowsViewport
+              ),
+            }}
+          >
+            {mountedRows.map(index => {
+              const category = displayCategories[index];
+              return (
+                <HomeRow
+                  key={category.slug}
+                  top={index * rowHeight}
+                  rowHeight={rowHeight}
+                  rowRef={callbacksForRow(category.slug, index).ref}
+                  category={category}
+                  categoryIndex={index}
+                  initialIndexOf={initialIndexOf}
+                  onSelectionChange={callbacksForRow(category.slug, index).onSelectionChange}
+                  loadIntent={
+                    rowLoadState.visible.has(index)
+                      ? 'visible'
+                      : rowLoadState.prefetch.has(index) || rowLoadState.warm.has(index)
+                        ? 'prefetch'
+                        : 'dormant'
+                  }
+                  visible={rowLoadState.visible.has(index)}
+                  geometry={geometry}
+                  isCurrentRow={activeCategory === index}
+                  onDataReady={onRowReady}
+                  onActive={onRowActive}
+                  onInterest={publishInterestAfterScroll}
+                  onMediaLoaded={onRowMediaLoaded}
+                  progress={progressEntries}
+                  mediaOverride={
+                    category.slug === CONTINUE_CATEGORY.slug ? continueMedia : undefined
+                  }
+                  onSelect={onRowSelect}
+                />
+              );
+            })}
+          </div>
+        </FocusGroup>
+      </div>
+    );
+
+    return (
+      <HomeBrowse
+        interactive={browseInteractive}
+        initialRowSlug={displayCategories[activeCategory]?.slug}
+        firstRowSlug={displayCategories[0]?.slug}
+        onRowFocus={onRowFocus}
+        onSearch={onSidebarSearch}
+        onOpenNotification={onOpenNotification}
+      >
+        {glRows ? (
+          <GlSurface
+            className={styles.glCanvas}
+            width={windowWidth}
+            height={windowHeight}
+            prefetch={{ x: geometry.itemWidth * 2, y: rowHeight }}
+            exposeAs={import.meta.env.DEV || glTuningOverride ? '__glRows' : undefined}
+            tuning={glTuning}
+            // Opaque: the page under it is black and every layer is drawn on it
+            background="#000000"
+          >
+            {/* The hero under the rows: its backdrops live, its shade baked; together
+                      what shows through the rows' fade edge */}
+            <GlLayer name={HOME_GL_LAYERS.heroBackground}>
+              <GlLayer name={HOME_GL_LAYERS.heroBackdrops} z={-1} />
+              {/* The hero's height: the texture (and what it fills every frame) ends with it */}
+              <GlLayer baked height={layout.heroHeight}>
+                <BrowseHero />
+              </GlLayer>
+            </GlLayer>
+            <GlLayer name={HOME_GL_LAYERS.heroDetails} z={0.5} />
+            {/* The rows from content's top past its padding, faded like its mask
+                      (homePage.css.ts) */}
+            <GlScroller
+              ref={glScroller}
+              z={1}
+              clipTop={layout.rowsClipTop}
+              contentTop={layout.rowsContentTop}
+              fade={layout.rowsFade}
+              fadeFrom={HOME_GL_LAYERS.heroBackground}
+              scrollDuration={300}
+              scrollEasing={easeRowSlide}
+              onScrollRest={() => contentRest.current()}
+            >
+              {/* The focused card always rests here: the first row's first whole card */}
+              <GlFocusAnchor
+                layer={HOME_GL_LAYERS.focus}
+                {...layout.focusAnchor}
+                scale={tileMetrics.focusScale}
+              >
+                {rowsContent}
+              </GlFocusAnchor>
+            </GlScroller>
+            <GlLayer name={HOME_GL_LAYERS.focus} z={2} />
+          </GlSurface>
+        ) : (
+          <>
+            <BrowseHero />
+            {rowsContent}
+          </>
+        )}
+      </HomeBrowse>
+    );
+  }, [
+    browsing,
+    windowWidth,
+    windowHeight,
+    geometry,
+    loadAnchor,
+    firstShownRow,
+    displayCategories,
+    warmUntil,
+    activeCategory,
+    dispatch,
+    contentRef,
+    glRows,
+    handleContentScroll,
+    hasMoreRows,
+    requestNextPage,
+    rowHeight,
+    initialIndexOf,
+    rowLoadState,
+    onRowReady,
+    onRowActive,
+    publishInterestAfterScroll,
+    onRowMediaLoaded,
+    progressEntries,
+    continueMedia,
+    onRowSelect,
+    browseInteractive,
+    onRowFocus,
+    onSidebarSearch,
+    onOpenNotification,
+  ]);
 
   if (view === 'browse' && isLoading) {
     return (
@@ -510,71 +641,40 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     );
   }
 
+  const detailTarget: PlayableRef | null =
+    view === 'details' && selectedMedia?._type === 'movie'
+      ? { kind: 'movie', mediaId: selectedMedia.mediaId }
+      : episodeFocus;
   return (
     <main ref={navigation.attachPage} className={styles.page} tabIndex={-1}>
+      {builtForTizen &&
+        window.webapis?.avplaystore &&
+        view === 'details' &&
+        sessionId &&
+        titleLanguage &&
+        detailTarget && (
+          <TvPrebuffer
+            session={sessionId}
+            playable={detailTarget}
+            audioLanguage={
+              storedLanguageChoice(progressEntries, detailTarget).audioLanguage ??
+              preferredAudioLanguage(
+                titleLanguages(languagePreferencesOf(currentUser), titleLanguage.anime),
+                titleLanguage.originalLanguage
+              )
+            }
+          />
+        )}
+      <FocusPrefetch
+        focused={selectedMedia}
+        sessionId={sessionId}
+        progress={progressEntries}
+        defer={builtForTizen && browsing}
+      />
       <div inert={trakt.open} className={styles.contents}>
         {view === 'browse' ? (
           <NavigationProvider>
-            <HomeBrowse
-              interactive={interactive && !trakt.open}
-              initialRowSlug={displayCategories[activeCategory]?.slug}
-              firstRowSlug={displayCategories[0]?.slug}
-              onRowFocus={onRowFocus}
-              onSearch={onSidebarSearch}
-              onOpenNotification={onOpenNotification}
-            >
-              {glRows ? (
-                <GlSurface
-                  className={styles.glCanvas}
-                  width={windowWidth}
-                  height={windowHeight}
-                  prefetch={{ x: geometry.itemWidth * 2, y: rowHeight }}
-                  exposeAs={import.meta.env.DEV || glTuningOverride ? '__glRows' : undefined}
-                  tuning={glTuning}
-                  // Opaque: the page under it is black and every layer is drawn on it
-                  background="#000000"
-                >
-                  {/* The hero under the rows: its backdrops live, its shade baked; together
-                      what shows through the rows' fade edge */}
-                  <GlLayer name={HOME_GL_LAYERS.heroBackground}>
-                    <GlLayer name={HOME_GL_LAYERS.heroBackdrops} z={-1} />
-                    {/* The hero's height: the texture (and what it fills every frame) ends with it */}
-                    <GlLayer baked height={layout.heroHeight}>
-                      {hero}
-                    </GlLayer>
-                  </GlLayer>
-                  <GlLayer name={HOME_GL_LAYERS.heroDetails} z={0.5} />
-                  {/* The rows from content's top past its padding, faded like its mask
-                      (homePage.css.ts) */}
-                  <GlScroller
-                    ref={glScroller}
-                    z={1}
-                    clipTop={layout.rowsClipTop}
-                    contentTop={layout.rowsContentTop}
-                    fade={layout.rowsFade}
-                    fadeFrom={HOME_GL_LAYERS.heroBackground}
-                    scrollDuration={300}
-                    scrollEasing={easeRowSlide}
-                    onScrollRest={() => contentRest.current()}
-                  >
-                    {/* The focused card always rests here: the first row's first whole card */}
-                    <GlFocusAnchor
-                      layer={HOME_GL_LAYERS.focus}
-                      {...layout.focusAnchor}
-                      scale={tileMetrics.focusScale}
-                    >
-                      {rowsContent}
-                    </GlFocusAnchor>
-                  </GlScroller>
-                  <GlLayer name={HOME_GL_LAYERS.focus} z={2} />
-                </GlSurface>
-              ) : (
-                <>
-                  {hero}
-                  {rowsContent}
-                </>
-              )}
-            </HomeBrowse>
+            <HeroContext.Provider value={hero}>{browseLayout}</HeroContext.Provider>
             {/* A Dialog: it contains Home's navigation while open and gives focus back after */}
             {interactive && trakt.open && sessionId && (
               <TraktModal
@@ -589,6 +689,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
             media={selectedMedia}
             onBack={navigation.returnToBrowse}
             onWatch={navigation.openPlayer}
+            onEpisodeFocus={setDetailsEpisode}
             preparationInputs={preparationInputs}
           />
         ) : view === 'details' ? (
@@ -625,7 +726,11 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
         ) : view === 'player' && playable ? (
           <PlayerView
             playable={playable}
-            title={selectedMedia ? getMediaTitle(selectedMedia) : t('player.selectedTitle')}
+            title={getPlayerTitle(
+              selectedMedia ? getMediaTitle(selectedMedia) : t('player.selectedTitle'),
+              playable.kind === 'episode' ? playable : null,
+              episodeName
+            )}
             titleLanguage={titleLanguage}
             titleLanguageLoading={!routeQuery.isError}
             onBack={navigation.returnToDetails}

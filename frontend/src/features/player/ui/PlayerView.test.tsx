@@ -9,6 +9,7 @@ const {
   createSession,
   updateProgress,
   resumeEntry,
+  progressEntries,
   startAudioPlayback,
   stopAudioPlayback,
   searchSubtitles,
@@ -19,6 +20,7 @@ const {
   createSession: vi.fn(),
   updateProgress: vi.fn(),
   resumeEntry: { current: undefined as ProgressEntry | undefined },
+  progressEntries: { current: [] as ProgressEntry[] },
   startAudioPlayback: vi.fn(),
   stopAudioPlayback: vi.fn(),
 }));
@@ -77,7 +79,7 @@ vi.mock('@features/notifications/api/notifications.api', async () => {
 vi.mock('@features/player/lib/audio-playback', () => ({ startAudioPlayback }));
 vi.mock('@features/progress/api/progress.api', () => ({
   progressForPlayable: () => resumeEntry.current,
-  useGetProgressQuery: () => ({ data: { progress: [] } }),
+  useGetProgressQuery: () => ({ data: { progress: progressEntries.current } }),
   useUpdateProgressMutation: () => [updateProgress],
 }));
 vi.mock('@features/realtime/realtime.middleware', () => ({
@@ -94,6 +96,8 @@ function render(ui: ReactElement) {
   const store = configureStore({
     reducer: { auth: () => ({ currentUser: null }), realtime: realtimeSlice.reducer },
   });
+  // The server reports its connection as the realtime client connects
+  store.dispatch(realtimeActions.serverNetworkChanged(true));
   function Wrapper({ children }: PropsWithChildren) {
     return <Provider store={store}>{children}</Provider>;
   }
@@ -102,6 +106,63 @@ function render(ui: ReactElement) {
 }
 
 const playable = { kind: 'movie' as const, mediaId: 123 };
+
+/**
+ * The video element's script-created subtitle track and the subtitle windows it is filled from:
+ * `fetch` answers every subtitle request with `vtt`.
+ */
+function stubSubtitleTrack(vtt = 'WEBVTT\n') {
+  const cueListeners = new Set<() => void>();
+  const cues: { startTime: number; endTime: number; text: string }[] = [];
+  const textTrack = {
+    mode: 'disabled' as TextTrackMode,
+    get cues() {
+      return textTrack.mode === 'disabled' ? null : cues;
+    },
+    activeCues: [] as { text: string }[],
+    addCue: (cue: (typeof cues)[number]) => cues.push(cue),
+    removeCue: (cue: (typeof cues)[number]) => cues.splice(cues.indexOf(cue), 1),
+    addEventListener: (_type: string, listener: () => void) => cueListeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => cueListeners.delete(listener),
+  };
+  const prototype = window.HTMLMediaElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'addTextTrack');
+  Object.defineProperty(prototype, 'addTextTrack', {
+    configurable: true,
+    value: () => textTrack,
+  });
+  vi.stubGlobal(
+    'VTTCue',
+    class {
+      constructor(
+        public startTime: number,
+        public endTime: number,
+        public text: string
+      ) {}
+    }
+  );
+  const fetchMock = vi.fn((url: string) =>
+    Promise.resolve(
+      url.includes('/api/subtitles/tracks/')
+        ? { ok: true, text: () => Promise.resolve(vtt) }
+        : { ok: true, body: { cancel: vi.fn() } }
+    )
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const subtitleRequests = () =>
+    fetchMock.mock.calls.map(([url]) => url).filter(url => url.includes('/api/subtitles/tracks/'));
+  return {
+    textTrack,
+    cues,
+    subtitleRequests,
+    cueChange: () => act(() => cueListeners.forEach(listener => listener())),
+    restore: () => {
+      if (descriptor) Object.defineProperty(prototype, 'addTextTrack', descriptor);
+      else Reflect.deleteProperty(prototype, 'addTextTrack');
+      vi.unstubAllGlobals();
+    },
+  };
+}
 const session: CreatePlaybackSessionResponse = {
   playbackId: 'playback-1',
   streamingKey: 'streaming-key',
@@ -135,6 +196,7 @@ describe('PlayerView', () => {
       unwrap: () => Promise.resolve({ configured: false, available: false, candidates: [] }),
     });
     resumeEntry.current = undefined;
+    progressEntries.current = [];
     startAudioPlayback.mockReset().mockReturnValue(stopAudioPlayback);
     stopAudioPlayback.mockReset();
   });
@@ -388,6 +450,105 @@ describe('PlayerView', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  it('names what plays in the header, and offers to play it from the beginning', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    render(
+      <PlayerView
+        playable={playable}
+        title="Severance S1 E3 · In Perpetuity"
+        onBack={vi.fn()}
+        nextEpisode={null}
+        onPlayNext={vi.fn()}
+      />
+    );
+    const video = (await screen.findByLabelText(
+      'Severance S1 E3 · In Perpetuity'
+    )) as HTMLVideoElement;
+    const play = vi.fn().mockResolvedValue(undefined);
+    video.play = play;
+    Object.defineProperty(video, 'duration', { configurable: true, value: 120 });
+    fireEvent.durationChange(video);
+    video.currentTime = 50;
+    fireEvent.timeUpdate(video);
+    expect(
+      screen.getByRole('heading', { name: 'Severance S1 E3 · In Perpetuity' })
+    ).toBeInTheDocument();
+    // No next episode: no button for it
+    expect(screen.queryByRole('button', { name: /Next episode/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Play from beginning' }));
+    // The seek waits for the next paint (AVPlay's blocks the page until its bytes arrive)
+    expect(video.currentTime).toBe(50);
+    await waitFor(() => expect(video.currentTime).toBe(0));
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a seek made before a restart runs replace it', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    render(
+      <PlayerView
+        playable={playable}
+        title="Severance S1 E3 · In Perpetuity"
+        onBack={vi.fn()}
+        nextEpisode={null}
+        onPlayNext={vi.fn()}
+      />
+    );
+    const video = (await screen.findByLabelText(
+      'Severance S1 E3 · In Perpetuity'
+    )) as HTMLVideoElement;
+    const play = vi.fn().mockResolvedValue(undefined);
+    video.play = play;
+    Object.defineProperty(video, 'duration', { configurable: true, value: 120 });
+    fireEvent.durationChange(video);
+    video.currentTime = 50;
+    fireEvent.timeUpdate(video);
+    fireEvent.click(screen.getByRole('button', { name: 'Play from beginning' }));
+    // Before the restart's deferred seek runs
+    fireEvent.change(screen.getByRole('slider', { name: 'Seek' }), { target: { value: '90' } });
+    expect(video.currentTime).toBe(90);
+    // The restart doesn't run after it; the seek plays, as the restart would have
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(video.currentTime).toBe(90);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves along the header with the remote and plays the next episode from it', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    const onPlayNext = vi.fn();
+    const nextEpisode = {
+      playable: { kind: 'episode' as const, showMediaId: 9001, seasonNumber: 1, episodeNumber: 4 },
+      title: 'The You You Are',
+    };
+    render(
+      <PlayerView
+        playable={playable}
+        title="Severance S1 E3 · In Perpetuity"
+        onBack={vi.fn()}
+        nextEpisode={nextEpisode}
+        onPlayNext={onPlayNext}
+      />
+    );
+    await screen.findByLabelText('Severance S1 E3 · In Perpetuity');
+    const controls = screen.getByLabelText('Playback controls');
+    const press = (key: string) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, { key });
+    act(() => controls.focus());
+
+    press('ArrowUp');
+    expect(screen.getByRole('button', { name: 'Back to details' })).toHaveFocus();
+    press('ArrowRight');
+    expect(screen.getByRole('button', { name: 'Play from beginning' })).toHaveFocus();
+    press('ArrowRight');
+    const next = screen.getByRole('button', { name: 'Next episode: S1 E4 · The You You Are' });
+    expect(next).toHaveFocus();
+    // The focused button's name shows under the buttons, as on the details page
+    expect(
+      screen.getByText('Next episode: S1 E4 · The You You Are', { selector: 'span' })
+    ).toBeVisible();
+    fireEvent.click(next);
+    expect(onPlayNext).toHaveBeenCalledTimes(1);
+  });
+
   it('seeks and mutes the current video through the custom controls', async () => {
     createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
     render(<PlayerView playable={playable} title="Toy Story 5" onBack={vi.fn()} />);
@@ -454,6 +615,33 @@ describe('PlayerView', () => {
     expect(seek).not.toHaveFocus();
   });
 
+  it.each(['Subtitles', 'Audio'])(
+    'closes the %s panel on Back, staying in the player, and leaves on the next Back',
+    async name => {
+      createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+      const onBack = vi.fn();
+      render(<PlayerView playable={playable} title="Toy Story 5" onBack={onBack} />);
+      await screen.findByLabelText('Toy Story 5');
+      const trigger = screen.getByRole('button', { name });
+      fireEvent.click(trigger);
+      await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'));
+
+      // The remote's Back (Tizen Return), wherever the focus is in the panel
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: 'Unidentified',
+        keyCode: 10009,
+      });
+      await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+      expect(onBack).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: 'Unidentified',
+        keyCode: 10009,
+      });
+      expect(onBack).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('includes the seek bar in desktop Tab order and lets its arrows seek', async () => {
     createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
     render(<PlayerView playable={playable} title="Toy Story 5" onBack={vi.fn()} />);
@@ -480,7 +668,7 @@ describe('PlayerView', () => {
     expect(play).toHaveFocus();
   });
 
-  it('reaches Skip intro with the arrows, between the video and play/pause', async () => {
+  async function renderBeforeIntro() {
     createSession.mockReturnValue({
       unwrap: () =>
         Promise.resolve({
@@ -495,18 +683,45 @@ describe('PlayerView', () => {
           },
         }),
     });
-    render(<PlayerView playable={playable} title="Episode 1" onBack={vi.fn()} />);
+    const view = render(<PlayerView playable={playable} title="Episode 1" onBack={vi.fn()} />);
     const video = (await screen.findByLabelText('Episode 1')) as HTMLVideoElement;
     Object.defineProperty(video, 'duration', { configurable: true, value: 1469 });
     fireEvent.durationChange(video);
     const seek = screen.getByRole('slider', { name: 'Seek' });
     await waitFor(() => expect(seek).toBeEnabled());
+    const controls = screen.getByLabelText('Playback controls');
+    act(() => controls.focus());
+    return { video, controls, view };
+  }
+
+  it('focuses Skip intro on entry with hidden controls and skips on the first Confirm', async () => {
+    const { video, controls, view } = await renderBeforeIntro();
+    Object.defineProperty(video, 'paused', { configurable: true, value: false });
+    fireEvent.play(video);
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerMove(controls);
+      act(() => vi.advanceTimersByTime(3000));
+      video.currentTime = 150;
+      fireEvent.timeUpdate(video);
+      const skip = screen.getByRole('button', { name: 'Skip intro' });
+      expect(skip).toHaveFocus();
+      expect(screen.getByRole('banner', { hidden: true })).toHaveAttribute('data-hidden');
+      fireEvent.keyDown(skip, { key: 'Enter' });
+      expect(video.currentTime).toBe(204);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reaches Skip intro with the arrows, between the video and play/pause', async () => {
+    const { video, controls } = await renderBeforeIntro();
     video.currentTime = 150;
     fireEvent.timeUpdate(video);
-    const controls = screen.getByLabelText('Playback controls');
+    expect(controls).toHaveFocus();
     const press = (key: string) =>
       fireEvent.keyDown(document.activeElement ?? document.body, { key });
-    act(() => controls.focus());
 
     press('ArrowDown');
     const skip = screen.getByRole('button', { name: 'Skip intro' });
@@ -765,6 +980,7 @@ describe('PlayerView', () => {
       state: 'playing',
       positionSeconds: 100,
       durationSeconds: 200,
+      streamingKey: 'streaming-key',
     });
   });
 
@@ -786,6 +1002,7 @@ describe('PlayerView', () => {
         state: 'paused',
         positionSeconds: 50,
         durationSeconds: 200,
+        streamingKey: 'streaming-key',
       });
       video.currentTime = 200;
       fireEvent.ended(video);
@@ -797,6 +1014,7 @@ describe('PlayerView', () => {
         state: 'completed',
         positionSeconds: 200,
         durationSeconds: 200,
+        streamingKey: 'streaming-key',
       });
     } finally {
       vi.useRealTimers();
@@ -913,9 +1131,15 @@ describe('PlayerView', () => {
   });
 
   it('requests a new session when the optimistic source cannot play here', async () => {
-    createSession.mockReturnValue({
-      unwrap: () => Promise.resolve({ ...session, deliveryPending: true }),
-    });
+    // The new session is another playback: the recreate update was for the first one only
+    createSession
+      .mockReturnValueOnce({
+        unwrap: () => Promise.resolve({ ...session, deliveryPending: true }),
+      })
+      .mockReturnValue({
+        unwrap: () =>
+          Promise.resolve({ ...session, playbackId: 'playback-2', deliveryPending: true }),
+      });
     const { store } = render(
       <PlayerView playable={playable} title="Recreate fixture" onBack={vi.fn()} />
     );
@@ -931,6 +1155,10 @@ describe('PlayerView', () => {
       );
     });
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(createSession).toHaveBeenCalledTimes(2);
   });
 
   it('moves to the next source when a held stream failure is settled by a probe that gave up', async () => {
@@ -982,6 +1210,59 @@ describe('PlayerView', () => {
     expect(createSession.mock.lastCall?.[0].avoidSourceIds).toEqual([session.source.id]);
   });
 
+  it('offers a source found with the viewer audio, and plays it when chosen', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    const { store } = render(
+      <PlayerView playable={playable} title="Audio offer fixture" onBack={vi.fn()} />
+    );
+    const video = (await screen.findByLabelText('Audio offer fixture')) as HTMLVideoElement;
+    await waitFor(() => expect(video.getAttribute('src')).toBe('/api/stream/streaming-key'));
+    act(() => {
+      store.dispatch(
+        realtimeActions.playbackDeliveryReceived({
+          type: 'playback-delivery',
+          playbackId: session.playbackId,
+          update: { type: 'audio-found', sourceId: 7, language: 'en' },
+        })
+      );
+    });
+    // An offer, not a delivery: the stream plays on
+    expect(video.getAttribute('src')).toBe('/api/stream/streaming-key');
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to English audio' }));
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    expect(createSession.mock.lastCall?.[0].sourceId).toBe(7);
+    expect(screen.queryByRole('button', { name: 'Switch to English audio' })).toBeNull();
+
+    // The switch is the viewer's choice: reported with progress, for the next episode
+    const playing = (await screen.findByLabelText('Audio offer fixture')) as HTMLVideoElement;
+    Object.defineProperty(playing, 'duration', { configurable: true, value: 100 });
+    playing.currentTime = 20;
+    fireEvent.pause(playing);
+    await waitFor(() =>
+      expect(updateProgress).toHaveBeenCalledWith(expect.objectContaining({ audioLanguage: 'en' }))
+    );
+  });
+
+  it('puts away the audio offer when the viewer keeps the audio', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    const { store } = render(
+      <PlayerView playable={playable} title="Audio offer fixture" onBack={vi.fn()} />
+    );
+    await screen.findByLabelText('Audio offer fixture');
+    act(() => {
+      store.dispatch(
+        realtimeActions.playbackDeliveryReceived({
+          type: 'playback-delivery',
+          playbackId: session.playbackId,
+          update: { type: 'audio-found', sourceId: 7, language: 'en' },
+        })
+      );
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep this audio' }));
+    expect(screen.queryByRole('button', { name: 'Switch to English audio' })).toBeNull();
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
   it('resumes converted audio on the full movie timeline and reports original progress', async () => {
     resumeEntry.current = {
       playable,
@@ -1018,6 +1299,7 @@ describe('PlayerView', () => {
       state: 'playing',
       positionSeconds: 105,
       durationSeconds: 200,
+      streamingKey: 'streaming-key',
     });
   });
 
@@ -1060,8 +1342,8 @@ describe('PlayerView', () => {
     act(() => startAudioPlayback.mock.lastCall?.[0].onReady());
     fireEvent.timeUpdate(video);
     fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
-    expect(screen.getByRole('radio', { name: 'French (5.1)' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: 'English (5.1)' }));
+    expect(screen.getByRole('radio', { name: 'French' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
     expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
       startSeconds: 45,
       audioTrackIndex: 1,
@@ -1070,6 +1352,222 @@ describe('PlayerView', () => {
     video.currentTime = 0;
     fireEvent.timeUpdate(video);
     expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('45');
+  });
+
+  it.each([
+    ['fra', false],
+    ['eng', true],
+  ] as const)(
+    'turns subtitles on for %s audio only when it differs from the subtitle language',
+    async (language, localOnly) => {
+      createSession.mockReturnValue({
+        unwrap: () =>
+          Promise.resolve({
+            ...session,
+            delivery: {
+              mode: 'audio-transcode',
+              audioCodec: 'ac3',
+              durationSeconds: 120,
+              mimeType: 'video/mp4',
+              defaultAudioTrackIndex: 0,
+              audioTracks: [
+                { index: 0, language, title: null, codec: 'ac3', channels: 6, isDefault: true },
+              ],
+            },
+          }),
+      });
+      render(<PlayerView playable={playable} title="Foreign audio" onBack={vi.fn()} />);
+      await waitFor(() => expect(searchSubtitles).toHaveBeenCalled());
+      expect(searchSubtitles).toHaveBeenCalledWith(
+        localOnly
+          ? expect.objectContaining({ language: 'en', localOnly: true })
+          : expect.not.objectContaining({ localOnly: true })
+      );
+    }
+  );
+
+  it('plays an episode in the languages chosen for its show, and reports them', async () => {
+    const episode = (episodeNumber: number) => ({
+      kind: 'episode' as const,
+      showMediaId: 9001,
+      seasonNumber: 1,
+      episodeNumber,
+    });
+    progressEntries.current = [
+      {
+        playable: episode(2),
+        positionSeconds: 1400,
+        durationSeconds: 1400,
+        state: 'completed',
+        updatedAt: '2026-12-12T10:00:00Z',
+        audioLanguage: 'en',
+        subtitleLanguage: 'it',
+      },
+    ];
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(session) });
+    render(<PlayerView playable={episode(3)} title="Episode 3" onBack={vi.fn()} />);
+    const video = (await screen.findByLabelText('Episode 3')) as HTMLVideoElement;
+    expect(createSession.mock.calls[0]![0].preferences.audioLanguage).toBe('en');
+    // Italian subtitles turned on, from any provider
+    await waitFor(() =>
+      expect(searchSubtitles).toHaveBeenCalledWith(
+        expect.objectContaining({ language: 'it', refresh: false })
+      )
+    );
+    expect(searchSubtitles).toHaveBeenCalledWith(expect.not.objectContaining({ localOnly: true }));
+
+    Object.defineProperty(video, 'duration', { configurable: true, value: 100 });
+    video.currentTime = 20;
+    fireEvent.pause(video);
+    await waitFor(() =>
+      expect(updateProgress).toHaveBeenCalledWith(
+        expect.objectContaining({
+          playable: episode(3),
+          audioLanguage: 'en',
+          subtitleLanguage: 'it',
+        })
+      )
+    );
+  });
+
+  it('carries the audio chosen in an episode to the next one before its report is saved', async () => {
+    const episode = (episodeNumber: number) => ({
+      kind: 'episode' as const,
+      showMediaId: 9001,
+      seasonNumber: 1,
+      episodeNumber,
+    });
+    const track = (index: number, language: string) => ({
+      index,
+      language,
+      title: null,
+      codec: 'ac3',
+      channels: 6,
+      isDefault: index === 0,
+    });
+    progressEntries.current = [];
+    createSession.mockReturnValue({
+      unwrap: () =>
+        Promise.resolve({
+          ...session,
+          delivery: {
+            mode: 'audio-transcode',
+            audioCodec: 'ac3',
+            durationSeconds: 120,
+            mimeType: 'video/mp4',
+            defaultAudioTrackIndex: 0,
+            audioTracks: [track(0, 'fra'), track(1, 'eng')],
+          },
+        }),
+    });
+    const view = render(<PlayerView playable={episode(3)} title="Episode 3" onBack={vi.fn()} />);
+    await screen.findByLabelText('Episode 3');
+    await waitFor(() => expect(startAudioPlayback).toHaveBeenCalled());
+    act(() => startAudioPlayback.mock.lastCall?.[0].onReady());
+    fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
+
+    // The cached progress list doesn't have the choice yet
+    const requests = createSession.mock.calls.length;
+    view.rerender(<PlayerView playable={episode(4)} title="Episode 4" onBack={vi.fn()} />);
+    await waitFor(() => expect(createSession.mock.calls.length).toBeGreaterThan(requests));
+    expect(createSession.mock.lastCall![0]).toMatchObject({
+      playable: episode(4),
+      preferences: expect.objectContaining({ audioLanguage: 'en' }),
+    });
+  });
+
+  it('keeps subtitles off for a show whose subtitles were turned off', async () => {
+    const episode = (episodeNumber: number) => ({
+      kind: 'episode' as const,
+      showMediaId: 9001,
+      seasonNumber: 1,
+      episodeNumber,
+    });
+    progressEntries.current = [
+      {
+        playable: episode(2),
+        positionSeconds: 1400,
+        durationSeconds: 1400,
+        state: 'completed',
+        updatedAt: '2026-12-12T10:00:00Z',
+        subtitleLanguage: null,
+      },
+    ];
+    createSession.mockReturnValue({
+      unwrap: () =>
+        Promise.resolve({
+          ...session,
+          delivery: {
+            mode: 'direct',
+            durationSeconds: 120,
+            mimeType: 'video/mp4',
+            defaultAudioTrackIndex: 0,
+            audioTracks: [
+              {
+                index: 0,
+                language: 'jpn',
+                title: null,
+                codec: 'aac',
+                channels: 2,
+                isDefault: true,
+              },
+            ],
+          },
+        }),
+    });
+    render(<PlayerView playable={episode(3)} title="Episode 3" onBack={vi.fn()} />);
+    // Foreign audio would turn them on, but the viewer turned them off for this show
+    await waitFor(() =>
+      expect(searchSubtitles).toHaveBeenCalledWith(expect.objectContaining({ localOnly: true }))
+    );
+    expect(searchSubtitles).not.toHaveBeenCalledWith(
+      expect.not.objectContaining({ localOnly: true })
+    );
+  });
+
+  it('turns subtitles on when foreign audio arrives with a delivery after the session', async () => {
+    createSession.mockReturnValue({
+      unwrap: () => Promise.resolve({ ...session, deliveryPending: true }),
+    });
+    const { store } = render(
+      <PlayerView playable={playable} title="Late delivery" onBack={vi.fn()} />
+    );
+    await waitFor(() =>
+      expect(searchSubtitles).toHaveBeenCalledWith(expect.objectContaining({ localOnly: true }))
+    );
+    searchSubtitles.mockClear();
+    act(() => {
+      store.dispatch(
+        realtimeActions.playbackDeliveryReceived({
+          type: 'playback-delivery',
+          playbackId: session.playbackId,
+          update: {
+            type: 'delivery',
+            delivery: {
+              mode: 'direct',
+              durationSeconds: 200,
+              mimeType: 'video/mp4',
+              defaultAudioTrackIndex: 0,
+              audioTracks: [
+                {
+                  index: 0,
+                  language: 'jpn',
+                  title: null,
+                  codec: 'aac',
+                  channels: 2,
+                  isDefault: true,
+                },
+              ],
+            },
+            streamUrl: '/api/stream/streaming-key',
+          },
+        })
+      );
+    });
+    await waitFor(() =>
+      expect(searchSubtitles).toHaveBeenCalledWith(expect.not.objectContaining({ localOnly: true }))
+    );
   });
 
   it.each(['embedded', 'torrent'] as const)(
@@ -1097,12 +1595,7 @@ describe('PlayerView', () => {
             ],
           }),
       });
-      const prototype = window.HTMLTrackElement.prototype;
-      const descriptor = Object.getOwnPropertyDescriptor(prototype, 'track');
-      Object.defineProperty(prototype, 'track', {
-        configurable: true,
-        get: () => ({ mode: 'disabled', cues: [] }),
-      });
+      const subtitles = stubSubtitleTrack();
       try {
         const view = render(
           <PlayerView playable={playable} title="Local subtitles" onBack={vi.fn()} />
@@ -1114,27 +1607,27 @@ describe('PlayerView', () => {
           )
         );
         fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
-        fireEvent.click(
-          await screen.findByRole('button', {
-            name: provider === 'embedded' ? /^Embedded/ : /^From files/,
-          })
-        );
+        fireEvent.click(await screen.findByRole('button', { name: 'English tracks' }));
         fireEvent.click(await screen.findByRole('radio', { description: /Local English/ }));
-        expect(view.container.querySelector('track')?.getAttribute('src')).toContain(
-          'local-candidate'
-        );
+        await waitFor(() => expect(subtitles.subtitleRequests()).toHaveLength(1));
+        expect(subtitles.subtitleRequests()[0]).toContain('local-candidate');
         video.currentTime = 70;
         fireEvent.seeked(video);
-        const src = view.container.querySelector('track')?.getAttribute('src');
-        if (provider === 'embedded') expect(src).toContain('&start=60');
-        else expect(src).not.toContain('?start=');
+        if (provider === 'embedded') {
+          // The next window is added to the cues already loaded
+          await waitFor(() => expect(subtitles.subtitleRequests()).toHaveLength(2));
+          expect(subtitles.subtitleRequests()[1]).toContain('&start=60');
+        } else {
+          // A sidecar arrives whole, once
+          expect(subtitles.subtitleRequests()).toHaveLength(1);
+          expect(subtitles.subtitleRequests()[0]).not.toContain('start=');
+        }
         expect(
           JSON.parse(window.localStorage.getItem('miauwatch.media-subtitles.anonymous.m:123')!)
         ).toMatchObject({ selectedFileId: `9:${provider}:2` });
         view.unmount();
       } finally {
-        if (descriptor) Object.defineProperty(prototype, 'track', descriptor);
-        else Reflect.deleteProperty(prototype, 'track');
+        subtitles.restore();
       }
     }
   );
@@ -1161,50 +1654,39 @@ describe('PlayerView', () => {
           ],
         }),
     });
+    const subtitles = stubSubtitleTrack('WEBVTT\n\n00:10.000 --> 00:12.000\nPreview word\n');
     const view = render(
       <PlayerView playable={playable} title="Subtitles fixture" onBack={vi.fn()} />
     );
     await screen.findByLabelText('Subtitles fixture');
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Online/ }));
-    const search = await screen.findByRole('button', { name: /Search in/ });
-    await waitFor(() => expect(search).not.toBeDisabled());
-    fireEvent.click(search);
+    // A language's tracks, where more are searched for online
+    fireEvent.click(await screen.findByRole('button', { name: 'English tracks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search online' }));
     const select = await screen.findByRole('radio', { description: /A long release/ });
     expect(screen.queryByText(/Filename match/)).not.toBeInTheDocument();
-    const prototype = window.HTMLTrackElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'track');
-    const cueListeners = new Set<() => void>();
-    const textTrack = {
-      mode: 'disabled',
-      cues: [{ startTime: 10, endTime: 12, text: 'Preview word' }],
-      activeCues: [] as { text: string }[],
-      addEventListener: (_type: string, listener: () => void) => cueListeners.add(listener),
-      removeEventListener: (_type: string, listener: () => void) => cueListeners.delete(listener),
-    };
-    Object.defineProperty(prototype, 'track', { configurable: true, get: () => textTrack });
     try {
       fireEvent.click(select);
-      const track = view.container.querySelector('track');
-      expect(track?.getAttribute('src')).toMatch(
+      await waitFor(() => expect(subtitles.cues).toHaveLength(1));
+      expect(subtitles.subtitleRequests()[0]).toMatch(
         /\/api\/subtitles\/tracks\/candidate-1\?streamingKey=streaming-key$/
       );
       // The player draws the cues itself, so the browser's renderer stays hidden
-      expect(textTrack.mode).toBe('hidden');
-      fireEvent.load(track!);
+      expect(subtitles.textTrack.mode).toBe('hidden');
       expect(screen.queryByTestId('subtitle-caption')).toBeNull();
-      textTrack.activeCues = [textTrack.cues[0]];
-      act(() => cueListeners.forEach(listener => listener()));
+      subtitles.textTrack.activeCues = [subtitles.cues[0]];
+      subtitles.cueChange();
       expect(screen.getByTestId('subtitle-caption')).toHaveTextContent('Preview word');
-      textTrack.activeCues = [];
-      act(() => cueListeners.forEach(listener => listener()));
+      subtitles.textTrack.activeCues = [];
+      subtitles.cueChange();
       expect(screen.queryByTestId('subtitle-caption')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
       fireEvent.click(screen.getByRole('button', { name: /Synchronize subtitles/ }));
       expect(screen.getByText('Preview word')).toBeInTheDocument();
       expect(screen.getByLabelText('Now')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Subtitles 5 seconds later' }));
-      expect(textTrack.cues[0].startTime).toBe(15);
-      expect(textTrack.cues[0].endTime).toBe(17);
+      expect(subtitles.cues[0].startTime).toBe(15);
+      expect(subtitles.cues[0].endTime).toBe(17);
       expect(screen.getByText('Timing adjustment: +5s')).toBeInTheDocument();
       expect(
         JSON.parse(window.localStorage.getItem('miauwatch.media-subtitles.anonymous.m:123')!)
@@ -1215,8 +1697,7 @@ describe('PlayerView', () => {
       });
       view.unmount();
     } finally {
-      if (descriptor) Object.defineProperty(prototype, 'track', descriptor);
-      else Reflect.deleteProperty(prototype, 'track');
+      subtitles.restore();
     }
   });
 
@@ -1250,26 +1731,19 @@ describe('PlayerView', () => {
           ],
         }),
     });
-    const prototype = window.HTMLTrackElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'track');
-    Object.defineProperty(prototype, 'track', {
-      configurable: true,
-      get: () => ({ mode: 'disabled', cues: [] }),
-    });
+    const subtitles = stubSubtitleTrack();
     try {
       const view = render(
         <PlayerView playable={playable} title="Remembered media" onBack={vi.fn()} />
       );
       await waitFor(() =>
-        expect(view.container.querySelector('track')).toHaveAttribute(
-          'src',
+        expect(subtitles.subtitleRequests()).toContainEqual(
           expect.stringContaining('fresh-candidate')
         )
       );
       expect(searchSubtitles).toHaveBeenCalledWith({
         streamingKey: session.streamingKey,
         language: 'en',
-        hearingImpaired: false,
         refresh: false,
       });
       fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
@@ -1278,8 +1752,7 @@ describe('PlayerView', () => {
       );
       view.unmount();
     } finally {
-      if (descriptor) Object.defineProperty(prototype, 'track', descriptor);
-      else Reflect.deleteProperty(prototype, 'track');
+      subtitles.restore();
     }
   });
 
@@ -1319,7 +1792,6 @@ describe('PlayerView', () => {
     expect(searchSubtitles).toHaveBeenCalledWith({
       streamingKey: 'second-media-key',
       language: 'fr',
-      hearingImpaired: false,
       refresh: false,
     });
   });
@@ -1374,7 +1846,7 @@ describe('PlayerView', () => {
     expect(stopAudioPlayback).toHaveBeenCalledTimes(4);
   });
 
-  it('searches ahead at playback start and requests the next episode download at 70%', async () => {
+  it('searches ahead at playback start and leaves the next episode download to the server', async () => {
     const nextEpisode = {
       playable: { kind: 'episode' as const, showMediaId: 9001, seasonNumber: 1, episodeNumber: 2 },
       title: 'Episode 2',
@@ -1405,22 +1877,85 @@ describe('PlayerView', () => {
       );
 
       Object.defineProperty(video, 'duration', { configurable: true, value: 100 });
-      video.currentTime = 69;
+      video.currentTime = 90;
       fireEvent.timeUpdate(video);
+      await act(async () => {
+        await Promise.resolve();
+      });
       expect(fetchMock).not.toHaveBeenCalled();
-      video.currentTime = 70;
-      fireEvent.timeUpdate(video);
-
-      await waitFor(() =>
-        expect(fetchMock).toHaveBeenCalledWith('/api/stream/next-key/prefetch', {
-          method: 'POST',
-          cache: 'no-store',
-        })
-      );
+      expect(createSession).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each(['Enter', 'ArrowRight'])(
+    'focuses the next episode prompt with hidden controls and handles %s',
+    async key => {
+      const nextEpisode = {
+        playable: {
+          kind: 'episode' as const,
+          showMediaId: 9001,
+          seasonNumber: 1,
+          episodeNumber: 2,
+        },
+        title: 'Episode 2',
+      };
+      createSession.mockReturnValue({
+        unwrap: () =>
+          Promise.resolve({
+            ...session,
+            delivery: {
+              mode: 'direct',
+              durationSeconds: 120,
+              creditsStartSeconds: 80,
+              mimeType: 'video/mp4',
+            },
+          }),
+      });
+      const onPlayNext = vi.fn();
+      const view = render(
+        <PlayerView
+          playable={playable}
+          title="Episode 1"
+          onBack={vi.fn()}
+          nextEpisode={nextEpisode}
+          onPlayNext={onPlayNext}
+        />
+      );
+      const video = (await screen.findByLabelText('Episode 1')) as HTMLVideoElement;
+      await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+      Object.defineProperty(video, 'paused', { configurable: true, value: false });
+      fireEvent.play(video);
+      vi.useFakeTimers();
+      try {
+        fireEvent.pointerMove(screen.getByLabelText('Playback controls'));
+        act(() => vi.advanceTimersByTime(3000));
+        video.currentTime = 80;
+        fireEvent.timeUpdate(video);
+        const next = screen.getByRole('button', { name: 'Play next episode (5s)' });
+        expect(next).toHaveFocus();
+        expect(next).toHaveAttribute('data-progress');
+        video.currentTime = 82;
+        fireEvent.timeUpdate(video);
+        expect(next.querySelector('[aria-hidden="true"]')).toHaveStyle({
+          animationDelay: '-2000ms',
+        });
+        fireEvent.keyDown(next, { key });
+        if (key === 'Enter') expect(onPlayNext).toHaveBeenCalledTimes(1);
+        else {
+          expect(screen.getByRole('button', { name: 'Stay on this episode' })).toHaveFocus();
+          expect(next).not.toHaveAttribute('data-progress');
+          video.currentTime = 86;
+          fireEvent.timeUpdate(video);
+          expect(onPlayNext).not.toHaveBeenCalled();
+        }
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it('uses a five-second chapter countdown and suppresses auto-next for combined files', async () => {
     const nextEpisode = {
@@ -1462,7 +1997,7 @@ describe('PlayerView', () => {
       await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
       video.currentTime = 80;
       fireEvent.timeUpdate(video);
-      expect(screen.getByRole('button', { name: 'Play next episode (5s)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Play next episode (5s)' })).not.toHaveFocus();
       video.currentTime = 85;
       fireEvent.timeUpdate(video);
       expect(onPlayNext).toHaveBeenCalledTimes(1);

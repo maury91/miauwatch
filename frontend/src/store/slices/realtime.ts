@@ -15,14 +15,23 @@ import type {
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
 type PlaybackDeliveredUpdate = Extract<RealtimePlaybackDelivery['update'], { type: 'delivery' }>;
+type PlaybackAudioFound = Omit<
+  Extract<RealtimePlaybackDelivery['update'], { type: 'audio-found' }>,
+  'type'
+>;
 
 interface RealtimeState {
   ready: boolean;
   preparationByMediaId: Record<number, PreloadPreparationSnapshot>;
   /** Latest background probe result per playback session. */
-  playbackDeliveries: Record<string, RealtimePlaybackDelivery['update']>;
+  playbackDeliveries: Record<
+    string,
+    Exclude<RealtimePlaybackDelivery['update'], { type: 'audio-found' }>
+  >;
   /** Latest delivery per playback session: a later `recreate` does not replace it. */
   playbackDelivered: Record<string, PlaybackDeliveredUpdate>;
+  /** A source found with the viewer's audio language, per playback whose source lacks it. */
+  playbackAudioFound: Record<string, PlaybackAudioFound>;
   /** Downloaded stretches of each playback's file (thousandths), for the seek bar. */
   playbackPieces: Record<string, RealtimePlaybackPieces['ranges']>;
   /** Where each playback's converted stream is while its player waits for it. */
@@ -31,6 +40,12 @@ interface RealtimeState {
   availabilityByPlayable: Record<string, RealtimeSourceAvailability>;
   /** The candidate a starting playback is trying, per playable key. */
   sourceAttempts: Record<string, { position: number; total: number }>;
+  /**
+   * Whether the server's media engine can reach peers (its VPN is up). While it can't, only what
+   * is already downloaded plays, so a failing stream says nothing about its source. Null until
+   * the server first reports it.
+   */
+  serverNetworkProtected: boolean | null;
 }
 
 const initialState: RealtimeState = {
@@ -38,10 +53,12 @@ const initialState: RealtimeState = {
   preparationByMediaId: {},
   playbackDeliveries: {},
   playbackDelivered: {},
+  playbackAudioFound: {},
   playbackPieces: {},
   playbackStages: {},
   availabilityByPlayable: {},
   sourceAttempts: {},
+  serverNetworkProtected: null,
 };
 
 /** Same identity as the backend's playableKey(): `m:<id>` or `e:<show>:<season>:<episode>`. */
@@ -138,6 +155,14 @@ export const realtimeSlice = createSlice({
     },
     playbackDeliveryReceived(state, action: PayloadAction<RealtimePlaybackDelivery>) {
       const { playbackId, update } = action.payload;
+      // An offer, not the probe's result: the delivery the session has stands.
+      if (update.type === 'audio-found') {
+        state.playbackAudioFound[playbackId] = {
+          sourceId: update.sourceId,
+          language: update.language,
+        };
+        return;
+      }
       state.playbackDeliveries[playbackId] = update;
       if (update.type === 'delivery') state.playbackDelivered[playbackId] = update;
     },
@@ -147,8 +172,15 @@ export const realtimeSlice = createSlice({
     playbackStageReceived(state, action: PayloadAction<RealtimePlaybackStage>) {
       state.playbackStages[action.payload.playbackId] = action.payload.stage;
     },
-    resetRealtimeState() {
-      return initialState;
+    serverNetworkChanged(state, action: PayloadAction<boolean>) {
+      state.serverNetworkProtected = action.payload;
+    },
+    /**
+     * A new session starts over, except for the server's connection: it is the same for every
+     * user, so the last status the server confirmed stays until the new connection reports it.
+     */
+    resetRealtimeState(state) {
+      return { ...initialState, serverNetworkProtected: state.serverNetworkProtected };
     },
   },
 });
@@ -156,6 +188,14 @@ export const realtimeSlice = createSlice({
 export const realtimeActions = realtimeSlice.actions;
 
 export const selectRealtimeReady = (state: { realtime: RealtimeState }) => state.realtime.ready;
+
+/** Whether the server can reach peers; assumed so until it reports (only for showing it). */
+export const selectServerNetworkProtected = (state: { realtime: RealtimeState }) =>
+  state.realtime?.serverNetworkProtected ?? true;
+
+/** What the server last reported about reaching peers; null before it has said. */
+export const selectServerNetworkStatus = (state: { realtime: RealtimeState }) =>
+  state.realtime?.serverNetworkProtected ?? null;
 
 export const selectPreparationByMediaId =
   (mediaId: number | undefined) => (state: { realtime: RealtimeState }) =>
@@ -168,6 +208,10 @@ export const selectPlaybackDelivery =
 export const selectPlaybackDelivered =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
     playbackId === undefined ? null : (state.realtime.playbackDelivered[playbackId] ?? null);
+
+export const selectPlaybackAudioFound =
+  (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
+    playbackId === undefined ? null : (state.realtime.playbackAudioFound?.[playbackId] ?? null);
 
 export const selectPlaybackPieces =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>

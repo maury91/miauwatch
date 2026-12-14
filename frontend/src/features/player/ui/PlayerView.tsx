@@ -11,22 +11,30 @@ import { usePlaybackSource } from '@features/player/hooks/usePlaybackSource';
 import { useSubtitleLanguage } from '@features/player/hooks/useSubtitleLanguage';
 import { useSubtitles } from '@features/player/hooks/useSubtitles';
 import { getAvplay, type PlayerMedia } from '@features/player/lib/avplay-media';
-import { languageOptions, preferredAudioLanguage } from '@features/player/lib/language-options';
+import { type LanguageChoice, storedLanguageChoice } from '@features/player/lib/language-choice';
+import {
+  isForeignAudio,
+  languageOptions,
+  preferredAudioLanguage,
+  withTrackLanguages,
+} from '@features/player/lib/language-options';
 import { mediaSubtitleKey } from '@features/player/lib/media-subtitles';
 import { languagePreferencesOf, titleLanguages } from '@features/profiles/lib/language-preferences';
+import { useGetProgressQuery } from '@features/progress/api/progress.api';
 import { reportPlayerEvent } from '@features/realtime/realtime.middleware';
 import type { PlayableRef } from '@miauwatch/backend';
 import { builtForTizen } from '@shared/config/constants';
 import { Button } from '@shared/design-system';
 import { useKeyboardNavigation } from '@shared/hooks/useKeyboardNavigation';
-import { mediaLanguage } from '@shared/i18n';
+import { languageName, mediaLanguage } from '@shared/i18n';
 import { useT } from '@shared/i18n';
 import { FocusScope, NavigationProvider, useNavigation } from '@shared/navigation';
-import { selectCurrentUser } from '@store/slices/auth';
+import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 
 import {
+  getEpisodeLabel,
   getNoSourceMessage,
   getPlaybackStatusMessage,
   getSourceAttemptMessage,
@@ -37,6 +45,7 @@ import { LanguageButtons } from './LanguageButtons';
 import { PlayerControls, PlayerHeader, PlayerPrompt } from './PlayerControls';
 import * as styles from './playerView.css';
 import { SubtitleCaption } from './SubtitleCaption';
+import { TvPrebuffer } from './TvPrebuffer';
 
 import BellIcon from '~icons/mdi/bell-ring-outline';
 
@@ -63,6 +72,9 @@ interface PlayerViewProps {
   nextEpisode: NextEpisode | null;
   onPlayNext: () => void;
 }
+
+/** Nothing chosen yet: the profile's languages apply. */
+const NO_CHOICE: LanguageChoice = {};
 
 const NAV = { scope: 'player', retry: 'player-retry', notify: 'player-notify' } as const;
 
@@ -91,6 +103,8 @@ function PlayerScreen({
 }: PlayerViewProps) {
   const t = useT();
   const currentUser = useSelector(selectCurrentUser);
+  const sessionId = useSelector(selectCurrentSessionId);
+  const [started, setStarted] = useState<string>();
   const languages = titleLanguages(
     languagePreferencesOf(currentUser),
     titleLanguage?.anime ?? false
@@ -134,20 +148,81 @@ function PlayerScreen({
   // Call order matters: each hook's effects run in this order, and later ones rely on it
   // (the session request resets resume state before the direct stream resumes, and converted
   // audio starts before a delivery update reads the element's position).
+  // The languages chosen for this playable (its show's latest choice, then what the viewer picks
+  // here): reported with progress, so the next episode is prefetched and played in them.
+  const progressList = useGetProgressQuery(undefined);
+  const playableKey = JSON.stringify(playable);
+  const [choice, setChoice] = useState<{
+    key: string;
+    /** The show the playable belongs to: its next episode carries the choice over. */
+    show?: number;
+    value: LanguageChoice;
+    /** The saved choice was merged in (the progress list had loaded). */
+    stored: boolean;
+  } | null>(null);
+  const show = playable.kind === 'episode' ? playable.showMediaId : undefined;
+  if (choice?.key !== playableKey) {
+    // The episode before it, in this player: what was chosen there is newer than the cached
+    // list, which may not have its last report yet.
+    const carried = show !== undefined && choice && choice.show === show ? choice.value : undefined;
+    if (progressList.data || carried)
+      setChoice({
+        key: playableKey,
+        show,
+        value: {
+          ...(progressList.data ? storedLanguageChoice(progressList.data.progress, playable) : {}),
+          ...carried,
+        },
+        stored: !!progressList.data,
+      });
+  } else if (progressList.data && !choice.stored)
+    // Chosen before the saved choice loaded: what was chosen here wins.
+    setChoice({
+      ...choice,
+      value: { ...storedLanguageChoice(progressList.data.progress, playable), ...choice.value },
+      stored: true,
+    });
+  const languageChoice = choice?.key === playableKey ? choice.value : NO_CHOICE;
+  // Without the saved progress (it failed to load), the profile's languages apply.
+  const choiceKnown = choice?.key === playableKey || !progressList.isLoading;
+  const languageChoiceRef = useRef(languageChoice);
+  languageChoiceRef.current = languageChoice;
+  const choose = useCallback(
+    (update: LanguageChoice) =>
+      setChoice(current => {
+        const same = current?.key === playableKey;
+        return {
+          key: playableKey,
+          show,
+          value: { ...(same ? current.value : {}), ...update },
+          stored: same ? current.stored : false,
+        };
+      }),
+    [playableKey, show]
+  );
+  const audioLanguage =
+    languageChoice.audioLanguage ?? preferredAudioLanguage(languages, originalLanguage);
   const source = usePlaybackSource({
     playable,
     title,
     avplay: !!avplay,
     subtitleKey: subtitleStorageKey,
-    audioLanguage: preferredAudioLanguage(languages, originalLanguage),
-    audioLanguageKnown: titleLanguage !== null || !titleLanguageLoading,
+    audioLanguage,
+    audioLanguageKnown: (titleLanguage !== null || !titleLanguageLoading) && choiceKnown,
   });
   const { session, status, error } = source;
+  /** The playback whose offer of a source with the viewer's audio was turned down. */
+  const [audioOfferDismissed, setAudioOfferDismissed] = useState<string | null>(null);
+  const audioOffer =
+    source.audioFound && session && audioOfferDismissed !== session.playbackId
+      ? source.audioFound
+      : null;
   const [requestAvailability, availabilityRequest] = useRequestAvailabilityMutation();
   const resume = useResumePoint(playable);
   const audio = useAudioDelivery({
     session,
     deliveryUpdate: source.deliveryUpdate,
+    audioLanguage: source.sessionAudioLanguage,
     avplay: !!avplay,
     videoRef,
     resume,
@@ -165,12 +240,23 @@ function PlayerScreen({
     delivery: session?.delivery,
     audioDelivery,
     resume,
+    streamingKey: session?.streamingKey,
+    languageChoice: languageChoiceRef,
   });
   source.handlers.current = {
     onRequestStart: progress.resetForRequest,
     onSessionCreated: audio.resetForSession,
     onTargetLeave: progress.captureLeave,
   };
+  // An untagged track is the original language when the file names no other track with it
+  const audioTracks = withTrackLanguages(audio.audioTracks ?? [], originalLanguage);
+  const subtitleLanguage =
+    mediaLanguage(languages.subtitles) ?? mediaLanguage(navigator.language) ?? 'en';
+  const foreignAudio = isForeignAudio(
+    audioTracks,
+    audio.audioTrackIndex ?? session?.delivery?.defaultAudioTrackIndex,
+    subtitleLanguage
+  );
   const subtitles = useSubtitles({
     session,
     storageKey: subtitleStorageKey,
@@ -182,16 +268,63 @@ function PlayerScreen({
     playsInAvplay,
     audioSeek: audio.audioSeek,
     audioTrackIndex: audio.audioTrackIndex,
-    preferredLanguage: mediaLanguage(languages.subtitles),
-    autoEnable: languages.autoSubtitles,
+    preferredLanguage: languageChoice.subtitleLanguage ?? mediaLanguage(languages.subtitles),
+    // The show's choice wins, subtitles turned off included (the title's own remembered track is
+    // kept only when it agrees); then the profile's
+    autoEnable:
+      languageChoice.subtitleLanguage !== undefined
+        ? languageChoice.subtitleLanguage !== null
+        : languages.autoSubtitles || foreignAudio,
+    showLanguage: languageChoice.subtitleLanguage,
   });
-  const showSubtitleLanguage = useSubtitleLanguage(subtitles);
+  const showLanguageSubtitles = useSubtitleLanguage(subtitles);
+  /** Subtitles in a language, or none: the viewer's choice, kept for the show. */
+  const showSubtitleLanguage = useCallback(
+    (language: string | null) => {
+      showLanguageSubtitles(language);
+      choose({ subtitleLanguage: language });
+    },
+    [choose, showLanguageSubtitles]
+  );
+  const { select: selectSubtitleTrack, candidates: subtitleCandidates } = subtitles;
+  const selectSubtitle = useCallback(
+    (id: string | null) => {
+      selectSubtitleTrack(id);
+      const language =
+        id === null
+          ? null
+          : mediaLanguage(subtitleCandidates.find(candidate => candidate.id === id)?.language);
+      if (language !== undefined) choose({ subtitleLanguage: language });
+    },
+    [choose, selectSubtitleTrack, subtitleCandidates]
+  );
+  const { selectAudioTrack: selectFileAudioTrack } = audio;
+  /** A track of this file: its language is the viewer's choice, kept for the show. */
+  const selectAudioTrack = useCallback(
+    (index: number) => {
+      selectFileAudioTrack(index);
+      const language = mediaLanguage(audioTracks.find(track => track.index === index)?.language);
+      if (language && language !== 'und') choose({ audioLanguage: language });
+    },
+    [audioTracks, choose, selectFileAudioTrack]
+  );
+  const { chooseSource: playSource } = source;
+  /** Another source, for its audio in `language`: the viewer's choice, kept for the show. */
+  const chooseSource = useCallback(
+    (sourceId: number, language: string) => {
+      playSource(sourceId, language);
+      const chosen = mediaLanguage(language);
+      if (chosen) choose({ audioLanguage: chosen });
+    },
+    [choose, playSource]
+  );
   const audioSources = useAudioSources(playable);
   const prompts = usePlaybackPrompts({
     playable,
     nextEpisode,
     session,
     avplay: !!avplay,
+    audioLanguage,
     videoRef,
     seekTo: audio.seekTo,
     completeOnce: progress.completeOnce,
@@ -201,13 +334,56 @@ function PlayerScreen({
   // A switch from converted audio to AVPlay: the paused <video> keeps its last frame on top while
   // AVPlay prepares underneath from the same position. AVPlay's picture replaces it once it plays.
   const { pictureHeld, releasePicture } = source;
-  const holdingPicture = pictureHeld && source.replacementReady && !!avplay && playsInAvplay;
+  /**
+   * Whether the held playback was in the <video> (converted audio). Read as the hold starts,
+   * while the session on screen is still the one held; null while nothing is held.
+   */
+  const [heldFromVideo, setHeldFromVideo] = useState<boolean | null>(null);
+  if (pictureHeld && heldFromVideo === null) setHeldFromVideo(!(avplay && playsInAvplay));
+  if (!pictureHeld && heldFromVideo !== null) setHeldFromVideo(null);
+  const holdingPicture =
+    pictureHeld && heldFromVideo === true && source.replacementReady && !!avplay && playsInAvplay;
+  /**
+   * A switch from one AVPlay stream to another: there is no <video> frame to hold, so the new
+   * stream opens where the old one is, as the old one was (playing or paused), once per session.
+   */
+  const avplayHandoff = useRef<{ playbackId: string; start: number; autoplay: boolean } | null>(
+    null
+  );
+  if (
+    pictureHeld &&
+    heldFromVideo === false &&
+    source.replacementReady &&
+    avplay &&
+    playsInAvplay &&
+    session &&
+    avplayHandoff.current?.playbackId !== session.playbackId &&
+    videoRef.current
+  ) {
+    const held = videoRef.current;
+    avplayHandoff.current = {
+      playbackId: session.playbackId,
+      start: Number.isFinite(held.currentTime) ? Math.max(0, held.currentTime) : 0,
+      autoplay: !held.paused,
+    };
+    // The saved progress lags the viewer: it must not move the new stream.
+    resume.resumeApplied.current = true;
+  }
+  const handoff =
+    session && avplayHandoff.current?.playbackId === session.playbackId
+      ? avplayHandoff.current
+      : null;
   /** The player a held picture's position was handed to, once. */
   const handedOverTo = useRef<PlayerMedia | null>(null);
   useEffect(() => {
     if (!pictureHeld) return;
     // The new session plays in the <video> again: nothing to hand over.
     if (source.replacementReady && !(avplay && playsInAvplay)) {
+      releasePicture();
+      return;
+    }
+    // AVPlay to AVPlay: the new stream opens where the old one was; no picture to keep.
+    if (source.replacementReady && heldFromVideo === false) {
       releasePicture();
       return;
     }
@@ -229,6 +405,7 @@ function PlayerScreen({
     };
   }, [
     avplay,
+    heldFromVideo,
     holdingPicture,
     mediaElement,
     pictureHeld,
@@ -249,21 +426,26 @@ function PlayerScreen({
   } | null>(null);
   const avplayOpen = (() => {
     if (!session || session.delivery?.mode !== 'remux')
-      return { src: session?.streamUrl ?? '', start: undefined, autoplay: true };
+      return {
+        src: session?.streamUrl ?? '',
+        start: handoff?.start,
+        autoplay: handoff?.autoplay ?? true,
+      };
     if (avplayStart.current?.streamUrl === session.streamUrl) return avplayStart.current;
     const holding = pictureHeld && !!videoElement.current;
     if (!holding && !resume.progressSettled) return null;
     const saved = resume.resumeRef.current;
     const duration = session.delivery.durationSeconds;
-    const start =
-      holding && videoElement.current
+    const start = handoff
+      ? handoff.start
+      : holding && videoElement.current
         ? videoElement.current.currentTime
         : saved && saved.state !== 'completed' && saved.positionSeconds > 5 && duration > 0
           ? resumePosition(saved, duration)
           : 0;
     const src = `${session.streamUrl}?start=${Math.floor(start)}`;
     // A viewer who paused before the handoff finds it paused after.
-    const autoplay = !(holding && videoElement.current?.paused);
+    const autoplay = handoff ? handoff.autoplay : !(holding && videoElement.current?.paused);
     avplayStart.current = { streamUrl: session.streamUrl, src, start, autoplay };
     return avplayStart.current;
   })();
@@ -299,6 +481,7 @@ function PlayerScreen({
     onPlaying: () => {
       if (!audioPreparing.current) {
         source.setStatus('ready');
+        if (avplay && session) setStarted(session.playbackId);
         progress.handlePlaying();
       }
     },
@@ -351,7 +534,7 @@ function PlayerScreen({
         : getPlaybackStatusMessage(status, title);
   const selectedSubtitle = subtitles.selected;
   const languageChoices = languageOptions({
-    tracks: audio.audioTracks ?? [],
+    tracks: audioTracks,
     preferences: languages,
     originalLanguage,
     deviceLanguage: navigator.language,
@@ -359,6 +542,20 @@ function PlayerScreen({
 
   return (
     <main ref={pageRef} className={styles.page} aria-label={t('player.label')}>
+      {avplay &&
+        window.webapis?.avplaystore &&
+        sessionId &&
+        session &&
+        started === session.playbackId &&
+        session.episodeMatchKind !== 'combined' &&
+        nextEpisode && (
+          <TvPrebuffer
+            from={playable}
+            session={sessionId}
+            playable={nextEpisode.playable}
+            audioLanguage={audioLanguage}
+          />
+        )}
       <FocusScope id={NAV.scope}>
         {!session && <PlayerHeader onBack={onBack} />}
         {session ? (
@@ -391,22 +588,7 @@ function PlayerScreen({
                 autoPlay={!audioDelivery && !holdingPicture}
                 playsInline
                 {...(holdingPicture ? {} : mediaEvents)}
-              >
-                {selectedSubtitle && subtitles.url && (
-                  <track
-                    key={`${selectedSubtitle.id}:${selectedSubtitle.provider === 'embedded' ? subtitles.subtitleWindow : 0}`}
-                    ref={node => {
-                      subtitles.trackRef.current = node;
-                      if (node) node.track.mode = 'hidden';
-                    }}
-                    kind="subtitles"
-                    srcLang={selectedSubtitle.language}
-                    label={`${selectedSubtitle.languageLabel}${selectedSubtitle.hearingImpaired ? ' (SDH)' : ''}`}
-                    src={subtitles.url}
-                    default
-                  />
-                )}
-              </video>
+              />
             )}
             {!playsInAvplay && selectedSubtitle && subtitles.nativeCaption && (
               <SubtitleCaption
@@ -419,17 +601,21 @@ function PlayerScreen({
             <PlayerControls
               // The controls listen to one media element; a switch to converted audio replaces it
               key={playsInAvplay ? 'avplay' : 'video'}
+              onSkipIntro={prompts.inIntro ? prompts.skipIntro : undefined}
+              nextPrompt={
+                prompts.skipCountdown === null && nextEpisode && prompts.nextCountdown
+                  ? {
+                      ...prompts.nextCountdown,
+                      play: prompts.playNextEpisode,
+                      stay: prompts.stay,
+                      cancel: prompts.cancelNextCountdown,
+                    }
+                  : null
+              }
               prompts={
                 <>
-                  {prompts.inIntro && (
-                    <PlayerPrompt layout="intro">
-                      <Button navId="player-skip-intro" onPress={prompts.skipIntro}>
-                        {t('player.skipIntro')}
-                      </Button>
-                    </PlayerPrompt>
-                  )}
                   {prompts.skipCountdown !== null && (
-                    <PlayerPrompt layout="group" label={t('player.credits')}>
+                    <PlayerPrompt label={t('player.credits')}>
                       <Button navId="player-skip-credits" onPress={prompts.skipCredits}>
                         {t('player.skipCredits', { seconds: prompts.skipCountdown })}
                       </Button>
@@ -438,15 +624,25 @@ function PlayerScreen({
                       </Button>
                     </PlayerPrompt>
                   )}
-                  {prompts.skipCountdown === null &&
-                    nextEpisode &&
-                    prompts.nextCountdown !== null && (
-                      <PlayerPrompt layout="group" label={t('player.nextEpisode')}>
-                        <Button navId="player-next-episode" onPress={prompts.playNextEpisode}>
-                          {t('player.playNext', { seconds: prompts.nextCountdown })}
+                  {audioOffer &&
+                    session &&
+                    prompts.skipCountdown === null &&
+                    prompts.nextCountdown === null && (
+                      <PlayerPrompt label={t('player.audioFound')}>
+                        <Button
+                          navId="player-switch-audio"
+                          onPress={() => {
+                            setAudioOfferDismissed(session.playbackId);
+                            chooseSource(audioOffer.sourceId, audioOffer.language);
+                          }}
+                        >
+                          {t('player.switchAudio', { language: languageName(audioOffer.language) })}
                         </Button>
-                        <Button navId="player-stay" onPress={prompts.stay}>
-                          {t('player.stay')}
+                        <Button
+                          navId="player-keep-audio"
+                          onPress={() => setAudioOfferDismissed(session.playbackId)}
+                        >
+                          {t('player.keepAudio')}
                         </Button>
                       </PlayerPrompt>
                     )}
@@ -454,19 +650,30 @@ function PlayerScreen({
               }
               videoRef={videoRef}
               preparing={status !== 'ready' && !pictureHeld}
+              title={title}
               onBack={onBack}
+              nextEpisodeLabel={
+                nextEpisode
+                  ? nextEpisode.playable.kind === 'episode'
+                    ? getEpisodeLabel(nextEpisode.playable, nextEpisode.title)
+                    : nextEpisode.title
+                  : undefined
+              }
+              // Unlike the prompt at the end, the header's button leaves this episode unfinished:
+              // its progress stays where it was left
+              onNextEpisode={nextEpisode ? onPlayNext : undefined}
               subtitleSearchPreferences={subtitles.searchPreferences}
               subtitleCues={subtitles.cues}
               subtitleCandidates={subtitles.candidates}
               subtitleConfigured={subtitles.configured}
               subtitleAvailable={subtitles.available}
               subtitleLoading={subtitles.loading}
+              subtitleSearchingLanguage={subtitles.browsingLanguage}
               subtitleMessage={subtitles.message}
               selectedSubtitleId={subtitles.selectedId}
               subtitleOffset={subtitles.offset}
-              onSearchSubtitles={subtitles.search}
-              onSelectSubtitle={subtitles.select}
-              onShowSubtitleLanguage={showSubtitleLanguage}
+              onSearchSubtitles={subtitles.browse}
+              onSelectSubtitle={selectSubtitle}
               onSubtitleOffsetChange={subtitles.changeOffset}
               subtitlePreferencesKey={currentUser?.id ?? null}
               subtitleDefaultLanguage={mediaLanguage(languages.subtitles)}
@@ -479,7 +686,7 @@ function PlayerScreen({
                   audioTrackIndex={audio.audioTrackIndex}
                   subtitleLanguage={selectedSubtitle?.language ?? null}
                   onChoose={option => {
-                    audio.selectAudioTrack(option.audioTrackIndex);
+                    selectAudioTrack(option.audioTrackIndex);
                     showSubtitleLanguage(option.subtitleLanguage);
                   }}
                 />
@@ -487,10 +694,13 @@ function PlayerScreen({
               downloadedRanges={source.downloadedRanges}
               durationSeconds={audioDelivery?.durationSeconds}
               pendingPosition={audio.pendingPosition}
-              audioTracks={audio.audioTracks}
+              audioTracks={audioTracks}
               selectedAudioTrackIndex={audio.audioTrackIndex}
-              onSelectAudioTrack={audio.selectAudioTrack}
+              onSelectAudioTrack={selectAudioTrack}
               audioMenu={{
+                // The tracks remembered per language belong to this file: the title (an
+                // episode of a season pack has its own) from this source
+                fileKey: `${subtitleStorageKey}:${session.source.id}`,
                 originalLanguage,
                 defaultLanguage: mediaLanguage(
                   preferredAudioLanguage(languages, originalLanguage) ?? navigator.language
@@ -501,7 +711,7 @@ function PlayerScreen({
                 searching: audioSources.searching,
                 searchFailed: audioSources.searchFailed,
                 onSearch: audioSources.searchLanguage,
-                onPlaySource: source.chooseSource,
+                onPlaySource: chooseSource,
                 onOpenChange: audioSources.onPanelOpenChange,
               }}
               onSeek={audioDelivery ? audio.seekConvertedAudio : undefined}

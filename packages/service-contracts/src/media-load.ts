@@ -99,6 +99,11 @@ export interface PlaybackHealth {
   fileLength: number | null;
   /** Where in the file (0–1) viewers last read past the header and index, if they have. */
   readFraction: number | null;
+  /**
+   * False while the engine is fenced off the network (its VPN is down): every source starves
+   * then, so the stall says nothing about this one. Absent from older engines: protected.
+   */
+  networkProtected?: boolean;
 }
 
 export interface WarmupResult {
@@ -187,6 +192,13 @@ export interface StorageItem {
   transfer?: TransferState;
   /** Of `allocatedBytes`, what the storage's TV remuxes hold. Since 1.2. */
   remuxBytes?: number;
+  /**
+   * When the storage was last used, as an ISO date: the latest stream starting or ending, read
+   * or write; null if never. Since 1.4.
+   */
+  lastActiveAt?: string | null;
+  /** The kinds of the storage's live claims, each once. Since 1.4. */
+  claimKinds?: ClaimKind[];
 }
 
 export interface StorageInventory {
@@ -195,11 +207,32 @@ export interface StorageInventory {
   storageBudgetBytes: number;
   reservedBytes: number;
   chargedBytes: number;
-  filesystem: { totalBytes: number; freeBytes: number } | null;
+  /**
+   * The disk holding the downloads; `device` (since 1.4) is its id (`st_dev`), and `host` (since
+   * 1.4) the running kernel's boot id, null if unknown: device ids only compare on one host.
+   */
+  filesystem: {
+    totalBytes: number;
+    freeBytes: number;
+    device?: number;
+    host?: string | null;
+  } | null;
+  /** Media-load's own database on disk (with its write-ahead log); null if unmeasured. Since 1.3. */
+  databaseBytes?: number | null;
+  /** The id (`st_dev`) of the disk holding media-load's database; null if unknown. Since 1.4. */
+  databaseDevice?: number | null;
 }
 
+/**
+ * `claimed`: the removal named the claim kinds it may ignore (`allowClaims`) and the storage has
+ * another live claim, or named a time (`unclaimedSince`) and the storage was created or claimed
+ * after it. `recently_used`: the removal named a time (`unusedSince`) and the storage was used
+ * after it. Both since 1.4.
+ */
 export type StorageRemovalResult =
-  | { status: 'active_playback' | 'cleanup_failed' | 'not_found' }
+  | {
+      status: 'active_playback' | 'claimed' | 'recently_used' | 'cleanup_failed' | 'not_found';
+    }
   | { status: 'removed'; bytes: number };
 
 type SourceInput = { sourceId: number };
@@ -328,7 +361,7 @@ export interface RemuxStatus {
 /** A remux file name that is not part of the remux. */
 export type RemuxReadError = MediaLoadError | 'remux_not_found';
 
-export const mediaLoad = contract('media-load', '1.3', {
+export const mediaLoad = contract('media-load', '1.4', {
   /**
    * The key that encrypts media and the service's records (the backend's `SOURCE_SECURITY_KEY`).
    * The host sends it on every connection, before the configuration; engine calls wait for it.
@@ -350,7 +383,10 @@ export const mediaLoad = contract('media-load', '1.3', {
     MediaLoadError
   >({ dedupe: true }),
 
-  /** Start or keep downloading a target for a background claim. */
+  /**
+   * Start or keep downloading a target for a background claim. False when it is claimed but
+   * nothing downloads it: not stored, while the network is fenced off.
+   */
   predownload: call<{ target: TargetRef; claim: ClaimRequest }, boolean, MediaLoadError>(),
   isFileComplete: call<{ sourceId: number; filePath: string }, boolean>(),
   /** The source's file table, from storage, the torrent file, or the swarm. */
@@ -394,7 +430,18 @@ export const mediaLoad = contract('media-load', '1.3', {
   >({
     since: 3,
   }),
-  removeStorage: call<SourceInput, StorageRemovalResult>(),
+  /**
+   * Remove a source's storage. With `allowClaims` (since 1.4), only when its live claims are all
+   * of those kinds; with `unusedSince` (an ISO date, since 1.4), only when it was not used
+   * after it (its `lastActiveAt`); with `unclaimedSince` (an ISO date, since 1.4), only when the
+   * storage was not created and got no claim, new or renewed, after it. All are checked as it is
+   * removed: a cleanup working from an older inventory, or a decision read from older playback
+   * state, must not take storage someone started to use or admitted since.
+   */
+  removeStorage: call<
+    SourceInput & { allowClaims?: ClaimKind[]; unusedSince?: string; unclaimedSince?: string },
+    StorageRemovalResult
+  >(),
 
   /** The verified pieces of stored sources; `piecesChanged` reports every change after this. */
   storageBitfields: call<{ sourceIds: number[] }, StorageBitfield[]>({ since: 1 }),

@@ -1,5 +1,15 @@
 # To do
 
+## Home page
+
+- [ ] New badge for shows with new episode
+- [ ] Season counter
+
+## Home page and details page
+
+- [ ] Next episode on {date}
+- [ ] New season coming soon
+
 ## TV source support
 
 See [TV source support plan](docs/architecture/tv-source-support.md).
@@ -26,18 +36,23 @@ See [TV source support plan](docs/architecture/tv-source-support.md).
   - [ ] Expose trailer availability on the details page and let users play the trailer.
 - [x] Change to icon buttons with tooltips
 - [ ] Add "You may also like" section
+- [ ] Auto scroll to next episode
 
 ## Player
 
 - [x] Debounce seek in TV player
 - [x] When seeking pause the video
 - [x] When seeking show thumbnails above the progress bar
-- [ ] Show episode name/number instead of just the name of the show ( Preparing "{show name} {episode name}" for playback )
-- [ ] Update the top bar to include [{back button}, {play from beginning}, {next episode (optional)}], use icons with tooltip
+- [x] Show episode name/number instead of just the name of the show ( Preparing "{show name} {episode name}" for playback )
+- [x] Update the top bar to include [{back button}, {play from beginning}, {next episode (optional)}], use icons with tooltip
+- [x] Move skip intro button to the left aligned with the play button, when it becomes visible if no player controls are visible then the skip intro button is focused
+- [x] Next episode button doesn't animate on TV, same as skip intro button when no player controls are visible it auto focus
+- [ ] Investigate why an half downloaded episode is not playing
 
 ## Storage page
 
 - [x] Redesign the page
+- [ ] Bitrate limiter + option "Fallback to lowest bitrate available"
 
 ## Sources
 
@@ -92,8 +107,8 @@ See [Downloads, storage, and privacy](docs/features/storage-privacy.md#planned-e
 - [x] Allow users to choose if they want subs auto-enabled and which language
   - [x] Remember per-title subtitle language and track selection, including subtitles turned off.
   - [x] Add a user-wide setting for automatic subtitle enablement and its language.
-- [ ] Improve audio and subtitles language detection ( audio track that does not specify the language means original language, obtain it from TMDB )
-- [ ] Auto turn on subtitles in user language when the audio track is in foreign language
+- [x] Improve audio and subtitles language detection ( audio track that does not specify the language means original language, obtain it from TMDB )
+- [x] Auto turn on subtitles in user language when the audio track is in foreign language
 
 ## Auto-translation
 
@@ -108,6 +123,7 @@ See [Downloads, storage, and privacy](docs/features/storage-privacy.md#planned-e
 - [x] Use the same input elements everywhere ( like in the admin setup page )
 - [ ] Look into improving logo + backdrop composition or look into backdrops that already contain the logo
 
-## Cosmetic fixes
+## TV
 
-- [ ] Fix: sidebar should not open in details page
+- [ ] Add support for Smart Hub Preview
+- [ ] Fix scrolling search area

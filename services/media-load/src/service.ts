@@ -211,8 +211,11 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
       engineCall(ctx, async () =>
         engine().downloads.prepareSubtitleFiles(await runtime.target(target), paths)
       ),
-    playbackHealth: ({ sourceId, filePath }) =>
-      engine().downloads.getPlaybackHealth(sourceId, filePath),
+    playbackHealth: async ({ sourceId, filePath }) => {
+      const health = await engine().downloads.getPlaybackHealth(sourceId, filePath);
+      // The same view of the connection as the engine's fence.
+      return health && { ...health, networkProtected: vpn.state !== 'unprotected' };
+    },
     releaseClaims: ({ sourceId, ownerKey, kind }) =>
       engine().downloads.releaseClaims(sourceId, ownerKey, kind),
 
@@ -244,7 +247,12 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
     storageStates: ({ sourceIds }) => runtime.storageStates(sourceIds),
     storageInventory: () => runtime.inventory(),
     playbackFits: ({ items }) => engine().storage.playbackFits(items),
-    removeStorage: ({ sourceId }) => engine().storage.removeStorageWithResult(sourceId),
+    removeStorage: ({ sourceId, allowClaims, unusedSince, unclaimedSince }) =>
+      engine().storage.removeStorageWithResult(sourceId, {
+        allowClaims,
+        unusedSince: unusedSince ? new Date(unusedSince) : undefined,
+        unclaimedSince: unclaimedSince ? new Date(unclaimedSince) : undefined,
+      }),
     storageBitfields: ({ sourceIds }) => runtime.storageBitfields(sourceIds),
     piecesChanged: (emit, filter) => runtime.onPieces(emit, filter?.sourceIds),
     transferHistory: ({ sourceId, since }) =>

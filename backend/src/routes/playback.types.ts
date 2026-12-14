@@ -28,6 +28,8 @@ export const playbackPreferencesSchema = z
       .max(2)
       .optional(),
     audioLanguages: z.array(z.string().min(1).max(35)).max(20).optional(),
+    /** The audio language the viewer chose for this title; sources likely to have it rank first. */
+    audioLanguage: z.string().min(1).max(35).optional(),
     /** Audio codecs the client decodes natively, in ffprobe names. */
     supportedAudioCodecs: z.array(codecNameSchema).max(64).optional(),
     /**
@@ -53,6 +55,10 @@ export const createPlaybackSessionRequestSchema = z
     playable: playableRefSchema,
     preferences: playbackPreferencesSchema,
     deferDownload: z.boolean().optional(),
+    prebufferKey: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43}$/)
+      .optional(),
     avoidSourceIds: z.array(z.number().int().positive()).max(50).optional(),
     sourceId: z.number().int().positive().optional(),
   })
@@ -72,6 +78,7 @@ export interface CreatePlaybackSessionRequest {
   playable: PlayableRef;
   preferences: z.infer<typeof playbackPreferencesSchema>;
   deferDownload?: boolean;
+  prebufferKey?: string;
   /** Sources this player already failed to play, so selection moves on to another one. */
   avoidSourceIds?: number[];
   /** The source the viewer chose (one in another language); played while it is a candidate. */
@@ -98,6 +105,7 @@ export interface CreatePlaybackSessionResponse {
   };
   preparation: {
     state: 'cold' | 'warm' | 'warming';
+    localStart?: 'complete' | 'opening';
     verifiedBytes: number;
     allocatedBytes: number;
   };

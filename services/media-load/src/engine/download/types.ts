@@ -15,6 +15,8 @@ export interface GreedyDownload {
   storage: Storage;
   layout: EncryptedStorageLayout;
   startTime: Date;
+  /** No torrent because the network is fenced (not because the file is stored): attach later. */
+  fenced?: boolean;
 }
 
 export interface DownloadProgress {
@@ -43,4 +45,7 @@ export type StreamSelectingTorrent = Torrent & {
     isStreamSelection: true
   ): void;
   _deselect(start: number, end: number, isStreamSelection: true): void;
+  /** WebTorrent's selections, each one an object of its own (`notify` tells them apart). */
+  _selections?: { _items: Array<{ notify?: () => void }> };
+  _updateSelections?(): void;
 };

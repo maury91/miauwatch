@@ -265,7 +265,7 @@ export class PreloadIntentService {
   /**
    * Match preparation work to the highest level requested by each focused playable’s leases.
    * Cancel obsolete work, pause unwanted payloads, and retain selected source metadata on downgrade.
-   * Schedule new preparation immediately for the player or after 350 ms otherwise; preparation
+   * Debounce only browsing so opening details starts preparation immediately; preparation
    * rejections become error snapshots while preserving any selected source.
    */
   private reconcile(now: number): void {
@@ -319,6 +319,9 @@ export class PreloadIntentService {
     for (const [key, target] of wanted) {
       const level = target.level;
       const existing = this.preparations.get(key);
+      // Keep details warmup during handoff. A direct episode transition already starts an
+      // interactive session, so it must not also start a competing speculative download.
+      if (!existing && target.view === 'player' && target.playable.kind === 'episode') continue;
       const isDowngrade = existing && this.levelRank(existing.level) > this.levelRank(level);
       const details: PreparationDetails = existing
         ? {
@@ -440,7 +443,7 @@ export class PreloadIntentService {
               }
             });
         },
-        target.view === 'player' ? 0 : 350
+        target.view === 'browse' ? 350 : 0
       );
       this.preparations.set(key, {
         state: 'pending',
@@ -551,6 +554,9 @@ export class PreloadIntentService {
 
   /** Details and the player warm at once; browse warms once focus has dwelt. */
   private levelForLease(lease: PreloadLease, now: number): PreparationLevel {
+    // Episode focus may move down an entire season. Only the next-episode prefetch or
+    // an explicit Play should start downloading a new episode.
+    if (lease.focused?.kind === 'episode') return 'sources';
     if (this.levelForView(lease.view) === 'warm') return 'warm';
     return now - lease.focusedAt >= BROWSE_WARM_DWELL_MS ? 'warm' : 'sources';
   }

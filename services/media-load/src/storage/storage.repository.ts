@@ -4,6 +4,10 @@ import type { Encryption } from '../lib/encryption';
 import type { SourceRepository } from './source.repository';
 import type { EncryptedStorageLayout, Storage } from './types';
 
+// Application charge of one storage, matching chargeOf in StorageService.
+const CHARGE_SQL =
+  'MAX(allocatedBytes - remuxBytes, reservedBytes) + remuxBytes + remuxReservedBytes';
+
 interface StorageRow {
   id: number;
   sourceId: number;
@@ -98,14 +102,22 @@ export class StorageRepository {
       this.notifyBitfield({ sourceId, totalPieces: 0, bitfield: new Uint8Array(0) });
   }
 
+  /**
+   * A torrent always holds a file, so a layout without any was read off a torrent that was gone
+   * (a metadata lookup's, removed once its metadata arrived): it is unknown, not empty.
+   */
+  private decodeLayout(value: string | null): EncryptedStorageLayout | null {
+    if (!value) return null;
+    const layout = JSON.parse(this.encryption.decryptString(value)) as EncryptedStorageLayout;
+    return layout.files?.length ? layout : null;
+  }
+
   private toStorage(row: StorageRow, withSource = false): Storage {
     const storage: Storage = {
       ...row,
       downloadedPieces: new Uint8Array(row.downloadedPieces ?? []),
       localOnly: Boolean(row.localOnly),
-      encryptedLayout: row.encryptedLayout
-        ? (JSON.parse(this.encryption.decryptString(row.encryptedLayout)) as EncryptedStorageLayout)
-        : null,
+      encryptedLayout: this.decodeLayout(row.encryptedLayout),
       lastInterestAt: date(row.lastInterestAt),
       videoCompletedAt: date(row.videoCompletedAt),
       lastAccessAt: date(row.lastAccessAt),
@@ -160,6 +172,14 @@ export class StorageRepository {
       .query<StorageRow, []>(
         'SELECT * FROM storage ORDER BY allocatedBytes DESC, reservedBytes DESC, id ASC'
       )
+      .all()
+      .map(row => this.toStorage(row, true));
+  }
+
+  /** Every storage still holding a reservation, with its source. */
+  async findReserved(): Promise<Storage[]> {
+    return this.db
+      .query<StorageRow, []>('SELECT * FROM storage WHERE reservedBytes > 0 ORDER BY id ASC')
       .all()
       .map(row => this.toStorage(row, true));
   }
@@ -330,9 +350,18 @@ export class StorageRepository {
 
   /** Application charge of every storage: see `chargeOf` in StorageService. */
   async getChargedStorageUsage(): Promise<bigint> {
-    return this.sum(
-      'MAX(allocatedBytes - remuxBytes, reservedBytes) + remuxBytes + remuxReservedBytes'
-    );
+    return this.sum(CHARGE_SQL);
+  }
+
+  /** Cleanup cannot touch open streams or the source whose reservation is growing. */
+  async getExcludedCharge(sourceId: number): Promise<bigint> {
+    const row = this.db
+      .query<
+        { total: number | null },
+        [number]
+      >(`SELECT SUM(${CHARGE_SQL}) AS total FROM storage WHERE activeStreams > 0 OR sourceId = ?`)
+      .get(sourceId);
+    return BigInt(row?.total ?? 0);
   }
 
   async getTotalReservedStorageUsage(): Promise<bigint> {

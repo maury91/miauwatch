@@ -14,6 +14,12 @@ export interface BackgroundJobPayloads {
   'source.discover': { movieId?: number; movieMediaId?: number; priority?: number };
   'source.metadata': { sourceId?: number };
   'source.stats': { sourceId?: number };
+  /** Drop the torrent files of sources that do not keep one. */
+  'source.files.prune': Record<string, never>;
+  /** Delete the extra downloads of titles that have a complete one. */
+  'storage.duplicates.prune': Record<string, never>;
+  /** Estimate the languages of stored sources that have none yet. */
+  'source.languages': Record<string, never>;
   /** Check whether a source, or a movie's candidates, hold real video. */
   'source.verify': { sourceId?: number; movieId?: number };
   /** Look again for sources of what users asked to be notified about. */
@@ -27,6 +33,8 @@ export interface BackgroundJobPayloads {
     mediaId: number;
   };
   'cache.cleanup': Record<string, never>;
+  /** Reclaim watch-once files left pending by completion or abandoned by all viewers. */
+  'watchOnce.cleanup': Record<string, never>;
   /** Delete expired auth rows and audit logs past retention. */
   'security.cleanup': Record<string, never>;
 }
@@ -57,6 +65,9 @@ export const BACKGROUND_JOB_QUEUES: Record<BackgroundJobName, string> = {
   'source.discover': 'miauflix-source-discovery',
   'source.metadata': 'miauflix-source-metadata',
   'source.stats': 'miauflix-source-stats',
+  'source.files.prune': 'miauflix-maintenance',
+  'storage.duplicates.prune': 'miauflix-maintenance',
+  'source.languages': 'miauflix-source-languages',
   'source.verify': 'miauflix-source-verify',
   'availability.check': 'miauflix-source-verify',
   'watchlist.movie.download': 'miauflix-watchlist-downloads',
@@ -64,6 +75,8 @@ export const BACKGROUND_JOB_QUEUES: Record<BackgroundJobName, string> = {
   'watchlist.tv.acquire': 'miauflix-watchlist-downloads',
   'watchlist.sync': 'miauflix-watchlist-sync',
   'cache.cleanup': 'miauflix-maintenance',
+  // Own queue: a sweep must not overlap itself and race release()/deleteByIds().
+  'watchOnce.cleanup': 'miauflix-watch-once-cleanup',
   'security.cleanup': 'miauflix-maintenance',
   'catalog.movie-changes.scan': 'miauflix-catalog-movie-changes',
   'catalog.show-changes.scan': 'miauflix-catalog-show-changes',

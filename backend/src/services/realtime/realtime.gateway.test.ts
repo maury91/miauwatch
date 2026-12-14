@@ -1,4 +1,5 @@
 import type { PlaybackDelivery } from '@services/playback/audio-playback.service';
+import type { NextEpisodePrefetchEvent } from '@services/playback/next-episode-prefetch.service';
 import type { PlaybackPiecesUpdate } from '@services/playback/playback-pieces.service';
 import type { PlaybackDeliveryUpdate } from '@services/playback/playback-session.service';
 
@@ -180,6 +181,73 @@ describe('RealtimeGateway playback delivery', () => {
         update,
       });
       expect(sent(otherDevice).some(message => message.type === 'playback-delivery')).toBe(false);
+    } finally {
+      gateway.close();
+    }
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+});
+
+describe('RealtimeGateway next-episode prefetch', () => {
+  it('tells the session that prepared the next episode where its download landed', async () => {
+    let deliver: ((event: NextEpisodePrefetchEvent) => void) | undefined;
+    const unsubscribe = jest.fn();
+    const gateway = new RealtimeGateway({
+      authService: authStub() as never,
+      config: { get: jest.fn().mockReturnValue('__at') } as never,
+      preload: { onChange: jest.fn(), offChange: jest.fn(), remove: jest.fn() } as never,
+      progress: {} as never,
+      catalog: {
+        onArtwork: jest.fn(() => jest.fn()),
+        onArtworkStreamReady: jest.fn(() => jest.fn()),
+      } as never,
+      playback: { onDeliveryUpdate: () => () => undefined },
+      nextEpisode: {
+        onChange: listener => {
+          deliver = listener;
+          return unsubscribe;
+        },
+      },
+      search: { handles: () => false } as never,
+      availability: { onChange: () => () => undefined } as never,
+    });
+    const connect = async (session: string) => {
+      const socket = openSocket(gateway, `__at_${session}=fixture-token`);
+      socket.emit('message', JSON.stringify({ type: 'authenticate', session, clientId: 'client' }));
+      await Promise.resolve();
+      return socket;
+    };
+    try {
+      const player = await connect('session');
+      const otherDevice = await connect('other-session');
+      const playable = {
+        kind: 'episode' as const,
+        showMediaId: 1,
+        seasonNumber: 1,
+        episodeNumber: 8,
+      };
+      deliver?.({
+        userId: 'user',
+        sessionId: 'session',
+        playable,
+        state: 'ready',
+        sourceId: 20,
+        audioLanguage: 'en',
+        hasAudioLanguage: true,
+      });
+
+      const sent = (socket: typeof player) =>
+        socket.send.mock.calls.map(([raw]) => JSON.parse(raw as string));
+      expect(sent(player)).toContainEqual({
+        type: 'next-episode',
+        v: 1,
+        playable,
+        state: 'ready',
+        sourceId: 20,
+        audioLanguage: 'en',
+        hasAudioLanguage: true,
+      });
+      expect(sent(otherDevice).some(message => message.type === 'next-episode')).toBe(false);
     } finally {
       gateway.close();
     }
@@ -450,5 +518,67 @@ describe('RealtimeGateway message limits', () => {
     socket.emit('message', authenticate);
     expect(socket.close).toHaveBeenCalledWith(1008, 'Authentication required');
     gateway.close();
+  });
+});
+
+describe('RealtimeGateway media engine network', () => {
+  it('tells signed-in clients whether the engine can reach peers, and when that changes', async () => {
+    let status: { status: 'ready'; vpn?: 'disabled' | 'protected' | 'unprotected' } = {
+      status: 'ready',
+      vpn: 'unprotected',
+    };
+    let notify: ((next: typeof status) => void) | undefined;
+    const unsubscribe = jest.fn();
+    const gateway = new RealtimeGateway({
+      authService: authStub() as never,
+      config: { get: jest.fn().mockReturnValue('__at') } as never,
+      preload: { onChange: jest.fn(), offChange: jest.fn(), remove: jest.fn() } as never,
+      progress: {} as never,
+      catalog: {
+        onArtwork: jest.fn(() => jest.fn()),
+        onArtworkStreamReady: jest.fn(() => jest.fn()),
+      } as never,
+      playback: null,
+      search: { handles: () => false } as never,
+      availability: { onChange: () => () => undefined } as never,
+      network: {
+        getStatus: () => status,
+        subscribeStatus: listener => {
+          notify = next => {
+            status = next;
+            listener(next);
+          };
+          return unsubscribe;
+        },
+      },
+    });
+    const sent = (socket: { send: jest.Mock }) =>
+      socket.send.mock.calls
+        .map(([raw]) => JSON.parse(raw as string))
+        .filter(message => message.type === 'server-network');
+    try {
+      const anonymous = openSocket(gateway);
+      const socket = openSocket(gateway, '__at_session=fixture-token');
+      socket.emit(
+        'message',
+        JSON.stringify({ type: 'authenticate', session: 'session', clientId: 'client' })
+      );
+      await Promise.resolve();
+      // The state at sign-in, right after `ready`.
+      expect(sent(socket)).toEqual([{ type: 'server-network', v: 1, protected: false }]);
+
+      notify?.({ status: 'ready', vpn: 'protected' });
+      // An unchanged state is not sent again; a disabled check counts as connected.
+      notify?.({ status: 'ready', vpn: 'disabled' });
+      notify?.({ status: 'ready' });
+      expect(sent(socket)).toEqual([
+        { type: 'server-network', v: 1, protected: false },
+        { type: 'server-network', v: 1, protected: true },
+      ]);
+      expect(sent(anonymous)).toEqual([]);
+    } finally {
+      gateway.close();
+    }
+    expect(unsubscribe).toHaveBeenCalled();
   });
 });

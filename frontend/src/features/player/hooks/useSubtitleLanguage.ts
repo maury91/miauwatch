@@ -7,7 +7,7 @@ export interface SubtitleSearchOptions {
   restoring?: boolean;
   /** Only tracks already at hand (embedded, the torrent's own); nothing is remembered. */
   localOnly?: boolean;
-  /** Turn the first track found on when nothing remembered is among them. */
+  /** Turn the first track found in the language on when nothing remembered is among them. */
   autoSelect?: boolean;
   /**
    * Remember the result as the title's subtitle choice; by default, unless `localOnly`. A track the
@@ -23,7 +23,7 @@ interface Subtitles {
   select: (id: string | null) => void;
   /** Stops a running search from applying its result. */
   cancelSearch: () => void;
-  search: (language: string, hearingImpaired: boolean, options?: SubtitleSearchOptions) => unknown;
+  search: (language: string, options?: SubtitleSearchOptions) => unknown;
 }
 
 /**
@@ -39,7 +39,7 @@ export function useSubtitleLanguage({
   search,
 }: Subtitles) {
   return useCallback(
-    (language: string | null, hearingImpaired = false) => {
+    (language: string | null) => {
       if (language === null) {
         select(null);
         return;
@@ -53,7 +53,7 @@ export function useSubtitleLanguage({
       }
       const found = candidates.find(inLanguage);
       if (found) select(found.id);
-      else void search(language, hearingImpaired, { autoSelect: true });
+      else void search(language, { autoSelect: true });
     },
     [cancelSearch, candidates, search, select, selectedId]
   );

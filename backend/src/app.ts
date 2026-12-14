@@ -19,19 +19,26 @@ import { CatalogClientService } from '@services/catalog/catalog-client.service';
 import { ConfigurationService } from '@services/configuration/configuration.service';
 import { ListClientService } from '@services/list/list-client.service';
 import { EpisodeNumberingService } from '@services/media/episode-numbering.service';
+import { HomeTasteService } from '@services/media/home-taste.service';
 import { ListService } from '@services/media/list.service';
 import { MediaService } from '@services/media/media.service';
 import { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import { createStorageHandoff } from '@services/media-load/storage-handoff';
 import { NotificationService } from '@services/notifications/notification.service';
+import { AudioHuntService } from '@services/playback/audio-hunt.service';
 import { AudioPlaybackService } from '@services/playback/audio-playback.service';
 import { AudioSourcesService } from '@services/playback/audio-sources.service';
+import { ClamAvService } from '@services/playback/clamav.service';
+import { NextEpisodePrefetchService } from '@services/playback/next-episode-prefetch.service';
+import { NextEpisodeTrigger } from '@services/playback/next-episode-trigger.service';
 import { PlaybackPiecesService } from '@services/playback/playback-pieces.service';
 import { PlaybackSessionService } from '@services/playback/playback-session.service';
 import { PlaybackTargetService } from '@services/playback/playback-target.service';
 import { SeekThumbnailService } from '@services/playback/seek-thumbnail.service';
 import { StreamService } from '@services/playback/stream.service';
 import { TvRemuxService } from '@services/playback/tv-remux.service';
+import { WatchOnceService } from '@services/playback/watch-once.service';
+import { WatchOnceCleanupService } from '@services/playback/watch-once-cleanup.service';
 import { PlayablePreparationService } from '@services/preload/playable-preparation.service';
 import { PreloadIntentService } from '@services/preload/preload-intent.service';
 import { SourceWarmupController } from '@services/preload/source-warmup.controller';
@@ -45,11 +52,14 @@ import { SearchService } from '@services/search/search.service';
 import { AuditLogService } from '@services/security/audit-log.service';
 import { createSecurityCleanup } from '@services/security/security-cleanup';
 import { SourceMetadataFileService, SourceService } from '@services/source';
+import { ProviderLanguageStatsService } from '@services/source/provider-language-stats.service';
+import { ReleaseLanguageService } from '@services/source/release-language.service';
 import { SearchTitlesService } from '@services/source/search-titles.service';
 import { SourceAvailabilityService } from '@services/source/source-availability.service';
 import { SourceHealthService } from '@services/source/source-health.service';
 import { SourcesClientService } from '@services/sources-client/sources-client.service';
 import { StatsService } from '@services/stats/stats.service';
+import { StorageCleanupService } from '@services/storage/storage-cleanup.service';
 import { StorageInventoryService } from '@services/storage/storage-inventory.service';
 import { SourceSubtitlesService } from '@services/subtitles/source-subtitles.service';
 import { SubtitlesService } from '@services/subtitles/subtitles.service';
@@ -99,7 +109,7 @@ try {
   const db = new Database(configurationService);
   await db.initialize();
   // Data migrations finish before any service reads the data; a failure stops startup.
-  await new MigrationService(db).run();
+  await new MigrationService(db, undefined, configurationService).run();
   // media-load reports ready once it holds the storage recorded here before it ran the engine.
   mediaLoadClient.setStorageHandoff(createStorageHandoff(db));
 
@@ -112,11 +122,6 @@ try {
   const authService = new AuthService(db, auditLogService, configurationService);
   const qrLoginService = new QrLoginService(db, configurationService);
   const profileService = new ProfileService(db, configurationService);
-  const progressService = new ProgressService(
-    db,
-    listClient,
-    new EpisodeNumberingService(db, catalogClient)
-  );
   const notificationService = new NotificationService(db);
   const mediaService = new MediaService(db, catalogClient);
   const backgroundJobs = new BackgroundJobService(configurationService);
@@ -136,6 +141,7 @@ try {
     configurationService,
     { sourcesClient: sourcesClientService }
   );
+  const searchTitles = new SearchTitlesService(catalogClient, db.getUserRepository());
   const sourceService = new SourceService({
     db,
     peers: mediaLoadClient,
@@ -145,7 +151,10 @@ try {
     backgroundJobs,
     notifications: notificationService,
     availability: sourceAvailabilityService,
-    searchTitles: new SearchTitlesService(catalogClient, db.getUserRepository()),
+    searchTitles,
+    releaseLanguages: new ReleaseLanguageService(catalogClient, searchTitles),
+    providerStats: new ProviderLanguageStatsService(db),
+    storage: mediaLoadClient,
   });
   const playbackTargetService = new PlaybackTargetService(
     db,
@@ -195,6 +204,51 @@ try {
     sourceWarmupController,
     db.getProgressRepository()
   );
+  const clamAvHost = configurationService.getOrThrow('CLAMAV_HOST');
+  if (!clamAvHost)
+    logger.warn(
+      'App',
+      'CLAMAV_HOST is not set: watch-once admits files after the extension and ffprobe checks with no antivirus scan. Add docker-compose.av.yml to scan.'
+    );
+  const clamAvService = clamAvHost
+    ? new ClamAvService({
+        host: clamAvHost,
+        port: configurationService.getOrThrow('CLAMAV_PORT'),
+        timeoutMs: configurationService.getOrThrow('CLAMAV_SCAN_TIMEOUT_MS'),
+        mediaLoad: mediaLoadClient,
+      })
+    : undefined;
+  const watchOnceService = new WatchOnceService({
+    mediaLoad: mediaLoadClient,
+    audio: audioPlaybackService,
+    sources: db.getContentSourceRepository(),
+    ...(clamAvService ? { clamAv: clamAvService } : {}),
+    skipOversize: configurationService.getOrThrow('WATCH_ONCE_AV_SKIP_OVERSIZE'),
+    probeOnly: configurationService.getOrThrow('WATCH_ONCE_AV_PROBE_ONLY'),
+  });
+  const watchOnceCleanup = new WatchOnceCleanupService({
+    grants: db.getPlaybackGrantRepository(),
+    progress: db.getProgressRepository(),
+    watchOnce: watchOnceService,
+    abandonedHours: () => configurationService.getOrThrow('WATCH_ONCE_ABANDONED_HOURS'),
+  });
+  const audioHuntService = new AudioHuntService({
+    preparation: playablePreparationService,
+    audio: audioPlaybackService,
+    mediaLoad: mediaLoadClient,
+    canReachPeers: () => sourceService.canRunPeerJobs(),
+  });
+  const progressService = new ProgressService(
+    db,
+    listClient,
+    new EpisodeNumberingService(db, catalogClient),
+    db.getPlaybackGrantRepository(),
+    watchOnceCleanup
+  );
+  const mediaRatingRepository = new MediaRatingRepository(db);
+  listService.usePersonalization(
+    new HomeTasteService(progressService, mediaRatingRepository, catalogClient)
+  );
   const playbackSessionService = new PlaybackSessionService({
     db,
     preparation: playablePreparationService,
@@ -207,12 +261,37 @@ try {
     progress: db.getProgressRepository(),
     playedSources: db.getContentSourceRepository(),
     remux: tvRemuxService,
+    watchOnce: watchOnceService,
+    users: db.getUserRepository(),
+    audioHunt: audioHuntService,
   });
   const audioSourcesService = new AudioSourcesService(
     mediaService,
     sourceService,
     db.getEpisodeSourceRepository(),
     db.getMediaProbeRepository()
+  );
+  const nextEpisodePrefetchService = new NextEpisodePrefetchService({
+    sessions: playbackSessionService,
+    preparation: playablePreparationService,
+    downloads: mediaLoadClient,
+    audioHunt: audioHuntService,
+    languageSearch: audioSourcesService,
+    audio: audioPlaybackService,
+    subtitles: sourceSubtitlesService,
+    remux: tvRemuxService,
+    ttlMs: configurationService.getOrThrow('STREAM_TOKEN_EXPIRATION'),
+  });
+  // The server decides when the next episode downloads, from the viewer's progress.
+  const nextEpisodeTrigger = new NextEpisodeTrigger({
+    sessions: playbackSessionService,
+    media: mediaService,
+    sources: db.getContentSourceRepository(),
+    downloads: mediaLoadClient,
+    prefetch: nextEpisodePrefetchService,
+  });
+  progressService.onUpdate(
+    (userId, update) => void nextEpisodeTrigger.noteProgress(userId, update)
   );
   const playbackPiecesService = new PlaybackPiecesService(
     playbackSessionService,
@@ -226,11 +305,13 @@ try {
     progress: progressService,
     catalog: catalogClient,
     playback: playbackSessionService,
+    nextEpisode: nextEpisodePrefetchService,
     search: new RealtimeSearchChannel(
       new SearchService(catalogClient, new RecentSearchRepository(db))
     ),
     availability: sourceAvailabilityService,
     pieces: playbackPiecesService,
+    network: mediaLoadClient,
   });
   const subtitlesService = new SubtitlesService({
     config: configurationService,
@@ -295,10 +376,18 @@ try {
       mediaLoadClient,
       progressService,
       playbackTargets: playbackTargetService,
+      watchOnceCleanup,
       securityCleanup: createSecurityCleanup({
         'audit logs': () => auditLogService.cleanupOldLogs(),
         'QR login requests': () => qrLoginService.cleanup(),
         'expired refresh tokens': () => db.getRefreshTokenRepository().deleteExpired(),
+      }),
+      storageCleanup: new StorageCleanupService({
+        contentSources: db.getContentSourceRepository(),
+        grants: db.getPlaybackGrantRepository(),
+        titleEngagement: db.getTitleEngagementRepository(),
+        mediaLoadClient,
+        config: configurationService,
       }),
       worker: backgroundWorker,
     });
@@ -354,10 +443,12 @@ try {
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
   const app = createRoutes({
-    mediaRatingService: new MediaRatingService(new MediaRatingRepository(db)),
+    mediaRatingService: new MediaRatingService(mediaRatingRepository),
     storageInventoryService: new StorageInventoryService({
       contentSources: db.getContentSourceRepository(),
       mediaLoadClient,
+      dataDir: configurationService.getOrThrow('DATA_DIR'),
+      database: db,
     }),
     authService,
     auditLogService,

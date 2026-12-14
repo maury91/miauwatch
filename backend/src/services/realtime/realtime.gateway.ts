@@ -3,7 +3,11 @@ import type { ArtworkUpdate, MediaRef } from '@miauwatch/service-contracts';
 import type { Server, ServerWebSocket, WebSocketHandler } from 'bun';
 
 import { UserRole } from '@entities/user.entity';
-import type { ConfigService } from '@mytypes/configuration';
+import type {
+  ConfigService,
+  ConfigurableService,
+  ServiceInstanceStatus,
+} from '@mytypes/configuration';
 import type {
   MediaIntentRef,
   PreloadIntentRequest,
@@ -13,6 +17,10 @@ import type { PreloadPreparationSnapshot } from '@mytypes/preload.types';
 import type { ProgressRequest } from '@mytypes/progress.types';
 import type { AuthService } from '@services/auth/auth.service';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
+import type {
+  NextEpisodePrefetchEvent,
+  NextEpisodePrefetchService,
+} from '@services/playback/next-episode-prefetch.service';
 import type {
   PlaybackPiecesService,
   PlaybackPiecesUpdate,
@@ -156,9 +164,15 @@ export interface RealtimeGatewayOptions {
     | (Partial<Pick<PlaybackSessionService, 'onSourceAttempt' | 'onStreamStage'>> &
         Pick<PlaybackSessionService, 'onDeliveryUpdate'>)
     | null;
+  /** Where the next episode's download landed, once the server chose its source. */
+  nextEpisode?: Pick<NextEpisodePrefetchService, 'onChange'> | null;
   search: RealtimeSearchChannel;
   availability: Pick<SourceAvailabilityService, 'onChange'>;
   pieces?: Pick<PlaybackPiecesService, 'latestFor' | 'onRanges'> | null;
+  /** The media engine's status: its `vpn` says whether it can reach peers right now. */
+  network?: Pick<ConfigurableService, 'getStatus'> & {
+    subscribeStatus(listener: (status: ServiceInstanceStatus) => void): () => void;
+  };
 }
 
 /**
@@ -195,9 +209,11 @@ export class RealtimeGateway {
     progress,
     catalog,
     playback,
+    nextEpisode = null,
     search,
     availability,
     pieces = null,
+    network,
   }: RealtimeGatewayOptions) {
     this.authService = authService;
     this.config = config;
@@ -206,6 +222,11 @@ export class RealtimeGateway {
     this.catalog = catalog;
     this.search = search;
     this.pieces = pieces;
+    this.network = network ?? null;
+    this.networkProtected = this.network ? isNetworkProtected(this.network.getStatus()) : true;
+    this.removeNetworkListener =
+      this.network?.subscribeStatus(status => this.deliverNetwork(isNetworkProtected(status))) ??
+      null;
     this.removePiecesListener = pieces?.onRanges(update => this.deliverPieces(update)) ?? null;
     this.removeDeliveryListener =
       playback?.onDeliveryUpdate(event => this.deliverPlayback(event)) ?? null;
@@ -213,6 +234,8 @@ export class RealtimeGateway {
       playback?.onSourceAttempt?.(event => this.deliverSourceAttempt(event)) ?? null;
     this.removeStageListener =
       playback?.onStreamStage?.(event => this.deliverStreamStage(event)) ?? null;
+    this.removeNextEpisodeListener =
+      nextEpisode?.onChange(event => this.deliverNextEpisode(event)) ?? null;
     this.removeAvailabilityListener = availability.onChange(change =>
       this.deliverAvailability(change)
     );
@@ -287,7 +310,9 @@ export class RealtimeGateway {
     this.removePiecesListener?.();
     this.removeAttemptListener?.();
     this.removeStageListener?.();
+    this.removeNextEpisodeListener?.();
     this.removeAvailabilityListener?.();
+    this.removeNetworkListener?.();
     this.removeRevocationListener();
     clearInterval(this.sessionRecheckTimer);
   }
@@ -317,7 +342,12 @@ export class RealtimeGateway {
   private readonly removePiecesListener: (() => void) | null;
   private readonly removeAttemptListener: (() => void) | null;
   private readonly removeStageListener: (() => void) | null;
+  private readonly removeNextEpisodeListener: (() => void) | null;
   private readonly removeAvailabilityListener: () => void;
+  private readonly removeNetworkListener: (() => void) | null;
+  private readonly network: RealtimeGatewayOptions['network'] | null;
+  /** Whether the media engine can reach peers; only downloaded media plays while it can't. */
+  private networkProtected: boolean;
   private removeArtworkListener: (() => void) | null = null;
   private removeArtworkStreamReadyListener: (() => void) | null = null;
 
@@ -451,6 +481,13 @@ export class RealtimeGateway {
               positionSeconds: message.positionSeconds,
               durationSeconds: message.durationSeconds,
               state: message.state,
+              ...(message.streamingKey ? { streamingKey: message.streamingKey } : {}),
+              ...(message.audioLanguage !== undefined
+                ? { audioLanguage: message.audioLanguage }
+                : {}),
+              ...(message.subtitleLanguage !== undefined
+                ? { subtitleLanguage: message.subtitleLanguage }
+                : {}),
             });
             this.send(state, {
               type: 'progress-ack',
@@ -503,6 +540,7 @@ export class RealtimeGateway {
       state.clientId = message.clientId;
       clearTimeout(state.authTimer);
       this.send(state, { type: 'ready', v: 1 });
+      this.sendNetwork(state);
       for (const update of this.pieces?.latestFor(state.userId, state.sessionId) ?? [])
         this.sendPieces(state, update);
     } catch {
@@ -556,6 +594,17 @@ export class RealtimeGateway {
     }
   }
 
+  /** Tell every signed-in client when the media engine loses or regains its connection. */
+  private deliverNetwork(isProtected: boolean): void {
+    if (isProtected === this.networkProtected) return;
+    this.networkProtected = isProtected;
+    for (const client of this.clients) if (client.userId) this.sendNetwork(client);
+  }
+
+  private sendNetwork(client: ClientState): void {
+    this.send(client, { type: 'server-network', v: 1, protected: this.networkProtected });
+  }
+
   private sendPieces(client: ClientState, update: PlaybackPiecesUpdate): void {
     this.send(client, {
       type: 'playback-pieces',
@@ -593,6 +642,28 @@ export class RealtimeGateway {
           playable: event.playable,
           position: event.attempt.position,
           total: event.attempt.total,
+        });
+      }
+    }
+  }
+
+  /** The next episode's prefetch outcome goes to the session that prepared it. */
+  private deliverNextEpisode(event: NextEpisodePrefetchEvent): void {
+    for (const client of this.clients) {
+      if (
+        client.userId === event.userId &&
+        (!event.sessionId || client.sessionId === event.sessionId)
+      ) {
+        this.send(client, {
+          type: 'next-episode',
+          v: 1,
+          playable: event.playable,
+          state: event.state,
+          ...(event.sourceId !== undefined ? { sourceId: event.sourceId } : {}),
+          ...(event.audioLanguage ? { audioLanguage: event.audioLanguage } : {}),
+          ...(event.hasAudioLanguage !== undefined
+            ? { hasAudioLanguage: event.hasAudioLanguage }
+            : {}),
         });
       }
     }
@@ -927,7 +998,15 @@ export class RealtimeGateway {
       Number.isFinite(value.durationSeconds) &&
       value.durationSeconds > 0 &&
       value.positionSeconds <= value.durationSeconds &&
-      (value.state === 'playing' || value.state === 'paused' || value.state === 'completed')
+      (value.state === 'playing' || value.state === 'paused' || value.state === 'completed') &&
+      (value.streamingKey === undefined ||
+        (typeof value.streamingKey === 'string' &&
+          value.streamingKey.length > 0 &&
+          value.streamingKey.length <= 256)) &&
+      (value.audioLanguage === undefined || isLanguageCode(value.audioLanguage)) &&
+      (value.subtitleLanguage === undefined ||
+        value.subtitleLanguage === null ||
+        isLanguageCode(value.subtitleLanguage))
     );
   }
 
@@ -980,4 +1059,14 @@ export class RealtimeGateway {
   private mediaIdFor(media: MediaIntentRef): number {
     return media.kind === 'episode' ? media.showMediaId : media.mediaId;
   }
+}
+
+/** Only a VPN check that reports the connection unprotected fences the engine off its peers. */
+function isNetworkProtected(status: ServiceInstanceStatus): boolean {
+  return status.vpn !== 'unprotected';
+}
+
+/** An ISO 639 code as the player reports a chosen language. */
+function isLanguageCode(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z]{2,3}$/.test(value);
 }

@@ -17,8 +17,11 @@ const setupTest = () => {
     expiresAt: new Date(Date.now() + 60_000),
   };
   const playbackSessionService = {
+    prebufferTarget: jest.fn(),
     verify: jest.fn().mockResolvedValue(grant),
     reportStreamStage: jest.fn(),
+    noteStreamRequested: jest.fn(),
+    noteStreamFile: jest.fn(),
   };
   const streamService = {
     getSourceById: jest.fn(),
@@ -30,7 +33,7 @@ const setupTest = () => {
       .fn()
       .mockResolvedValue(new Response('fixture', { headers: { 'Content-Type': 'video/mp4' } })),
   };
-  const tvRemuxService = { requestWhenDownloaded: jest.fn() };
+  const tvRemuxService = { requestAhead: jest.fn() };
   const seekThumbnailService = {
     thumbnail: jest.fn().mockResolvedValue(new Uint8Array([0xff, 0xd8])),
   };
@@ -55,6 +58,32 @@ const setupTest = () => {
     grant,
   };
 };
+
+describe('TV prebuffer', () => {
+  it('reads the verified file speculatively until a playback grant takes over', async () => {
+    const { app, mediaLoadClient, playbackSessionService, source, grant } = setupTest();
+    playbackSessionService.prebufferTarget.mockReturnValueOnce({
+      ...grant,
+      filePath: source.filePath,
+    });
+    mediaLoadClient.streamFile.mockImplementation(
+      async () => new Response('data', { status: 206 })
+    );
+    const headers = { range: 'bytes=0-3' };
+    expect((await app.request('/' + token, { headers })).status).toBe(206);
+    expect(mediaLoadClient.streamFile).toHaveBeenLastCalledWith(source, headers.range, true);
+    expect(playbackSessionService.noteStreamRequested).not.toHaveBeenCalled();
+    expect((await app.request('/' + token, { headers })).status).toBe(206);
+    expect(mediaLoadClient.streamFile).toHaveBeenLastCalledWith(source, headers.range);
+    expect(playbackSessionService.noteStreamRequested).toHaveBeenCalledWith(token);
+  });
+  it('rejects a changed file before reading any bytes', async () => {
+    const { app, mediaLoadClient, playbackSessionService, grant } = setupTest();
+    playbackSessionService.prebufferTarget.mockReturnValue({ ...grant, filePath: 'different.mkv' });
+    expect((await app.request('/' + token)).status).toBe(403);
+    expect(mediaLoadClient.streamFile).not.toHaveBeenCalled();
+  });
+});
 
 describe('direct streaming errors', () => {
   it.each([
@@ -82,33 +111,6 @@ describe('direct streaming errors', () => {
   });
 });
 
-describe('next-episode prefetch', () => {
-  it('returns 202 without awaiting or surfacing predownload failures', async () => {
-    const { playbackSessionService, streamService } = setupTest();
-    playbackSessionService.verify.mockResolvedValue({
-      sourceId: 9,
-      userId: 1,
-      playableKind: 'episode',
-      playableKey: 'e:1',
-    });
-    const downloadService = {
-      predownload: jest
-        .fn()
-        .mockReturnValue(new Promise((_, reject) => setTimeout(reject, 5, new Error('full')))),
-    };
-    const app = createStreamRoutes({
-      rateLimitGuard: noRateLimit,
-      playbackSessionService,
-      streamService,
-      mediaLoadClient: downloadService,
-    } as never).onError(handleError);
-    const response = await app.request(`/${token}/prefetch`, { method: 'POST' });
-    expect(response.status).toBe(202);
-    expect(downloadService.predownload).toHaveBeenCalled();
-    await new Promise(resolve => setTimeout(resolve, 20));
-  });
-});
-
 describe('audio streaming authorization', () => {
   it('converts only the pinned source and forwards the seek and expiration', async () => {
     const { app, audioPlaybackService, source, grant } = setupTest();
@@ -125,6 +127,21 @@ describe('audio streaming authorization', () => {
       false,
       expect.any(Function)
     );
+  });
+
+  it('marks the session watched before its file is resolved', async () => {
+    const { app, playbackSessionService, streamService } = setupTest();
+    // Recorded here and asserted after the request: a throw inside would become a 500 response.
+    let markedFirst = false;
+    streamService.resolvePlaybackTarget.mockImplementation(async () => {
+      markedFirst = playbackSessionService.noteStreamRequested.mock.calls.some(
+        ([key]: unknown[]) => key === token
+      );
+      return { target: { source: { id: 9 }, filePath: 'movie.mkv', matchKind: 'movie' } };
+    });
+    expect((await app.request(`/${token}/audio?start=45`)).status).toBe(200);
+    expect(streamService.resolvePlaybackTarget).toHaveBeenCalled();
+    expect(markedFirst).toBe(true);
   });
 
   it("reports the stream's stages to the playback it serves", async () => {
@@ -272,23 +289,6 @@ describe('TV remux files', () => {
     playbackSessionService.verify.mockResolvedValue(null);
     expect((await app.request(`/${token}/remux/index.m3u8`)).status).toBe(401);
     expect(mediaLoadClient.readRemux).not.toHaveBeenCalled();
-  });
-
-  it('has a prefetched episode remuxed for a TV that asks', async () => {
-    const { app, playbackSessionService, mediaLoadClient, tvRemuxService, source } = setupTest();
-    playbackSessionService.verify.mockResolvedValue({
-      sourceId: 9,
-      userId: 1,
-      playableKind: 'episode',
-      playableKey: 'e:1',
-    });
-    Object.assign(mediaLoadClient, { predownload: jest.fn().mockResolvedValue(true) });
-    expect((await app.request(`/${token}/prefetch`, { method: 'POST' })).status).toBe(202);
-    expect(tvRemuxService.requestWhenDownloaded).not.toHaveBeenCalled();
-    expect((await app.request(`/${token}/prefetch?remux=true`, { method: 'POST' })).status).toBe(
-      202
-    );
-    expect(tvRemuxService.requestWhenDownloaded).toHaveBeenCalledWith(source);
   });
 });
 

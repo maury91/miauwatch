@@ -20,6 +20,14 @@ import type { CatalogClientService } from '@services/catalog/catalog-client.serv
 import type { ListClientService } from '@services/list/list-client.service';
 import { traced } from '@utils/tracing.util';
 
+import {
+  ANIME_GENRE_ROW_PATTERN,
+  composeHomeRows,
+  GENRE_ROW_PATTERN,
+  type HomeRow,
+  RELATED_ROW_PATTERN,
+} from './home-rows';
+import { EMPTY_TASTE, type HomeTasteService } from './home-taste.service';
 import { MIRROR_LANGUAGE } from './mirror-language';
 
 export const DEFAULT_LIST_REFRESH_PAGES = 6;
@@ -31,12 +39,21 @@ const ON_DEMAND_ORDER_TTL_MS = 5 * 60 * 1000;
 const ON_DEMAND_ORDER_LIMIT = 200;
 /** The most titles one catalog batch request resolves. */
 const CATALOG_BATCH_LIMIT = 50;
+/** Titles per page of catalog discovery (TMDB's page size). */
+const DISCOVER_PAGE_SIZE = 20;
+/** TMDB's discover answers no page past this. */
+const MAX_DISCOVER_PAGES = 500;
 export const LOCAL_WATCHLIST_SLUG = 'my-watchlist';
 const LIST_BASE_PRIORITY = 90;
 const LIST_MIN_PRIORITY = 20;
 const LIST_PREFETCH_PRIORITY_OFFSET = 20;
 const VIEWPORT_PRIORITY = 100;
 const WATCHLIST_SETTLE_MS = 5_000;
+/**
+ * How long a prepared watchlist item is not prepared again on reads. Long enough that paging and
+ * refreshing a watchlist do not repeat it; short enough that a lost queue submission is retried.
+ */
+const WATCHLIST_PREPARED_MS = 10 * 60_000;
 
 export type ListLoadPriority = 'prefetch' | 'visible';
 export type MediaPriorityRequest = {
@@ -67,12 +84,15 @@ export class ListService {
   private readonly movieRepository;
   private readonly tvShowRepository;
   private readonly listRanks = new Map<string, number>();
+  /** Watchlist items prepared (or being prepared) recently, by `type:id`, until when. */
+  private readonly preparedWatchlistItems = new Map<string, number>();
   private readonly listDefinitions = new Map<string, ListServiceDefinition>();
   /**
    * Unstored lists: the entries that resolved to a catalog item, in list order, and how many
    * provider entries that took. Item N of the list is `refs[N]`, whatever was dropped before it.
    * `ready` chains the requests of one list, which extend the same order.
    */
+  private taste?: Pick<HomeTasteService, 'taste'>;
   private readonly onDemandOrders = new Map<
     string,
     { at: number; refs: MediaRef[]; consumed: number; ready: Promise<unknown> }
@@ -126,16 +146,24 @@ export class ListService {
     return result;
   }
 
+  /** Personal home rows: without it, home has no "Because you watched" or genre rows. */
+  usePersonalization(taste: Pick<HomeTasteService, 'taste'>): void {
+    this.taste = taste;
+  }
+
   /**
-   * The lists to display, one page at a time: page 0 (zero-based) opens with the user's own and
-   * fixed lists, then every page carries the next popular lists. Pagination follows the popular
-   * lists; a popular list that is also a fixed one is shown once, in its fixed position.
+   * The lists to display, one page at a time: page 0 (zero-based) opens with home's own rows
+   * (`composeHomeRows`: personal and fixed lists, in home's order), then every page carries the
+   * next popular lists. Pagination follows the popular lists; a popular list that is also a fixed
+   * one is shown once, in its fixed position. `language` names the personal rows' titles and
+   * genres.
    */
   async getListsPage(
     subjectId: string,
     page = 0,
-    limit = 20
-  ): Promise<{ results: ListServiceDefinition[]; totalItems: number; totalPages: number }> {
+    limit = 20,
+    language = 'en'
+  ): Promise<{ results: HomeRow[]; totalItems: number; totalPages: number }> {
     if (page > 0) {
       const [fixed, popular] = await Promise.all([
         this.getLists(subjectId),
@@ -148,18 +176,26 @@ export class ListService {
         totalPages: popular.totalPages,
       };
     }
-    const [fixed, popular] = await Promise.all([
+    const [fixed, popular, taste] = await Promise.all([
       this.getLists(subjectId),
       this.getPopularLists(1, limit).catch(error => {
         logger.warn('ListService', 'Unable to load popular list definitions', error);
         return null;
       }),
+      subjectId !== 'public' && this.taste
+        ? this.taste.taste(subjectId, language)
+        : Promise.resolve(EMPTY_TASTE),
     ]);
+    const rows = composeHomeRows(fixed, taste);
+    rows.forEach((row, index) => {
+      this.listRanks.set(row.slug, index);
+      this.listDefinitions.set(row.slug, row);
+    });
     const fixedSlugs = new Set(fixed.map(list => list.slug));
     const popularResults = popular?.results.filter(list => !fixedSlugs.has(list.slug)) ?? [];
     return {
-      results: [...fixed, ...popularResults],
-      totalItems: fixed.length + (popular?.totalItems ?? 0),
+      results: [...rows, ...popularResults],
+      totalItems: rows.length + (popular?.totalItems ?? 0),
       totalPages: Math.max(1, popular?.totalPages ?? 0),
     };
   }
@@ -170,6 +206,9 @@ export class ListService {
     const generation = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     try {
       const firstPage = await this.listClient.getPage(subjectId, slug, 1);
+      // Whether the provider listed anything on any page fetched, before resolution can lose titles
+      // The provider's own count too: pages not fetched (past maxPages) can still hold titles
+      let providerHadItems = firstPage.items.length > 0 || firstPage.totalItems > 0;
       const seen = new Set<string>();
       const resolvePage = async (page: typeof firstPage) => {
         const refs = await this.resolveExternalRefs(page.items.map(item => item.media));
@@ -200,12 +239,16 @@ export class ListService {
       let offset = firstItems.length;
       for (let page = 2; page <= pageLimit; page++) {
         const result = await this.listClient.getPage(subjectId, slug, page);
+        providerHadItems ||= result.items.length > 0;
         logger.debug('ListService', `List ${slug} obtained page ${page}/${pageLimit}`);
         const items = await resolvePage(result);
         await this.mediaListRepository.stagePage(mediaList.id, generation, offset, items);
         offset += items.length;
       }
-      await this.mediaListRepository.activateGeneration(mediaList.id, generation);
+      // A list the provider answers empty may go empty; one whose titles were all lost may not
+      await this.mediaListRepository.activateGeneration(mediaList.id, generation, {
+        allowEmpty: !providerHadItems,
+      });
     } catch (error) {
       await this.mediaListRepository.discardGeneration(mediaList.id, generation);
       throw error;
@@ -222,6 +265,8 @@ export class ListService {
       listId: list.id,
       pageCount: Math.min(firstPage.totalPages, maxPages),
       pageSize: Math.max(1, firstPage.items.length),
+      // The provider's own count: zero only when it lists nothing at all
+      providerItems: Math.max(firstPage.totalItems, firstPage.items.length),
       listRank: this.listRank(slug),
     };
   }
@@ -259,8 +304,23 @@ export class ListService {
     await this.mediaListRepository.stagePage(listId, generation, (page - 1) * pageSize, items);
   }
 
-  activateRefreshGeneration(listId: number, generation: string): Promise<void> {
-    return this.mediaListRepository.activateGeneration(listId, generation);
+  /**
+   * Make a refresh's staged pages the list's items. Unless `allowEmpty` (the provider has no
+   * pages), a refresh that staged nothing leaves the list as it was.
+   */
+  async activateRefreshGeneration(
+    listId: number,
+    generation: string,
+    allowEmpty = false
+  ): Promise<void> {
+    const activated = await this.mediaListRepository.activateGeneration(listId, generation, {
+      allowEmpty,
+    });
+    if (!activated)
+      logger.warn(
+        'ListService',
+        `List ${listId} kept its items: refresh ${generation} not applied`
+      );
   }
 
   @traced('ListService')
@@ -275,6 +335,17 @@ export class ListService {
     if (slug === LOCAL_WATCHLIST_SLUG) {
       return this.getLocalWatchlistPage(language, page, limit, subjectId, loadPriority);
     }
+    const genre = GENRE_ROW_PATTERN.exec(slug);
+    if (genre)
+      return this.getGenrePage(
+        genre[2]!,
+        genre[1] as 'movie' | 'tv',
+        slug,
+        language,
+        page,
+        limit,
+        loadPriority
+      );
     const list = await this.getOrCreateList(slug, subjectId);
     if (!list.activeGeneration) {
       return this.getOnDemandListPage(slug, language, page, limit, subjectId, loadPriority);
@@ -473,7 +544,7 @@ export class ListService {
     const { list, total } = await this.getLocalWatchlist(subjectId);
     const items = await this.mediaListRepository.getPage(list.id, 'local', page * limit, limit);
     // Retry preparation on reads so temporary catalog or queue outages do not strand local items.
-    void Promise.all(items.map(item => this.prepareWatchlistItem(item.mediaType, item.mediaId)));
+    for (const item of items) this.prepareWatchlistItemOnRead(item.mediaType, item.mediaId);
     const batch = await this.catalogClient.batch(
       items.map(item => ({ mediaType: item.mediaType, mediaId: item.mediaId })),
       language,
@@ -489,7 +560,23 @@ export class ListService {
     return { medias, total };
   }
 
+  /** Prepare an item on a watchlist read, unless it was prepared recently or is being prepared. */
+  private prepareWatchlistItemOnRead(mediaType: MediaListItemType, mediaId: number): void {
+    const now = Date.now();
+    const key = `${mediaType}:${mediaId}`;
+    if ((this.preparedWatchlistItems.get(key) ?? 0) > now) return;
+    for (const [prepared, until] of this.preparedWatchlistItems)
+      if (until <= now) this.preparedWatchlistItems.delete(prepared);
+    void this.prepareWatchlistItem(mediaType, mediaId);
+  }
+
+  /**
+   * Fetch what the item's detail page and acquisition need and queue its acquisition. Adding an
+   * item always prepares it, so a new owner's priority reaches the queue; reads skip recent ones.
+   */
   private async prepareWatchlistItem(mediaType: MediaListItemType, mediaId: number): Promise<void> {
+    const key = `${mediaType}:${mediaId}`;
+    this.preparedWatchlistItems.set(key, Date.now() + WATCHLIST_PREPARED_MS);
     try {
       if (mediaType === 'movie') {
         await this.catalogClient.getMovie(mediaId, 'en');
@@ -520,8 +607,82 @@ export class ListService {
         options: { priority: 50 },
       });
     } catch (error) {
+      // Not prepared: the next read tries again.
+      this.preparedWatchlistItems.delete(key);
       logger.warn('ListService', `Watchlist preparation failed for ${mediaType} ${mediaId}`, error);
     }
+  }
+
+  /**
+   * A genre row: the catalog's popular movies or shows of the genre, as search's genre browsing
+   * has them. Catalog discovery pages hold 20 titles; the ones a page needs are read.
+   */
+  private async getGenrePage(
+    genre: string,
+    mediaType: 'movie' | 'tv',
+    slug: string,
+    language: string,
+    page: number,
+    limit: number,
+    loadPriority: ListLoadPriority
+  ) {
+    const start = page * limit;
+    const first = Math.floor(start / DISCOVER_PAGE_SIZE) + 1;
+    const cappedTotal = ({
+      totalResults,
+      totalPages,
+    }: {
+      totalResults: number;
+      totalPages: number;
+    }) => Math.min(totalResults, Math.min(totalPages, MAX_DISCOVER_PAGES) * DISCOVER_PAGE_SIZE);
+    // Past what discovery serves: no titles, but the genre's own total
+    if (first > MAX_DISCOVER_PAGES)
+      return {
+        medias: [],
+        total: cappedTotal(await this.catalogClient.discover(genre, 1, language, mediaType)),
+      };
+    const last = Math.min(
+      MAX_DISCOVER_PAGES,
+      Math.max(first, Math.ceil((start + limit) / DISCOVER_PAGE_SIZE))
+    );
+    const pages = await Promise.all(
+      Array.from({ length: last - first + 1 }, (_, index) =>
+        this.catalogClient.discover(genre, first + index, language, mediaType)
+      )
+    );
+    const seen = new Set<string>();
+    const offset = start - (first - 1) * DISCOVER_PAGE_SIZE;
+    const refs: MediaRef[] = pages
+      .flatMap(response => response.results)
+      // Only this page's slice of the results, so pages never overlap. A catalog that predates
+      // the media type filter answers both kinds, and leaves this page short of the other kind
+      .slice(offset, offset + limit)
+      .filter(result => {
+        const key = `${result.mediaType}:${result.mediaId}`;
+        return result.mediaType === mediaType && !seen.has(key) && Boolean(seen.add(key));
+      })
+      .map(({ mediaType, mediaId }) => ({ mediaType, mediaId }));
+    const items: Array<MovieDetail | TVShowDetail> = [];
+    for (let index = 0; index < refs.length; index += CATALOG_BATCH_LIMIT) {
+      const batch = await this.catalogClient.batch(
+        refs.slice(index, index + CATALOG_BATCH_LIMIT),
+        language,
+        loadPriority === 'prefetch' ? 'prefetch' : 'returned'
+      );
+      items.push(...batch.items);
+    }
+    const medias = await this.hydrateMediaDetails(
+      items,
+      language,
+      this.listRank(slug),
+      start,
+      loadPriority
+    );
+    const lastPage = pages[pages.length - 1]!;
+    return {
+      medias,
+      total: cappedTotal(lastPage),
+    };
   }
 
   /**
@@ -550,7 +711,9 @@ export class ListService {
       const result = await this.listClient.getPage(subjectId, slug, providerPage);
       providerTotal = result.totalItems;
       totalPages = result.totalPages;
-      rawSeen += Math.min(providerPageSize, Math.max(0, providerTotal - rawSeen));
+      // An unpaginated list (Trakt's related titles) is one page of any length: count all of it
+      const pageSize = totalPages <= 1 ? Infinity : providerPageSize;
+      rawSeen += Math.min(pageSize, Math.max(0, providerTotal - rawSeen));
       providerItems.push(...result.items);
       providerPage += 1;
     };
@@ -716,13 +879,17 @@ export class ListService {
       mediaId: media.mediaId,
     }));
     try {
-      const batch = await this.catalogClient.batch(refs, MIRROR_LANGUAGE, 'background');
-      const hydrated = await this.hydrateMediaDetails(
-        batch.items,
-        MIRROR_LANGUAGE,
-        listRank,
-        itemOffset
-      );
+      // A one-page list (recommendations, related titles) can hold more than a catalog batch
+      const items: Array<MovieDetail | TVShowDetail> = [];
+      for (let index = 0; index < refs.length; index += CATALOG_BATCH_LIMIT) {
+        const batch = await this.catalogClient.batch(
+          refs.slice(index, index + CATALOG_BATCH_LIMIT),
+          MIRROR_LANGUAGE,
+          'background'
+        );
+        items.push(...batch.items);
+      }
+      const hydrated = await this.hydrateMediaDetails(items, MIRROR_LANGUAGE, listRank, itemOffset);
       return hydrated.map(detail => ({ mediaType: detail.mediaType, mediaId: detail.mediaId }));
     } catch (error) {
       logger.warn('ListService', 'Catalog batch failed while projecting a list page', error);
@@ -914,7 +1081,27 @@ export class ListService {
             scope: 'public' as const,
             requiresConnection: false,
           }
-        : undefined);
+        : RELATED_ROW_PATTERN.test(slug)
+          ? {
+              id: slug,
+              slug,
+              name: 'Related titles',
+              description: 'Titles related to one you watched',
+              provider: 'trakt',
+              scope: 'public' as const,
+              requiresConnection: false,
+            }
+          : ANIME_GENRE_ROW_PATTERN.test(slug)
+            ? {
+                id: slug,
+                slug,
+                name: 'Anime by genre',
+                description: 'Popular anime of a genre, from AniList',
+                provider: 'anilist',
+                scope: 'public' as const,
+                requiresConnection: false,
+              }
+            : undefined);
     if (!resolvedDefinition)
       throw new MediaError(`List with slug ${slug} not found`, 'list_not_found');
     const actualOwner = resolvedDefinition.scope === 'public' ? 'public' : ownerKey;

@@ -48,9 +48,11 @@ export class Planner {
         : request.airDate && this.now() - Date.parse(request.airDate) < 7 * 86400_000
           ? 1800_000
           : 86400_000;
-    // A search in a language looks for every release in it, not for enough to play
+    // A search in a language, or an exhaustive one, looks for every release, not for enough to
+    // play: an anime's first tier (AnimeTosho, Nyaa) can be enough with Japanese audio alone.
     const sufficient = () =>
       !request.language &&
+      !request.exhaustive &&
       isSufficient(request, [...seen.values()], {
         minSeeders: this.config.number('SOURCES_MIN_SEEDERS'),
         movieMinHealthy: this.config.number('SOURCES_MOVIE_MIN_HEALTHY'),
@@ -173,34 +175,65 @@ export class Planner {
         }
       }
     };
-    const tiers = new Map<number, Provider[]>();
+    // Providers the caller wants first (the best for the viewer's audio language), each asked on
+    // its own: one that answers with enough spares the others, which is how ties share the load.
+    const wanted = request.language ?? request.audioLanguage;
+    const learned = request.preferProviders ?? [];
+    const showCount = request.showPreferenceCount ?? 0;
+    const matches = wanted ? providers.filter(p => p.targetLanguages?.includes(wanted)) : [];
+    const preferredIds = new Set([
+      ...learned.slice(0, showCount),
+      ...matches.map(p => p.id),
+      ...learned.slice(showCount),
+    ]);
+    const preferred = [...preferredIds]
+      .map(id => providers.find(p => p.id === id))
+      .filter((p): p is Provider => !!p);
+
     // Anime: providers with an anime category (Nyaa) or built for anime (AnimeTosho) join the
     // first tier. A general indexer's release can look healthy enough to stop the search, while
     // the anime providers have the fansub releases. Within a tier, built-for-anime ones go first.
     const animeRank = (p: Provider) =>
       !isAnime || !p.caps.anime.length ? 0 : builtForAnime(p, kind) ? 2 : 1;
     const animeFirst = (p: Provider) => animeRank(p) > 0;
-    const ordered = providers.map(p => ({
-      p,
-      priority: this.store.providers().find(r => r.id === p.id)!.priority,
-    }));
-    const firstTier = Math.min(
-      ...ordered.filter(({ p }) => !animeFirst(p)).map(({ priority }) => Math.floor(priority / 10))
-    );
-    for (const { p, priority } of ordered.sort((a, b) => a.priority - b.priority)) {
-      const key =
-        animeFirst(p) && Number.isFinite(firstTier) ? firstTier : Math.floor(priority / 10);
-      tiers.set(key, [...(tiers.get(key) ?? []), p]);
+    const ordered = providers
+      .filter(p => !preferred.includes(p))
+      .map(p => ({
+        p,
+        // Explicit matches are already preferred. A tracker locale only promotes a match.
+        group: !wanted
+          ? 'general'
+          : p.targetLanguages?.length
+            ? 'fallback'
+            : p.languageHint === wanted
+              ? 'hint'
+              : 'general',
+        priority: this.store.providers().find(r => r.id === p.id)!.priority,
+      }));
+    const tiers: Provider[][] = [];
+    for (const name of ['hint', 'general', 'fallback']) {
+      const group = ordered.filter(item => item.group === name);
+      const firstTier = Math.min(
+        ...group.filter(({ p }) => !animeFirst(p)).map(({ priority }) => Math.floor(priority / 10))
+      );
+      const byPriority = new Map<number, Provider[]>();
+      for (const { p, priority } of group.sort((a, b) => a.priority - b.priority)) {
+        const key =
+          animeFirst(p) && Number.isFinite(firstTier) ? firstTier : Math.floor(priority / 10);
+        byPriority.set(key, [...(byPriority.get(key) ?? []), p]);
+      }
+      tiers.push(...byPriority.values());
     }
-    for (const tier of tiers.values())
+    for (const tier of tiers)
       tier.sort(
         (a, b) =>
           animeRank(b) - animeRank(a) ||
           Number(b.caps[kind].some(p => ['imdbid', 'tmdbid', 'tvdbid'].includes(p))) -
             Number(a.caps[kind].some(p => ['imdbid', 'tmdbid', 'tvdbid'].includes(p)))
       );
+    const groups = [...preferred.map(p => [p]), ...tiers];
     if (request.purpose === 'background') {
-      for (const tier of tiers.values()) {
+      for (const tier of groups) {
         tier.sort((a, b) => {
           const ratio = (p: Provider) =>
             p.rate.dailyBudget === null ? 1 : 1 - this.store.usage(p.id) / p.rate.dailyBudget;
@@ -219,16 +252,17 @@ export class Planner {
         if (signal.aborted || sufficient()) break;
       }
     } else {
-      const groups = [...tiers.values()];
       let index = 0;
       const running = new Set<Promise<void>>();
       let next = this.now();
+      // A preferred provider is waited for, not hedged: the next starts once it has answered.
+      const hedging = () => index > preferred.length;
       try {
         while (!signal.aborted && (index < groups.length || running.size)) {
           if (
             index < groups.length &&
             !sufficient() &&
-            (this.now() >= next || running.size === 0)
+            ((hedging() && this.now() >= next) || running.size === 0)
           ) {
             for (const p of groups[index++]) {
               const task = run(p).finally(() => {
@@ -244,7 +278,10 @@ export class Planner {
           await new Promise<void>(resolve => {
             const timer = setTimeout(
               done,
-              Math.max(1, index < groups.length && !sufficient() ? next - this.now() : 1000)
+              Math.max(
+                1,
+                index < groups.length && !sufficient() && hedging() ? next - this.now() : 1000
+              )
             );
             function done() {
               clearTimeout(timer);
@@ -292,6 +329,7 @@ export class Planner {
       providersSkipped: [...skipped],
       complete,
       retryAfter,
+      category: isAnime ? 'anime' : kind,
     };
   }
 }

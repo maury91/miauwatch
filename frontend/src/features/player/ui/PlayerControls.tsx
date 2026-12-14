@@ -12,9 +12,12 @@ import { builtForTizen } from '@shared/config/constants';
 import {
   Button,
   IconButton,
+  IconButtonGroup,
+  type IconButtonGroupItem,
   Inline,
   Message,
   PlaybackToolbar,
+  ProgressButton,
   SeekControl,
   Slider,
 } from '@shared/design-system';
@@ -43,6 +46,8 @@ import ArrowLeftIcon from '~icons/mdi/arrow-left';
 import FullscreenIcon from '~icons/mdi/fullscreen';
 import PauseIcon from '~icons/mdi/pause';
 import PlayIcon from '~icons/mdi/play';
+import RestartIcon from '~icons/mdi/restart';
+import SkipNextIcon from '~icons/mdi/skip-next';
 import VolumeIcon from '~icons/mdi/volume-high';
 import MutedIcon from '~icons/mdi/volume-off';
 
@@ -54,9 +59,10 @@ const HIDE_AFTER_MS = 3000;
 /** Navigation IDs of the player's controls, top to bottom. */
 const PLAYER_NAV = {
   header: 'player-header',
-  back: 'player-back',
   video: 'player-video',
   prompts: 'player-prompts',
+  skipIntro: 'player-skip-intro',
+  next: 'player-next-episode',
   toolbar: 'player-toolbar',
   playPause: 'player-play-pause',
   subtitles: 'player-subtitles',
@@ -66,54 +72,135 @@ const PLAYER_NAV = {
   volume: 'player-volume',
 } as const;
 
-/** Render the playback header with an action returning to details. */
+/** The header's buttons; each registers as `<PLAYER_NAV.header>:<id>`. */
+const PLAYER_HEADER_ITEM = { back: 'back', restart: 'restart', next: 'next' } as const;
+
+/**
+ * The playback header: icon buttons with one shared description (back to details, play from the
+ * beginning, and the next episode when there is one), the title playing, and the logo.
+ */
 export function PlayerHeader({
+  title,
   onBack,
+  onRestart,
+  nextEpisodeLabel,
+  onNextEpisode,
   visible = true,
 }: {
+  /** What plays ("Show S1 E3 · Name"); none before playback starts (the message names it). */
+  title?: string;
   onBack: () => void;
+  /** Plays from the start; no button without it. */
+  onRestart?: () => void;
+  /** The next episode's number and name, said by its button. */
+  nextEpisodeLabel?: string;
+  /** Plays the next episode; no button without it. */
+  onNextEpisode?: () => void;
   visible?: boolean;
 }) {
   const t = useT();
+  const items: IconButtonGroupItem[] = [
+    {
+      id: PLAYER_HEADER_ITEM.back,
+      label: t('player.backToDetails'),
+      icon: <ArrowLeftIcon />,
+      onPress: onBack,
+    },
+  ];
+  if (onRestart) {
+    items.push({
+      id: PLAYER_HEADER_ITEM.restart,
+      label: t('player.playFromBeginning'),
+      icon: <RestartIcon />,
+      onPress: onRestart,
+    });
+  }
+  if (onNextEpisode) {
+    items.push({
+      id: PLAYER_HEADER_ITEM.next,
+      label: nextEpisodeLabel
+        ? t('player.nextEpisodeNamed', { title: nextEpisodeLabel })
+        : t('player.nextEpisode'),
+      icon: <SkipNextIcon />,
+      onPress: onNextEpisode,
+    });
+  }
   return (
     <SurfaceContextProvider value="overMedia">
       <header className={styles.header} data-hidden={visible ? undefined : true}>
-        <FocusGroup id={PLAYER_NAV.header} layout="horizontal">
-          <Button navId={PLAYER_NAV.back} icon={<ArrowLeftIcon />} onPress={onBack}>
-            {t('player.backToDetails')}
-          </Button>
-        </FocusGroup>
-        <img className={styles.logo} src={brandLogoUrl} alt={t('player.logo')} />
+        <IconButtonGroup
+          label={t('player.headerActions')}
+          navId={PLAYER_NAV.header}
+          size="lg"
+          items={items}
+        />
+        {title && <h1 className={styles.headerTitle}>{title}</h1>}
+        <span className={styles.logoSlot}>
+          <img className={styles.logo} src={brandLogoUrl} alt={t('player.logo')} />
+        </span>
       </header>
     </SurfaceContextProvider>
   );
 }
 
-/**
- * Prompts over the video ("Skip intro", "Skip credits", the next episode): the player's own
- * actions, on the design system over media. `layout` places them: `intro` at the bottom end,
- * `group` centred. The first action is the main one.
- */
-export function PlayerPrompt({
-  label,
-  layout,
-  children,
-}: {
-  /** Names a group of actions ("Next episode"). */
-  label?: string;
-  layout: 'intro' | 'group';
-  children: ReactNode;
-}) {
+export function PlayerPrompt({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div
-      className={layout === 'intro' ? styles.skipIntro : styles.promptGroup}
-      role={label ? 'group' : undefined}
-      aria-label={label}
-    >
-      <Inline gap="sm" justify={layout === 'intro' ? 'end' : 'center'}>
+    <div className={styles.promptGroup} role="group" aria-label={label}>
+      <Inline gap="sm" justify="center">
         {children}
       </Inline>
     </div>
+  );
+}
+
+interface NextEpisodePromptProps {
+  remaining: number;
+  duration: number;
+  /** The countdown was stopped (this prompt or one before it): the button plays on Confirm only. */
+  cancelled?: boolean;
+  play: () => void;
+  stay: () => void;
+  cancel: () => void;
+}
+
+function NextEpisodePrompt({
+  remaining,
+  duration,
+  cancelled = false,
+  play,
+  stay,
+  cancel,
+}: NextEpisodePromptProps) {
+  const t = useT();
+  // Stopped before this prompt was drawn (the controls are drawn again when the player changes
+  // engine): a plain button. Stopped here, the ProgressButton stays, its countdown ended, so the
+  // focused element is not replaced.
+  const [countdownShown] = useState(!cancelled);
+  return (
+    <PlayerPrompt label={t('player.nextEpisode')}>
+      {countdownShown ? (
+        // Sample the CSS animation at the playhead. Only playback can advance or finish it.
+        <ProgressButton
+          navId={PLAYER_NAV.next}
+          duration={duration * 1000}
+          paused
+          initialProgress={1 - remaining / duration}
+          onAction={play}
+          onCountdownCancel={cancel}
+        >
+          {cancelled
+            ? t('player.nextEpisode')
+            : t('player.playNext', { seconds: Math.ceil(remaining) })}
+        </ProgressButton>
+      ) : (
+        <Button navId={PLAYER_NAV.next} onPress={play}>
+          {t('player.nextEpisode')}
+        </Button>
+      )}
+      <Button navId="player-stay" onPress={stay}>
+        {t('player.stay')}
+      </Button>
+    </PlayerPrompt>
   );
 }
 
@@ -144,19 +231,22 @@ function formatTime(seconds: number) {
 export function PlayerControls({
   videoRef,
   preparing = false,
+  title,
   onBack,
+  nextEpisodeLabel,
+  onNextEpisode,
   subtitleSearchPreferences,
   subtitleCues,
   subtitleCandidates,
   subtitleConfigured,
   subtitleAvailable,
   subtitleLoading,
+  subtitleSearchingLanguage,
   subtitleMessage,
   selectedSubtitleId,
   subtitleOffset,
   onSearchSubtitles,
   onSelectSubtitle,
-  onShowSubtitleLanguage,
   onSubtitleOffsetChange,
   subtitlePreferencesKey,
   subtitleDefaultLanguage,
@@ -171,6 +261,8 @@ export function PlayerControls({
   downloadedRanges,
   onControlsInsetChange,
   onHeaderInsetChange,
+  onSkipIntro,
+  nextPrompt,
   prompts,
   languageButtons,
   thumbnailSource,
@@ -178,20 +270,27 @@ export function PlayerControls({
 }: {
   videoRef: RefObject<PlayerMedia | null>;
   preparing?: boolean;
+  /** What plays, shown in the header. */
+  title?: string;
   onBack: () => void;
-  subtitleSearchPreferences?: { language: string; hearingImpaired: boolean };
+  /** The next episode's number and name, said by its header button. */
+  nextEpisodeLabel?: string;
+  /** Plays the next episode; the header has no such button without it. */
+  onNextEpisode?: () => void;
+  subtitleSearchPreferences?: { language: string };
   subtitleCues?: SubtitleTimingCue[];
   subtitleCandidates: SubtitleCandidateDto[];
   subtitleConfigured: boolean | null;
   subtitleAvailable: boolean | null;
   subtitleLoading: boolean;
+  /** The language `onSearchSubtitles` is looking up, while it does. */
+  subtitleSearchingLanguage?: string | null;
   subtitleMessage: string;
   selectedSubtitleId: string | null;
   subtitleOffset: number;
-  onSearchSubtitles: (language: string, hearingImpaired: boolean) => void;
+  /** Looks a language's subtitle tracks up online, adding them; what shows stays. */
+  onSearchSubtitles: (language: string) => Promise<boolean> | void;
   onSelectSubtitle: (id: string | null) => void;
-  /** Shows subtitles in a language (a track at hand, else one searched for). */
-  onShowSubtitleLanguage?: (language: string, hearingImpaired: boolean) => void;
   onSubtitleOffsetChange: (offset: number) => void;
   subtitlePreferencesKey: string | null;
   /** The profile's subtitle language for the title, marked Default in the subtitle panel. */
@@ -219,8 +318,10 @@ export function PlayerControls({
   onControlsInsetChange?: (pixels: number) => void;
   /** Pixels the visible header (back button, logo) covers at the top, 0 while it is hidden. */
   onHeaderInsetChange?: (pixels: number) => void;
+  onSkipIntro?: () => void;
+  nextPrompt?: NextEpisodePromptProps | null;
   /**
-   * Prompts over the video (PlayerPrompt: "Skip intro", "Skip credits", next episode). A level of
+   * Prompts over the video (PlayerPrompt: "Skip credits", audio offer). A level of
    * their own between the video and the seek bar.
    */
   prompts?: ReactNode;
@@ -370,11 +471,25 @@ export function PlayerControls({
     const media = videoRef.current;
     if (media && duration > 0) {
       const target = Math.min(Math.max(0, duration - 0.1), Math.max(0, value));
+      // A restart or strip seek not run yet would land after this one: this replaces it, and
+      // plays as it would have
+      const superseded = pendingCommit.current;
+      superseded?.cancel();
+      pendingCommit.current = null;
       if (onSeek) {
         requestedPosition.current = target;
         setPosition(target);
-        onSeek(target);
-      } else media.currentTime = target;
+        if (superseded) onSeek(target, true);
+        else onSeek(target);
+      } else {
+        media.currentTime = target;
+        if (superseded && media.paused) {
+          void media
+            .play()
+            .then(() => setNotice(''))
+            .catch(() => setNotice(t('player.playFailed')));
+        }
+      }
     }
     reveal();
   };
@@ -389,10 +504,19 @@ export function PlayerControls({
 
   const shown = visible || paused;
 
+  // Only take focus on entry. Hiding the toolbar later preserves the viewer's selection.
+  const promptId = nextPrompt ? PLAYER_NAV.next : onSkipIntro ? PLAYER_NAV.skipIntro : null;
+  const previousPrompt = useRef<string | null>(null);
+  useEffect(() => {
+    if (promptId && previousPrompt.current !== promptId && !shown) navigation.focus(promptId);
+    previousPrompt.current = promptId;
+  }, [promptId, navigation, shown]);
+
   const seekBy = (delta: number) => {
     // A converted stream restarts asynchronously. Native media exposes its seek target immediately.
     const requested = onSeek ? requestedPosition.current : undefined;
-    const base = requested ?? videoRef.current?.currentTime ?? 0;
+    // From a moment chosen but not sought yet (a restart, a strip's seek), like a strip step
+    const base = pendingCommit.current?.at ?? requested ?? videoRef.current?.currentTime ?? 0;
     seek(base + delta);
   };
   /** One remote step: along the strip (TV), else a seek by SEEK_STEP_SECONDS. */
@@ -488,11 +612,53 @@ export function PlayerControls({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPlayWhenShown, shown]);
 
-  // Back to details hiding with the header would drop the DOM focus to the page: the video takes
+  // A header button hiding with the header would drop the DOM focus to the page: the video takes
   // it, so the remote keeps working (Back still leaves through the player's own handler)
   useLayoutEffect(() => {
-    if (!shown && navigation.getActiveId() === PLAYER_NAV.back) navigation.focus(PLAYER_NAV.video);
+    if (!shown && navigation.getActiveId()?.startsWith(`${PLAYER_NAV.header}:`))
+      navigation.focus(PLAYER_NAV.video);
   }, [navigation, shown]);
+
+  /** Play from the start: closes the seek preview, seeks to 0 and plays. */
+  const restart = () => {
+    const media = videoRef.current;
+    if (!media) return;
+    pendingCommit.current?.cancel();
+    pendingCommit.current = null;
+    if (stripRef.current) updateStrip(null);
+    if (onSeek) {
+      requestedPosition.current = 0;
+      setPosition(0);
+      onSeek(0, true);
+    } else {
+      setPosition(0);
+      // After the next paint, like a strip's seek: AVPlay's seek blocks the page until the bytes
+      // there arrive. A strip opened before then starts from 0 and plays; leaving cancels it.
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const frame = requestAnimationFrame(() => {
+        timeout = setTimeout(() => {
+          pendingCommit.current = null;
+          const current = videoRef.current;
+          if (!current) return;
+          current.currentTime = 0;
+          if (current.paused) {
+            void current
+              .play()
+              .then(() => setNotice(''))
+              .catch(() => setNotice(t('player.playFailed')));
+          }
+        }, 0);
+      });
+      pendingCommit.current = {
+        at: 0,
+        cancel: () => {
+          cancelAnimationFrame(frame);
+          clearTimeout(timeout);
+        },
+      };
+    }
+    reveal();
+  };
 
   // The latest values, for the key listener below
   const keys = useRef({ shown, step, reveal, commitStrip, cancelStrip });
@@ -532,7 +698,10 @@ export function PlayerControls({
         else show();
         return;
       }
-      if (!controlsShown && (horizontal || vertical)) {
+      const activeId = navigation.getActiveId();
+      // Keep Left/Right within the visible next-episode choices even with the toolbar hidden.
+      const nextChoice = activeId === PLAYER_NAV.next || activeId === 'player-stay';
+      if (!controlsShown && (horizontal || vertical) && !(horizontal && nextChoice)) {
         event.preventDefault();
         show();
         setFocusPlayWhenShown(true);
@@ -540,13 +709,19 @@ export function PlayerControls({
         return;
       }
       // Play/pause sits beside the seek bar, which the remote doesn't stop on: Left/Right on it seek
-      const playFocused = navigation.getActiveId() === PLAYER_NAV.playPause;
+      const playFocused = activeId === PLAYER_NAV.playPause;
       if (horizontal && (videoFocused.current || playFocused)) {
         event.preventDefault();
         seekStep(action === 'left' ? -1 : 1);
         return;
       }
-      if (!controlsShown && action === 'confirm' && !videoFocused.current) {
+      if (
+        !controlsShown &&
+        action === 'confirm' &&
+        !videoFocused.current &&
+        !nextChoice &&
+        activeId !== PLAYER_NAV.skipIntro
+      ) {
         // A hidden control keeps focus; the first press only shows it, it doesn't act on it
         event.preventDefault();
         show();
@@ -637,7 +812,14 @@ export function PlayerControls({
       data-shown={shown || undefined}
       onPointerMove={reveal}
     >
-      <PlayerHeader onBack={onBack} visible={shown} />
+      <PlayerHeader
+        title={title}
+        onBack={onBack}
+        onRestart={restart}
+        nextEpisodeLabel={nextEpisodeLabel}
+        onNextEpisode={onNextEpisode}
+        visible={shown}
+      />
       <div
         ref={video.ref}
         className={styles.surface}
@@ -650,7 +832,17 @@ export function PlayerControls({
       />
       <SurfaceContextProvider value="overMedia">
         <FocusGroup id={PLAYER_NAV.prompts} layout="horizontal">
-          <div ref={promptsRef}>{prompts}</div>
+          <div ref={promptsRef}>
+            {onSkipIntro && (
+              <div className={styles.skipIntro}>
+                <Button navId={PLAYER_NAV.skipIntro} onPress={onSkipIntro}>
+                  {t('player.skipIntro')}
+                </Button>
+              </div>
+            )}
+            {nextPrompt && <NextEpisodePrompt {...nextPrompt} />}
+            {prompts}
+          </div>
         </FocusGroup>
       </SurfaceContextProvider>
       <div ref={controls} className={styles.controls}>
@@ -721,12 +913,12 @@ export function PlayerControls({
                 configured={subtitleConfigured}
                 available={subtitleAvailable}
                 loading={subtitleLoading}
+                searchingLanguage={subtitleSearchingLanguage}
                 message={subtitleMessage}
                 selectedId={selectedSubtitleId}
                 offset={subtitleOffset}
                 onSearch={onSearchSubtitles}
                 onSelect={onSelectSubtitle}
-                onShowLanguage={onShowSubtitleLanguage}
                 onOffsetChange={onSubtitleOffsetChange}
                 preferencesKey={subtitlePreferencesKey}
                 defaultLanguage={subtitleDefaultLanguage}

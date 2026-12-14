@@ -20,7 +20,12 @@ vi.mock('@features/realtime/realtime.middleware', () => ({
   saveProgressWithRealtime: (progress: unknown) => () => saved(progress),
 }));
 
-import { resumePosition, usePlaybackProgress, useResumePoint } from './usePlaybackProgress';
+import {
+  isInCredits,
+  resumePosition,
+  usePlaybackProgress,
+  useResumePoint,
+} from './usePlaybackProgress';
 
 const playable = { kind: 'movie' as const, mediaId: 7 };
 
@@ -28,7 +33,11 @@ function media(currentTime: number, duration: number, paused = false) {
   return { currentTime, duration, paused } as PlayerMedia;
 }
 
-function renderProgress(video: PlayerMedia | null, audioDelivery?: PlaybackDelivery) {
+function renderProgress(
+  video: PlayerMedia | null,
+  audioDelivery?: PlaybackDelivery,
+  streamingKey?: string
+) {
   const store = configureStore({ reducer: { noop: () => null } });
   const wrapper = ({ children }: PropsWithChildren) => (
     <Provider store={store}>{children}</Provider>
@@ -47,6 +56,7 @@ function renderProgress(video: PlayerMedia | null, audioDelivery?: PlaybackDeliv
           delivery: audioDelivery,
           audioDelivery,
           resume,
+          streamingKey,
         }),
       };
     },
@@ -59,6 +69,39 @@ describe('resumePosition', () => {
   it('scales the saved fraction to the new duration, one second short of the end', () => {
     expect(resumePosition({ positionSeconds: 30, durationSeconds: 60 }, 100)).toBe(50);
     expect(resumePosition({ positionSeconds: 60, durationSeconds: 60 }, 100)).toBe(99);
+  });
+});
+
+describe('isInCredits', () => {
+  const at = (positionSeconds: number, durationSeconds = 1420) => ({
+    positionSeconds,
+    durationSeconds,
+  });
+
+  it('counts from the credits marker, or the last 90 seconds, whichever comes first', () => {
+    expect(isInCredits(at(1336), undefined)).toBe(true);
+    expect(isInCredits(at(1300), undefined)).toBe(false);
+    expect(isInCredits(at(1300), 1290)).toBe(true);
+    expect(isInCredits(at(1340), 1380)).toBe(true);
+  });
+
+  it('ignores a marker outside the video and has no end window for short videos', () => {
+    expect(isInCredits(at(1300), 0)).toBe(false);
+    expect(isInCredits(at(1300), 2000)).toBe(false);
+    expect(isInCredits(at(250, 280), undefined)).toBe(false);
+    expect(isInCredits(at(250, 280), 240)).toBe(true);
+  });
+
+  it('waits for a scene after the credits, or the last 90 seconds if later', () => {
+    // Credits 1200-1380, then a scene
+    expect(isInCredits(at(1250), 1200, 1380)).toBe(false);
+    expect(isInCredits(at(1340), 1200, 1380)).toBe(false);
+    expect(isInCredits(at(1380), 1200, 1380)).toBe(true);
+    // A scene starting before the last 90 seconds: those still count
+    expect(isInCredits(at(1310), 1100, 1250)).toBe(false);
+    expect(isInCredits(at(1330), 1100, 1250)).toBe(true);
+    expect(isInCredits(at(250, 280), 200, 260)).toBe(false);
+    expect(isInCredits(at(265, 280), 200, 260)).toBe(true);
   });
 });
 
@@ -78,6 +121,18 @@ describe('usePlaybackProgress', () => {
       positionSeconds: 120,
       durationSeconds: 120,
       state: 'paused',
+    });
+  });
+
+  it("names the playing session's streaming key so a completion can be told apart", () => {
+    const { result } = renderProgress(media(119, 120), undefined, 'session-key');
+    act(() => result.current.completeOnce());
+    expect(saved).toHaveBeenCalledWith({
+      playable,
+      positionSeconds: 119,
+      durationSeconds: 120,
+      state: 'completed',
+      streamingKey: 'session-key',
     });
   });
 
@@ -117,6 +172,83 @@ describe('usePlaybackProgress', () => {
       playable: other,
       positionSeconds: 10,
       durationSeconds: 120,
+      state: 'paused',
+    });
+  });
+
+  it('finishes a target left in its credits when the player closes, with the session key', () => {
+    const { result, unmount } = renderProgress(media(1336, 1420), undefined, 'key');
+    const leave = result.current.captureLeave(playable);
+    unmount();
+    leave?.();
+    expect(saved).toHaveBeenCalledWith({
+      playable,
+      positionSeconds: 1336,
+      durationSeconds: 1420,
+      state: 'completed',
+      streamingKey: 'key',
+    });
+  });
+
+  it('finishes a target left in its credits for another one', () => {
+    const episode = { kind: 'episode' as const, showMediaId: 1, seasonNumber: 1, episodeNumber: 7 };
+    const { result } = renderProgress(media(1336, 1420));
+    result.current.captureLeave(episode)?.();
+    expect(saved).toHaveBeenCalledWith(
+      expect.objectContaining({ playable: episode, state: 'completed' })
+    );
+  });
+
+  it('saves the left episode with its own languages, not those of the one shown next', () => {
+    const store = configureStore({ reducer: { noop: () => null } });
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <Provider store={store}>{children}</Provider>
+    );
+    const episode = (episodeNumber: number) => ({
+      kind: 'episode' as const,
+      showMediaId: 1,
+      seasonNumber: 1,
+      episodeNumber,
+    });
+    const languageChoice = { current: { audioLanguage: 'ja', subtitleLanguage: null } as object };
+    const videoRef = { current: media(600, 1420) };
+    const { result, rerender } = renderHook(
+      ({ target }) => {
+        const resume = useResumePoint(target);
+        return usePlaybackProgress({
+          playable: target,
+          videoRef,
+          audioPreparing: { current: false },
+          delivery: undefined,
+          audioDelivery: undefined,
+          resume,
+          streamingKey: undefined,
+          languageChoice,
+        });
+      },
+      { wrapper, initialProps: { target: episode(7) } }
+    );
+    // As PlayerView does: episode 8 is shown with its own (none yet) before 7's leave is saved.
+    languageChoice.current = {};
+    rerender({ target: episode(8) });
+    result.current.captureLeave(episode(7))?.();
+    expect(saved).toHaveBeenCalledWith({
+      playable: episode(7),
+      positionSeconds: 600,
+      durationSeconds: 1420,
+      state: 'paused',
+      audioLanguage: 'ja',
+      subtitleLanguage: null,
+    });
+  });
+
+  it('keeps a target restarted on another source resumable, even in its credits', () => {
+    const { result } = renderProgress(media(1336, 1420), undefined, 'key');
+    result.current.captureLeave(playable)?.();
+    expect(saved).toHaveBeenCalledWith({
+      playable,
+      positionSeconds: 1336,
+      durationSeconds: 1420,
       state: 'paused',
     });
   });

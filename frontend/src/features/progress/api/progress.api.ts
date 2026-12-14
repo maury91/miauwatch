@@ -54,14 +54,21 @@ export const progressApi = createApi({
 export const { useGetProgressQuery, useUpdateProgressMutation } = progressApi;
 
 /** Reflect a successfully sent realtime update without refetching the whole progress list. */
-export function applyProgressUpdate(dispatch: AppDispatch, update: ProgressRequest): void {
+export function applyProgressUpdate(
+  dispatch: AppDispatch,
+  { streamingKey: _streamingKey, ...update }: ProgressRequest
+): void {
   dispatch(
     progressApi.util.updateQueryData('getProgress', undefined, draft => {
       const existing = draft.progress.find(entry => samePlayable(entry.playable, update.playable));
+      // The session's streaming key identifies the report only; it is not part of the progress.
       const next = { ...update, updatedAt: new Date().toISOString() };
       if (existing) {
         Object.assign(existing, next);
         delete existing.nextEpisode;
+        // A language reported now was chosen now, not when an older report chose the one before.
+        if (update.audioLanguage !== undefined) delete existing.audioLanguageAt;
+        if (update.subtitleLanguage !== undefined) delete existing.subtitleLanguageAt;
       } else {
         draft.progress.push(next);
       }

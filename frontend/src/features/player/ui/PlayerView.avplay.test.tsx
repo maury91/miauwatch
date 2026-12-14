@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AVPlay, AVPlayListeners, TrackInfo } from '@/types/tizen';
 
 const {
+  audioSources,
   createSession,
   updateProgress,
   resumeEntry,
@@ -17,6 +18,7 @@ const {
   searchSubtitles,
   requestAvailability,
 } = vi.hoisted(() => ({
+  audioSources: { current: undefined as unknown },
   requestAvailability: vi.fn(),
   searchSubtitles: vi.fn(),
   createSession: vi.fn(),
@@ -31,7 +33,7 @@ vi.mock('@features/player/api/playback.api', async () => {
   const React = await import('react');
   return {
     // The audio panel's sources load only once it opens
-    useGetAudioSourcesQuery: () => ({ data: undefined, isError: false }),
+    useGetAudioSourcesQuery: () => ({ currentData: audioSources.current, isError: false }),
     useSearchAudioSourcesMutation: () => [vi.fn(), { isLoading: false, isError: false }],
     useCreateSessionMutation: () => {
       const [result, setResult] = React.useState<{ data?: CreatePlaybackSessionResponse }>({});
@@ -170,6 +172,7 @@ describe('PlayerView on a Samsung TV', () => {
       unwrap: () => Promise.resolve({ configured: false, available: false, candidates: [] }),
     });
     resumeEntry.current = undefined;
+    audioSources.current = undefined;
     progressLoading.current = false;
     startAudioPlayback.mockReset().mockReturnValue(stopAudioPlayback);
     stopAudioPlayback.mockReset();
@@ -241,10 +244,9 @@ describe('PlayerView on a Samsung TV', () => {
     render(<PlayerView playable={playable} title="Subtitles fixture" onBack={vi.fn()} />);
     await screen.findByLabelText('Subtitles fixture');
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Online/ }));
-    const search = await screen.findByRole('button', { name: /Search in/ });
-    await waitFor(() => expect(search).not.toBeDisabled());
-    fireEvent.click(search);
+    // A language's tracks, where more are searched for online
+    fireEvent.click(await screen.findByRole('button', { name: 'English tracks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search online' }));
     fireEvent.click(await screen.findByRole('radio', { description: /A long release/ }));
 
     await waitFor(() =>
@@ -256,6 +258,7 @@ describe('PlayerView on a Samsung TV', () => {
     act(() => listener().oncurrentplaytime?.(10_500));
     expect(await screen.findByTestId('avplay-caption')).toHaveTextContent('Preview word');
 
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: /Synchronize subtitles/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles 5 seconds later' }));
     expect(screen.queryByTestId('avplay-caption')).toBeNull();
@@ -288,6 +291,81 @@ describe('PlayerView on a Samsung TV', () => {
     );
     expect(view.container.querySelector('video')).not.toBeNull();
     expect(avplay.open).not.toHaveBeenCalled();
+  });
+
+  it('switches from one AVPlay stream to another where the viewer is', async () => {
+    const { avplay, listener } = fakeAvplay();
+    window.webapis = { avplay };
+    const direct = (playbackId: string, language: string) =>
+      ({
+        ...session,
+        playbackId,
+        streamUrl: `/api/stream/${playbackId}`,
+        delivery: {
+          mode: 'direct',
+          durationSeconds: 1420,
+          mimeType: 'video/mp4',
+          defaultAudioTrackIndex: 0,
+          audioTracks: [
+            {
+              index: 0,
+              language,
+              title: null,
+              codec: 'aac',
+              channels: 2,
+              isDefault: true,
+              canPlayDirect: true,
+            },
+          ],
+        },
+      }) as CreatePlaybackSessionResponse;
+    audioSources.current = {
+      sources: [
+        {
+          id: 12,
+          quality: 'FHD',
+          sourceType: 'WEB',
+          videoCodec: 'X264',
+          size: 100,
+          broadcasters: 4,
+          releaseLanguages: ['en'],
+          audioTracks: [{ language: 'eng', title: null, codec: 'aac', channels: 2 }],
+        },
+      ],
+    };
+    let created: ((value: CreatePlaybackSessionResponse) => void) | undefined;
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(direct('playback-1', 'jpn')) })
+      .mockReturnValueOnce({
+        unwrap: () => new Promise<CreatePlaybackSessionResponse>(resolve => (created = resolve)),
+      });
+    const view = render(<PlayerView playable={playable} title="Episode" onBack={vi.fn()} />);
+    await waitFor(() => expect(avplay.play).toHaveBeenCalled());
+    act(() => listener().oncurrentplaytime?.(600_000));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    expect(createSession).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 12 }));
+    // Choosing the language closes the menu.
+    expect(screen.queryByRole('dialog', { name: 'Audio' })).toBeNull();
+
+    await act(async () => {
+      created?.({ ...direct('playback-2', 'eng'), source: { ...session.source, id: 12 } });
+    });
+    await waitFor(() =>
+      expect(avplay.open).toHaveBeenLastCalledWith(
+        'https://miauwatch.example/api/stream/playback-2'
+      )
+    );
+    // No empty <video> above AVPlay: its picture shows, and its controls drive AVPlay.
+    expect(view.container.querySelector('video')).toBeNull();
+    // The new stream opens where the old one was.
+    expect(avplay.seekTo).toHaveBeenLastCalledWith(
+      600_000,
+      expect.any(Function),
+      expect.any(Function)
+    );
   });
 
   it('opens a TV version at the saved position', async () => {
@@ -343,8 +421,9 @@ describe('PlayerView on a Samsung TV', () => {
         }),
     });
     const view = render(<PlayerView playable={playable} title="Movie" onBack={vi.fn()} />);
-    await waitFor(() => expect(createSession).toHaveBeenCalled());
     await act(async () => undefined);
+    // The saved progress also holds the languages chosen for the title: the session waits for it
+    expect(createSession).not.toHaveBeenCalled();
     expect(avplay.open).not.toHaveBeenCalled();
 
     resumeEntry.current = {

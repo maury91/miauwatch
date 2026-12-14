@@ -1,7 +1,16 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { Torrent } from 'webtorrent';
+// @ts-expect-error WebTorrent's selection list has no types of its own.
+import { Selections } from 'webtorrent/lib/selections.js';
 
+import EncryptedChunkStore, {
+  paddedLength,
+  storedFilePath,
+} from '../../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
 import { ErrorWithStatus } from '../../src/lib/errors';
 import { logger } from '../../src/lib/logger';
 import type { StorageService } from '../../src/storage/storage.service';
@@ -83,9 +92,11 @@ describe('DownloadService', () => {
     mockStorageService.getLiveClaims.mockResolvedValue([]);
     mockStorageService.deleteClaims.mockResolvedValue([]);
     mockStorageService.getSpeculativeSourceIds.mockResolvedValue([]);
+    mockStorageService.findReservedStorages.mockResolvedValue([]);
 
     const service = new DownloadService(mockStorageService, configService);
     mockStorageService.withSourceLock.mockImplementation(async (_id, operation) => operation());
+    mockStorageService.withAdmissionLock.mockImplementation(async (_id, operation) => operation());
 
     return {
       service,
@@ -767,6 +778,27 @@ describe('DownloadService', () => {
     });
   });
 
+  describe('metadata lookups joined', () => {
+    it('keeps the deadline of a caller that joins a lookup in flight', async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      const torrent = Object.assign(new EventEmitter(), { infoHash: hash });
+      (mockedTorrentInstance as unknown as { torrents: Torrent[] }).torrents = [];
+      mockedTorrentInstance.add.mockImplementation(() => torrent as unknown as Torrent);
+
+      const first = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 300);
+      first.catch(() => undefined);
+      const joined = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 50);
+
+      await expect(joined).rejects.toMatchObject({ status: 'timeout' });
+      // The first caller still waits: its torrent stays for it.
+      expect(mockedTorrentInstance.add).toHaveBeenCalledTimes(1);
+      expect(mockedTorrentInstance.remove).not.toHaveBeenCalled();
+      await expect(first).rejects.toMatchObject({ status: 'timeout' });
+      expect(mockedTorrentInstance.remove).toHaveBeenCalledWith(hash, { destroyStore: true });
+    });
+  });
+
   describe('addTorrent', () => {
     it('removes the torrent it added, keeping its store, when the start times out', async () => {
       const { service } = setupTest();
@@ -834,6 +866,93 @@ describe('DownloadService', () => {
       expect(metadataId).toBe(`magnet:?xt=urn:btih:${hash}`);
       expect(contentId).toEqual(torrentFile);
       expect(contentOptions.bitfield).toEqual(new Uint8Array(3));
+    });
+
+    it.each([
+      ['without a torrent file', undefined],
+      ['with a torrent file of its own', Buffer.from('own torrent file')],
+    ])(
+      'waits for a metadata lookup in flight instead of adopting its torrent, %s',
+      async (_, file) => {
+        const { service } = setupTest();
+        const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+        const torrentFile = Buffer.from(
+          'd4:infod6:lengthi16e4:name9:movie.mkv12:piece lengthi16e6:pieces20:aaaaaaaaaaaaaaaaaaaaee'
+        );
+        const client = mockedTorrentInstance as unknown as { torrents: unknown[] };
+        client.torrents = [];
+        // The lookup's torrent: ready once its metadata arrives, then removed, its files emptied.
+        const metadataTorrent = Object.assign(new EventEmitter(), {
+          infoHash: hash,
+          torrentFile,
+          ready: true,
+          destroyed: false,
+          files: [{ path: 'movie.mkv', length: 16 }],
+        });
+        let metadataArrived = (_torrent: unknown) => {};
+        const added = Object.assign(new EventEmitter(), { infoHash: hash, destroyed: false });
+        mockedTorrentInstance.add
+          .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
+            client.torrents = [metadataTorrent];
+            metadataArrived = onReady;
+            return metadataTorrent as unknown as Torrent;
+          })
+          .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
+            setImmediate(() => onReady(added));
+            return added as unknown as Torrent;
+          });
+        mockedTorrentInstance.remove.mockImplementation(async () => {
+          client.torrents = [];
+          Object.assign(metadataTorrent, { destroyed: true, files: [] });
+        });
+
+        const lookup = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 5000);
+        const start = (
+          units(service).torrents as unknown as {
+            addTorrent: (source: object, storage: object) => Promise<Torrent>;
+          }
+        ).addTorrent(
+          { hash, magnetLink: `magnet:?xt=urn:btih:${hash}`, file },
+          { location: '/x', downloadedPieces: new Uint8Array(0), verifiedBytes: 0 }
+        );
+        metadataArrived(metadataTorrent);
+
+        await expect(lookup).resolves.toEqual(torrentFile);
+        await expect(start).resolves.toBe(added as unknown as Torrent);
+        // The content torrent is added from its own file, else the lookup's, not fetched again.
+        expect(mockedTorrentInstance.add).toHaveBeenCalledTimes(2);
+        expect(mockedTorrentInstance.add.mock.calls[1][0]).toEqual(file ?? torrentFile);
+      }
+    );
+    it('keeps its own deadline when it joins a slower metadata lookup', async () => {
+      const { service } = setupTest();
+      const hash = 'abcdef1234567890abcdef1234567890abcdef12';
+      const metadataTorrent = Object.assign(new EventEmitter(), { infoHash: hash });
+      (mockedTorrentInstance as unknown as { torrents: unknown[] }).torrents = [];
+      mockedTorrentInstance.add.mockImplementationOnce(() => metadataTorrent as unknown as Torrent);
+
+      const lookup = service.getSourceMetadataFile(`magnet:?xt=urn:btih:${hash}`, hash, 300);
+      lookup.catch(() => undefined);
+      const start = (
+        units(service).torrents as unknown as {
+          addTorrent: (
+            source: object,
+            storage: object,
+            priority: number,
+            timeout: number
+          ) => Promise<Torrent>;
+        }
+      ).addTorrent(
+        { hash, magnetLink: `magnet:?xt=urn:btih:${hash}`, file: Buffer.from('own') },
+        { location: '/x' },
+        1,
+        20
+      );
+
+      await expect(start).rejects.toMatchObject({ status: 'timeout' });
+      // The lookup goes on for its own caller.
+      expect(mockedTorrentInstance.remove).not.toHaveBeenCalled();
+      await expect(lookup).rejects.toMatchObject({ status: 'timeout' });
     });
   });
 
@@ -951,6 +1070,94 @@ describe('DownloadService', () => {
         ).addTorrent({ hash, magnetLink: `magnet:?xt=urn:btih:${hash}` }, { location: '/x' })
       ).rejects.toMatchObject({ status: 'vpn_required' });
       expect(mockedTorrentInstance.add).not.toHaveBeenCalled();
+    });
+
+    it('streams the stored part of a partly downloaded file while blocked', async () => {
+      const { service, mockStorageService } = setupTest();
+      const layout = {
+        storeName: 'movie',
+        filenameSalt: 'salt',
+        pieceLength: 10,
+        files: [{ path: 'movie.mkv', length: 20, offset: 0 }],
+      };
+      // Piece 0 is stored, piece 1 is not.
+      const storage = {
+        id: 1,
+        sourceId: 1,
+        location: '/tmp/test-downloads/movie',
+        downloadedPieces: new Uint8Array([128]),
+        encryptedLayout: layout,
+      };
+      const webtorrent = service.client as unknown as { ready: boolean; torrents: unknown[] };
+      webtorrent.ready = true;
+      webtorrent.torrents = [];
+      mockStorageService.getStorageBySource.mockResolvedValue(storage as never);
+      mockStorageService.setPlaybackActive.mockResolvedValue(true as never);
+      await service.setNetworkAllowed(false);
+
+      const start = await service.startDownload(target({ id: 1, size: 20 }), {
+        kind: 'playback',
+      } as never);
+      expect(start.torrent).toBeNull();
+      expect(start.layout.files).toEqual(layout.files);
+      expect(mockedTorrentInstance.add).not.toHaveBeenCalled();
+
+      // Fenced, not stored: attached once the network is back
+      expect(start.fenced).toBe(true);
+
+      const stored = Buffer.from('0123456789');
+      const readPiece = jest.fn().mockResolvedValue(stored);
+      mocked(EncryptedFileReader).mockImplementationOnce(
+        () => ({ readPiece, close: jest.fn().mockResolvedValue(undefined) }) as never
+      );
+      const response = await service.streamFile(target({ id: 1, size: 20 }), 'bytes=0-9');
+      expect(response.status).toBe(206);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(stored);
+      expect(readPiece).toHaveBeenCalledWith(0);
+      expect(mockedTorrentInstance.add).not.toHaveBeenCalled();
+    });
+
+    it('keeps an attached torrent for a partly stored file while blocked', async () => {
+      const { service, mockStorageService } = setupTest();
+      const layout = {
+        storeName: 'movie',
+        filenameSalt: 'salt',
+        pieceLength: 10,
+        files: [{ path: 'movie.mkv', length: 20, offset: 0 }],
+      };
+      const storage = {
+        id: 1,
+        sourceId: 1,
+        location: '/tmp/test-downloads/movie',
+        downloadedPieces: new Uint8Array([128]),
+        encryptedLayout: layout,
+      };
+      const torrents = units(service).torrents as unknown as {
+        torrentAt: (location?: string) => unknown;
+        addTorrentWithLock: () => Promise<Torrent>;
+      };
+      const attached = { infoHash: 'a'.repeat(40) } as unknown as Torrent;
+      jest
+        .spyOn(torrents, 'torrentAt')
+        .mockImplementation(location => (location === storage.location ? attached : undefined));
+      const add = jest.spyOn(torrents, 'addTorrentWithLock');
+      const follow = jest
+        .spyOn(
+          (service as unknown as { lifecycle: object }).lifecycle as unknown as {
+            followAttachedTorrent: () => Promise<void>;
+          },
+          'followAttachedTorrent'
+        )
+        .mockResolvedValue(undefined);
+      mockStorageService.getStorageBySource.mockResolvedValue(storage as never);
+      await service.setNetworkAllowed(false);
+
+      const start = await service.startDownload(target({ id: 1, size: 20 }), {
+        kind: 'playback',
+      } as never);
+      expect(start.torrent).toBe(attached);
+      expect(add).not.toHaveBeenCalled();
+      expect(follow).toHaveBeenCalledTimes(1);
     });
 
     it('defers the seeding restore until the network is allowed', async () => {
@@ -1395,6 +1602,7 @@ describe('DownloadService', () => {
         files: [file],
         bitfield: { get: () => true },
         destroyed: false,
+        ready: true,
         _select: jest.fn(),
         _deselect: jest.fn(),
       } as unknown as Torrent;
@@ -1462,6 +1670,7 @@ describe('DownloadService', () => {
         files: [file],
         bitfield: { get: () => true },
         destroyed: false,
+        ready: true,
         _select: jest.fn(),
         _deselect: jest.fn(),
       } as unknown as Torrent;
@@ -1544,10 +1753,12 @@ describe('DownloadService', () => {
       const subtitleFile = { path: 'movie.en.srt', select: jest.fn() };
       const streamSelection = { _select: jest.fn(), _deselect: jest.fn(), critical: jest.fn() };
       const torrent = Object.assign(new EventEmitter(), {
+        path: storage.location,
         files: [subtitleFile],
         pieces: new Array(3),
         bitfield: { get: (piece: number) => piece < 2 || subtitleVerified },
         destroyed: false,
+        ready: true,
         ...streamSelection,
       }) as unknown as Torrent;
       const startDownload = jest.spyOn(service, 'startDownload').mockResolvedValue({
@@ -1557,8 +1768,12 @@ describe('DownloadService', () => {
         layout,
         startTime: new Date(),
       });
+      // Reads find the torrent the claim attached on the client, as a real attach leaves it.
+      (service.client as unknown as { torrents: Torrent[] }).torrents = [torrent];
       mockStorageService.withSourceLock.mockImplementation(async (_id, operation) => operation());
       mockStorageService.setPlaybackActive.mockResolvedValue(true);
+      // Never stored before: the open claims first, then counts the stream on the new record.
+      mockStorageService.getStorageBySource.mockResolvedValueOnce(null).mockResolvedValue(storage);
       const subtitle = target({ id: storage.sourceId, size: 12 }, 'movie.en.srt');
       const response = await service.streamFile(subtitle);
       // Reading claims the sidecar for playback, which selects it at playback priority.
@@ -1585,7 +1800,7 @@ describe('DownloadService', () => {
       expect(service.hasActivePlayback()).toBe(false);
       await expect(
         service.streamFile(target({ id: storage.sourceId, size: 12 }, '../../unrelated.srt'))
-      ).rejects.toThrow('Requested torrent file is unavailable');
+      ).rejects.toThrow('Requested file is not part of this source');
     });
 
     it('reports a blocked playback read and the last delivery for source health', async () => {
@@ -1651,6 +1866,371 @@ describe('DownloadService', () => {
       expect(delivered?.lastDeliveryAt).toEqual(expect.any(Number));
     });
 
+    it('logs a playback read that waits for a piece, and when the piece arrives', async () => {
+      const { service, mockStorageService } = setupTest();
+      const webtorrent = service.client as unknown as { ready: boolean; torrents: Torrent[] };
+      webtorrent.ready = true;
+      const layout: EncryptedStorageLayout = {
+        storeName: 'movie',
+        filenameSalt: 'salt',
+        pieceLength: 4,
+        files: [{ path: 'movie.mkv', offset: 0, length: 8 }],
+      };
+      const storage = createMockStorage({
+        location: '/tmp/test-downloads/movie',
+        size: 8,
+        localOnly: false,
+        encryptedLayout: layout,
+      });
+      let verified = false;
+      const torrent = Object.assign(new EventEmitter(), {
+        path: storage.location,
+        files: [],
+        pieces: [{}, null],
+        bitfield: { get: () => verified },
+        destroyed: false,
+        ready: true,
+        numPeers: 3,
+        downloadSpeed: 0,
+        wires: [{ requests: [{ piece: 0 }] }, { requests: [] }],
+        _select: jest.fn(),
+        _deselect: jest.fn(),
+        critical: jest.fn(),
+      }) as unknown as Torrent;
+      webtorrent.torrents = [torrent];
+      jest.spyOn(service, 'startDownload').mockResolvedValue({
+        sourceId: storage.sourceId,
+        torrent,
+        storage,
+        layout,
+        startTime: new Date(),
+      });
+      mockStorageService.getStorageBySource.mockResolvedValue(storage);
+      mockStorageService.setPlaybackActive.mockResolvedValue(true);
+      // Left in place like the file's other logger spies: later tests assert on them
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      jest.useFakeTimers();
+      const flush = async () => {
+        for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+      };
+      const advance = async (ms: number) => {
+        await flush();
+        jest.advanceTimersByTime(ms);
+        await flush();
+      };
+      try {
+        const response = await service.streamFile(target({ id: storage.sourceId, size: 8 }));
+        const body = response.arrayBuffer();
+        await advance(999);
+        expect(warn).not.toHaveBeenCalledWith(
+          'DownloadService',
+          'Playback read is waiting for a piece',
+          expect.anything()
+        );
+        await advance(1);
+        const waiting = {
+          sourceId: storage.sourceId,
+          piece: 0,
+          verifiedPieces: '1/2',
+          peers: 3,
+          wires: 2,
+          wiresRequestingPiece: 1,
+          downloadBytesPerSecond: 0,
+        };
+        expect(warn).toHaveBeenLastCalledWith(
+          'DownloadService',
+          'Playback read is waiting for a piece',
+          expect.objectContaining(waiting)
+        );
+        await advance(5_000);
+        expect(
+          warn.mock.calls.filter(call => call[1] === 'Playback read is waiting for a piece')
+        ).toHaveLength(2);
+        verified = true;
+        torrent.emit('verified', 0);
+        await advance(0);
+        await body;
+        expect(info).toHaveBeenCalledWith(
+          'DownloadService',
+          'Playback read stopped waiting for a piece',
+          expect.objectContaining({ piece: 0, arrived: true })
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    describe('opening from stored pieces', () => {
+      const layout: EncryptedStorageLayout = {
+        storeName: 'movie',
+        filenameSalt: 'salt',
+        pieceLength: 4,
+        files: [{ path: 'movie.mkv', offset: 0, length: 8 }],
+      };
+      const deferred = <T>() => {
+        let resolve!: (value: T) => void;
+        const promise = new Promise<T>(done => {
+          resolve = done;
+        });
+        return { promise, resolve };
+      };
+      const setup = (downloadedPieces: Uint8Array) => {
+        const { service, mockStorageService } = setupTest();
+        const webtorrent = service.client as unknown as { ready: boolean; torrents: Torrent[] };
+        webtorrent.ready = true;
+        webtorrent.torrents = [];
+        const storage = createMockStorage({
+          location: '/tmp/test-downloads/movie',
+          size: 8,
+          localOnly: false,
+          downloadedPieces,
+          encryptedLayout: layout,
+        });
+        mockStorageService.getStorageBySource.mockResolvedValue(storage);
+        mockStorageService.withSourceLock.mockImplementation(async (_id, operation) => operation());
+        mockStorageService.setPlaybackActive.mockResolvedValue(true);
+        const claim = deferred<Awaited<ReturnType<typeof service.startDownload>>>();
+        const startDownload = jest.spyOn(service, 'startDownload').mockReturnValue(claim.promise);
+        const movie = target({ id: storage.sourceId, size: 8 });
+        return { service, mockStorageService, webtorrent, storage, claim, startDownload, movie };
+      };
+
+      it('serves stored pieces without waiting for the claim, once per file', async () => {
+        const { service, startDownload, movie } = setup(Uint8Array.of(0b11000000));
+        const first = await service.streamFile(movie, 'bytes=0-3');
+        const second = await service.streamFile(movie, 'bytes=4-7');
+        expect((await first.arrayBuffer()).byteLength).toBe(4);
+        expect((await second.arrayBuffer()).byteLength).toBe(4);
+        // Both range requests share the one background claim, still running.
+        expect(startDownload).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not read a local-only pack file that is not stored from disk', async () => {
+        const { service, webtorrent, storage, claim, startDownload, movie } = setup(
+          Uint8Array.of(0b10000000)
+        );
+        // Completed with the first piece's file only (episode A): piece 1 (episode B) is missing.
+        storage.localOnly = true;
+        const readPiece = jest.fn(async () => Buffer.from('bbbb'));
+        mocked(EncryptedFileReader).mockImplementationOnce(
+          () => ({ readPiece, close: jest.fn().mockResolvedValue(undefined) }) as never
+        );
+        let state: 'pending' | 'opened' | 'failed' = 'pending';
+        const response = service.streamFile(movie, 'bytes=4-7');
+        response.then(
+          () => (state = 'opened'),
+          () => (state = 'failed')
+        );
+        await new Promise(resolve => setTimeout(resolve, 50));
+        // Waits for the claim instead of reading piece 1 from disk
+        expect(state).toBe('pending');
+        expect(readPiece).not.toHaveBeenCalled();
+        expect(startDownload).toHaveBeenCalledTimes(1);
+
+        // The claim attaches the torrent, which has piece 1: only now is it read
+        const torrent = Object.assign(new EventEmitter(), {
+          path: storage.location,
+          pieces: new Array(2),
+          bitfield: { get: () => true },
+          destroyed: false,
+          ready: true,
+          _select: jest.fn(),
+          _deselect: jest.fn(),
+          critical: jest.fn(),
+        }) as unknown as Torrent;
+        webtorrent.torrents = [torrent];
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent,
+          storage,
+          layout,
+          startTime: new Date(),
+        });
+        expect(Buffer.from(await (await response).arrayBuffer()).toString()).toBe('bbbb');
+        expect(readPiece).toHaveBeenCalledWith(1);
+      });
+
+      it('lets a new open retry a claim that failed', async () => {
+        const { service, startDownload, movie } = setup(Uint8Array.of(0b10000000));
+        startDownload.mockRejectedValue(
+          new ErrorWithStatus('Timeout adding download', 'add_torrent_timeout')
+        );
+        // Piece 1 is missing: each open waits for its claim
+        await expect(service.streamFile(movie, 'bytes=4-7')).rejects.toThrow('Timeout adding');
+        await expect(service.streamFile(movie, 'bytes=4-7')).rejects.toThrow('Timeout adding');
+        expect(startDownload).toHaveBeenCalledTimes(2);
+      });
+
+      it('reports a failed claim to the read waiting on it, however old the claim is', async () => {
+        const { service, startDownload, movie } = setup(Uint8Array.of(0b10000000));
+        let fail!: (error: Error) => void;
+        startDownload.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+        // Any claim made after this one would wait forever
+        startDownload.mockReturnValue(new Promise(() => undefined));
+        const response = await service.streamFile(movie);
+        const body = response.arrayBuffer();
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+        try {
+          // Past the age a claim is renewed at, it fails
+          fail(new ErrorWithStatus('Timeout adding download', 'add_torrent_timeout'));
+          await expect(body).rejects.toThrow('Timeout adding');
+          expect(startDownload).toHaveBeenCalledTimes(1);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it('refuses a stream starting on a missing piece while fenced with nothing attached', async () => {
+        const { service, mockStorageService, storage, claim, movie } = setup(
+          Uint8Array.of(0b10000000)
+        );
+        await service.setNetworkAllowed(false);
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent: null,
+          storage,
+          layout,
+          startTime: new Date(),
+          fenced: true,
+        });
+        await expect(service.streamFile(movie, 'bytes=4-7')).rejects.toMatchObject({
+          status: 'vpn_required',
+        });
+        expect(mockStorageService.setPlaybackActive).toHaveBeenLastCalledWith(
+          storage.sourceId,
+          false
+        );
+        // A stored range still plays
+        const stored = await service.streamFile(movie, 'bytes=0-3');
+        expect((await stored.arrayBuffer()).byteLength).toBe(4);
+      });
+
+      it('claims again instead of refusing when the network came back after a fenced claim', async () => {
+        const { service, webtorrent, storage, startDownload, claim, movie } = setup(
+          Uint8Array.of(0b10000000)
+        );
+        await service.setNetworkAllowed(false);
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent: null,
+          storage,
+          layout,
+          startTime: new Date(),
+          fenced: true,
+        });
+        // Fenced while the open starts; the network is back before it decides
+        const opening = service.streamFile(movie, 'bytes=4-7');
+        await service.setNetworkAllowed(true);
+        const torrent = Object.assign(new EventEmitter(), {
+          path: storage.location,
+          pieces: new Array(2),
+          bitfield: { get: () => true },
+          destroyed: false,
+          ready: true,
+          _select: jest.fn(),
+          _deselect: jest.fn(),
+          critical: jest.fn(),
+        }) as unknown as Torrent;
+        startDownload.mockImplementation(async () => {
+          webtorrent.torrents = [torrent];
+          return { sourceId: storage.sourceId, torrent, storage, layout, startTime: new Date() };
+        });
+        expect((await (await opening).arrayBuffer()).byteLength).toBe(4);
+        expect(startDownload).toHaveBeenCalledTimes(2);
+      });
+
+      it('keeps a pending claim joinable past the delay that forgets settled ones', async () => {
+        const { service, startDownload, movie } = setup(Uint8Array.of(0b11000000));
+        jest.useFakeTimers();
+        try {
+          await (await service.streamFile(movie, 'bytes=0-3')).arrayBuffer();
+          jest.advanceTimersByTime(61_000);
+          await (await service.streamFile(movie, 'bytes=4-7')).arrayBuffer();
+          expect(startDownload).toHaveBeenCalledTimes(1);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('checks the first piece again on the record it admitted the stream with', async () => {
+        const { service, mockStorageService, storage, startDownload, movie } = setup(
+          Uint8Array.of(0b11000000)
+        );
+        // Reclaimed between the open's lookup and its admission: piece 1 is gone
+        mockStorageService.getStorageBySource
+          .mockResolvedValueOnce(storage)
+          .mockResolvedValue({ ...storage, downloadedPieces: Uint8Array.of(0b10000000) });
+        startDownload.mockRejectedValue(
+          new ErrorWithStatus('Timeout adding download', 'add_torrent_timeout')
+        );
+        await expect(service.streamFile(movie, 'bytes=4-7')).rejects.toThrow('Timeout adding');
+        // Counted, then released when the claim failed
+        expect(mockStorageService.setPlaybackActive).toHaveBeenCalledWith(storage.sourceId, true);
+        expect(mockStorageService.setPlaybackActive).toHaveBeenLastCalledWith(
+          storage.sourceId,
+          false
+        );
+      });
+
+      it('waits at a missing piece until the background claim attaches the torrent', async () => {
+        const { service, webtorrent, storage, claim, movie } = setup(Uint8Array.of(0b10000000));
+        const response = await service.streamFile(movie);
+        let finished = false;
+        const body = response.arrayBuffer().then(bytes => {
+          finished = true;
+          return bytes;
+        });
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(finished).toBe(false);
+        let verified = false;
+        const torrent = Object.assign(new EventEmitter(), {
+          path: storage.location,
+          pieces: new Array(2),
+          bitfield: { get: (piece: number) => piece === 0 || verified },
+          destroyed: false,
+          ready: true,
+          _select: jest.fn(),
+          _deselect: jest.fn(),
+          critical: jest.fn(),
+        }) as unknown as Torrent;
+        webtorrent.torrents = [torrent];
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent,
+          storage,
+          layout,
+          startTime: new Date(),
+        });
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(torrent.critical).toHaveBeenCalledWith(1, 1);
+        verified = true;
+        torrent.emit('verified', 1);
+        expect((await body).byteLength).toBe(8);
+      });
+
+      it('claims again once the network is back when it ran fenced', async () => {
+        const { service, storage, startDownload, claim, movie } = setup(Uint8Array.of(0b10000000));
+        await service.setNetworkAllowed(false);
+        claim.resolve({
+          sourceId: storage.sourceId,
+          torrent: null,
+          storage,
+          layout,
+          startTime: new Date(),
+          fenced: true,
+        });
+        const response = await service.streamFile(movie);
+        const reading = response.body!.getReader();
+        await reading.read();
+        expect(startDownload).toHaveBeenCalledTimes(1);
+        await service.setNetworkAllowed(true);
+        await new Promise(resolve => setTimeout(resolve, 1_100));
+        expect(startDownload).toHaveBeenCalledTimes(2);
+        await reading.cancel();
+      });
+    });
+
     it('sizes readahead to 90 seconds of average bitrate, within its bounds', () => {
       const MiB = 1024 * 1024;
       // 14.5 GB over 2h25: ~150 MB for 90 s, in 16 MiB pieces.
@@ -1696,6 +2276,7 @@ describe('DownloadService', () => {
         pieces: new Array(3),
         bitfield: { get: () => true },
         destroyed: false,
+        ready: true,
         ...streamSelection,
       }) as unknown as Torrent;
       webtorrent.torrents = [torrent];
@@ -1709,6 +2290,8 @@ describe('DownloadService', () => {
       mockStorageService.withSourceLock.mockImplementation(async (_id, operation) => operation());
       mockStorageService.setPlaybackActive.mockResolvedValue(true);
 
+      // Never stored before: the open claims first, then counts the stream on the new record.
+      mockStorageService.getStorageBySource.mockResolvedValueOnce(null).mockResolvedValue(storage);
       const response = await service.streamFile(
         { ...target({ id: storage.sourceId, size: 3 * MiB }), durationSeconds: 3_600 },
         'bytes=0-'
@@ -1755,6 +2338,7 @@ describe('DownloadService', () => {
         pieces: new Array(2),
         bitfield: { get: () => true },
         destroyed: false,
+        ready: true,
         ...streamSelection,
       }) as unknown as Torrent;
       webtorrent.torrents = [torrent];
@@ -1862,6 +2446,177 @@ describe('DownloadService', () => {
       );
     });
 
+    describe('sparse warmup reservation', () => {
+      const MB = 1024 * 1024;
+      const GB = 1024 * MB;
+      const reserve = async (before: number) => {
+        const { service, configService, mockStorageService } = setupTest();
+        configService.set('STORAGE_PAD_FILE_SIZES', true);
+        mockStorageService.getAllocationMode.mockReturnValue('sparse');
+        const layout = {
+          pieceLength: MB,
+          encryptionVersion: 2,
+          files: [
+            { path: 'extras.mkv', offset: 0, length: before },
+            { path: 'movie.mkv', offset: before, length: 4 * GB },
+          ],
+        } as EncryptedStorageLayout;
+        const lifecycle = (service as unknown as Record<string, unknown>).lifecycle as {
+          getSelectedFilesReservation(...args: unknown[]): Promise<{ bytes: number }>;
+        };
+        const { bytes } = await lifecycle.getSelectedFilesReservation(
+          target({ id: 12, size: before + 4 * GB }),
+          'movie.mkv',
+          { kind: 'warmup', ownerKey: 'lease-a', rangeEnd: 32 * MB },
+          { reservedBytes: 32 * MB },
+          null,
+          layout
+        );
+        return bytes;
+      };
+
+      it('reserves the padding of a neighbour its first piece opens', async () => {
+        // The shared first piece opens extras.mkv, padded to 32.5 GiB on opening
+        const shared = await reserve(32 * GB + 1);
+        const aligned = await reserve(32 * GB);
+        expect(shared - aligned).toBeGreaterThanOrEqual(512 * MB - 1);
+        expect(aligned).toBeLessThan(GB);
+      });
+
+      it("counts another claimed file once, not again as the warmed file's data", async () => {
+        const { service, mockStorageService } = setupTest();
+        mockStorageService.getAllocationMode.mockReturnValue('sparse');
+        // extras.mkv (2 GiB, pieces 0-2047) is claimed and fully written
+        mockStorageService.getLiveClaims.mockResolvedValue([
+          { path: 'extras.mkv', kind: 'watched', ownerKey: 'user:1' },
+        ] as never);
+        const downloadedPieces = new Uint8Array(1024 + 512);
+        downloadedPieces.fill(0xff, 0, 256);
+        const layout = {
+          pieceLength: MB,
+          encryptionVersion: 2,
+          files: [
+            { path: 'extras.mkv', offset: 0, length: 2 * GB },
+            { path: 'movie.mkv', offset: 2 * GB, length: 4 * GB },
+          ],
+        } as EncryptedStorageLayout;
+        const lifecycle = (service as unknown as Record<string, unknown>).lifecycle as {
+          getSelectedFilesReservation(...args: unknown[]): Promise<{ bytes: number }>;
+        };
+        const { bytes } = await lifecycle.getSelectedFilesReservation(
+          target({ id: 12, size: 6 * GB }),
+          'movie.mkv',
+          { kind: 'warmup', ownerKey: 'lease-a', rangeEnd: 32 * MB },
+          { reservedBytes: 32 * MB },
+          { allocatedBytes: 2 * GB, remuxBytes: 0, downloadedPieces } as Storage,
+          layout
+        );
+        expect(bytes).toBeLessThan(2 * GB + 64 * MB);
+      });
+
+      describe('padding on disk', () => {
+        // 4 GiB + 1 byte pads to 4 GiB + 64 MiB
+        const movie = { path: 'movie.mkv', offset: 0, length: 4 * GB + 1 };
+        const layout = {
+          pieceLength: MB,
+          encryptionVersion: 2,
+          filenameSalt: 'name-salt',
+          contentSalt: 'content-salt',
+          files: [movie],
+        } as EncryptedStorageLayout;
+        let location: string;
+        beforeEach(() => {
+          location = mkdtempSync(join(tmpdir(), 'reservation-'));
+        });
+        afterEach(() => rmSync(location, { recursive: true, force: true }));
+
+        const reserve = async (downloadedPieces: Uint8Array) => {
+          const { service, configService, mockStorageService } = setupTest();
+          configService.set('STORAGE_PAD_FILE_SIZES', true);
+          mockStorageService.getAllocationMode.mockReturnValue('sparse');
+          const lifecycle = (service as unknown as Record<string, unknown>).lifecycle as {
+            getSelectedFilesReservation(...args: unknown[]): Promise<{ bytes: number }>;
+          };
+          const { bytes } = await lifecycle.getSelectedFilesReservation(
+            target({ id: 12, size: movie.length }),
+            'movie.mkv',
+            { kind: 'warmup', ownerKey: 'lease-a', rangeEnd: 32 * MB },
+            { reservedBytes: 32 * MB },
+            { location, allocatedBytes: 0, remuxBytes: 0, downloadedPieces } as Storage,
+            layout
+          );
+          return bytes;
+        };
+        const fileOnDisk = () =>
+          storedFilePath(
+            location,
+            movie.path,
+            testConfig().getOrThrow('SOURCE_SECURITY_KEY'),
+            'name-salt'
+          );
+        const padding = paddedLength(movie.length) - movie.length;
+
+        it('finds the file where the store keeps it', () => {
+          const store = new EncryptedChunkStore(MB, {
+            path: location,
+            files: [{ ...movie }],
+            encryptionKey: testConfig().getOrThrow('SOURCE_SECURITY_KEY'),
+            encryptionVersion: 2,
+            filenameSalt: 'name-salt',
+            contentSalt: 'content-salt',
+          });
+          expect((store as unknown as { files: Array<{ path: string }> }).files[0]!.path).toBe(
+            fileOnDisk()
+          );
+        });
+
+        it('reserves the padding of a file stored while padding was off', async () => {
+          // Its first window is verified, but the file on disk stops at the data
+          writeFileSync(fileOnDisk(), '');
+          truncateSync(fileOnDisk(), 32 * MB);
+          const bytes = await reserve(new Uint8Array([0xff, 0xff, 0xff, 0xff]));
+          expect(bytes).toBeGreaterThanOrEqual(32 * MB + padding);
+        });
+
+        it('leaves out padding the file already has, even before any piece is verified', async () => {
+          writeFileSync(fileOnDisk(), '');
+          truncateSync(fileOnDisk(), paddedLength(movie.length));
+          const bytes = await reserve(new Uint8Array(0));
+          expect(bytes).toBeLessThan(padding);
+        });
+      });
+
+      it('reserves its windows on top of the unclaimed data the source already holds', async () => {
+        const { service, configService, mockStorageService } = setupTest();
+        configService.set('STORAGE_PAD_FILE_SIZES', false);
+        mockStorageService.getAllocationMode.mockReturnValue('sparse');
+        // extras.mkv (2 GiB) is written but nobody claims it; movie.mkv is empty
+        const downloadedPieces = new Uint8Array(1024 + 512);
+        downloadedPieces.fill(0xff, 0, 256);
+        const layout = {
+          pieceLength: MB,
+          encryptionVersion: 2,
+          files: [
+            { path: 'extras.mkv', offset: 0, length: 2 * GB },
+            { path: 'movie.mkv', offset: 2 * GB, length: 4 * GB },
+          ],
+        } as EncryptedStorageLayout;
+        const lifecycle = (service as unknown as Record<string, unknown>).lifecycle as {
+          getSelectedFilesReservation(...args: unknown[]): Promise<{ bytes: number }>;
+        };
+        const { bytes } = await lifecycle.getSelectedFilesReservation(
+          target({ id: 12, size: 6 * GB }),
+          'movie.mkv',
+          { kind: 'warmup', ownerKey: 'lease-a', rangeEnd: 32 * MB },
+          { reservedBytes: 32 * MB },
+          { allocatedBytes: 2 * GB, remuxBytes: 0, downloadedPieces } as Storage,
+          layout
+        );
+        expect(bytes).toBeGreaterThanOrEqual(2 * GB + 32 * MB);
+        expect(bytes).toBeLessThan(2 * GB + 64 * MB);
+      });
+    });
+
     describe('resume warmups', () => {
       const MB = 1024 * 1024;
       const setupResume = () => {
@@ -1954,7 +2709,10 @@ describe('DownloadService', () => {
         pieceLength: 4,
         select: jest.fn(),
         deselect: jest.fn(),
-      } as unknown as Torrent;
+        _select: jest.fn(),
+        _deselect: jest.fn(),
+        bitfield: { get: () => false },
+      } as unknown as Torrent & { _select: AnyMock; _deselect: AnyMock };
       (setup.service.client as unknown as { torrents: Torrent[] }).torrents = [torrent];
       const stored = createMockStorage({ sourceId: 7, location: '/tmp/test-downloads/pack' });
       setup.mockStorageService.getStorageBySource.mockImplementation(async () => stored);
@@ -1991,11 +2749,57 @@ describe('DownloadService', () => {
       ]);
       await reconcile(7);
       expect(torrent.select).toHaveBeenCalledWith(8, 8, 1);
-      expect(torrent.select).toHaveBeenCalledWith(14, 15, 1);
+      // A region of its own: a plain selection would merge with the file's at its priority.
+      expect(torrent._select).toHaveBeenCalledWith(14, 15, 2, expect.any(Function), true);
       mocked(torrent.select).mockClear();
+      torrent._select.mockClear();
       mockStorageService.getLiveClaims.mockResolvedValue([]);
       await reconcile(7);
       expect(torrent.select).not.toHaveBeenCalled();
+      expect(torrent._select).not.toHaveBeenCalled();
+      expect(torrent._deselect).toHaveBeenCalledWith(14, 15, true);
+    });
+
+    it("drops its own unfinished tail, not a reader's selection over the same pieces", async () => {
+      const { mockStorageService, files, torrent, reconcile } = setupSelection();
+      files[1].offset = 8 * 1024 * 1024;
+      files[1].length = 8 * 1024 * 1024;
+      // WebTorrent's own selection list, as `_select` and `_deselect` keep it.
+      const selections = new Selections();
+      const updated = jest.fn();
+      Object.assign(torrent, {
+        pieceLength: 1024 * 1024,
+        pieces: new Array(16),
+        _selections: selections,
+        _updateSelections: updated,
+      });
+      torrent._select.mockImplementation(
+        (from: number, to: number, priority: number, notify: () => void, stream: boolean) => {
+          selections.insert({ from, to, offset: 0, priority, notify, isStreamSelection: stream });
+          // Highest priority first, as WebTorrent keeps them: the reader's goes before the tail.
+          selections.sort(
+            (left: { priority: number }, right: { priority: number }) =>
+              right.priority - left.priority
+          );
+        }
+      );
+      torrent._deselect.mockImplementation((from: number, to: number, stream: boolean) =>
+        selections.remove({ from, to, isStreamSelection: stream })
+      );
+      mockStorageService.getLiveClaims.mockResolvedValue([
+        claim('Show.S01E02.mkv', 'warmup', 'lease', 1024 * 1024),
+      ]);
+      await reconcile(7);
+      // A player reads the index at the end: its readahead spans the tail's very pieces.
+      torrent._select(14, 15, 100, undefined, true);
+
+      mockStorageService.getLiveClaims.mockResolvedValue([]);
+      await reconcile(7);
+
+      expect(selections._items).toEqual([
+        expect.objectContaining({ from: 14, to: 15, priority: 100, isStreamSelection: true }),
+      ]);
+      expect(updated).toHaveBeenCalled();
     });
 
     it('selects a resume window with the file header and tail', async () => {
@@ -2012,7 +2816,7 @@ describe('DownloadService', () => {
 
       expect(torrent.select).toHaveBeenCalledWith(94, 103, 1);
       expect(torrent.select).toHaveBeenCalledWith(64, 67, 1);
-      expect(torrent.select).toHaveBeenCalledWith(126, 127, 1);
+      expect(torrent._select).toHaveBeenCalledWith(126, 127, 2, expect.any(Function), true);
     });
 
     it('keeps a file selected while another owner still claims it', async () => {
@@ -2100,6 +2904,52 @@ describe('DownloadService', () => {
       expect(service.client.remove).toHaveBeenCalledWith(torrent, { destroyStore: false });
       // Nothing grows it any more: it stops reserving its full size.
       expect(mockStorageService.releaseReservation).toHaveBeenCalledWith(7);
+    });
+
+    it('releases the reservation of a storage whose torrent is not loaded', async () => {
+      const { service, mockStorageService } = setupSelection();
+      const abandoned = createMockStorage({ sourceId: 9, location: '/tmp/test-downloads/old' });
+      const attached = createMockStorage({ sourceId: 7, location: '/tmp/test-downloads/pack' });
+      const playing = createMockStorage({ sourceId: 11, location: '/tmp/test-downloads/live' });
+      (
+        units(service).playback as unknown as { activeSourceCounts: Map<number, number> }
+      ).activeSourceCounts.set(11, 1);
+      mockStorageService.findReservedStorages.mockResolvedValue(
+        [abandoned, attached, playing].map(storage => ({ ...storage, contentSource: null }))
+      );
+
+      await service.sweepExpiredClaims();
+
+      // The loaded torrent (matched by its location) and the one playing keep theirs.
+      expect(mockStorageService.releaseReservation.mock.calls).toEqual([[9]]);
+    });
+
+    it('admits a viewer arriving while it saves the progress only once the torrent is off', async () => {
+      const { service, mockStorageService, torrent } = setupSelection();
+      mockStorageService.deleteClaims.mockResolvedValue([7]);
+      Object.assign(torrent, { bitfield: { buffer: new ArrayBuffer(1) } });
+      // The admission lock serializes for real here
+      const tails = new Map<number, Promise<unknown>>();
+      mockStorageService.withAdmissionLock.mockImplementation(async (id, operation) => {
+        const run = (tails.get(id) ?? Promise.resolve()).then(operation, operation);
+        tails.set(
+          id,
+          run.catch(() => undefined)
+        );
+        return run;
+      });
+      const remove = service.client.remove as unknown as { mock: { calls: unknown[] } };
+      let admitted: Promise<number> | undefined;
+      mockStorageService.updateDownloadProgress.mockImplementation(async () => {
+        // A viewer is admitted after the detach found no activity, while it saves the progress
+        admitted = mockStorageService.withAdmissionLock(7, async () => remove.mock.calls.length);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      });
+
+      await service.sweepExpiredClaims();
+
+      // It waited: its stream claims and attaches the torrent again, instead of losing it mid-read
+      expect(await admitted).toBe(1);
     });
 
     it('releases remaining shared reservations and logs detachment when one release fails', async () => {
@@ -3198,7 +4048,7 @@ describe('DownloadService', () => {
 
       // Get the delete event handler that was registered
       const deleteCall = mockStorageService.on.mock.calls.find(call => call[0] === 'delete');
-      const deleteHandler = deleteCall?.[1];
+      const deleteHandler = deleteCall?.[1] as ((storage: Storage) => unknown) | undefined;
       if (!deleteHandler) {
         throw new Error('Delete event handler not found');
       }
@@ -3226,7 +4076,7 @@ describe('DownloadService', () => {
 
       // Get the delete event handler that was registered
       const deleteCall = mockStorageService.on.mock.calls.find(call => call[0] === 'delete');
-      const deleteHandler = deleteCall?.[1];
+      const deleteHandler = deleteCall?.[1] as ((storage: Storage) => unknown) | undefined;
       if (!deleteHandler) {
         throw new Error('Delete event handler not found');
       }
@@ -3252,7 +4102,7 @@ describe('DownloadService', () => {
 
       // Get the delete event handler that was registered
       const deleteCall = mockStorageService.on.mock.calls.find(call => call[0] === 'delete');
-      const deleteHandler = deleteCall?.[1];
+      const deleteHandler = deleteCall?.[1] as ((storage: Storage) => unknown) | undefined;
       if (!deleteHandler) {
         throw new Error('Delete event handler not found');
       }
@@ -3312,6 +4162,7 @@ describe('DownloadService', () => {
         )
         .mockRejectedValue(error);
       (service.client as unknown as { ready: boolean }).ready = true;
+      mockStorageService.setPlaybackActive.mockResolvedValue(true);
 
       await expect(service.streamFile(target(source))).rejects.toBe(error);
     });

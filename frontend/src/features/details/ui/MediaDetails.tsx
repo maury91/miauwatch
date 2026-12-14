@@ -58,7 +58,11 @@ import {
   detailsNavigationActions,
   selectDetailsNavigationForMedia,
 } from '@store/slices/detailsNavigation';
-import { selectPushedAvailability, selectSourceAvailability } from '@store/slices/realtime';
+import {
+  selectPushedAvailability,
+  selectServerNetworkProtected,
+  selectSourceAvailability,
+} from '@store/slices/realtime';
 import type { RootState } from '@store/store';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
@@ -85,6 +89,7 @@ import ThumbUpOutlineIcon from '~icons/mdi/thumb-up-outline';
 interface MediaDetailsProps {
   media: MediaDto;
   onWatch: (playable: PlayableRef) => void;
+  onEpisodeFocus?: (episode: Extract<PlayableRef, { kind: 'episode' }> | null) => void;
   onBack: () => void;
   preparation?: PreloadPreparationSnapshot | null;
 }
@@ -171,7 +176,13 @@ export function MediaDetails(props: MediaDetailsProps) {
   );
 }
 
-function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDetailsProps) {
+function DetailsScreen({
+  media,
+  onBack,
+  onWatch,
+  onEpisodeFocus,
+  preparation = null,
+}: MediaDetailsProps) {
   const t = useT();
   const dispatch = useDispatch();
   const [ensureBackdropFocus] = useEnsureBackdropFocusMutation();
@@ -225,6 +236,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
     availabilityRequest.originalArgs?.kind === 'movie' &&
     availabilityRequest.originalArgs.mediaId === media.mediaId;
   const notifyRequested = notifyRequestedHere && availabilityRequest.isSuccess;
+  const serverNetworkProtected = useSelector(selectServerNetworkProtected);
   const pushedEpisodeAvailability = useSelector(selectPushedAvailability);
   const show = useGetShowQuery(media._type === 'tvshow' ? media.mediaId : skipToken);
   const showDetails = show.data;
@@ -470,6 +482,34 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
   // The focused episode is remembered for coming back from the player, highlights its season,
   // and near the end of the loaded ones loads the next season
   const focusedEpisode = parseEpisodeNavId(useActiveIdWithin(EPISODES_GROUP));
+  const season = activeSeasonNumber ?? initialSeason;
+  const opening = season === undefined ? undefined : loadedSeasons[season];
+  const candidate = focusedEpisode ?? selectedEpisode;
+  const warmSeason = candidate?.seasonNumber ?? season;
+  const warmEpisode =
+    candidate?.episodeNumber ??
+    (opening && !progress.isLoading ? targetEpisodeForSeason(opening)?.episodeNumber : undefined);
+  useEffect(() => {
+    if (
+      !onEpisodeFocus ||
+      media._type !== 'tvshow' ||
+      warmSeason === undefined ||
+      warmEpisode === undefined
+    )
+      return;
+    const timer = window.setTimeout(
+      () =>
+        onEpisodeFocus({
+          kind: 'episode',
+          showMediaId: media.mediaId,
+          seasonNumber: warmSeason,
+          episodeNumber: warmEpisode,
+        }),
+      300
+    );
+    return () => window.clearTimeout(timer);
+  }, [media._type, media.mediaId, warmSeason, warmEpisode, onEpisodeFocus]);
+  useEffect(() => () => onEpisodeFocus?.(null), [onEpisodeFocus, media.mediaId]);
   const focusedSeasonNumber = focusedEpisode?.seasonNumber;
   const focusedEpisodeNumber = focusedEpisode?.episodeNumber;
   useEffect(() => {
@@ -602,6 +642,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
                 mode="details"
                 preparation={preparation}
                 availability={movieAvailability}
+                serverOffline={!serverNetworkProtected}
               />
             )}
           </div>
@@ -742,7 +783,7 @@ function DetailsScreen({ media, onBack, onWatch, preparation = null }: MediaDeta
         initialId={media._type === 'movie' ? NAV.watch : NAV.info}
       >
         <div className={styles.rail}>
-          <NavRail label={t('details.rail')} navId={NAV.rail}>
+          <NavRail label={t('details.rail')} navId={NAV.rail} expandOnFocus={false}>
             <NavItem
               navId={NAV.back}
               icon={<ArrowLeftIcon />}

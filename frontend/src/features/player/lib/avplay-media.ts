@@ -1,5 +1,7 @@
 import type { PlaybackPreferences } from '@features/player/api/playback.api';
 
+import { takePrebuffer } from './tv-prebuffer';
+
 import type { AVPlay, AVPlayListeners, TrackInfo } from '@/types/tizen';
 
 /**
@@ -171,7 +173,14 @@ const EARLY_END_SHARE = 0.9;
 class AvplayAudioTrack {
   private selected = false;
 
-  constructor(private readonly select: () => boolean) {}
+  /**
+   * @param language What the file tags the track with (`jpn`, `eng`), as a `<video>` element's
+   * `AudioTrack.language`; empty when untagged.
+   */
+  constructor(
+    readonly language: string,
+    private readonly select: () => boolean
+  ) {}
 
   get enabled(): boolean {
     return this.selected;
@@ -180,11 +189,6 @@ class AvplayAudioTrack {
   set enabled(value: boolean) {
     if (!value) this.selected = false;
     else if (!this.selected) this.selected = this.select();
-  }
-
-  /** The selection did not happen after all: enabling the track tries it again. */
-  reset(): void {
-    this.selected = false;
   }
 }
 
@@ -206,21 +210,32 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   private length = Number.NaN;
   private isPaused = true;
   private prepared = false;
+  private firstTick = true;
   private opened = false;
   private seeking = false;
   private pendingSeek: number | null = null;
   /** Where the file was opened at, until it has prepared. */
   private startedAt: number | null = null;
-  /** An audio track chosen while paused, selected when playback starts. */
+  /**
+   * An audio track AVPlay could not switch to yet (paused, or stalled while buffering), selected
+   * when playback starts or buffering ends.
+   */
   private pendingAudioTrack: { index: number; track: AvplayAudioTrack } | null = null;
   /** Seeks asked for since opening, so a late failure of the opening seek cannot undo them. */
   private seekRequests = 0;
   private lastTimeUpdate = 0;
   /** Bumped on every open and close, so callbacks of an earlier file are ignored. */
   private generation = 0;
+  /** The viewer paused since playback was last asked for (an autoplay start is not asked for). */
+  private pauseRequested = false;
+  /** The next open prepares paused despite `autoplay`: a reopen of a file the viewer paused. */
+  private reopenPaused = false;
 
-  constructor(private readonly avplay: AVPlay) {
+  private avplay: AVPlay;
+  private activationTimer?: ReturnType<typeof setTimeout>;
+  constructor(private readonly primary: AVPlay) {
     super();
+    this.avplay = primary;
   }
 
   get currentTime(): number {
@@ -277,10 +292,20 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   open(url: string, element: HTMLElement, durationSeconds?: number, startSeconds?: number): void {
     this.close();
     const generation = ++this.generation;
+    const startPaused = this.reopenPaused;
+    this.reopenPaused = false;
+    this.pauseRequested = false;
     // A detail from the stream before must not be reported for this one
     this.errorDetail = null;
     this.opened = true;
+    this.firstTick = true;
     this.parentElement = element.parentElement;
+    if (
+      this.autoplay &&
+      !startSeconds &&
+      this.activateBuffer(url, element, durationSeconds, generation)
+    )
+      return;
     try {
       this.avplay.open(url);
       this.avplay.setListener(this.listener(generation));
@@ -290,6 +315,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
       this.avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO');
       this.enable4K();
       if (isHlsPlaylist(url)) this.startQuickly();
+      performance.mark?.('playback-open');
     } catch {
       this.emit('error');
       return;
@@ -347,6 +373,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
     const prepared = (): void => {
       if (generation !== this.generation) return;
       this.prepared = true;
+      performance.mark?.('playback-prepared');
       const reported = this.avplay.getDuration() / 1000;
       const live = !(reported > 0);
       // A length short of the file's is only what is built so far (some firmware may report
@@ -379,7 +406,8 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
       if (start !== null) this.currentTime = start;
       this.startedAt = null;
       const play = (): void => {
-        if (generation === this.generation && (this.autoplay || !this.isPaused)) this.start();
+        if (generation === this.generation && ((this.autoplay && !startPaused) || !this.isPaused))
+          this.start();
       };
       // Playing before the seek lands shows where AVPlay opened first: wait for it.
       if (this.seeking) this.addEventListener('seeked', play, { once: true });
@@ -388,7 +416,82 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
     prepare();
   }
 
+  private activateBuffer(
+    url: string,
+    element: HTMLElement,
+    duration: number | undefined,
+    generation: number
+  ): boolean {
+    const listener = this.listener(generation);
+    const buffered = takePrebuffer(url, listener);
+    if (!buffered) return false;
+    this.avplay = buffered.player;
+    this.position = buffered.start;
+    this.startedAt = buffered.start;
+    const fallback = () => {
+      if (generation !== this.generation) return;
+      // Reopened as the viewer left it: paused during the handoff, it stays paused.
+      this.reopenPaused = this.pauseRequested && this.isPaused;
+      this.open(url, element, duration, buffered.start);
+    };
+    const error = listener.onerror;
+    listener.onerror = fallback;
+    const tick = listener.oncurrentplaytime;
+    listener.oncurrentplaytime = ms => {
+      if (generation !== this.generation) return;
+      // In PREBUFFER_MODE even a prepared player stays IDLE until play. Metadata
+      // and track selection become available once its clock starts.
+      clearTimeout(this.activationTimer);
+      listener.onerror = error;
+      listener.oncurrentplaytime = tick;
+      this.prepared = true;
+      this.length = duration ?? 0;
+      try {
+        this.length = this.avplay.getDuration() / 1000 || this.length;
+      } catch {
+        /* use probe duration */
+      }
+      this.audioTracks = this.readAudioTracks();
+      this.emit('durationchange');
+      this.emit('loadedmetadata');
+      this.emit('loadeddata');
+      this.emit('canplay');
+      const pending = this.pendingSeek;
+      this.pendingSeek = null;
+      if (pending !== null && !this.seeking) this.currentTime = pending;
+      this.startedAt = null;
+      this.selectPendingAudioTrack();
+      if (!this.isPaused) this.emit('playing');
+      else {
+        try {
+          this.avplay.pause();
+        } catch {
+          this.isPaused = false;
+          this.emit('playing');
+        }
+      }
+      tick?.(ms);
+    };
+    this.emit('loadstart');
+    this.activationTimer = setTimeout(fallback, 8000);
+    buffered.whenReady(() => {
+      if (generation !== this.generation) return;
+      clearTimeout(this.activationTimer);
+      this.activationTimer = setTimeout(fallback, 3000);
+      try {
+        performance.mark?.('playback-prebuffer-play');
+        this.isPaused = false;
+        this.avplay.play();
+        this.emit('play');
+      } catch {
+        fallback();
+      }
+    });
+    return true;
+  }
+
   play(): Promise<void> {
+    this.pauseRequested = false;
     if (this.isPaused) {
       this.isPaused = false;
       this.emit('play');
@@ -404,6 +507,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
 
   pause(): void {
     if (this.isPaused) return;
+    this.pauseRequested = true;
     if (this.prepared) {
       try {
         this.avplay.pause();
@@ -442,6 +546,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   }
 
   close(): void {
+    clearTimeout(this.activationTimer);
     this.generation += 1;
     if (!this.opened) return;
     this.opened = false;
@@ -464,6 +569,7 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
     } catch {
       // Already closed
     }
+    this.avplay = this.primary;
     this.emit('emptied');
   }
 
@@ -476,22 +582,29 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
 
   private start(): void {
     this.avplay.play();
-    const audioTrack = this.pendingAudioTrack;
-    this.pendingAudioTrack = null;
-    // Turned off again while paused: nothing is left to select.
-    if (audioTrack !== null && audioTrack.track.enabled) {
-      try {
-        this.avplay.setSelectTrack('AUDIO', audioTrack.index);
-      } catch {
-        // AVPlay kept its track: the one asked for is not selected, and can be asked for again
-        audioTrack.track.reset();
-      }
-    }
+    this.selectPendingAudioTrack();
     if (this.isPaused) {
       this.isPaused = false;
       this.emit('play');
     }
     this.emit('playing');
+  }
+
+  /** Switch to the audio track AVPlay refused earlier; kept for the next try if it refuses again. */
+  private selectPendingAudioTrack(): void {
+    const audioTrack = this.pendingAudioTrack;
+    if (audioTrack === null) return;
+    // Turned off again meanwhile: nothing is left to select.
+    if (!audioTrack.track.enabled) {
+      this.pendingAudioTrack = null;
+      return;
+    }
+    try {
+      this.avplay.setSelectTrack('AUDIO', audioTrack.index);
+      this.pendingAudioTrack = null;
+    } catch {
+      // Still refused: tried again when buffering ends or playback starts
+    }
   }
 
   private emit(type: string): void {
@@ -505,11 +618,17 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
         if (current()) this.emit('waiting');
       },
       onbufferingcomplete: () => {
-        if (current() && !this.isPaused) this.emit('playing');
+        if (!current()) return;
+        this.selectPendingAudioTrack();
+        if (!this.isPaused) this.emit('playing');
       },
       oncurrentplaytime: (milliseconds: number) => {
         // While seeking AVPlay still reports the old position
         if (!current() || this.seeking) return;
+        if (this.firstTick && milliseconds > 0) {
+          this.firstTick = false;
+          performance.mark?.('playback-first-tick');
+        }
         this.position = milliseconds / 1000;
         const now = Date.now();
         if (now - this.lastTimeUpdate < TIME_UPDATE_INTERVAL_MS) return;
@@ -566,8 +685,8 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
   /**
    * Play a TV version once a second is buffered, before and after a seek. By default AVPlay waits
    * for three of its 6-second segments (about 15 MB) first: on Tizen 5.5, over a link that brings
-   * a segment in 1.5 s, this took the start plus a seek from 6.8 s to 3 s. Only for HLS, whose
-   * segments are already stored: a torrent stream needs the default margin against starving.
+   * a segment in 1.5 s, this took the start plus a seek from 6.8 s to 3 s. Direct files use Samsung's
+   * default buffering, which started fastest in tests on Tizen 5.5.
    */
   private startQuickly(): void {
     try {
@@ -602,14 +721,14 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
         .getTotalTrackInfo()
         .filter((track: TrackInfo) => track.type === 'AUDIO')
         .map((track: TrackInfo) => {
-          const wrapper: AvplayAudioTrack = new AvplayAudioTrack(() => {
+          const wrapper: AvplayAudioTrack = new AvplayAudioTrack(trackLanguage(track), () => {
             try {
               this.avplay.setSelectTrack('AUDIO', track.index);
               this.pendingAudioTrack = null;
               return true;
             } catch {
-              // AVPlay switches audio only while playing: a paused player switches on play.
-              if (!this.isPaused) return false;
+              // AVPlay switches audio only while playing, and refuses while it buffers (a late
+              // probe's default track often comes then): it switches on play or once buffered.
               this.pendingAudioTrack = { index: track.index, track: wrapper };
               return true;
             }
@@ -619,5 +738,17 @@ export class AvplayMedia extends EventTarget implements PlayerMedia {
     } catch {
       return [];
     }
+  }
+}
+
+/** An AVPlay track's language tag, from its `extra_info` JSON (`{"language":"jpn",…}`). */
+function trackLanguage(track: TrackInfo): string {
+  try {
+    const info: unknown = JSON.parse(track.extra_info);
+    const language =
+      info && typeof info === 'object' && 'language' in info ? info.language : undefined;
+    return typeof language === 'string' ? language.trim() : '';
+  } catch {
+    return '';
   }
 }

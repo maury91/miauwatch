@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   realtimeActions,
   realtimeSlice,
+  selectPlaybackAudioFound,
   selectPlaybackDelivered,
   selectPlaybackDelivery,
+  selectServerNetworkProtected,
+  selectServerNetworkStatus,
   selectSourceAttempt,
   selectSourceAvailability,
 } from './realtime';
@@ -55,10 +58,12 @@ describe('realtime state', () => {
       preparationByMediaId: {},
       playbackDeliveries: {},
       playbackDelivered: {},
+      playbackAudioFound: {},
       playbackPieces: {},
       playbackStages: {},
       availabilityByPlayable: {},
       sourceAttempts: {},
+      serverNetworkProtected: null,
     });
   });
 
@@ -91,6 +96,22 @@ describe('realtime state', () => {
     expect(selectSourceAttempt(episode)({ realtime: state })).toBeNull();
   });
 
+  it('tracks whether the server can reach peers, connected until told otherwise', () => {
+    let state = realtimeSlice.reducer(undefined, { type: 'init' });
+    expect(selectServerNetworkProtected({ realtime: state })).toBe(true);
+    expect(selectServerNetworkStatus({ realtime: state })).toBeNull();
+    state = realtimeSlice.reducer(state, realtimeActions.serverNetworkChanged(false));
+    expect(selectServerNetworkProtected({ realtime: state })).toBe(false);
+    expect(selectServerNetworkStatus({ realtime: state })).toBe(false);
+  });
+
+  it('keeps the confirmed server connection across a session reset', () => {
+    let state = realtimeSlice.reducer(undefined, { type: 'init' });
+    state = realtimeSlice.reducer(state, realtimeActions.serverNetworkChanged(false));
+    state = realtimeSlice.reducer(state, realtimeActions.resetRealtimeState());
+    expect(selectServerNetworkStatus({ realtime: state })).toBe(false);
+  });
+
   it('keeps a playback delivery when a recreate follows it', () => {
     const delivery = {
       type: 'delivery' as const,
@@ -117,6 +138,25 @@ describe('realtime state', () => {
     const root = { realtime: state };
     expect(selectPlaybackDelivery('playback-1')(root)?.type).toBe('recreate');
     expect(selectPlaybackDelivered('playback-1')(root)).toEqual(delivery);
+  });
+
+  it('keeps an audio offer apart from the probe result it follows', () => {
+    let state = realtimeSlice.reducer(undefined, { type: '@@test/init' });
+    for (const update of [
+      { type: 'unprobed' as const },
+      { type: 'audio-found' as const, sourceId: 7, language: 'en' },
+    ])
+      state = realtimeSlice.reducer(
+        state,
+        realtimeActions.playbackDeliveryReceived({
+          type: 'playback-delivery',
+          playbackId: 'playback-1',
+          update,
+        })
+      );
+    const root = { realtime: state };
+    expect(selectPlaybackDelivery('playback-1')(root)?.type).toBe('unprobed');
+    expect(selectPlaybackAudioFound('playback-1')(root)).toEqual({ sourceId: 7, language: 'en' });
   });
 
   it('keeps the state unchanged when the backend repeats a status', () => {

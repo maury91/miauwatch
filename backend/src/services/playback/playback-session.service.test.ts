@@ -1,9 +1,16 @@
+import { logger } from '@logger';
 import { Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
 import type { Database } from '@database/database';
 
 import { AudioConversionRequiredError, AudioPlaybackError } from './audio-playback.service';
+import { ClamAvUnavailableError } from './clamav.service';
 import { PlaybackSessionService, PlaybackUnavailableError } from './playback-session.service';
+import {
+  WatchOnceRejectedError,
+  WatchOnceSizeRejectedError,
+  WatchOnceTimeoutError,
+} from './watch-once.service';
 
 const movie = <T>(source: T) => ({ source, filePath: 'movie.mkv', matchKind: 'movie' as const });
 
@@ -326,6 +333,7 @@ describe('PlaybackSessionService', () => {
         lastDeliveryAt: null as number | null,
         fileLength: 3_600 * 500 * 1024,
         readFraction: null as number | null,
+        networkProtected: true,
       };
       const backup = { id: 2 };
       const preparation = {
@@ -414,6 +422,81 @@ describe('PlaybackSessionService', () => {
       ]);
     });
 
+    it('looks up a file shared by two viewers once per cycle and judges each viewer', async () => {
+      const { service, preparation, downloads, start, tick } = setupMonitor();
+      const first = await start();
+      const second = await service.create(
+        'other-user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false }
+      );
+      downloads.getPlaybackHealth.mockClear();
+
+      await tick(2_000);
+
+      expect(downloads.getPlaybackHealth.mock.calls).toEqual([[1, 'movie.mkv']]);
+      // Both starving viewers get their own backup.
+      for (const session of [first, second])
+        expect(downloads.warmSource).toHaveBeenCalledWith(
+          movie({ id: 2 }),
+          1024,
+          `hedge:${session?.playbackId}`,
+          0
+        );
+      expect(preparation.prepare).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ resolveOnly: true })
+      );
+    });
+
+    it('does not judge a session that failed over while its health was looked up', async () => {
+      const { service, health, preparation, downloads, sourceHealth, start } = setupMonitor();
+      await start();
+      let answer: (value: typeof health) => void = () => undefined;
+      downloads.getPlaybackHealth.mockImplementationOnce(
+        () => new Promise<typeof health>(resolve => (answer = resolve))
+      );
+      jest.setSystemTime(Date.now() + 2_000);
+
+      const checking = service.checkHealth();
+      const failOver = (sourceHealth.onFailed.mock.calls[0] as unknown[])[0] as (
+        id: number
+      ) => void;
+      failOver(1);
+      answer({ ...health });
+      await checking;
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(service.livePlaybacks()).toEqual([]);
+      expect(downloads.warmSource).not.toHaveBeenCalled();
+      expect(preparation.prepare).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ resolveOnly: true })
+      );
+    });
+
+    it('does not judge a session that expired while its health was looked up', async () => {
+      const { service, health, preparation, downloads, start } = setupMonitor();
+      await start();
+      let answer: (value: typeof health) => void = () => undefined;
+      downloads.getPlaybackHealth.mockImplementationOnce(
+        () => new Promise<typeof health>(resolve => (answer = resolve))
+      );
+      jest.setSystemTime(Date.now() + 2_000);
+
+      const checking = service.checkHealth();
+      jest.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+      answer({ ...health });
+      await checking;
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(downloads.warmSource).not.toHaveBeenCalled();
+      expect(preparation.prepare).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ resolveOnly: true })
+      );
+    });
+
     it('keeps sampling after an interval check rejects', async () => {
       const { service, downloads, start } = setupMonitor();
       await start();
@@ -442,6 +525,61 @@ describe('PlaybackSessionService', () => {
         0
       );
       expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+    });
+
+    it('does not judge a deferred session nobody streams yet', async () => {
+      const { service, health, preparation, downloads, sourceHealth, tick } = setupMonitor();
+      health.streaming = false;
+      health.hasMetadata = false;
+      await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { deferDownload: true }
+      );
+      await tick(2_000);
+      await tick(30_000);
+
+      expect(downloads.warmSource).not.toHaveBeenCalled();
+      expect(preparation.prepare).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ resolveOnly: true })
+      );
+      expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+    });
+
+    it('judges a deferred session from the moment its stream is asked for', async () => {
+      const { service, health, downloads, tick } = setupMonitor();
+      health.streaming = false;
+      health.hasMetadata = false;
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { deferDownload: true }
+      );
+      await tick(2_000);
+      expect(downloads.warmSource).not.toHaveBeenCalled();
+
+      // Its stream waits for the file list: the viewer is waiting on it now.
+      service.noteStreamRequested(session!.streamingKey);
+      await tick(2_000);
+
+      expect(downloads.warmSource).toHaveBeenCalled();
+    });
+
+    it('judges a deferred session once its stream opens', async () => {
+      const { service, health, downloads, tick } = setupMonitor();
+      health.hasMetadata = false;
+      await service.create(
+        'user',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { deferDownload: true }
+      );
+      await tick(2_000);
+
+      expect(downloads.warmSource).toHaveBeenCalled();
     });
 
     it('warms the backup where the viewer is reading', async () => {
@@ -478,6 +616,37 @@ describe('PlaybackSessionService', () => {
       expect(sourceHealth.markFailed).not.toHaveBeenCalled();
       // Starving from the moment it opened is still judged, after the grace period.
       for (let second = 0; second < 12; second++) await tick(1_000);
+      expect(sourceHealth.markFailed).toHaveBeenCalledWith(1);
+    });
+
+    it('does not report a source while the engine is fenced off the network', async () => {
+      const { health, sourceHealth, start, tick } = setupMonitor();
+      await start();
+      health.networkProtected = false;
+      for (let second = 0; second < 60; second++) await tick(1_000);
+      expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+      // Back online: starving is judged again, from the moment the connection returned.
+      health.networkProtected = true;
+      for (let second = 0; second < 9; second++) await tick(1_000);
+      expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+      for (let second = 0; second < 3; second++) await tick(1_000);
+      expect(sourceHealth.markFailed).toHaveBeenCalledWith(1);
+    });
+
+    it('does not count a stall during a network outage against a playing source', async () => {
+      const { health, sourceHealth, start, tick, play } = setupMonitor();
+      await start();
+      await play(30);
+      // The read blocks when the engine loses its connection, and stays blocked through it.
+      health.blockedSince = Date.now();
+      health.lastDeliveryAt = Date.now();
+      health.downloadSpeed = 0;
+      health.networkProtected = false;
+      for (let second = 0; second < 60; second++) await tick(1_000);
+      health.networkProtected = true;
+      await tick(1_000);
+      expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+      for (let second = 0; second < 30; second++) await tick(1_000);
       expect(sourceHealth.markFailed).toHaveBeenCalledWith(1);
     });
 
@@ -748,6 +917,8 @@ describe('PlaybackSessionService', () => {
       slowProgress?: boolean;
       /** Source 2 plays as it is, when source 1 is avoided. */
       alternative?: boolean;
+      /** Another admission of the viewer's is verifying source 1 for watch-once. */
+      ownerInFlight?: boolean;
       /** The file has a TV version this TV plays (built or being built). */
       usable?: boolean;
       /** Source 2's file cannot be resolved; source 3 plays as it is. */
@@ -835,6 +1006,11 @@ describe('PlaybackSessionService', () => {
         } as never,
         remux: remux as never,
         downloads: downloads as never,
+        watchOnce: {
+          ownerInFlight: jest.fn(
+            (sourceId: number) => sourceId === 1 && (remuxState.ownerInFlight ?? false)
+          ),
+        } as never,
         progress: {
           findByKey: jest.fn(async () => {
             if (remuxState.slowProgress) await new Promise<void>(resolve => lookups.push(resolve));
@@ -995,6 +1171,14 @@ describe('PlaybackSessionService', () => {
       // The release that needed conversion is no longer kept for this viewer.
       expect(downloads.releaseClaims).toHaveBeenCalledWith(1, expect.any(String), 'watched');
       expect(downloads.releaseClaims).not.toHaveBeenCalledWith(2, expect.anything(), 'watched');
+    });
+
+    it('keeps the release it leaves while another admission of the viewer is verifying it', async () => {
+      const { create, downloads } = setupTest({ alternative: true, ownerInFlight: true });
+      const session = await create();
+      expect(session?.source.id).toBe(2);
+      // That admission's claim is the same one: it goes once that admission settles.
+      expect(downloads.releaseClaims).not.toHaveBeenCalledWith(1, expect.anything(), 'watched');
     });
 
     it('waits for the old watched claim to release before warming a replacement in a one-source cache', async () => {
@@ -1276,6 +1460,104 @@ describe('PlaybackSessionService', () => {
       expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 2 }));
     });
 
+    it('plays a prefetched source as settled ahead, without searching again', async () => {
+      const { service, create, preparation } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      // As the stream the prefetch followed stored them, in another order.
+      service.notePrefetched('user', 'm:7', 1, undefined, {
+        decodesHevc: true,
+        avoidAudioConversion: true,
+        allowHevc: true,
+        quality: 'auto',
+      });
+      const session = await create();
+      expect(session?.source.id).toBe(1);
+      expect(session?.delivery?.mode).toBe('audio-transcode');
+      expect(preparation.prepare).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks again for a prefetched source settled for a client that plays something else', async () => {
+      const { service, create, grants } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      // Settled for a client that converts no audio: this one avoids converting it.
+      service.notePrefetched('user', 'm:7', 1, undefined, {
+        quality: 'auto',
+        allowHevc: true,
+        decodesHevc: true,
+      });
+      expect((await create())?.source.id).toBe(2);
+      // The download is still where the session looks first.
+      expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 2 }));
+    });
+
+    it('still looks for a stand-in for a prefetched source it was not settled for', async () => {
+      const { service, create } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      service.notePrefetched('user', 'm:7', 1);
+      expect((await create())?.source.id).toBe(2);
+    });
+
+    it('finds the stand-in ahead for a file prepared ahead, and none for one that plays as it is', async () => {
+      const { service } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      const preferences = { quality: 'auto' as const, allowHevc: true, avoidAudioConversion: true };
+      const playable = { kind: 'movie' as const, mediaId: 7 };
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 1 }) as never, preferences)
+      ).resolves.toEqual(expect.objectContaining({ sourceId: 2 }));
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 2 }) as never, preferences)
+      ).resolves.toBeNull();
+    });
+
+    it('tells a stand-in search ahead that could not finish from one that found none', async () => {
+      const { service, preparation } = setupTest({ 1: { mode: 'audio-transcode' } });
+      const preferences = { quality: 'auto' as const, allowHevc: true, avoidAudioConversion: true };
+      const playable = { kind: 'movie' as const, mediaId: 7 };
+      // Every other source looked at: none plays as it is.
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 1 }) as never, preferences)
+      ).resolves.toBeNull();
+      preparation.prepare.mockRejectedValueOnce(new Error('lookup failed'));
+      await expect(
+        service.conversionFreeAhead(playable, movie({ id: 1 }) as never, preferences)
+      ).resolves.toEqual({ incomplete: true });
+    });
+
+    it('looks again for a prefetched source settled for languages in another order', async () => {
+      const { service, preparation } = setupTest({
+        1: { mode: 'audio-transcode' },
+        2: { mode: 'direct' },
+      });
+      const preferences = {
+        quality: 'auto' as const,
+        allowHevc: true,
+        decodesHevc: true,
+        avoidAudioConversion: true,
+      };
+      service.notePrefetched('user', 'm:7', 1, undefined, {
+        ...preferences,
+        audioLanguages: ['en', 'it'],
+      });
+      const session = await service.create(
+        'user',
+        { kind: 'movie', mediaId: 7 },
+        { ...preferences, audioLanguages: ['it', 'en'] },
+        { sessionId: 'session' }
+      );
+      // The first language ranks the sources: settled for English first, it is checked again.
+      expect(session?.source.id).toBe(2);
+      expect(preparation.prepare.mock.calls.length).toBeGreaterThan(1);
+    });
+
     it('skips other sources known to need conversion, and tries an unprobed one directly', async () => {
       const { create } = setupTest({
         1: { mode: 'audio-transcode' },
@@ -1514,5 +1796,990 @@ describe('PlaybackSessionService', () => {
     expect(audio.inspect).not.toHaveBeenCalled();
     expect(session?.delivery).toBeUndefined();
     expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 3 }));
+  });
+
+  describe('watch-once gate', () => {
+    const playable = { kind: 'movie' as const, mediaId: 1 };
+    const preferences = { quality: 'auto' as const, allowHevc: false };
+    const setup = (watchOnce: boolean, prepare: jest.Mock, avScanActive = false) => {
+      const grants = { create: jest.fn() };
+      const users = {
+        findById: jest.fn().mockResolvedValue({ watchOnce }),
+        findWatchOnceById: jest.fn().mockResolvedValue({ watchOnce }),
+      };
+      const verify = jest.fn(async (_target: { source: { id: number } }) => undefined);
+      const claim = jest.fn(async () => undefined);
+      const checkSize = jest.fn(async (_target: { source: { id: number } }) => undefined);
+      const release = jest.fn(async (_sourceId: number) => ({ status: 'removed' }));
+      const releaseClaim = jest.fn(async () => undefined);
+      const claimSettled = jest.fn();
+      const hasSiblingVideoFiles = jest.fn(async (_sourceId: number) => false);
+      const audio = { knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct' }) };
+      const service = new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => grants } as never,
+        preparation: { prepare } as never,
+        config: { getOrThrow: () => 60_000 } as never,
+        audioPlaybackService: audio as never,
+        users: users as never,
+        watchOnce: {
+          claim,
+          checkSize,
+          verify,
+          release,
+          releaseClaim,
+          claimSettled,
+          hasSiblingVideoFiles,
+          avScanActive,
+        } as never,
+      });
+      return {
+        service,
+        grants,
+        users,
+        claim,
+        checkSize,
+        verify,
+        release,
+        releaseClaim,
+        claimSettled,
+        hasSiblingVideoFiles,
+        audio,
+      };
+    };
+
+    it('waits for verification and grants the target match kind', async () => {
+      const target = { source: { id: 1 }, filePath: 'Show.mkv', matchKind: 'combined' as const };
+      const prepare = jest.fn(async () => ({ source: { id: 1 }, target, state: 'ready' }));
+      const { service, grants, users, claim, verify, release } = setup(true, prepare);
+      verify.mockImplementation(async () => {
+        expect(claim).toHaveBeenCalledWith(target, 'user:user:m:1');
+        expect(users.findWatchOnceById).toHaveBeenCalledWith('user');
+        expect(grants.create).not.toHaveBeenCalled();
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(session).not.toBeNull();
+      expect(claim).toHaveBeenCalledTimes(1);
+      expect(verify).toHaveBeenCalledWith(target);
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ watchOnce: true, matchKind: 'combined' })
+      );
+      expect(release).not.toHaveBeenCalled();
+    });
+
+    it('ends the claim window once the verified source has a grant', async () => {
+      const target = { source: { id: 1 }, filePath: 'Show.mkv', matchKind: 'combined' as const };
+      const prepare = jest.fn(async () => ({ source: { id: 1 }, target, state: 'ready' }));
+      const { service, claimSettled } = setup(true, prepare);
+
+      await service.create('user', playable, preferences);
+
+      expect(claimSettled).toHaveBeenCalledWith(target, 'user:user:m:1');
+    });
+
+    it('ends the claim window for a rejected source so the sweep can reclaim it later', async () => {
+      const rejected = movie({ id: 1 });
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: rejected, state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, verify, claimSettled } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceRejectedError('not a video');
+      });
+
+      await service.create('user', playable, preferences);
+
+      expect(claimSettled).toHaveBeenCalledWith(rejected, 'user:user:m:1');
+    });
+
+    it('keeps a rejected season pack, dropping only this claim', async () => {
+      const rejected = movie({ id: 1 });
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: rejected, state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, verify, release, releaseClaim, hasSiblingVideoFiles } = setup(true, prepare);
+      hasSiblingVideoFiles.mockResolvedValueOnce(true);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceRejectedError('not a video');
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(hasSiblingVideoFiles).toHaveBeenCalledWith(1);
+      expect(release).not.toHaveBeenCalled();
+      expect(releaseClaim).toHaveBeenCalledWith(rejected, 'user:user:m:1', expect.any(Function));
+      expect(session?.source.id).toBe(2);
+    });
+
+    it('drops the claim of an admitted source whose grant could not be created', async () => {
+      const target = movie({ id: 1 });
+      const prepare = jest.fn(async () => ({ source: { id: 1 }, target, state: 'ready' }));
+      const { service, grants, releaseClaim, claimSettled } = setup(true, prepare);
+      grants.create.mockRejectedValueOnce(new Error('database is locked'));
+
+      await expect(service.create('user', playable, preferences)).rejects.toThrow(
+        'database is locked'
+      );
+      expect(releaseClaim).toHaveBeenCalledWith(target, 'user:user:m:1', expect.any(Function));
+      expect(claimSettled).not.toHaveBeenCalled();
+    });
+
+    it('skips an oversized source without deleting storage another profile keeps', async () => {
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, grants, checkSize, verify, release, releaseClaim } = setup(true, prepare);
+      checkSize.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceSizeRejectedError('too large');
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(release).not.toHaveBeenCalled();
+      // Rejected before claiming: no claim of its own to drop, and another admission's stays.
+      expect(releaseClaim).not.toHaveBeenCalled();
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(verify).toHaveBeenCalledWith(movie({ id: 2 }));
+      expect(session?.source.id).toBe(2);
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 2, watchOnce: true })
+      );
+    });
+
+    it('drops the claim when the post-claim re-check rejects an oversized file', async () => {
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, verify, claim, release, releaseClaim } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceSizeRejectedError('too large');
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(claim).toHaveBeenCalledWith(movie({ id: 1 }), 'user:user:m:1');
+      expect(releaseClaim).toHaveBeenCalledWith(
+        movie({ id: 1 }),
+        'user:user:m:1',
+        expect.any(Function)
+      );
+      expect(release).not.toHaveBeenCalled();
+      expect(session?.source.id).toBe(2);
+    });
+
+    it('releases a rejected source, avoids it, and plays the next good source', async () => {
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, grants, verify, release, releaseClaim } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceRejectedError('not a video');
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(release).toHaveBeenCalledWith(1);
+      expect(releaseClaim).not.toHaveBeenCalled();
+      expect(prepare).toHaveBeenCalledTimes(2);
+      expect(prepare).toHaveBeenNthCalledWith(
+        2,
+        playable,
+        expect.objectContaining({ avoidSourceIds: [1] })
+      );
+      expect(session?.source.id).toBe(2);
+      expect(verify).toHaveBeenCalledTimes(2);
+      expect(grants.create).toHaveBeenCalledTimes(1);
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 2, watchOnce: true, matchKind: 'movie' })
+      );
+    });
+
+    it('deletes a malware source but keeps its claim released through storage removal', async () => {
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, verify, release, releaseClaim } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceRejectedError('Malware found in movie.mkv');
+      });
+
+      await service.create('user', playable, preferences);
+
+      expect(release).toHaveBeenCalledWith(1);
+      expect(releaseClaim).not.toHaveBeenCalled();
+    });
+
+    it.each(['cleanup_failed', 'active_playback'] as const)(
+      'drops the claim of a rejected source its removal kept (%s)',
+      async status => {
+        const prepare = jest
+          .fn()
+          .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+          .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+        const { service, verify, release, releaseClaim } = setup(true, prepare);
+        release.mockResolvedValueOnce({ status });
+        verify.mockImplementation(async (target: { source: { id: number } }) => {
+          if (target.source.id === 1) throw new WatchOnceRejectedError('not a video');
+        });
+
+        await service.create('user', playable, preferences);
+
+        expect(release).toHaveBeenCalledWith(1);
+        expect(releaseClaim).toHaveBeenCalledWith(
+          movie({ id: 1 }),
+          'user:user:m:1',
+          expect.any(Function)
+        );
+      }
+    );
+
+    it('reports not_found when every prepared source is rejected', async () => {
+      const prepare = jest.fn(
+        async (_playable: unknown, options: { avoidSourceIds?: number[] }) => {
+          const id = [1, 2, 3].find(candidate => !options.avoidSourceIds?.includes(candidate));
+          return id === undefined
+            ? { source: null, target: null, state: 'cold' }
+            : { source: { id }, target: movie({ id }), state: 'ready' };
+        }
+      );
+      const { service, grants, verify, release } = setup(true, prepare);
+      verify.mockImplementation(async () => {
+        throw new WatchOnceRejectedError('no video stream');
+      });
+
+      await expect(service.create('user', playable, preferences)).rejects.toEqual(
+        new PlaybackUnavailableError('not_found')
+      );
+
+      expect(prepare).toHaveBeenCalledTimes(3);
+      expect(release.mock.calls.map(([sourceId]) => sourceId)).toEqual([1, 2, 3]);
+      expect(grants.create).not.toHaveBeenCalled();
+    });
+
+    it('avoids a source and re-prepares when the scanner is unavailable, without releasing it', async () => {
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, grants, verify, release, releaseClaim } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new ClamAvUnavailableError('ClamAV scan timed out');
+      });
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(releaseClaim).toHaveBeenCalledWith(
+        movie({ id: 1 }),
+        'user:user:m:1',
+        expect.any(Function)
+      );
+      expect(releaseClaim).toHaveBeenCalledTimes(1);
+      expect(session?.source.id).toBe(2);
+      expect(prepare).toHaveBeenNthCalledWith(
+        2,
+        playable,
+        expect.objectContaining({ avoidSourceIds: [1] })
+      );
+      expect(verify.mock.calls.map(([target]) => target.source.id)).toEqual([1, 2]);
+      expect(release).not.toHaveBeenCalled();
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 2, watchOnce: true })
+      );
+    });
+
+    it('skips a timed-out source without deleting it, then plays the next good source', async () => {
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: { id: 1 }, target: movie({ id: 1 }), state: 'ready' })
+        .mockResolvedValueOnce({ source: { id: 2 }, target: movie({ id: 2 }), state: 'ready' });
+      const { service, grants, verify, release, releaseClaim } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 1) throw new WatchOnceTimeoutError('File download timed out.');
+      });
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+      const session = await service.create('user', playable, preferences);
+
+      expect(release).not.toHaveBeenCalled();
+      expect(releaseClaim).toHaveBeenCalledWith(
+        movie({ id: 1 }),
+        'user:user:m:1',
+        expect.any(Function)
+      );
+      expect(session?.source.id).toBe(2);
+      expect(prepare).toHaveBeenNthCalledWith(
+        2,
+        playable,
+        expect.objectContaining({ avoidSourceIds: [1] })
+      );
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 2, watchOnce: true })
+      );
+      warn.mockRestore();
+    });
+
+    it('releases the claim before rethrowing an unexpected verification failure', async () => {
+      const prepare = jest.fn(async () => ({
+        source: { id: 1 },
+        target: movie({ id: 1 }),
+        state: 'ready',
+      }));
+      const { service, verify, release, releaseClaim } = setup(true, prepare);
+      const failure = new Error('media-load unreachable');
+      verify.mockRejectedValue(failure);
+
+      await expect(service.create('user', playable, preferences)).rejects.toBe(failure);
+
+      expect(releaseClaim).toHaveBeenCalledWith(
+        movie({ id: 1 }),
+        'user:user:m:1',
+        expect.any(Function)
+      );
+      expect(release).not.toHaveBeenCalled();
+    });
+
+    it('filters oversized sources before spending attempts when the AV scan is active', async () => {
+      const prepare = jest.fn(async (_playable: unknown, _options: Record<string, unknown>) => ({
+        source: { id: 1 },
+        target: movie({ id: 1 }),
+        state: 'ready',
+      }));
+      const { service } = setup(true, prepare, true);
+
+      await service.create('user', playable, preferences);
+
+      const options = prepare.mock.calls[0][1] as unknown as {
+        acceptSource?: (source: { size: number }) => boolean;
+      };
+      expect(options.acceptSource).toBeDefined();
+      expect(options.acceptSource!({ size: 1_000 })).toBe(true);
+      expect(options.acceptSource!({ size: 2_000_000_001 })).toBe(false);
+    });
+
+    it('does not filter by size when the AV scan is off', async () => {
+      const prepare = jest.fn(async (_playable: unknown, _options: Record<string, unknown>) => ({
+        source: { id: 1 },
+        target: movie({ id: 1 }),
+        state: 'ready',
+      }));
+      const { service } = setup(true, prepare, false);
+
+      await service.create('user', playable, preferences);
+
+      const options = prepare.mock.calls[0][1] as unknown as {
+        acceptSource?: (source: { size: number }) => boolean;
+      };
+      expect(options.acceptSource).toBeUndefined();
+    });
+
+    it('reports not_found after the scanner stays unavailable, keeping every file', async () => {
+      const prepare = jest.fn(
+        async (_playable: unknown, options: { avoidSourceIds?: number[] }) => {
+          const id = [1, 2, 3].find(candidate => !options.avoidSourceIds?.includes(candidate));
+          return id === undefined
+            ? { source: null, target: null, state: 'cold' }
+            : { source: { id }, target: movie({ id }), state: 'ready' };
+        }
+      );
+      const { service, grants, verify, release, releaseClaim } = setup(true, prepare);
+      verify.mockRejectedValue(new ClamAvUnavailableError('ClamAV connection refused'));
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+      await expect(service.create('user', playable, preferences)).rejects.toEqual(
+        new PlaybackUnavailableError('not_found')
+      );
+
+      expect(prepare).toHaveBeenCalledTimes(3);
+      expect(verify.mock.calls.map(([target]) => target.source.id)).toEqual([1, 2, 3]);
+      expect(release).not.toHaveBeenCalled();
+      expect(releaseClaim).toHaveBeenCalledTimes(3);
+      expect(grants.create).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        'PlaybackSessionService',
+        expect.stringContaining('ClamAV connection refused')
+      );
+      warn.mockRestore();
+    });
+
+    it('skips the gate entirely when the user has watch-once off', async () => {
+      const prepare = jest.fn(async () => ({
+        source: { id: 1 },
+        target: movie({ id: 1 }),
+        state: 'ready',
+      }));
+      const { service, grants, verify, release } = setup(false, prepare);
+
+      await service.create('user', playable, preferences);
+
+      expect(verify).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ watchOnce: false, matchKind: 'movie' })
+      );
+    });
+
+    it('reads only the watch-once flag to decide whether to gate', async () => {
+      const prepare = jest.fn(async () => ({
+        source: { id: 1 },
+        target: movie({ id: 1 }),
+        state: 'ready',
+      }));
+      const { service, users } = setup(false, prepare);
+
+      await service.create('user', playable, preferences);
+
+      expect(users.findWatchOnceById).toHaveBeenCalledWith('user');
+      expect(users.findById).not.toHaveBeenCalled();
+    });
+
+    it('fails closed for a watch-once session whose file is not resolved', async () => {
+      const prepare = jest.fn(async () => ({ source: { id: 7 }, target: null, state: 'cold' }));
+      const { service, grants, verify, release } = setup(true, prepare);
+
+      await expect(service.create('user', playable, preferences)).rejects.toEqual(
+        new PlaybackUnavailableError('not_found')
+      );
+
+      expect(verify).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+      expect(grants.create).not.toHaveBeenCalled();
+    });
+
+    it('never gates or releases sources for a deferDownload prefetch', async () => {
+      const prepare = jest.fn(async () => ({
+        source: { id: 4 },
+        target: movie({ id: 4 }),
+        state: 'cold',
+      }));
+      const { service, grants, users, verify, release } = setup(true, prepare);
+
+      const session = await service.create('user', playable, preferences, { deferDownload: true });
+
+      expect(session?.source.id).toBe(4);
+      expect(users.findWatchOnceById).not.toHaveBeenCalled();
+      expect(verify).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+      expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ watchOnce: false }));
+    });
+
+    it('re-verifies the HEVC fallback target before granting it', async () => {
+      const hevc = { id: 1, videoCodec: VideoCodec.X265 };
+      const h264 = { id: 2, videoCodec: VideoCodec.X264 };
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: hevc, target: movie(hevc), state: 'ready' })
+        .mockResolvedValueOnce({ source: h264, target: movie(h264), state: 'ready' });
+      const { service, grants, verify, release, audio } = setup(true, prepare);
+      audio.knownDelivery
+        .mockRejectedValueOnce(new AudioConversionRequiredError('needs H.264'))
+        .mockResolvedValueOnce({ mode: 'direct' });
+
+      const session = await service.create('user', playable, { ...preferences, allowHevc: true });
+
+      expect(session?.source.id).toBe(2);
+      expect(verify.mock.calls.map(([target]) => target.source.id)).toEqual([1, 2]);
+      expect(release).not.toHaveBeenCalled();
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 2, watchOnce: true })
+      );
+    });
+
+    it('retires the replaced target claim when the HEVC fallback switches sources', async () => {
+      const hevc = { id: 1, videoCodec: VideoCodec.X265 };
+      const h264 = { id: 2, videoCodec: VideoCodec.X264 };
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: hevc, target: movie(hevc), state: 'ready' })
+        .mockResolvedValueOnce({ source: h264, target: movie(h264), state: 'ready' });
+      const { service, releaseClaim, audio } = setup(true, prepare);
+      audio.knownDelivery
+        .mockRejectedValueOnce(new AudioConversionRequiredError('needs H.264'))
+        .mockResolvedValueOnce({ mode: 'direct' });
+
+      const session = await service.create('user', playable, { ...preferences, allowHevc: true });
+
+      expect(session?.source.id).toBe(2);
+      // The abandoned HEVC claim never becomes a grant; releasing it keeps the source from
+      // staying pinned forever.
+      expect(releaseClaim).toHaveBeenCalledWith(movie(hevc), 'user:user:m:1', expect.any(Function));
+      expect(releaseClaim).toHaveBeenCalledTimes(1);
+    });
+
+    it('settles each admission of the same file once, so it ends up not in flight', async () => {
+      const hevc = { id: 1, videoCodec: VideoCodec.X265 };
+      // The fallback lands on the same file: it is claimed, and counted, a second time.
+      const prepare = jest
+        .fn()
+        .mockResolvedValue({ source: hevc, target: movie(hevc), state: 'ready' });
+      const { service, claim, claimSettled, releaseClaim, audio } = setup(true, prepare);
+      audio.knownDelivery
+        .mockRejectedValueOnce(new AudioConversionRequiredError('needs H.264'))
+        .mockResolvedValueOnce({ mode: 'direct' });
+
+      await service.create('user', playable, { ...preferences, allowHevc: true });
+
+      expect(claim).toHaveBeenCalledTimes(2);
+      expect(claimSettled).toHaveBeenCalledTimes(2);
+      expect(releaseClaim).not.toHaveBeenCalled();
+    });
+
+    it('releases a rejected HEVC fallback and verifies the retry', async () => {
+      const hevc = { id: 1, videoCodec: VideoCodec.X265 };
+      const rejected = { id: 2, videoCodec: VideoCodec.X264 };
+      const good = { id: 3, videoCodec: VideoCodec.X264 };
+      const prepare = jest
+        .fn()
+        .mockResolvedValueOnce({ source: hevc, target: movie(hevc), state: 'ready' })
+        .mockResolvedValueOnce({ source: rejected, target: movie(rejected), state: 'ready' })
+        .mockResolvedValueOnce({ source: good, target: movie(good), state: 'ready' });
+      const { service, grants, verify, release, audio } = setup(true, prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 2) throw new WatchOnceRejectedError('not a video');
+      });
+      audio.knownDelivery
+        .mockRejectedValueOnce(new AudioConversionRequiredError('needs H.264'))
+        .mockResolvedValueOnce({ mode: 'direct' });
+
+      const session = await service.create('user', playable, { ...preferences, allowHevc: true });
+
+      expect(release).toHaveBeenCalledWith(2);
+      expect(verify.mock.calls.map(([target]) => target.source.id)).toEqual([1, 2, 3]);
+      expect(prepare).toHaveBeenNthCalledWith(
+        3,
+        playable,
+        expect.objectContaining({
+          avoidSourceIds: [2],
+          preferences: expect.objectContaining({ allowHevc: false }),
+        })
+      );
+      expect(session?.source.id).toBe(3);
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 3, watchOnce: true })
+      );
+    });
+
+    const conversionFree = (prepare: jest.Mock) => {
+      const fixtures = setup(true, prepare);
+      fixtures.audio.knownDelivery.mockImplementation(
+        async (target: { source: { id: number } }) => ({
+          mode: target.source.id === 1 ? 'audio-transcode' : 'direct',
+          durationSeconds: 60,
+        })
+      );
+      const create = () =>
+        fixtures.service.create(
+          'user',
+          playable,
+          { ...preferences, allowHevc: true, avoidAudioConversion: true },
+          { sessionId: 'session' }
+        );
+      return { ...fixtures, create };
+    };
+
+    it('re-verifies the conversion-free replacement before granting it', async () => {
+      const prepare = jest.fn(
+        async (_playable: unknown, options: { avoidSourceIds?: number[] }) => {
+          const avoided = options.avoidSourceIds ?? [];
+          if (!avoided.includes(1))
+            return {
+              source: { id: 1, broadcasters: 1 },
+              target: movie({ id: 1 }),
+              state: 'ready',
+            };
+          return {
+            source: { id: 2, broadcasters: 1 },
+            target: movie({ id: 2 }),
+            state: 'ready',
+          };
+        }
+      );
+      const { create, grants, verify, release } = conversionFree(prepare);
+
+      const session = await create();
+
+      expect(session?.source.id).toBe(2);
+      expect(verify.mock.calls.map(([target]) => target.source.id)).toEqual([1, 2]);
+      expect(release).not.toHaveBeenCalled();
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 2, watchOnce: true })
+      );
+    });
+
+    it('releases a rejected conversion-free replacement and verifies the retry', async () => {
+      const prepare = jest.fn(
+        async (_playable: unknown, options: { avoidSourceIds?: number[] }) => {
+          const avoided = options.avoidSourceIds ?? [];
+          if (avoided.includes(2))
+            return {
+              source: { id: 3, broadcasters: 1 },
+              target: movie({ id: 3 }),
+              state: 'ready',
+            };
+          if (avoided.includes(1))
+            return {
+              source: { id: 2, broadcasters: 1 },
+              target: movie({ id: 2 }),
+              state: 'ready',
+            };
+          return {
+            source: { id: 1, broadcasters: 1 },
+            target: movie({ id: 1 }),
+            state: 'ready',
+          };
+        }
+      );
+      const { create, grants, verify, release } = conversionFree(prepare);
+      verify.mockImplementation(async (target: { source: { id: number } }) => {
+        if (target.source.id === 2) throw new WatchOnceRejectedError('not a video');
+      });
+
+      const session = await create();
+
+      expect(release).toHaveBeenCalledWith(2);
+      expect(verify.mock.calls.map(([target]) => target.source.id)).toEqual([1, 2, 3]);
+      expect(session?.source.id).toBe(3);
+      expect(grants.create).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 3, watchOnce: true })
+      );
+    });
+  });
+});
+
+describe('PlaybackSessionService audio language hunt', () => {
+  const japanese = {
+    mode: 'direct',
+    durationSeconds: 1400,
+    audioTracks: [{ index: 1, language: 'jpn', title: null }],
+  };
+  const setup = (
+    delivery: object,
+    found: { id: number } | null = { id: 7 },
+    {
+      sourceLanguages,
+      fileLanguages,
+    }: { sourceLanguages?: string[]; fileLanguages?: string[] } = {}
+  ) => {
+    const audioHunt = { hunt: jest.fn().mockResolvedValue(found) };
+    const source = { id: 1, ...(sourceLanguages ? { audioLangProbed: sourceLanguages } : {}) };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+      preparation: {
+        prepare: async () => ({ source, target: movie(source), state: 'cold' }),
+      } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      audioPlaybackService: {
+        knownDelivery: jest.fn().mockResolvedValue(delivery),
+        knownProbe: jest.fn().mockResolvedValue(
+          fileLanguages
+            ? {
+                streams: fileLanguages.map(language => ({
+                  codec_type: 'audio',
+                  tags: { language },
+                })),
+              }
+            : null
+        ),
+      } as never,
+      audioHunt,
+    });
+    const listener = jest.fn();
+    service.onDeliveryUpdate(listener);
+    return { service, audioHunt, listener };
+  };
+  const episode = { kind: 'episode' as const, showMediaId: 5, seasonNumber: 1, episodeNumber: 3 };
+  const english = { quality: 'auto' as const, allowHevc: false, audioLanguage: 'en' };
+
+  it('offers a source with the viewer audio when the playing file lacks it', async () => {
+    const { service, audioHunt, listener } = setup(japanese);
+    const session = await service.create('user', episode, english);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(audioHunt.hunt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // Shared only with hunts that may pick the same sources.
+        key: 'e:5:1:3:en:avc',
+        playable: episode,
+        exclude: [1],
+        preferences: expect.objectContaining({ audioLanguage: 'en' }),
+      })
+    );
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playbackId: session?.playbackId,
+        update: { type: 'audio-found', sourceId: 7, language: 'en' },
+      })
+    );
+  });
+
+  it('does not hunt for a file with the language, an untagged one, or a source the viewer chose', async () => {
+    for (const tracks of [
+      [
+        { index: 1, language: 'jpn' },
+        { index: 2, language: 'eng' },
+      ],
+      [{ index: 1, language: null }],
+    ]) {
+      const { service, audioHunt } = setup({ ...japanese, audioTracks: tracks });
+      await service.create('user', episode, english);
+      expect(audioHunt.hunt).not.toHaveBeenCalled();
+    }
+    const { service, audioHunt } = setup(japanese);
+    await service.create('user', episode, english, { sourceId: 1 });
+    expect(audioHunt.hunt).not.toHaveBeenCalled();
+  });
+
+  it('hunts ahead for an episode prepared before it plays', async () => {
+    const { service, audioHunt, listener } = setup(japanese);
+    await service.create('user', episode, english, { deferDownload: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(audioHunt.hunt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'e:5:1:3:en:avc',
+        playable: episode,
+        budget: expect.objectContaining({ concurrency: 3 }),
+      })
+    );
+    expect(audioHunt.hunt.mock.calls[0]![0]).not.toHaveProperty('exclude');
+    // Nothing plays yet: what is found is ranked first by the episode's next session.
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("decides ahead by the episode file's probe, not the season pack's languages", async () => {
+    // Another episode of the pack has English; this one's file is Japanese only
+    const lacking = setup(
+      japanese,
+      { id: 7 },
+      {
+        sourceLanguages: ['ja', 'en'],
+        fileLanguages: ['jpn'],
+      }
+    );
+    await lacking.service.create('user', episode, english, { deferDownload: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(lacking.audioHunt.hunt).toHaveBeenCalled();
+
+    const having = setup(
+      japanese,
+      { id: 7 },
+      {
+        sourceLanguages: ['ja', 'en'],
+        fileLanguages: ['jpn', 'eng'],
+      }
+    );
+    await having.service.create('user', episode, english, { deferDownload: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(having.audioHunt.hunt).not.toHaveBeenCalled();
+  });
+});
+
+describe('PlaybackSessionService next-episode prefetch', () => {
+  const episode = {
+    kind: 'episode' as const,
+    showMediaId: 321518,
+    seasonNumber: 1,
+    episodeNumber: 7,
+  };
+  const target = <T extends { id: number }>(source: T) => ({
+    source,
+    filePath: 'Show.S01E07.mkv',
+    matchKind: 'single' as const,
+  });
+  const setupTest = (candidates: number[]) => {
+    const grants = { create: jest.fn(), findActiveByHash: jest.fn() };
+    const preparation = {
+      prepare: jest.fn(
+        async (
+          _playable: unknown,
+          options: { avoidSourceIds?: readonly number[]; preferSourceIds?: readonly number[] }
+        ) => {
+          const left = candidates.filter(id => !options.avoidSourceIds?.includes(id));
+          const id = left.find(item => options.preferSourceIds?.includes(item)) ?? left[0];
+          return id === undefined
+            ? { source: null, target: null, state: 'cold' }
+            : { source: { id }, target: target({ id }), state: 'cold' };
+        }
+      ),
+    };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => grants } as never,
+      preparation: preparation as never,
+      config: { getOrThrow: () => 60000 } as never,
+    });
+    return { service, preparation, grants };
+  };
+  const preferences = { quality: 'auto' as const, allowHevc: false, audioLanguage: 'en' };
+
+  it('describes the stream a key plays, and the source a prepared next episode was given', async () => {
+    const { service } = setupTest([2200579]);
+    const prepared = await service.create('viewer', episode, preferences, {
+      deferDownload: true,
+      sessionId: 'tv',
+    });
+    const playing = await service.create('viewer', episode, preferences, { sessionId: 'tv' });
+
+    expect(service.liveStream(playing!.streamingKey)).toEqual({
+      playbackId: playing!.playbackId,
+      userId: 'viewer',
+      sessionId: 'tv',
+      playable: episode,
+      preferences: expect.objectContaining({ audioLanguage: 'en', allowHevc: false }),
+      sourceId: 2200579,
+      filePath: expect.any(String),
+    });
+    // A prepared session is no stream being watched.
+    expect(service.liveStream(prepared!.streamingKey)).toBeNull();
+    expect(service.liveStream('unknown')).toBeNull();
+    expect(service.preparedSourceFor('viewer', episode)).toBe(2200579);
+    expect(service.preparedSourceFor('someone else', episode)).toBeUndefined();
+  });
+
+  it('learns the file of a stream created before its file was known', async () => {
+    const { service, preparation } = setupTest([2200579]);
+    // A season pack whose file list was still being fetched
+    preparation.prepare.mockResolvedValueOnce({
+      source: { id: 2200579 },
+      target: null,
+      state: 'cold',
+    } as never);
+    const playing = await service.create('viewer', episode, preferences, { sessionId: 'tv' });
+    expect(service.liveStream(playing!.streamingKey)?.filePath).toBeUndefined();
+
+    service.noteStreamFile(playing!.streamingKey, 'Pack/E02.mkv');
+    service.noteStreamFile(playing!.streamingKey, 'Pack/E03.mkv');
+
+    // The first file resolved stays: a session plays one file.
+    expect(service.liveStream(playing!.streamingKey)?.filePath).toBe('Pack/E02.mkv');
+  });
+
+  it('keeps prebuffer reads speculative until normal admission of the same file and session', async () => {
+    const source = { id: 42 };
+    const prepared = { source, target: target(source), state: 'ready', localStart: 'complete' };
+    const prepare = jest.fn().mockResolvedValue(prepared);
+    const promote = jest.fn().mockResolvedValue(true);
+    const grants = { create: jest.fn() };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => grants } as never,
+      preparation: { prepare } as never,
+      warmup: { promote } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      audioPlaybackService: {
+        inspect: jest.fn().mockResolvedValue({ mode: 'direct', durationSeconds: 120 }),
+        knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct', durationSeconds: 120 }),
+      } as never,
+    });
+    const prefs = { ...preferences, nativeAudioTracks: true };
+    prepare.mockResolvedValueOnce({ ...prepared, localStart: undefined });
+    expect(await service.prebuffer('viewer', 'tv', episode, prefs)).toBeNull();
+    const older = await service.prebuffer('viewer', 'tv', episode, prefs);
+    const buffer = await service.prebuffer('viewer', 'tv', episode, prefs);
+    expect(buffer).toBeTruthy();
+    await service.prebuffer('viewer', 'tv', episode, prefs);
+    expect(service.prebufferTarget(older!.key)).toBeUndefined();
+    expect(service.prebufferTarget(buffer!.key)?.filePath).toBe(prepared.target.filePath);
+    expect(grants.create).not.toHaveBeenCalled();
+    expect(promote).not.toHaveBeenCalled();
+    const options = { prebufferKey: buffer!.key, sessionId: 'tv' };
+    expect(
+      (await service.create('viewer', episode, prefs, { ...options, sessionId: 'another' }))
+        ?.streamingKey
+    ).not.toBe(buffer!.key);
+    expect(
+      (await service.create('viewer', episode, { ...prefs, audioLanguage: 'it' }, options))
+        ?.streamingKey
+    ).not.toBe(buffer!.key);
+    prepare.mockResolvedValueOnce({
+      ...prepared,
+      target: { ...prepared.target, filePath: 'other.mkv' },
+    });
+    expect((await service.create('viewer', episode, prefs, options))?.streamingKey).not.toBe(
+      buffer!.key
+    );
+    const stages: string[] = [];
+    const active = await service.create('viewer', episode, prefs, {
+      ...options,
+      onStage: name => stages.push(name),
+    });
+    expect(stages).toEqual([
+      'profile',
+      'prepare',
+      'admit',
+      'promote',
+      'delivery',
+      'grant',
+      'storage',
+    ]);
+    expect(active?.streamUrl).toBe(buffer!.streamUrl);
+    expect(service.prebufferTarget(buffer!.key)).toBeUndefined();
+    expect(service.liveStream(buffer!.key)?.playbackId).toBe(active!.playbackId);
+    expect((await service.create('viewer', episode, prefs, options))?.streamingKey).not.toBe(
+      buffer!.key
+    );
+  });
+
+  it('promotes a verified episode and issues a fresh grant even while inspection is pending', async () => {
+    const source = { id: 42 };
+    const prepared = { source, target: target(source), state: 'ready', localStart: 'opening' };
+    const promote = jest.fn().mockResolvedValue(true);
+    const grants = { create: jest.fn() };
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => grants } as never,
+      preparation: { prepare: jest.fn().mockResolvedValue(prepared) } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      warmup: { promote } as never,
+      audioPlaybackService: {
+        knownDelivery: jest.fn().mockResolvedValue(null),
+        inspect: jest.fn().mockReturnValue(new Promise(() => {})),
+      } as never,
+    });
+    const result = await service.create('viewer', episode, preferences);
+    expect(result?.preparation.localStart).toBe('opening');
+    expect(result?.deliveryPending).toBe(true);
+    expect(promote).toHaveBeenCalledWith(prepared.target, 'e:321518:1:7', expect.any(String));
+    expect(grants.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'viewer', sourceId: 42 })
+    );
+  });
+
+  it('uses the language search result for both speculative and admitted playback', async () => {
+    const { service, preparation } = setupTest([1, 2]);
+    const prefs = { ...preferences, nativeAudioTracks: true };
+    service.notePrefetched('viewer', 'e:321518:1:7', 2, 'en', prefs);
+    await service.prebuffer('viewer', 'tv', episode, prefs);
+    expect(preparation.prepare).toHaveBeenLastCalledWith(
+      episode,
+      expect.objectContaining({ through: 'local', languagePrefetchSourceId: 2 })
+    );
+    await service.create('viewer', episode, prefs);
+    expect(preparation.prepare).toHaveBeenLastCalledWith(
+      episode,
+      expect.objectContaining({ through: 'warm', languagePrefetchSourceId: 2 })
+    );
+  });
+
+  it('opens the episode on the source its prefetch downloads', async () => {
+    const { service, preparation } = setupTest([1, 2]);
+    service.notePrefetched('viewer', 'e:321518:1:7', 2, 'en');
+
+    await service.create('viewer', episode, preferences);
+    expect(preparation.prepare).toHaveBeenLastCalledWith(
+      episode,
+      expect.objectContaining({ through: 'warm', preferSourceIds: [2] })
+    );
+
+    await service.create('viewer', episode, { ...preferences, audioLanguage: 'it' });
+    expect(preparation.prepare.mock.lastCall?.[1]).not.toHaveProperty('preferSourceIds');
+
+    // Not for another viewer, nor once the viewer's player has failed that source.
+    await service.create('other', episode, preferences);
+    expect(preparation.prepare.mock.lastCall?.[1]).not.toHaveProperty('preferSourceIds');
+    await service.create('viewer', episode, preferences, { avoidSourceIds: [2] });
+    expect(preparation.prepare.mock.lastCall?.[1]).not.toHaveProperty('preferSourceIds');
   });
 });

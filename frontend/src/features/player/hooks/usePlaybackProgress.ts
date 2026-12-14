@@ -1,4 +1,5 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
+import type { LanguageChoice } from '@features/player/lib/language-choice';
 import { progressForPlayable, useGetProgressQuery } from '@features/progress/api/progress.api';
 import { saveProgressWithRealtime } from '@features/realtime/realtime.middleware';
 import type { PlayableRef, PlaybackDelivery, ProgressRequest } from '@miauwatch/backend';
@@ -41,6 +42,33 @@ export function resumePosition(
   );
 }
 
+/** Without a credits marker, the last this many seconds of a long enough video count as its end. */
+const END_SECONDS = 90;
+const MIN_DURATION_FOR_END = 5 * 60;
+
+/**
+ * Whether a position is in the video's credits, so leaving there finishes it: from the detected
+ * credits start, or within its last 90 seconds (videos over five minutes), whichever is earlier.
+ * When a scene follows the credits (`creditsEndSeconds`), only from that scene on, or the last 90
+ * seconds if later, as the next-episode countdown waits for it.
+ */
+export function isInCredits(
+  { positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number },
+  creditsStartSeconds: number | undefined,
+  creditsEndSeconds?: number
+): boolean {
+  const within = (seconds: number | undefined): seconds is number =>
+    seconds !== undefined && Number.isFinite(seconds) && seconds > 0 && seconds < durationSeconds;
+  const longEnough = durationSeconds > MIN_DURATION_FOR_END;
+  if (within(creditsEndSeconds))
+    return (
+      positionSeconds >= Math.max(creditsEndSeconds, longEnough ? durationSeconds - END_SECONDS : 0)
+    );
+  const marker = within(creditsStartSeconds) ? creditsStartSeconds : Infinity;
+  const end = longEnough ? durationSeconds - END_SECONDS : Infinity;
+  return positionSeconds >= Math.min(marker, end);
+}
+
 interface PlaybackProgressOptions {
   playable: PlayableRef;
   videoRef: RefObject<PlayerMedia | null>;
@@ -50,6 +78,13 @@ interface PlaybackProgressOptions {
   /** Set while audio is converted: it resumes itself, so the element is not seeked here. */
   audioDelivery: PlaybackDelivery | undefined;
   resume: ResumePoint;
+  /**
+   * The playing session's streaming key, sent with its progress: progress is per title, so the
+   * server needs it to tell which session finished a watch-once title.
+   */
+  streamingKey: string | undefined;
+  /** The languages chosen for this playable, sent with its progress for the show's next episode. */
+  languageChoice?: RefObject<LanguageChoice>;
 }
 
 /**
@@ -64,10 +99,44 @@ export function usePlaybackProgress({
   delivery,
   audioDelivery,
   resume: { resume, hasProgress, resumeApplied },
+  streamingKey,
+  languageChoice,
 }: PlaybackProgressOptions) {
   const dispatch = useDispatch<AppDispatch>();
   const deliveryRef = useRef(delivery);
   deliveryRef.current = delivery;
+  const streamingKeyRef = useRef(streamingKey);
+  streamingKeyRef.current = streamingKey;
+  const playableKeyRef = useRef(JSON.stringify(playable));
+  playableKeyRef.current = JSON.stringify(playable);
+  /**
+   * The language choice of the target shown, and of the one before it: by the time the target
+   * left is saved, `languageChoice` already holds the next target's.
+   */
+  const choices = useRef<{
+    current: { key: string; value: LanguageChoice | undefined };
+    previous: { key: string; value: LanguageChoice | undefined } | null;
+  }>({ current: { key: playableKeyRef.current, value: undefined }, previous: null });
+  if (choices.current.current.key !== playableKeyRef.current)
+    choices.current = {
+      current: { key: playableKeyRef.current, value: languageChoice?.current },
+      previous: choices.current.current,
+    };
+  else choices.current.current.value = languageChoice?.current;
+  /** The languages chosen for `targetKey`, while it is the target shown or the one just left. */
+  const choiceFor = (targetKey: string): LanguageChoice | undefined => {
+    const { current, previous } = choices.current;
+    if (current.key === targetKey) return current.value;
+    return previous?.key === targetKey ? previous.value : undefined;
+  };
+  /** Unset once the player closes: a leave save then knows the viewer left. */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const latestProgress = useRef<{
     positionSeconds: number;
     durationSeconds: number;
@@ -101,10 +170,12 @@ export function usePlaybackProgress({
         playable,
         ...snapshot,
         state,
+        ...(streamingKeyRef.current ? { streamingKey: streamingKeyRef.current } : {}),
+        ...languageChoice?.current,
       };
       void dispatch(saveProgressWithRealtime(update));
     },
-    [dispatch, playable, readProgressSnapshot]
+    [dispatch, languageChoice, playable, readProgressSnapshot]
   );
 
   /** A new session request starts: nothing is resumed, reported or completed yet. */
@@ -116,13 +187,41 @@ export function usePlaybackProgress({
     latestProgress.current = null;
   }, [resumeApplied]);
 
-  /** Snapshot the target being left; the returned save reports it as paused. */
+  /**
+   * Snapshot the target being left; the returned save reports it as paused, or as completed
+   * when the viewer left it in its credits (the next-episode prompt may never have been taken).
+   * A source restart of the same target stays paused, so the new source resumes from it.
+   */
   const captureLeave = useCallback(
     (target: PlayableRef) => {
       const snapshot = readProgressSnapshot();
       if (!snapshot || completedRef.current) return null;
-      return () =>
-        void dispatch(saveProgressWithRealtime({ playable: target, ...snapshot, state: 'paused' }));
+      const inCredits = isInCredits(
+        snapshot,
+        deliveryRef.current?.creditsStartSeconds,
+        deliveryRef.current?.creditsEndSeconds
+      );
+      const streamingKey = streamingKeyRef.current;
+      const targetKey = JSON.stringify(target);
+      const languages = choiceFor(targetKey);
+      // Runs after the next render's effects: by then the player shows another target, or closed.
+      // completedRef is left alone: the next target's request has reset it.
+      return () => {
+        const left = !mountedRef.current || playableKeyRef.current !== targetKey;
+        void dispatch(
+          saveProgressWithRealtime(
+            inCredits && left
+              ? {
+                  playable: target,
+                  ...snapshot,
+                  state: 'completed',
+                  ...(streamingKey ? { streamingKey } : {}),
+                  ...languages,
+                }
+              : { playable: target, ...snapshot, state: 'paused', ...languages }
+          )
+        );
+      };
     },
     [dispatch, readProgressSnapshot]
   );

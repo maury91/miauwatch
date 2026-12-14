@@ -1,5 +1,4 @@
 import { zValidator } from '@hono/zod-validator';
-import { logger } from '@logger';
 import { ContractError } from '@miauwatch/contract';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -19,18 +18,20 @@ export const createStreamRoutes = ({
   playbackSessionService,
   seekThumbnailService,
   streamService,
-  tvRemuxService,
 }: RouteDeps) => {
   const openedPlaylists = new OpenedPlaylists();
   /** A fake source surfaces as `source_file_unavailable`; `null` lets the route answer 404. */
   const resolveTarget = async (
+    token: string,
     grant: Parameters<typeof streamService.resolvePlaybackTarget>[0]
   ): Promise<{
     resolved?: Awaited<ReturnType<typeof streamService.resolvePlaybackTarget>>;
     unavailable?: string;
   }> => {
     try {
-      return { resolved: await streamService.resolvePlaybackTarget(grant) };
+      const resolved = await streamService.resolvePlaybackTarget(grant);
+      if (resolved) playbackSessionService.noteStreamFile(token, resolved.target.filePath);
+      return { resolved };
     } catch (error) {
       if (error instanceof ErrorWithStatus && error.status === 'source_file_unavailable')
         return { unavailable: error.message };
@@ -39,35 +40,6 @@ export const createStreamRoutes = ({
   };
 
   return new Hono()
-    .post(
-      '/:token/prefetch',
-      rateLimitGuard(60),
-      zValidator('param', z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })),
-      zValidator('query', z.object({ remux: z.enum(['true', 'false']).optional() })),
-      async c => {
-        const grant = await playbackSessionService.verify(c.req.valid('param').token);
-        if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        // Only the next episode is prefetched; movie grants never reach source resolution.
-        if (grant.playableKind !== 'episode')
-          throw new HttpError(404, 'Episode file is unavailable');
-        const { resolved, unavailable } = await resolveTarget(grant);
-        if (unavailable) throw new HttpError(404, unavailable);
-        if (!resolved) throw new HttpError(403, 'Playback grant does not match source');
-        // Best-effort: grant and source are validated above, so failures here are only logged.
-        void mediaLoadClient
-          .predownload(resolved.target, {
-            kind: 'prefetch',
-            ownerKey: `next:${grant.userId}:${grant.playableKey}`,
-          })
-          .catch((error: unknown) =>
-            logger.warn('StreamRoutes', 'Next-episode prefetch failed', error)
-          );
-        // A TV gets the episode's remux built once it is downloaded, when it needs one.
-        if (c.req.valid('query').remux === 'true')
-          tvRemuxService.requestWhenDownloaded(resolved.target);
-        return c.body(null, 202);
-      }
-    )
     .get(
       '/:token/remux/:name',
       // AVPlay reads the playlist again every segment, and segments quickly while it buffers.
@@ -85,7 +57,8 @@ export const createStreamRoutes = ({
         const { start } = c.req.valid('query');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        const { resolved, unavailable } = await resolveTarget(grant);
+        playbackSessionService.noteStreamRequested(token);
+        const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
         if (!resolved) throw new HttpError(403, 'Playback grant does not match source');
         if (name.endsWith('.ts')) openedPlaylists.segmentRequested(token);
@@ -131,7 +104,8 @@ export const createStreamRoutes = ({
         const { token } = c.req.valid('param');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        const { resolved, unavailable } = await resolveTarget(grant);
+        playbackSessionService.noteStreamRequested(token);
+        const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
         if (!resolved) {
           throw new HttpError(403, 'Playback grant does not match source');
@@ -166,7 +140,8 @@ export const createStreamRoutes = ({
         const { token } = c.req.valid('param');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        const { resolved, unavailable } = await resolveTarget(grant);
+        playbackSessionService.noteStreamRequested(token);
+        const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
         if (!resolved) throw new HttpError(403, 'Playback grant does not match source');
         try {
@@ -202,12 +177,21 @@ export const createStreamRoutes = ({
 
           // Playback grants are pinned to the exact source the preparation pipeline selected;
           // they never fall back to source ranking.
+          const buffer = playbackSessionService.prebufferTarget(token);
+          if (buffer) {
+            const resolved = await streamService.resolvePlaybackTarget(buffer);
+            if (!resolved || resolved.target.filePath !== buffer.filePath)
+              throw new HttpError(403, 'Prebuffer file no longer matches');
+            return await mediaLoadClient.streamFile(resolved.target, c.req.header('range'), true);
+          }
           const playbackGrant = await playbackSessionService.verify(token);
           if (!playbackGrant) throw new HttpError(401, 'Invalid or expired streaming key');
+          playbackSessionService.noteStreamRequested(token);
           const resolved = await streamService.resolvePlaybackTarget(playbackGrant);
           if (!resolved) {
             throw new HttpError(403, 'Playback grant does not match source');
           }
+          playbackSessionService.noteStreamFile(token, resolved.target.filePath);
           return await mediaLoadClient.streamFile(resolved.target, c.req.header('range'));
         } catch (error: unknown) {
           if (error instanceof ErrorWithStatus) {
