@@ -122,6 +122,74 @@ namespace Miauwatch.Native.Tests
         }
 
         [Fact]
+        public void HomeUpdatesTheSettledHeroWithoutAnotherKey()
+        {
+            _host.Config["server"] = "https://home.test";
+            const string data = """
+                localStorage.setItem('miauwatch.session', 'test');
+                fetch = function(input) {
+                  var url = String(input.url || input);
+                  var items = url.indexOf('/api/lists') >= 0
+                    ? [{ slug: 'movies', name: 'Movies' }]
+                    : ['First', 'Second'].map(function(title) {
+                        return { _type: 'movie', title: title, genres: [], overview: '' };
+                      });
+                  return Promise.resolve(new Response(JSON.stringify({ results: items })));
+                };
+                """;
+            _host.Start(data + "\n" + BuildSample("../../js/home-demo/entry.tsx"), "home.js", "main");
+            bool Shows(string title) => _views.Keys().Any(id => _tree.Find(id)?.Text == title);
+            DrainUntil(() => Shows("First") && _logs.Contains("console.log: home ready"));
+            _host.Key("Right");
+            DrainUntil(() => Shows("Second"));
+            _host.Key("Left");
+            DrainUntil(() => Shows("First"));
+        }
+
+        [Fact]
+        public void HomeHasTheRailAndTheLogo()
+        {
+            _host.Config["server"] = "https://home.test";
+            const string data = """
+                localStorage.setItem('miauwatch.session', 'test');
+                fetch = function(input) {
+                  var url = String(input.url || input);
+                  var items = url.indexOf('/api/lists') >= 0
+                    ? [{ slug: 'movies', name: 'Movies' }]
+                    : ['First', 'Second'].map(function(title) {
+                        return { _type: 'movie', title: title, genres: [], overview: '' };
+                      });
+                  return Promise.resolve(new Response(JSON.stringify({ results: items })));
+                };
+                """;
+            _host.Start(data + "\n" + BuildSample("../../js/home-demo/entry.tsx"), "home.js", "main");
+            ShadowNode Find(Func<ShadowNode, bool> match) => _views.Keys().Select(_tree.Find).FirstOrDefault(n => n != null && match(n));
+            ShadowNode Label(string text) => Find(n => n.IsText && n.Text == text);
+            DrainUntil(() => Label("First") != null && _logs.Contains("console.log: home ready"));
+
+            // The corner logo: 4vh (43.2 pt) tall, from the 44 px raster, lined up with the cards
+            var logo = Find(n => n.Type == "Image" && n.Str("uri") == "res:brand/logo@44.png");
+            Assert.NotNull(logo);
+            Assert.InRange(_views.Views[logo.Id].Frame.Height, 43, 44);
+            // The compact rail: icons only
+            Assert.Null(Label("Search"));
+            Assert.NotNull(Find(n => n.Type == "Image" && n.Str("uri") == "res:icons/mdi-magnify@36.png"));
+
+            // Left on the first card enters the rail at Search, expanded with its labels and focused
+            _host.Key("Left");
+            DrainUntil(() => Label("Search") != null);
+            Assert.Equal("#000000ff", Label("Search").Str("color"));
+            Assert.Equal("#ffffffff", Label("Notifications").Str("color"));
+            _host.Key("Down");
+            DrainUntil(() => Label("Settings")?.Str("color") == "#000000ff");
+            // Right goes back to the cards and the rail folds
+            _host.Key("Right");
+            DrainUntil(() => Label("Search") == null);
+            _host.Key("Right");
+            DrainUntil(() => Label("Second") != null);
+        }
+
+        [Fact]
         public void DrawsTheDesignSystemFoundations()
         {
             _host.Start(FoundationsBundle.Value, "foundations.js", "main");
@@ -172,6 +240,60 @@ namespace Miauwatch.Native.Tests
             Assert.Equal("#00000000", focusedLabel.Parent.Str("borderColor"));
             // The circle: lg is 3rem (72 pt) across, and its tooltip adds nothing on the TV
             Assert.Contains(_views.Keys().Select(_tree.Find), n => n?.Type == "View" && FrameOf(n).Width == 72 && FrameOf(n).Height == 72);
+
+            // Chips are md on the TV (60 pt). A passive one is a quiet opaque pill.
+            var drama = Node(n => n.IsText && n.Text == "Drama");
+            Assert.Equal(60, FrameOf(drama.Parent).Height);
+            Assert.Equal("#182023ff", drama.Parent.Str("backgroundColor"));
+            // A selected filter shows the check, on its translucent fill with the solid surface's edge
+            Assert.NotNull(Node(n => n.Type == "Image" && n.Str("uri") == "res:icons/mdi-check@36.png"));
+            var filter = Node(n => n.IsText && n.Text == "4K").Parent;
+            Assert.Equal("#70777aff", filter.Str("borderColor"));
+            Assert.Equal(60, FrameOf(filter).Height);
+            // A removable chip: a 1 pt edge and a 3 pt inset (0.125rem) around two parts, 52 pt high;
+            // the remove part is a circle 6 pt (2xs) after the body, focused here, its close icon at 1.25rem (30 pt)
+            var body = Node(n => n.IsText && n.Text == "dune").Parent;
+            var pill = body.Parent;
+            Assert.Equal(60, FrameOf(pill).Height);
+            Assert.Equal(1, pill.Num("borderWidth", 0));
+            Assert.Equal(52, FrameOf(body).Height);
+            var remove = pill.Children[1];
+            Assert.Equal(52, FrameOf(remove).Height);
+            Assert.Equal(52, FrameOf(remove).Width);
+            Assert.Equal("#ffffffff", remove.Str("backgroundColor"));
+            Assert.Equal(FrameOf(body).X + FrameOf(body).Width + 6, FrameOf(remove).X);
+            var close = Node(n => n.Type == "Image" && n.Str("uri") == "res:icons/mdi-close@36.png");
+            Assert.Equal(30, _views.Views[close.Id].Frame.Width);
+
+            // Choices: the label beside a 1.25rem (30 pt) indicator,
+            // checked as a white fill with the check-bold mask (1rem: the 24 px one)
+            var seasons = Node(n => n.IsText && n.Text == "Seasons");
+            var checkboxFrame = seasons.Parent.Parent;
+            var box = checkboxFrame.Children[0].Children[0];
+            Assert.Equal(30, FrameOf(box).Width);
+            Assert.Equal(30, FrameOf(box).Height);
+            Assert.Equal("#f5f5f5ff", box.Str("backgroundColor"));
+            Assert.NotNull(Node(n => n.Type == "Image" && n.Str("uri") == "res:icons/mdi-check-bold@24.png"));
+            // The switch spans the row with its track (54 × 30 pt) at the far end, the thumb moved
+            // to the end when on, and the outline around the whole row when focused
+            var syncing = Node(n => n.IsText && n.Text == "Syncing");
+            var switchFrame = syncing.Parent.Parent;
+            Assert.Equal(480, FrameOf(switchFrame).Width);
+            var track = switchFrame.Children[1].Children[0];
+            Assert.Equal(54, FrameOf(track).Width);
+            Assert.Equal(30, FrameOf(track).Height);
+            Assert.Equal(FrameOf(switchFrame).X + 480, FrameOf(track).X + FrameOf(track).Width);
+            var thumb = track.Children[0];
+            Assert.Equal(21, FrameOf(thumb).Width);
+            // 0.0625rem inset after the 0.125rem border, then 1rem of travel: 28.5 pt from the track's edge
+            Assert.InRange(FrameOf(thumb).X - FrameOf(track).X, 28, 29);
+            var switchRing = switchFrame.Children[2];
+            Assert.Equal(1, switchRing.Num("opacity", 0));
+            // A radio group: its label, the chosen option's ring in the text colour, and the error
+            Assert.NotNull(Node(n => n.IsText && n.Text == "Quality"));
+            var hd = Node(n => n.IsText && n.Text == "HD").Parent.Parent;
+            Assert.Equal("#ef4b52ff", hd.Children[0].Children[0].Str("borderColor"));
+            Assert.NotNull(Node(n => n.IsText && n.Text == "Pick one"));
         }
         // The story the runner shows next ("console.log: story <id>"), or null if none within `wait`.
         string NextStoryLog(TimeSpan wait)
@@ -206,6 +328,10 @@ namespace Miauwatch.Native.Tests
             Assert.Contains("design-system-controls-button--states-on-solid", shown);
             Assert.Contains("design-system-controls-iconbutton--sizes", shown);
             Assert.Contains("design-system-foundations-text--roles", shown);
+            Assert.Contains("design-system-collections-chip--over-artwork", shown);
+            Assert.DoesNotContain("design-system-collections-chip--search-filters", shown);
+            Assert.Contains("design-system-choices--switch-states", shown);
+            Assert.DoesNotContain("design-system-choices--virtual-focus", shown);
             // Left out with `!tv`
             Assert.DoesNotContain("design-system-controls-button--virtual-focus", shown);
             Assert.Equal(shown.Count, shown.Distinct().Count());

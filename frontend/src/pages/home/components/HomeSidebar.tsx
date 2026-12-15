@@ -1,5 +1,4 @@
 import { ProfileAvatar } from '@features/profiles/avatar/ProfileAvatar';
-import { PROFILE_RAIL_ITEM_ATTRIBUTE } from '@features/profiles/ui/ProfileMenu';
 import { NavItem, NavRail } from '@shared/design-system';
 import { useT } from '@shared/i18n';
 import { useActiveIdWithin } from '@shared/navigation';
@@ -8,7 +7,6 @@ import { memo, type ReactNode, useState } from 'react';
 
 import { HOME_NAV } from '../homeNav';
 import * as styles from './homeSidebar.css';
-import { SETTINGS_RAIL_ITEM_ATTRIBUTE } from './SettingsMenu';
 
 import NotificationsIcon from '~icons/mdi/bell-outline';
 import SettingsIcon from '~icons/mdi/cog-outline';
@@ -86,8 +84,9 @@ export const HomeSidebar = memo(function HomeSidebar({
                 label={profile.user.displayName || t('home.profile')}
                 aria-label={t('home.profileWatching', { name })}
                 aria-expanded={openPanel === 'profile'}
-                {...{ [PROFILE_RAIL_ITEM_ATTRIBUTE]: '' }}
-                onClick={onEnterProfile}
+                // PROFILE_RAIL_ITEM_ATTRIBUTE (data-rail-profile): where ProfileMenu lines up
+                dataSet={{ railProfile: '' }}
+                onPress={onEnterProfile}
               />
             )}
             {showSettings && (
@@ -96,8 +95,9 @@ export const HomeSidebar = memo(function HomeSidebar({
                 icon={<SettingsIcon />}
                 label={t('home.settings')}
                 aria-expanded={openPanel === 'settings'}
-                {...{ [SETTINGS_RAIL_ITEM_ATTRIBUTE]: '' }}
-                onClick={onEnterSettings}
+                // SETTINGS_RAIL_ITEM_ATTRIBUTE (data-rail-settings): where SettingsMenu lines up
+                dataSet={{ railSettings: '' }}
+                onPress={onEnterSettings}
               />
             )}
           </>
@@ -110,13 +110,13 @@ export const HomeSidebar = memo(function HomeSidebar({
           badge={unreadCount ? (unreadCount > 99 ? '99+' : String(unreadCount)) : undefined}
           badgeLabel={unreadCount ? t('home.unread', { count: unreadCount }) : undefined}
           aria-expanded={openPanel === 'notifications'}
-          onClick={onEnterNotifications}
+          onPress={onEnterNotifications}
         />
         <NavItem
           navId={HOME_NAV.railItem('search')}
           icon={<SearchIcon />}
           label={t('search.search')}
-          onClick={onSearch}
+          onPress={onSearch}
         />
       </NavRail>
     </div>

@@ -1,15 +1,27 @@
 import { IS_TV } from '@shared/config/constants';
 import { useActiveIdWithin } from '@shared/navigation/hooks';
 import { FocusGroup } from '@shared/navigation/NavigationProvider';
-import { type ButtonHTMLAttributes, type MouseEventHandler, type ReactNode, useId } from 'react';
+import { createContext, type ReactNode, useContext, useId } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { visuallyHidden } from '../a11y.css';
-import * as actionStyles from '../action/action.css';
-import { Badge } from '../badge/Badge';
+import { ActionBase, type ActionProps } from '../action/Action';
+import { CountBadge } from '../badge/CountBadge';
+import { color, controlSize, rem, rems, space } from '../foundations';
 import { joinIds } from '../ids';
-import { type NavigableProps, useNavFocus } from '../navFocus';
+import { webStyle } from '../platform';
 import { SurfaceContextProvider } from '../surface';
-import * as styles from './navRail.css';
+import * as tokens from '../tokens';
+
+/**
+ * NavRail (docs/plans/style-guide.md, sections 4 and 8.2): a column of NavItems, inverted-fill
+ * actions like Button. The current route has the translucent fill, the focused item is white; brand
+ * red is never a nav fill. Expanded, labels show; compact, each item is a circle around its icon
+ * and its label stays its accessible name. The rail's box keeps the compact width, so expanding
+ * overlays the page instead of reflowing it.
+ */
+
+/** Whether the rail shows its labels, for its items. */
+const ExpandedContext = createContext(false);
 
 export interface NavRailProps {
   /** The navigation landmark's name, from the feature (i18n). */
@@ -30,11 +42,11 @@ export interface NavRailProps {
   end?: ReactNode;
   /**
    * The pointer entered the rail (its expanded panel included), so the navigation layer can expand
-   * it before an item takes focus.
+   * it before an item takes focus. Web only.
    */
-  onMouseEnter?: MouseEventHandler<HTMLElement>;
+  onMouseEnter?: () => void;
   /** The pointer left the rail, so the navigation layer can give focus back to the page. */
-  onMouseLeave?: MouseEventHandler<HTMLElement>;
+  onMouseLeave?: () => void;
   /**
    * Registers the rail as a vertical group with the navigation layer (its items carry their own
    * `navId`); on TV it then expands while it holds focus. See NavigableProps.
@@ -68,6 +80,7 @@ export function NavRail({
 }: NavRailProps) {
   // Not subscribed when focus can't expand the rail: moving focus then never re-renders it
   const holdsFocus = useActiveIdWithin(IS_TV && expandOnFocus ? navId : undefined) !== null;
+  const isExpanded = expanded || holdsFocus;
   return (
     <FocusGroup
       id={navId}
@@ -76,27 +89,34 @@ export function NavRail({
       disabled={navId === undefined}
     >
       <SurfaceContextProvider value="solid">
-        <nav
-          aria-label={label}
-          className={styles.rail}
-          data-expanded={expanded || holdsFocus || undefined}
-          onMouseEnter={onMouseEnter}
-          onMouseLeave={onMouseLeave}
-        >
-          <div className={styles.panel}>
-            <div className={styles.items}>{children}</div>
-            {end && <div className={`${styles.items} ${styles.end}`}>{end}</div>}
-            {flyout && <div className={styles.flyout}>{flyout}</div>}
-          </div>
-        </nav>
+        <ExpandedContext.Provider value={isExpanded}>
+          <View
+            role="navigation"
+            aria-label={label}
+            dataSet={isExpanded ? { expanded: '' } : undefined}
+            onMouseEnter={onMouseEnter}
+            onMouseLeave={onMouseLeave}
+            style={styles.rail}
+          >
+            <View style={[styles.panel, isExpanded && styles.panelExpanded]}>
+              <View style={[styles.items, styles.start]}>{children}</View>
+              {end ? <View style={[styles.items, styles.end]}>{end}</View> : null}
+              {flyout ? (
+                <View pointerEvents="box-none" style={styles.flyout}>
+                  {flyout}
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </ExpandedContext.Provider>
       </SurfaceContextProvider>
     </FocusGroup>
   );
 }
 
 export type NavItemProps = Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  'color' | 'className' | 'style' | 'children'
+  ActionProps,
+  'size' | 'selected' | 'loading' | 'type' | 'aria-current'
 > & {
   /** Decorative icon; the label names the item. */
   icon: ReactNode;
@@ -104,66 +124,130 @@ export type NavItemProps = Omit<
   label: string;
   /** The current route: translucent fill and `aria-current="page"`. Never shown in brand red. */
   current?: boolean;
-  /** Virtual focus (white fill), from the navigation layer. */
-  focused?: boolean;
   /** A short count formatted by the feature ("3", "99+"). */
   badge?: string;
   /** What the badge means, read after the name ("3 unread"). Required with `badge`. */
   badgeLabel?: string;
-} & NavigableProps;
+  /** The accessible name, when the label alone isn't enough ("Profile, Ann watching"). */
+  'aria-label'?: string;
+};
 
 /** One destination or action in a NavRail. */
 export function NavItem({
   icon,
   label,
   current = false,
-  focused = false,
   badge,
   badgeLabel,
-  type = 'button',
   'aria-describedby': callerDescribedBy,
-  onMouseMove,
-  navId,
+  'aria-label': accessibleLabel,
+  dataSet,
   ...props
 }: NavItemProps) {
+  const expanded = useContext(ExpandedContext);
   const badgeId = useId();
-  const nav = useNavFocus<HTMLButtonElement>(navId, {
-    focused,
-    disabled: props.disabled,
-    selected: current,
-  });
+  const described = Boolean(badge && badgeLabel);
   return (
-    <button
+    <ActionBase
       {...props}
-      ref={nav.ref}
-      type={type}
-      className={`${actionStyles.action} ${styles.navItem}`}
-      data-surface="solid"
-      data-size="md"
-      data-focused={nav.focused || undefined}
-      data-selected={current || undefined}
+      shape={expanded ? 'pill' : 'circle'}
+      outlined={false}
+      size="md"
+      selected={current}
+      // `data-selected`: the current route, for the web's DOM (until Phase 3)
+      dataSet={current ? { selected: '', ...dataSet } : dataSet}
       aria-current={current ? 'page' : undefined}
-      onMouseMove={event => {
-        nav.onPointerFocus();
-        onMouseMove?.(event);
-      }}
-      aria-describedby={joinIds(callerDescribedBy, badge && badgeLabel && badgeId)}
-    >
-      <span className={styles.icon} aria-hidden="true">
-        {icon}
-      </span>
-      <span className={styles.label}>{label}</span>
-      {badge && (
-        <span className={styles.badge} aria-hidden="true">
-          <Badge kind="count">{badge}</Badge>
-        </span>
+      aria-describedby={joinIds(callerDescribedBy, described && badgeId)}
+      align={expanded ? 'start' : 'center'}
+      frame={expanded ? styles.expandedItem : styles.compactItem}
+      iconGap={labelGap}
+      icon={icon}
+      label={expanded ? label : undefined}
+      accessibleLabel={accessibleLabel ?? label}
+      forwardedRef={null}
+      after={onFocus => (
+        <>
+          {/* Expanded, the label keeps `sm` after it, then the count at the far end */}
+          {expanded && <View style={styles.labelEnd} />}
+          {badge ? (
+            <View style={expanded ? styles.badgeEnd : styles.badgeCorner}>
+              <CountBadge inverted={onFocus} hidden>
+                {badge}
+              </CountBadge>
+            </View>
+          ) : null}
+          {described ? (
+            // Hidden from the name, still read as the description
+            <Text id={badgeId} aria-hidden style={styles.visuallyHidden}>
+              {badgeLabel}
+            </Text>
+          ) : null}
+        </>
       )}
-      {badge && badgeLabel && (
-        // Hidden from the name, still read as the description
-        <span id={badgeId} className={visuallyHidden} aria-hidden="true">
-          {badgeLabel}
-        </span>
-      )}
-    </button>
+    />
   );
 }
+
+const item = controlSize.md;
+const labelGap = space.sm;
+
+const styles = StyleSheet.create({
+  rail: {
+    position: 'relative',
+    zIndex: tokens.layer.stickyChrome,
+    flexShrink: 0,
+    width: rem(rems(tokens.controlSize.md.height) + 2 * rems(tokens.space.xs)),
+    height: '100%',
+  },
+  /** The visible panel: as wide as the rail when compact, as wide as its labels when expanded. */
+  panel: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    start: 0,
+    minWidth: '100%',
+    paddingVertical: space.lg,
+    paddingHorizontal: space.xs,
+    backgroundColor: color.canvas,
+    // The edge: a shadow on the web, so it takes nothing from the items' width; a border on the TV
+    ...(Platform.OS === 'web'
+      ? webStyle({ boxShadow: `inset -0.0625rem 0 0 ${color.borderSubtle}` })
+      : { borderEndWidth: 1, borderColor: color.borderSubtle }),
+  },
+  /** Expanded, the panel overlays the page. */
+  panelExpanded: webStyle({ boxShadow: tokens.shadowOverlay }),
+  /**
+   * The items' column; the end slot (Settings, Back) sits at the bottom. Items are `xs` apart: each
+   * has that margin above it, which the column takes back (no flex gap in Chromium 69).
+   */
+  items: { alignItems: 'stretch' },
+  start: { marginTop: rem(-rems(tokens.space.xs)) },
+  end: { marginTop: 'auto', paddingTop: rem(rems(tokens.space.md) - rems(tokens.space.xs)) },
+  /** A compact item: a circle around its icon. */
+  compactItem: {
+    width: item.height,
+    height: item.height,
+    paddingHorizontal: 0,
+    marginTop: space.xs,
+  },
+  /** An expanded item: the icon where the compact circle has it, the label after it. */
+  expandedItem: {
+    marginTop: space.xs,
+    height: item.height,
+    minWidth: item.height,
+    paddingStart: rem((rems(tokens.controlSize.md.height) - rems(tokens.controlSize.md.icon)) / 2),
+    paddingEnd: item.paddingX,
+  },
+  labelEnd: { width: space.sm },
+  badgeEnd: { marginStart: 'auto' },
+  badgeCorner: { position: 'absolute', top: rem(0.125), start: rem(1.375) },
+  flyout: { position: 'absolute', top: 0, bottom: 0, start: '100%' },
+  visuallyHidden: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    margin: -1,
+    overflow: 'hidden',
+    ...webStyle({ clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }),
+  },
+});

@@ -187,7 +187,7 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
             navId={NAV.back}
             icon={<ArrowLeftIcon />}
             label={t('common.back')}
-            onClick={onCancel}
+            onPress={onCancel}
           />
         </NavRail>
       </div>

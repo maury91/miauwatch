@@ -788,7 +788,7 @@ function DetailsScreen({
               navId={NAV.back}
               icon={<ArrowLeftIcon />}
               label={t('details.backToBrowse')}
-              onClick={onBack}
+              onPress={onBack}
             />
           </NavRail>
         </div>

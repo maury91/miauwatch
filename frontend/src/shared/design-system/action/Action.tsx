@@ -10,11 +10,14 @@ import {
 import {
   type AccessibilityProps,
   type HostInstance,
+  type LengthValue,
   Platform,
   Pressable,
+  type StyleProp,
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 
 import { color, type ControlSize, controlSize, points, radius, typeStyle } from '../foundations';
@@ -56,7 +59,27 @@ interface ActionBaseProps extends ActionProps {
   shape: 'pill' | 'circle';
   /** A text Button on a solid surface: a control-coloured edge at rest, so it reads as a button. */
   outlined: boolean;
+  /**
+   * The web's edge is a 1-pixel border taking room, not the inset shadow (FilterChip's, as before
+   * its migration). The TV's edge is a border either way.
+   */
+  edgeTakesRoom?: boolean;
   fullWidth?: boolean;
+  /** Where the content sits along the action: `start` for a full-width item in a list. */
+  align?: 'center' | 'start';
+  /**
+   * Replaces the control size's box (height, minimum width, padding, the circle): a part inside
+   * another control's frame, such as RemovableChip's.
+   */
+  frame?: StyleProp<ViewStyle>;
+  /** No fill at rest or selected, over media too: a part on its container's fill. */
+  transparentAtRest?: boolean;
+  /** The icon's size, when not the control size's. */
+  iconSize?: LengthValue;
+  /** The gap between the icon and the label, when not the control size's. */
+  iconGap?: LengthValue;
+  /** Drawn after the label (NavItem's count), given whether the content is on the white fill. */
+  after?: (onFocus: boolean) => ReactNode;
   icon?: ReactNode;
   /** The visible label. */
   label?: ReactNode;
@@ -76,7 +99,14 @@ interface ActionBaseProps extends ActionProps {
 export function ActionBase({
   shape,
   outlined,
+  edgeTakesRoom = false,
   fullWidth = false,
+  align = 'center',
+  frame,
+  transparentAtRest = false,
+  iconSize,
+  iconGap,
+  after,
   icon,
   label,
   accessibleLabel,
@@ -108,6 +138,7 @@ export function ActionBase({
   const ref = useMergedRef<HTMLButtonElement>(nav.ref, attributesRef);
   const isFocused = nav.focused && !disabled;
   const metrics = controlSize[size];
+  const roomEdge = edgeTakesRoom && Platform.OS === 'web';
 
   const action = (
     <Pressable
@@ -133,15 +164,25 @@ export function ActionBase({
           selected,
           focused: isFocused,
           pressed: pressed && !disabled && !loading,
+          transparentAtRest,
         });
         return [
           styles.action,
-          sizes[size],
-          shape === 'circle' && circles[size],
+          frame ?? [sizes[size], shape === 'circle' && circles[size]],
           fullWidth ? styles.fullWidth : styles.inline,
+          align === 'start' && styles.alignStart,
           look.fill,
-          outlined && edges[size],
-          outlined && (disabled ? styles.outlineDisabled : look.outlined ? styles.outline : null),
+          outlined && (roomEdge ? styles.borderEdge : edges[size]),
+          outlined &&
+            (disabled
+              ? roomEdge
+                ? styles.borderDisabled
+                : styles.outlineDisabled
+              : look.outlined
+                ? roomEdge
+                  ? styles.border
+                  : styles.outline
+                : null),
           loading ? styles.busy : disabled ? styles.disabled : null,
         ];
       }}
@@ -169,14 +210,23 @@ export function ActionBase({
                 style={[
                   styles.iconSlot,
                   iconSlots[size],
-                  label !== undefined && iconGaps[size],
+                  iconSize !== undefined && {
+                    width: iconSize,
+                    height: iconSize,
+                    // The web's icon is 1em
+                    ...webStyle({ fontSize: iconSize }),
+                  },
+                  label !== undefined &&
+                    (iconGap === undefined ? iconGaps[size] : { marginEnd: iconGap }),
                   iconTones[tone],
                 ]}
               >
                 {loading ? (
                   <ActionSpinner size={metrics.icon} color={content} />
                 ) : (
-                  <IconContext.Provider value={{ size: points(metrics.icon), color: content }}>
+                  <IconContext.Provider
+                    value={{ size: points(iconSize ?? metrics.icon), color: content }}
+                  >
                     <View style={styles.icon}>{icon}</View>
                   </IconContext.Provider>
                 )}
@@ -195,6 +245,7 @@ export function ActionBase({
                 {label}
               </Text>
             )}
+            {after?.(tone === 'onFocus')}
           </>
         );
       }}
@@ -235,14 +286,17 @@ function lookOf({
   selected,
   focused,
   pressed,
+  transparentAtRest,
 }: {
   surface: 'solid' | 'overMedia';
   selected: boolean;
   focused: boolean;
   pressed: boolean;
+  transparentAtRest: boolean;
 }): Look {
   if (pressed) return { fill: styles.pressed, outlined: false };
   if (focused) return { fill: styles.focused, outlined: false };
+  if (transparentAtRest) return { fill: null, outlined: false };
   if (selected || surface === 'overMedia') return { fill: styles.translucent, outlined: true };
   return { fill: null, outlined: true };
 }
@@ -360,11 +414,15 @@ const styles = StyleSheet.create({
   },
   inline: webStyle({ display: 'inline-flex' }),
   fullWidth: { width: '100%' },
+  alignStart: { justifyContent: 'flex-start' },
   translucent: { backgroundColor: color.actionTranslucent },
   focused: { backgroundColor: color.actionFocus },
   pressed: { backgroundColor: color.actionPressed },
   outline: edge(color.borderControl),
   outlineDisabled: edge(color.borderSubtle),
+  borderEdge: { borderWidth: 1, borderStyle: 'solid', borderColor: 'transparent' },
+  border: { borderColor: color.borderControl },
+  borderDisabled: { borderColor: color.borderSubtle },
   busy: webStyle({ cursor: 'progress' }),
   disabled: webStyle({ cursor: 'default' }),
   iconSlot: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },

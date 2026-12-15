@@ -14,7 +14,7 @@ const renderRail = (expandOnFocus?: boolean) =>
     <NavigationProvider>
       <FocusScope id="page" layout="horizontal">
         <NavRail label="Page" navId="rail" expandOnFocus={expandOnFocus}>
-          <NavItem navId="back" icon={null} label="Back" onClick={() => {}} />
+          <NavItem navId="back" icon={null} label="Back" onPress={() => {}} />
         </NavRail>
       </FocusScope>
     </NavigationProvider>

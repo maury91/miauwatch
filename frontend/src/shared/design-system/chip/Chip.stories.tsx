@@ -1,17 +1,18 @@
 import { FocusGroup } from '@shared/navigation/NavigationProvider';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { expect, userEvent, within } from 'storybook/test';
 
+import { space } from '../foundations';
 import { NavigationStage, StateCell, SurfaceStage } from '../storyHelpers';
-import { space } from '../tokens';
 import { Chip, FilterChip, RemovableChip } from './Chip';
 
 import TranslateIcon from '~icons/mdi/translate';
 
 const meta = {
   title: 'Design System/Collections/Chip',
-  tags: ['autodocs'],
+  tags: ['autodocs', 'tv'],
   component: Chip,
   parameters: {
     layout: 'padded',
@@ -29,50 +30,43 @@ export default meta;
 type Story = StoryObj<typeof Chip>;
 
 const noop = () => undefined;
-// Centred like the chips themselves: an inline-flex box's baseline is its first item's (an icon or text)
-const spaced = { display: 'inline-flex', verticalAlign: 'middle', marginRight: space.xs } as const;
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs },
+});
 
 function Matrix() {
   return (
     <>
       <StateCell name="Passive">
-        <span style={spaced}>
+        <View style={styles.row}>
           <Chip>Drama</Chip>
-        </span>
-        <Chip size="md">Science fiction</Chip>
+          <Chip size="md">Science fiction</Chip>
+        </View>
       </StateCell>
       <StateCell name="Filter: rest, selected, focused, selected + focused, disabled">
-        <span style={spaced}>
+        <View style={styles.row}>
           <FilterChip selected={false} onSelectedChange={noop} icon={<TranslateIcon />}>
             Dubbed
           </FilterChip>
-        </span>
-        <span style={spaced}>
           <FilterChip selected onSelectedChange={noop}>
             4K
           </FilterChip>
-        </span>
-        <span style={spaced}>
           <FilterChip selected={false} focused onSelectedChange={noop}>
             HDR
           </FilterChip>
-        </span>
-        <span style={spaced}>
           <FilterChip selected focused onSelectedChange={noop}>
             Subtitled
           </FilterChip>
-        </span>
-        <FilterChip selected={false} disabled onSelectedChange={noop}>
-          Dolby Vision
-        </FilterChip>
+          <FilterChip selected={false} disabled onSelectedChange={noop}>
+            Dolby Vision
+          </FilterChip>
+        </View>
       </StateCell>
       <StateCell name="Removable: rest, body focused, remove focused, md">
-        <span style={spaced}>
+        <View style={styles.row}>
           <RemovableChip removeLabel="Remove dune" onRemove={noop} onClick={noop}>
             dune
           </RemovableChip>
-        </span>
-        <span style={spaced}>
           <RemovableChip
             removeLabel="Remove arrival"
             onRemove={noop}
@@ -81,15 +75,13 @@ function Matrix() {
           >
             arrival
           </RemovableChip>
-        </span>
-        <span style={spaced}>
           <RemovableChip removeLabel="Remove severance" onRemove={noop} focusedPart="remove">
             severance
           </RemovableChip>
-        </span>
-        <RemovableChip size="md" removeLabel="Remove the expanse" onRemove={noop} onClick={noop}>
-          the expanse
-        </RemovableChip>
+          <RemovableChip size="md" removeLabel="Remove the expanse" onRemove={noop} onClick={noop}>
+            the expanse
+          </RemovableChip>
+        </View>
       </StateCell>
     </>
   );
@@ -124,7 +116,7 @@ function SearchChips() {
       <FocusGroup id="filters" layout="horizontal">
         <div style={{ marginBottom: space.md }}>
           {filterIds.map(id => (
-            <span key={id} style={spaced}>
+            <span key={id} style={{ display: 'inline-flex', marginRight: space.xs }}>
               <FilterChip
                 selected={filters.includes(id)}
                 onSelectedChange={on =>
@@ -141,7 +133,7 @@ function SearchChips() {
       <FocusGroup id="recents" layout="horizontal">
         <div>
           {recents.map(query => (
-            <span key={query} style={spaced}>
+            <span key={query} style={{ display: 'inline-flex', marginRight: space.xs }}>
               <RemovableChip
                 removeLabel={`Remove ${query}`}
                 onClick={() => setSearched(query)}
@@ -165,6 +157,8 @@ function SearchChips() {
  * or go away from their remove circle, and focus lands on the nearest chip.
  */
 export const SearchFilters: Story = {
+  // The navigation layer is the web's until react-native-plan.md's Phase 3
+  tags: ['!tv'],
   render: () => <SearchChips />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

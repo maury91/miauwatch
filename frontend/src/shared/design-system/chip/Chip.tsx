@@ -1,18 +1,46 @@
 import { IS_TV } from '@shared/config/constants';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
+import {
+  type HostInstance,
+  type LengthValue,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
-import * as actionStyles from '../action/action.css';
-import { ActionIcon } from '../action/actionInternals';
-import { useNavComposite, useNavFocus } from '../navFocus';
+import { ActionBase } from '../action/Action';
+import {
+  color,
+  type ControlSize,
+  controlSize,
+  radius,
+  rem,
+  space,
+  typeStyle,
+} from '../foundations';
+import { useNavComposite } from '../navFocus';
+import { webStyle } from '../platform';
 import { useSurfaceContext } from '../surface';
-import * as styles from './chip.css';
 
 import CheckIcon from '~icons/mdi/check';
 import CloseIcon from '~icons/mdi/close';
 
+/**
+ * Chips (docs/plans/style-guide.md, sections 4 and 8.4): pills in the `sm` (web) or `md` (TV)
+ * control size, caption or label type.
+ *
+ * - Passive Chip: a label on an opaque quiet fill, never a focus target.
+ * - FilterChip: an inverted-fill action, edged on solid surfaces like a text Button (on the web
+ *   a border that takes room); selected adds the translucent fill and a check (the check carries
+ *   selection over media, where rest is already translucent).
+ * - RemovableChip: one edged pill holding two sibling actions, the body and the remove circle,
+ *   each with its own white focus fill inside the edge.
+ */
+
 /** `sm` on the web (dense), `md` on TV. */
-export type ChipSize = 'sm' | 'md';
-const defaultSize: ChipSize = IS_TV ? 'md' : 'sm';
+export type ChipSize = Extract<ControlSize, 'sm' | 'md'>;
+const defaultSize: ChipSize = IS_TV || Platform.OS !== 'web' ? 'md' : 'sm';
 
 export interface ChipProps {
   /** Short text from the feature (i18n). */
@@ -20,13 +48,20 @@ export interface ChipProps {
   size?: ChipSize;
 }
 
-/** A passive label in a pill: a genre, a language. Never a focus target. */
+/**
+ * A passive label in a pill: a genre, a language. Never a focus target. An opaque quiet fill and
+ * no edge, so it never reads as a resting action.
+ */
 export function Chip({ children, size = defaultSize }: ChipProps) {
-  const surface = useSurfaceContext();
   return (
-    <span className={styles.chip} data-size={size} data-surface={surface}>
-      {children}
-    </span>
+    <View style={[styles.passive, passiveSizes[size]]}>
+      <Text
+        numberOfLines={Platform.OS === 'web' ? undefined : 1}
+        style={[typeRoles[controlSize[size].text], styles.passiveLabel]}
+      >
+        {children}
+      </Text>
+    </View>
   );
 }
 
@@ -63,28 +98,25 @@ export function FilterChip({
   navId,
 }: FilterChipProps) {
   const surface = useSurfaceContext();
-  const nav = useNavFocus<HTMLButtonElement>(navId, { focused, disabled, selected });
   return (
-    <button
-      ref={nav.ref}
-      type="button"
-      className={`${actionStyles.action} ${styles.filter}`}
-      data-surface={surface}
-      data-size={size}
-      data-full-width={fullWidth || undefined}
-      data-focused={nav.focused || undefined}
-      data-selected={selected || undefined}
+    <ActionBase
+      shape="pill"
+      outlined={surface === 'solid'}
+      edgeTakesRoom
+      size={size}
+      fullWidth={fullWidth}
+      align={fullWidth ? 'start' : 'center'}
+      icon={selected ? <CheckIcon /> : icon}
+      label={children}
+      selected={selected}
       aria-pressed={selected}
+      focused={focused}
       disabled={disabled}
-      onMouseMove={() => {
-        nav.onPointerFocus();
-        onPointerFocus?.();
-      }}
-      onClick={() => onSelectedChange(!selected)}
-    >
-      <ActionIcon icon={selected ? <CheckIcon /> : icon} loading={false} />
-      <span className={actionStyles.label}>{children}</span>
-    </button>
+      navId={navId}
+      onMouseMove={onPointerFocus}
+      onPress={() => onSelectedChange(!selected)}
+      forwardedRef={null}
+    />
   );
 }
 
@@ -120,43 +152,124 @@ export function RemovableChip({
 }: RemovableChipProps) {
   const surface = useSurfaceContext();
   const parts: ('body' | 'remove')[] = onClick ? ['body', 'remove'] : ['remove'];
-  const { ref, focusedPart, onPointerFocus } = useNavComposite<'body' | 'remove', HTMLSpanElement>(
+  const { ref, focusedPart, onPointerFocus } = useNavComposite<'body' | 'remove', HTMLElement>(
     navId,
     parts,
     { focusedPart: focusedPartProp, onPointerFocus: onPointerFocusProp }
   );
   const partProps = (part: 'body' | 'remove') => ({
-    type: 'button' as const,
-    'data-surface': surface,
-    'data-size': size,
-    'data-focused': focusedPart === part || undefined,
+    shape: 'pill' as const,
+    outlined: false,
+    transparentAtRest: true,
+    size,
+    focused: focusedPart === part,
     // Where the navigation layer mirrors DOM focus for this part
-    'data-nav-part': part,
+    dataSet: { navPart: part },
     onMouseMove: () => onPointerFocus(part),
+    forwardedRef: null,
   });
   return (
-    <span ref={ref} className={styles.removable} data-size={size} data-surface={surface}>
+    <View
+      // react-native-web's host instance is the DOM element the navigation layer measures
+      ref={ref as unknown as Ref<HostInstance>}
+      style={[styles.removable, pills[size], surface === 'overMedia' && styles.removableOverMedia]}
+    >
       {onClick ? (
-        <button
+        <ActionBase
           {...partProps('body')}
-          className={`${actionStyles.action} ${styles.part} ${styles.body}`}
-          onClick={onClick}
-        >
-          <span className={actionStyles.label}>{children}</span>
-        </button>
+          frame={[styles.part, bodies[size]]}
+          label={children}
+          onPress={onClick}
+        />
       ) : (
-        <span className={`${actionStyles.action} ${styles.part} ${styles.body}`} data-size={size}>
-          <span className={actionStyles.label}>{children}</span>
-        </span>
+        // A body without an action is text, not a control
+        <View style={[styles.part, styles.passiveBody, bodies[size]]}>
+          <Text
+            numberOfLines={Platform.OS === 'web' ? undefined : 1}
+            style={[typeRoles[controlSize[size].text], styles.bodyLabel]}
+          >
+            {children}
+          </Text>
+        </View>
       )}
-      <button
+      <ActionBase
         {...partProps('remove')}
-        className={`${actionStyles.action} ${styles.part} ${styles.remove}`}
-        aria-label={removeLabel}
-        onClick={onRemove}
-      >
-        <CloseIcon aria-hidden="true" />
-      </button>
-    </span>
+        frame={[styles.part, styles.remove]}
+        icon={<CloseIcon />}
+        iconSize={removeIcon[size]}
+        accessibleLabel={removeLabel}
+        onPress={onRemove}
+      />
+    </View>
   );
 }
+
+const typeRoles = StyleSheet.create(typeStyle);
+
+/** The pill's edge, and the gap between it and the parts inside. */
+const edge = 1;
+const innerInset = rem(0.125);
+
+const styles = StyleSheet.create({
+  passive: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    maxWidth: '100%',
+    borderRadius: radius.full,
+    backgroundColor: color.surfaceRaised,
+    ...webStyle({ display: 'inline-flex', verticalAlign: 'middle' }),
+  },
+  passiveLabel: {
+    color: color.text,
+    ...webStyle({ whiteSpace: 'nowrap' }),
+  },
+  removable: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    maxWidth: '100%',
+    padding: innerInset,
+    borderWidth: edge,
+    borderColor: color.borderControl,
+    borderRadius: radius.full,
+    ...webStyle({ display: 'inline-flex', verticalAlign: 'middle' }),
+  },
+  removableOverMedia: {
+    borderColor: 'transparent',
+    backgroundColor: color.actionTranslucent,
+  },
+  /** Both parts fill the pill's height inside its edge. */
+  part: { height: '100%' },
+  passiveBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    ...webStyle({ cursor: 'default' }),
+  },
+  bodyLabel: {
+    color: color.onAction,
+    ...webStyle({ display: 'block', whiteSpace: 'nowrap' }),
+  },
+  /** The remove circle, after the body. */
+  remove: { aspectRatio: 1, paddingHorizontal: 0, marginStart: space['2xs'] },
+});
+
+const passiveSizes = StyleSheet.create({
+  sm: { height: controlSize.sm.height, paddingHorizontal: controlSize.sm.paddingX },
+  md: { height: controlSize.md.height, paddingHorizontal: controlSize.md.paddingX },
+});
+
+const pills = StyleSheet.create({
+  sm: { height: controlSize.sm.height },
+  md: { height: controlSize.md.height },
+});
+
+/** The body's padding, the shorter side toward the remove circle (mirrored right to left). */
+const bodies = StyleSheet.create({
+  sm: { paddingStart: space.sm, paddingEnd: space.xs },
+  md: { paddingStart: space.md, paddingEnd: space.sm },
+});
+
+/** The remove circle's icon: smaller than the control size's, to fit the circle inside the pill. */
+const removeIcon: Record<ChipSize, LengthValue> = {
+  sm: rem(1),
+  md: rem(1.25),
+};

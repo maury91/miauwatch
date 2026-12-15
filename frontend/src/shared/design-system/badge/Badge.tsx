@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { visuallyHidden } from '../a11y.css';
 import type { MessageTone } from '../message/Message';
 import * as styles from './badge.css';
+import { CountBadge } from './CountBadge';
 
 export type BadgeProps = {
   /** Short visible text from the feature: "4K", "New", "99+". */
@@ -37,6 +38,15 @@ export function Badge({
   tone = 'neutral',
   icon,
 }: BadgeProps) {
+  if (kind === 'count')
+    return accessibleLabel ? (
+      <span className={styles.countWrapper}>
+        <CountBadge hidden>{children}</CountBadge>
+        <span className={visuallyHidden}>{accessibleLabel}</span>
+      </span>
+    ) : (
+      <CountBadge>{children}</CountBadge>
+    );
   return (
     <span className={styles.badge} data-kind={kind} data-tone={kind === 'label' ? tone : undefined}>
       {icon && (

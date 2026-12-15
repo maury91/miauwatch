@@ -1,8 +1,7 @@
 // Phase 1's exit check (docs/plans/react-native-plan.md): the spike's Home, on the `react-native`
 // API. Same data and auth (the frontend's backend client, TV token transport, refresh on 401),
-// same geometry and animations as the spike's run 10, but laid out with flexbox by Yoga instead of
-// absolute positions, and animated with Animated's native driver instead of the spike's
-// `transition` prop. The TV runtime times every key itself (JsHost's key-to-screen stats).
+// same geometry and animations as the spike's run 10, with recycled carousel slots
+// and Animated's native driver. The rail and the corner logo are the design system's. The TV runtime times every key itself (JsHost's key-to-screen stats).
 import { formatTimeRemaining } from '@features/auth/lib/formatTimeRemaining';
 import { qrApprovalUrl } from '@features/auth/lib/qrApprovalUrl';
 import type {
@@ -15,31 +14,28 @@ import type {
   QrLoginResponse,
 } from '@miauwatch/backend';
 import { HERO_SHADE } from '@pages/home/hero/heroShade.metrics';
+import { BrandLogo } from '@shared/brand/logo/BrandLogo';
 import { getHeroBackdropLayout, getHeroTextGeometry } from '@pages/home/hero-backdrop-layout';
+import { createHomeSignals, type HomeSignals, useHomeValue } from '@pages/home/home-signals';
 import { HOME_VH } from '@pages/home/homeLayout';
+import { effect, type Signal, signal, useSignal } from '@preact/signals-react';
 import { authenticatedRequest } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
 import { collectionGeometry, itemExtent } from '@shared/design-system/carousel/collectionGeometry';
+import { recycledWindow } from '@shared/design-system/carousel/recycledWindow';
+import { useRecycledTranslation } from '@shared/design-system/carousel/useRecycledTranslation';
 import {
   outlineDistanceRem,
   tileMetrics,
 } from '@shared/design-system/collection-tile/collectionTile.metrics';
+import { NavItem, NavRail } from '@shared/design-system/nav-rail/NavRail';
 import { artworkUrl, cardImageUrl, getMediaTitle } from '@shared/lib/media.utils';
 import ErrorCorrectLevel from 'qr.js/lib/ErrorCorrectLevel';
 import QRCodeImpl from 'qr.js/lib/QRCode';
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   AppRegistry,
-  Easing,
   type GradientLayer,
   Image,
   StyleSheet,
@@ -47,6 +43,9 @@ import {
   useTVEventHandler,
   View,
 } from 'react-native';
+import NotificationsIcon from '~icons/mdi/bell-outline';
+import SettingsIcon from '~icons/mdi/cog-outline';
+import SearchIcon from '~icons/mdi/magnify';
 
 const SESSION_KEY = 'miauwatch.session';
 const WIDTH = 1920;
@@ -64,7 +63,8 @@ const ROWS_TOP = vh(42 + 6);
 const ROW_TITLE = vh(5);
 const CARDS_TOP = vh(5 + 1);
 const HERO_HEIGHT = vh(55);
-const MOUNTED_ROWS = 3;
+const ROWS_BEFORE = 2;
+const ROWS_AFTER = 2;
 const CARDS_BEFORE = 1;
 const CARDS_AFTER = 1;
 const MAX_ROWS = 12;
@@ -72,7 +72,6 @@ const MAX_ROWS = 12;
 const PAGE = '#000';
 const SLIDE_MS = 250;
 const ROWS_MS = 300;
-const EASE = Easing.out(Easing.cubic);
 // The main app's tile: frame radius, and the focus outline around it (width, distance, radius).
 const REM = 16;
 const CARD_RADIUS = parseFloat(tileMetrics.radius) * REM;
@@ -114,77 +113,15 @@ function cardArtwork(media: MediaDto): string {
   return artworkUrl(media.backdrop, 'card', CARD_W);
 }
 
-// --- Focus store ----------------------------------------------------------------------------------
-// Focus lives outside React; each component subscribes to the slice it draws, so a key re-renders
-// only what changes. The hero follows focus once it settles (like the real Home's debounced hero).
-
-interface Focus {
-  row: number;
-  cols: number[];
-}
-
-const HERO_SETTLE_MS = 300;
-let focus: Focus = { row: 0, cols: [] };
-let heroFocus = { row: 0, col: 0 };
-const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-const useFocus = <T,>(select: () => T): T => useSyncExternalStore(subscribe, select);
-
-let heroTimer: ReturnType<typeof setTimeout> | undefined;
-function setFocus(next: Focus) {
-  focus = next;
-  listeners.forEach(listener => listener());
-  clearTimeout(heroTimer);
-  heroTimer = setTimeout(() => {
-    heroFocus = { row: focus.row, col: focus.cols[focus.row] };
-    listeners.forEach(listener => listener());
-  }, HERO_SETTLE_MS);
-}
-
-let homeLists: ListDto[] = [];
-let homeItems: Record<string, MediaDto[]> = {};
-
-// The ring never moves: the focused card is always its row track's first slot.
-function handleKey(key: string) {
-  const row = focus.row;
-  const count = homeItems[homeLists[row]?.slug]?.length ?? 0;
-  const cols = focus.cols.slice();
-  let next = row;
-  if (key === 'right' && cols[row] < count - 1) cols[row]++;
-  else if (key === 'left' && cols[row] > 0) cols[row]--;
-  else if (key === 'down' && row < homeLists.length - 1) next = row + 1;
-  else if (key === 'up' && row > 0) next = row - 1;
-  else return;
-  setFocus({ row: next, cols });
-}
-
-/** An Animated.Value that eases to `target` whenever it changes (starting there on mount). */
-function useSlide(target: number, duration: number) {
-  const value = useRef<Animated.Value | null>(null);
-  if (!value.current) value.current = new Animated.Value(target);
-  useLayoutEffect(() => {
-    Animated.timing(value.current!, {
-      toValue: target,
-      duration,
-      easing: EASE,
-      useNativeDriver: true,
-    }).start();
-  }, [target, duration]);
-  return value.current;
-}
-
 // --- Rows -----------------------------------------------------------------------------------------
 
-// Cards depend only on their media, so scrolling mounts new cards and re-renders none.
-const Card = memo(function Card({ media }: { media: MediaDto }) {
+// Slots that stay in the window keep both their media and their absolute position.
+const Card = memo(function Card({ media, index }: { media: MediaDto; index: number }) {
   return (
     <View
       style={{
+        position: 'absolute',
+        left: itemExtent(index, geometry).start,
         width: CARD_W,
         height: CARD_H,
         backgroundColor: '#1f2937',
@@ -198,43 +135,37 @@ const Card = memo(function Card({ media }: { media: MediaDto }) {
   );
 });
 
-// The mounted window of cards moves in chunks, so most scrolls re-render no cards at all: only the
-// track's translateX changes. The track starts at the first mounted card's place.
-const WINDOW_CHUNK = 4;
+// Advance in chunks so most horizontal keys only move the track.
+const WINDOW_CHUNK = 2;
+const CARD_SLOTS = CARDS_BEFORE + WINDOW_CHUNK + geometry.perPage + CARDS_AFTER;
 const Cards = memo(function Cards({ items, base }: { items: MediaDto[]; base: number }) {
-  const from = Math.max(0, base - CARDS_BEFORE);
-  const to = Math.min(items.length - 1, base + WINDOW_CHUNK - 1 + geometry.perPage + CARDS_AFTER);
-  const cards = [];
-  for (let i = from; i <= to; i++)
-    cards.push(<Card key={`${items[i]._type}:${items[i].id}`} media={items[i]} />);
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        gap: geometry.gap,
-        paddingLeft: itemExtent(from, geometry).start,
-      }}
-    >
-      {cards}
-    </View>
-  );
+  return recycledWindow(base - CARDS_BEFORE, CARD_SLOTS, items.length).map((index, slot) => (
+    <Card key={slot} index={index} media={items[index]} />
+  ));
 });
 
 const Row = memo(function Row({
   list,
-  items,
+  home,
   index,
 }: {
   list: ListDto;
-  items: MediaDto[] | undefined;
+  home: HomeSignals;
   index: number;
 }) {
-  const focused = useFocus(() => focus.row === index);
-  const first = useFocus(() => focus.cols[index] ?? 0);
+  const { focused, first, items } = useHomeValue(home.rows[index]);
   const base = Math.floor(first / WINDOW_CHUNK) * WINDOW_CHUNK;
-  const translateX = useSlide(-first * STEP, SLIDE_MS);
+  const translateX = useRecycledTranslation(-first * STEP, SLIDE_MS, index);
   return (
-    <View style={{ height: ROW_HEIGHT }}>
+    <View
+      style={{
+        position: 'absolute',
+        top: index * ROW_HEIGHT,
+        left: 0,
+        right: 0,
+        height: ROW_HEIGHT,
+      }}
+    >
       <Text style={[styles.rowTitle, { color: focused ? '#f9fafb' : '#9ca3af' }]} numberOfLines={1}>
         {list.name}
       </Text>
@@ -251,10 +182,40 @@ const Row = memo(function Row({
   );
 });
 
-// Fixed on screen over the focused row's first slot; drawn once.
-function Ring() {
-  return <View style={styles.ring} />;
+// Fixed on screen over the focused row's first slot; drawn once. Hidden while the rail has focus.
+function Ring({ railFocus }: { railFocus: Signal<RailItem | null> }) {
+  const inRail = useHomeValue(railFocus) !== null;
+  return <View style={[styles.ring, inRail && styles.hidden]} />;
 }
+
+// --- Rail and logo: Home's sidebar (HomeSidebar) and the corner logo, from the design system -----
+
+const RAIL_ITEMS = ['notifications', 'search', 'settings'] as const;
+type RailItem = (typeof RAIL_ITEMS)[number];
+
+// The rail expands while it holds focus; only it re-renders when focus moves inside it.
+function HomeRail({ railFocus }: { railFocus: Signal<RailItem | null> }) {
+  const focused = useHomeValue(railFocus);
+  return (
+    <View style={styles.rail}>
+      <NavRail
+        label="Home"
+        expanded={focused !== null}
+        end={<NavItem icon={<SettingsIcon />} label="Settings" focused={focused === 'settings'} />}
+      >
+        <NavItem
+          icon={<NotificationsIcon />}
+          label="Notifications"
+          focused={focused === 'notifications'}
+        />
+        <NavItem icon={<SearchIcon />} label="Search" focused={focused === 'search'} />
+      </NavRail>
+    </View>
+  );
+}
+
+// The corner logo lines up with the cards (Logo's `home` position): 3vh from the top, 4vh tall.
+const LOGO_HEIGHT = vh(4);
 
 // --- Hero: the main app's backdrop placement and shade (heroShade.art.ts), as native gradients ---
 
@@ -350,11 +311,8 @@ const Hero = memo(function Hero({ media }: { media: MediaDto | undefined }) {
   );
 });
 
-function HeroSlot({ lists, items }: { lists: ListDto[]; items: Record<string, MediaDto[]> }) {
-  const row = useFocus(() => heroFocus.row);
-  const col = useFocus(() => heroFocus.col);
-  const list = lists[row];
-  return <Hero media={list ? items[list.slug]?.[col] : undefined} />;
+function HeroSlot({ home }: { home: HomeSignals }) {
+  return <Hero media={useHomeValue(home.hero)} />;
 }
 
 // --- Home -----------------------------------------------------------------------------------------
@@ -392,57 +350,86 @@ const edgeFade = (toRight: boolean): GradientLayer[] => [
   },
 ];
 
-const requested = new Set<string>();
-type SetItems = (
-  update: (current: Record<string, MediaDto[]>) => Record<string, MediaDto[]>
-) => void;
-
-// A row's request, tried again on its own after a failure (2 s, then 4 s): up to this many times
-// in all. The slug stays requested meanwhile, so keys don't start a second one; after the last
-// try it's released, and the next focus move or OK asks again (with one row, only OK can).
 const LIST_ATTEMPTS = 3;
-function fetchList(session: string, slug: string, setItems: SetItems, attempt = 1) {
-  const start = now();
-  const failed = (reason: string) => {
-    console.warn(`list ${slug} failed (${attempt}/${LIST_ATTEMPTS}): ${reason}`);
-    if (attempt < LIST_ATTEMPTS) {
-      setTimeout(() => fetchList(session, slug, setItems, attempt + 1), 2000 * attempt);
-    } else {
-      requested.delete(slug);
+const BENCH_ROWS = 3;
+
+function useHomeLists(session: string, lists: ListDto[], home: HomeSignals) {
+  const retry = useSignal(0);
+  useEffect(() => {
+    const requested = new Set<number>();
+    const retries = new Set<ReturnType<typeof setTimeout>>();
+    let active = true;
+    let reported = false;
+    if (!lists.length) console.log('home empty');
+
+    function fetchList(index: number, attempt = 1) {
+      const slug = lists[index].slug;
+      const start = now();
+      const failed = (reason: string) => {
+        if (!active) return;
+        console.warn(`list ${slug} failed (${attempt}/${LIST_ATTEMPTS}): ${reason}`);
+        if (attempt === LIST_ATTEMPTS) {
+          requested.delete(index);
+          return;
+        }
+        const timer = setTimeout(() => {
+          retries.delete(timer);
+          fetchList(index, attempt + 1);
+        }, 2000 * attempt);
+        retries.add(timer);
+      };
+      getList(session, slug)
+        .then(result => {
+          if (!active) return;
+          if ('error' in result) {
+            failed(`${result.error.status} ${result.error.data}`);
+            return;
+          }
+          console.log(
+            `GET /api/list/${slug}: ${(now() - start).toFixed(0)} ms, ${result.data.results.length} items`
+          );
+          home.publish(index, result.data.results);
+          if (!reported) {
+            const first = home.rows.slice(0, BENCH_ROWS);
+            if (first.every(row => row.peek().items)) {
+              reported = true;
+              console.log(
+                first.some(row => row.peek().items?.length) ? 'home ready' : 'home empty'
+              );
+            }
+          }
+        })
+        .catch(error => failed(String(error)));
     }
-  };
-  getList(session, slug)
-    .then(result => {
-      if ('error' in result) {
-        failed(`${result.error.status} ${result.error.data}`);
-        return;
-      }
-      console.log(
-        `GET /api/list/${slug}: ${(now() - start).toFixed(0)} ms, ${result.data.results.length} items`
-      );
-      setItems(current => ({ ...current, [slug]: result.data.results }));
-    })
-    .catch(error => failed(String(error)));
+
+    // Only navigation and an explicit retry restart prefetch. Publishing a list
+    // wakes its own subscribers without walking the window a second time.
+    const stop = effect(() => {
+      const row = home.selected.value;
+      void retry.value;
+      const timer = setTimeout(() => {
+        const last = Math.min(lists.length - 1, row + ROWS_AFTER + 1);
+        for (let r = Math.max(0, row - 1); r <= last; r++) {
+          if (requested.has(r) || home.rows[r].peek().items) continue;
+          requested.add(r);
+          fetchList(r);
+        }
+      }, 0);
+      return () => clearTimeout(timer);
+    });
+    return () => {
+      active = false;
+      stop();
+      retries.forEach(timer => clearTimeout(timer));
+      home.dispose();
+    };
+  }, [session, lists, home, retry]);
+  return retry;
 }
 
-// The rows' vertical track: the only component that follows the focused row, so Up/Down re-renders
-// it and the two Rows whose focus changed, not Home.
-const RowsTrack = memo(function RowsTrack({
-  session,
-  lists,
-  items,
-  setItems,
-  retry,
-}: {
-  session: string;
-  lists: ListDto[];
-  items: Record<string, MediaDto[]>;
-  setItems: SetItems;
-  /** Bumped by OK: rows that gave up are asked for again. */
-  retry: number;
-}) {
-  const row = useFocus(() => focus.row);
-  const translateY = useSlide(-row * ROW_HEIGHT, ROWS_MS);
+function RowsTrack({ lists, home }: { lists: ListDto[]; home: HomeSignals }) {
+  const row = useHomeValue(home.selected);
+  const translateY = useRecycledTranslation(-row * ROW_HEIGHT, ROWS_MS);
   // The mounted rows follow focus after the slide, in their own commit: Up/Down then only moves rows
   // that already exist. If focus outruns the window it catches up at once.
   const [mountedRow, setMountedRow] = useState(0);
@@ -453,26 +440,14 @@ const RowsTrack = memo(function RowsTrack({
     return () => clearTimeout(timer);
   }, [row, mountedRow]);
 
-  // Rows around the focused one are fetched (Home's prefetch window), after the key's commit.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      for (let r = Math.max(0, row - 1); r <= Math.min(lists.length - 1, row + 3); r++) {
-        const slug = lists[r].slug;
-        if (items[slug] || requested.has(slug)) continue;
-        requested.add(slug);
-        fetchList(session, slug, setItems);
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [row, items, lists, session, setItems, retry]);
-
-  // Mounted: two rows above the window's row and three below; the first one's margin keeps every
-  // row at its index's place in the track.
-  const first = Math.max(0, windowRow - 2);
-  const rows = [];
-  for (let r = first; r < Math.min(lists.length, windowRow + MOUNTED_ROWS + 1); r++) {
-    rows.push(<Row key={lists[r].slug} list={lists[r]} items={items[lists[r].slug]} index={r} />);
-  }
+  const firstRow = windowRow - ROWS_BEFORE;
+  const rows = useMemo(
+    () =>
+      recycledWindow(firstRow, ROWS_BEFORE + 1 + ROWS_AFTER, lists.length).map((index, slot) => (
+        <Row key={slot} list={lists[index]} home={home} index={index} />
+      )),
+    [firstRow, lists, home]
+  );
   return (
     <Animated.View
       style={{
@@ -483,47 +458,46 @@ const RowsTrack = memo(function RowsTrack({
         transform: [{ translateY }],
       }}
     >
-      <View style={{ marginTop: first * ROW_HEIGHT }}>{rows}</View>
+      {rows}
     </Animated.View>
   );
-});
-
-// The TV's benchmark (bench=true in res/config.txt) starts on "home ready": the rows it moves
-// through have loaded. "home empty" means there's nothing to move through.
-const BENCH_ROWS = 3;
+}
 
 function Home({ session, lists }: { session: string; lists: ListDto[] }) {
-  const [items, setItems] = useState<Record<string, MediaDto[]>>({});
-  homeLists = lists;
-  homeItems = items;
-  const [retry, setRetry] = useState(0);
+  const [home] = useState(() => createHomeSignals(lists.length));
+  // The rail item holding focus, or null while the rows have it. Entered at the last one (Search
+  // the first time), as the web's navigation layer does.
+  const [railFocus] = useState(() => signal<RailItem | null>(null));
+  const lastRailItem = useRef<RailItem>('search');
+  const retry = useHomeLists(session, lists, home);
   useTVEventHandler(event => {
-    if (event.eventType === 'select') setRetry(n => n + 1);
-    else handleKey(event.eventType);
+    const key = event.eventType;
+    const inRail = railFocus.peek();
+    if (inRail !== null) {
+      const index = RAIL_ITEMS.indexOf(inRail);
+      if (key === 'right') railFocus.value = null;
+      else if (key === 'up' && index > 0) railFocus.value = RAIL_ITEMS[index - 1];
+      else if (key === 'down' && index < RAIL_ITEMS.length - 1)
+        railFocus.value = RAIL_ITEMS[index + 1];
+      lastRailItem.current = railFocus.peek() ?? lastRailItem.current;
+      return;
+    }
+    if (key === 'select') retry.value++;
+    else if (!home.move(key) && key === 'left') railFocus.value = lastRailItem.current;
   });
-  const reported = useRef(false);
-  useEffect(() => {
-    if (reported.current) return;
-    const first = lists.slice(0, BENCH_ROWS);
-    if (!first.every(list => items[list.slug])) return;
-    reported.current = true;
-    console.log(first.some(list => items[list.slug].length) ? 'home ready' : 'home empty');
-  }, [items, lists]);
   return (
     <View style={styles.page}>
-      <HeroSlot lists={lists} items={items} />
+      <HeroSlot home={home} />
       <View style={styles.viewport}>
-        <RowsTrack
-          session={session}
-          lists={lists}
-          items={items}
-          setItems={setItems}
-          retry={retry}
-        />
+        <RowsTrack lists={lists} home={home} />
         <View style={[styles.edge, { left: 0, experimental_gradients: EDGE_START }]} />
         <View style={[styles.edge, { right: 0, experimental_gradients: EDGE_END }]} />
-        <Ring />
+        <Ring railFocus={railFocus} />
       </View>
+      <View style={styles.logo}>
+        <BrandLogo height={LOGO_HEIGHT} label="Miauwatch" />
+      </View>
+      <HomeRail railFocus={railFocus} />
     </View>
   );
 }
@@ -697,7 +671,6 @@ function App() {
       `GET /api/lists: ${(now() - start).toFixed(0)} ms, ${lists.data.results.length} lists`
     );
     const shown = lists.data.results.slice(0, MAX_ROWS);
-    focus = { row: 0, cols: shown.map(() => 0) };
     setScreen({ kind: 'home', session, lists: shown });
   };
 
@@ -785,6 +758,9 @@ const styles = StyleSheet.create({
     color: '#6b7280',
   },
   edge: { position: 'absolute', top: 0, width: geometry.peek, height: VIEWPORT_HEIGHT },
+  hidden: { opacity: 0 },
+  rail: { position: 'absolute', left: 0, top: 0, height: HEIGHT },
+  logo: { position: 'absolute', left: geometry.peek, top: vh(3) },
   ring: {
     position: 'absolute',
     left: itemExtent(0, geometry).start - RING,

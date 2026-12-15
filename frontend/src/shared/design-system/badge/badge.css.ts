@@ -1,7 +1,6 @@
 import { style } from '@vanilla-extract/css';
 
-import * as actionStyles from '../action/action.css';
-import { color, fontFamily, radius, space } from '../tokens';
+import { color, fontFamily, space } from '../tokens';
 import { badgeLabel, badgePremium } from './badge.metrics';
 
 /**
@@ -9,7 +8,7 @@ import { badgeLabel, badgePremium } from './badge.metrics';
  * an opaque dark fill so it reads the same on the canvas and over artwork; a tone colours only its
  * border and text, never an action. Uppercase lives only here. States are attributes:
  *
- * - `data-kind="label" | "count"`: a short uppercase label (quality, availability) or a pill count
+ * - `data-kind="label"`: a short uppercase label (quality, availability); counts are CountBadge
  * - `data-tone`: neutral, premium (gold, a clean release's quality), info, success, warning or
  *   danger (labels only)
  *
@@ -52,23 +51,6 @@ export const badge = style({
       borderColor: badgePremium.borderColor,
       backgroundColor: badgePremium.fill,
     },
-    '&[data-kind="count"]': {
-      justifyContent: 'center',
-      minWidth: '1.25rem',
-      height: '1.25rem',
-      padding: `0 ${space['2xs']}`,
-      borderRadius: radius.full,
-      backgroundColor: color.text,
-      color: color.canvas,
-      fontSize: '0.75rem',
-      lineHeight: 1,
-      fontWeight: 600,
-    },
-    // A count on a focused (white) action inverts
-    [`${actionStyles.action}[data-focused] &[data-kind="count"]`]: {
-      backgroundColor: color.canvas,
-      color: color.text,
-    },
   },
 });
 
@@ -81,3 +63,6 @@ export const icon = style({
     '[dir="rtl"] &': { marginRight: 0, marginLeft: space['2xs'] },
   },
 });
+
+/** Holds a count's visually hidden accessible label. */
+export const countWrapper = style({ position: 'relative', display: 'inline-flex' });

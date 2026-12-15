@@ -1,17 +1,19 @@
-import { type ButtonHTMLAttributes, forwardRef } from 'react';
+import { forwardRef } from 'react';
 
 import { joinIds } from '../ids';
-import * as styles from './choice.css';
+import { SwitchControl } from './ChoiceControl';
+import type { SwitchControlProps } from './choiceControlTypes';
 import { ChoiceFrame, type ChoiceProps } from './ChoiceFrame';
 import { useChoiceIds } from './useChoiceIds';
 
 export type SwitchProps = Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  'className' | 'style' | 'type' | 'role' | 'aria-checked' | 'onChange' | 'children'
+  SwitchControlProps,
+  'controlRef' | 'disabled' | 'checked' | 'onCheckedChange'
 > &
   ChoiceProps & {
     checked: boolean;
     onCheckedChange: (checked: boolean) => void;
+    disabled?: boolean;
   };
 
 /**
@@ -29,7 +31,6 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
     checked,
     onCheckedChange,
     disabled = false,
-    onClick,
     'aria-describedby': callerDescribedBy,
     ...props
   },
@@ -38,6 +39,7 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
   const { labelId, descriptionId, describedBy } = useChoiceIds(description, undefined);
   return (
     <ChoiceFrame
+      kind="switch"
       label={label}
       description={description}
       descriptionId={descriptionId}
@@ -47,26 +49,16 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
       onPointerFocus={onPointerFocus}
       checked={checked}
       disabled={disabled}
-      indicatorAtEnd
-      indicator={
-        <span className={styles.track}>
-          <span className={styles.thumb} />
-          <button
-            {...props}
-            ref={ref}
-            type="button"
-            role="switch"
-            aria-checked={checked}
-            aria-labelledby={labelId}
-            aria-describedby={joinIds(callerDescribedBy, describedBy)}
-            disabled={disabled}
-            className={styles.nativeInput}
-            onClick={event => {
-              onClick?.(event);
-              if (!event.defaultPrevented) onCheckedChange(!checked);
-            }}
-          />
-        </span>
+      control={
+        <SwitchControl
+          {...props}
+          controlRef={ref}
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={onCheckedChange}
+          aria-labelledby={labelId}
+          aria-describedby={joinIds(callerDescribedBy, describedBy)}
+        />
       }
     />
   );

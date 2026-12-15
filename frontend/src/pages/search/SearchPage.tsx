@@ -256,7 +256,7 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
               navId={SEARCH_NAV.back}
               icon={<ArrowLeftIcon />}
               label={t('common.backToHome')}
-              onClick={leave}
+              onPress={leave}
             />
           </NavRail>
         </div>

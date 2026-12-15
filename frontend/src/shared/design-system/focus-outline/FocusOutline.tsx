@@ -8,6 +8,11 @@ export interface FocusOutlineProps {
   visible: boolean;
   /** The control's corner radius (a token); the outline's corners follow it at its distance. */
   radius?: Radius;
+  /**
+   * Extra room between the control and the outline, in rems: a choice's outline keeps clear of
+   * its text. The corners keep the radius at the outline's usual distance.
+   */
+  gap?: number;
 }
 
 /** From the control's edge to the outline's outer edge, in rems. */
@@ -19,15 +24,25 @@ const distance = rems(tokens.focusRing.width) + rems(tokens.focusRing.offset);
  * `position: 'relative'`; it takes no space and no pointer events. Toggled with opacity, so
  * showing it changes no layout (one prop on the TV).
  */
-export function FocusOutline({ visible, radius }: FocusOutlineProps) {
+export function FocusOutline({ visible, radius, gap }: FocusOutlineProps) {
   return (
     <View
       aria-hidden
       pointerEvents="none"
-      style={[styles.outline, radius && corners[radius], visible ? styles.visible : styles.hidden]}
+      style={[
+        styles.outline,
+        radius && corners[radius],
+        gap !== undefined && insets(distance + gap),
+        visible ? styles.visible : styles.hidden,
+      ]}
     />
   );
 }
+
+const insets = (by: number) => {
+  const edge = rem(-by);
+  return { top: edge, right: edge, bottom: edge, left: edge };
+};
 
 const styles = StyleSheet.create({
   outline: {

@@ -1,4 +1,4 @@
-import { navRailWidth } from '@shared/design-system/nav-rail/navRail.css';
+import { navRailWidth } from '@shared/design-system/nav-rail/navRail.metrics';
 import { outlineRoom } from '@shared/design-system/scroll-area/scrollArea.css';
 import { space } from '@shared/design-system/tokens';
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';

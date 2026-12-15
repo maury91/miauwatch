@@ -126,7 +126,7 @@ function WhosWatchingScreen({
               navId={NAV.back}
               icon={<ArrowLeftIcon />}
               label={t('common.back')}
-              onClick={onBack}
+              onPress={onBack}
             />
           </NavRail>
         </div>

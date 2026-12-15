@@ -1,6 +1,10 @@
-// The design system's foundations on the TV (JsHostTests): type roles, an icon mask and the focus
-// outline, from the same components the web renders with react-native-web.
+// The design system's foundations on the TV (JsHostTests): type roles, an icon mask, the focus
+// outline, buttons, chips and choices, from the same components the web renders with react-native-web.
 import { Button } from '@shared/design-system/button/Button';
+import { Chip, FilterChip, RemovableChip } from '@shared/design-system/chip/Chip';
+import { Checkbox } from '@shared/design-system/choice/Checkbox';
+import { RadioGroup } from '@shared/design-system/choice/RadioGroup';
+import { Switch } from '@shared/design-system/choice/Switch';
 import { FocusOutline } from '@shared/design-system/focus-outline/FocusOutline';
 import { IconButton } from '@shared/design-system/icon-button/IconButton';
 import { Icon } from '@shared/design-system/icon/Icon';
@@ -25,6 +29,34 @@ function Foundations() {
         <Button icon={<PlayIcon />}>Play</Button>
         <Button focused>Focused</Button>
         <IconButton label="More" icon={<PlayIcon />} tooltip="More" size="lg" />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 24 }}>
+        <Chip>Drama</Chip>
+        <FilterChip selected onSelectedChange={() => {}}>
+          4K
+        </FilterChip>
+        <RemovableChip
+          removeLabel="Remove dune"
+          onRemove={() => {}}
+          onClick={() => {}}
+          focusedPart="remove"
+        >
+          dune
+        </RemovableChip>
+      </View>
+      <View style={{ width: 480 }}>
+        <Checkbox label="Seasons" checked onCheckedChange={() => {}} />
+        <Switch label="Syncing" checked focused onCheckedChange={() => {}} />
+        <RadioGroup
+          label="Quality"
+          options={[
+            { value: 'hd', label: 'HD' },
+            { value: 'sd', label: 'SD' },
+          ]}
+          value="hd"
+          error="Pick one"
+          onChange={() => {}}
+        />
       </View>
     </View>
   );

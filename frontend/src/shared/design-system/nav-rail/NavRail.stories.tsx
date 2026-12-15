@@ -73,7 +73,7 @@ export const States: Story = {
             <NavRail
               label="Main"
               expanded={expanded}
-              end={<NavItem icon={<SettingsIcon />} label="Settings" onClick={noop} />}
+              end={<NavItem icon={<SettingsIcon />} label="Settings" onPress={noop} />}
             >
               {destinations.map(item => (
                 <NavItem
@@ -84,7 +84,7 @@ export const States: Story = {
                   focused={item.id === 'search'}
                   badge={item.id === 'notifications' ? '99+' : undefined}
                   badgeLabel={item.id === 'notifications' ? '120 unread' : undefined}
-                  onClick={noop}
+                  onPress={noop}
                 />
               ))}
             </NavRail>
@@ -100,7 +100,7 @@ export const States: Story = {
               badge="3"
               badgeLabel="3 unread"
               focused
-              onClick={noop}
+              onPress={noop}
             />
           </NavRail>
         </div>
@@ -140,7 +140,7 @@ function HomeBody() {
   const item = (id: string) => ({
     current: route === id,
     navId: `nav:${id}`,
-    onClick: () => setRoute(id),
+    onPress: () => setRoute(id),
   });
 
   return (
@@ -241,7 +241,7 @@ export const BackRail: Story = {
   render: () => (
     <Stage>
       <NavRail label="Page">
-        <NavItem icon={<BackIcon />} label="Back" focused onClick={noop} />
+        <NavItem icon={<BackIcon />} label="Back" focused onPress={noop} />
       </NavRail>
     </Stage>
   ),

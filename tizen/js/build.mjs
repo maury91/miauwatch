@@ -3,7 +3,7 @@
 //
 // 'react-native' resolves to packages/react-native-tizen, and the frontend's path aliases
 // (@shared, @features, @pages) work. `~icons/...` imports become masks in the res folder beside
-// <out.js> (icons.mjs). Entries can map more modules with a `tizen.aliases.json`
+// <out.js> (icons.mjs), and the logo is rasterized there too (logo.mjs). Entries can map more modules with a `tizen.aliases.json`
 // beside them ({ "module": "./replacement.ts" }). `tv-stories` is the story files tagged `tv`
 // (stories.mjs), for the story runner.
 //
@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import { tvIcons } from './icons.mjs';
+import { brandLogo } from './logo.mjs';
 import { tvStories } from './stories.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -75,6 +76,8 @@ export async function bundle(entry, outfile, { minify = false, quiet = false } =
     metafile: true,
     logLevel: 'warning',
   });
+
+  await brandLogo(path.dirname(path.resolve(outfile)));
 
   const bundled = result.outputFiles[0].text;
   const es5 = ts.transpileModule(bundled, {

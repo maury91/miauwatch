@@ -1,9 +1,10 @@
 import { FocusGroup } from '@shared/navigation/NavigationProvider';
 import { type KeyboardEvent, type ReactNode, useId } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { visuallyHidden } from '../a11y.css';
-import * as fieldStyles from '../field/field.css';
-import * as styles from './choice.css';
+import { color, space, typeStyle } from '../foundations';
+import { webStyle } from '../platform';
+import { RadioControl } from './ChoiceControl';
 import { ChoiceError, ChoiceFrame } from './ChoiceFrame';
 import { useChoiceIds } from './useChoiceIds';
 
@@ -85,35 +86,46 @@ export function RadioGroup<Value extends string = string>({
   navId,
 }: RadioGroupProps<Value>) {
   const generatedName = useId();
-  const { descriptionId, errorId, describedBy } = useChoiceIds(description, error);
+  const { labelId, descriptionId, errorId, describedBy } = useChoiceIds(description, error);
+  const horizontal = orientation === 'horizontal';
+  const rows = appearance === 'rows' && !horizontal;
   return (
-    <fieldset
-      className={styles.group}
+    <View
+      role="group"
+      aria-labelledby={labelId}
       aria-describedby={describedBy}
+      aria-disabled={disabled || undefined}
       aria-invalid={error ? true : undefined}
-      disabled={disabled}
+      style={styles.group}
     >
-      <legend className={hideLabel ? visuallyHidden : fieldStyles.labelRow}>
-        <span className={fieldStyles.label}>{label}</span>
-        {indicator && <span className={fieldStyles.indicator}>{indicator}</span>}
-      </legend>
-      {description && (
-        <p id={descriptionId} className={fieldStyles.description}>
+      <View style={[styles.labelRow, hideLabel && styles.visuallyHidden]}>
+        <Text id={labelId} style={[typeRoles.label, styles.label]}>
+          {label}
+        </Text>
+        {indicator ? <Text style={[typeRoles.caption, styles.indicator]}>{indicator}</Text> : null}
+      </View>
+      {description ? (
+        <Text id={descriptionId} style={[typeRoles.caption, styles.description]}>
           {description}
-        </p>
-      )}
+        </Text>
+      ) : null}
       <FocusGroup id={navId} layout={orientation} disabled={navId === undefined}>
-        <div className={styles.options} data-orientation={orientation} data-appearance={appearance}>
+        <View style={[styles.options, horizontal && styles.horizontal, rows && styles.rows]}>
           {options.map((option, index) => {
             const optionDisabled = disabled || Boolean(option.disabled);
             // By position: a value may hold a space, which would split an ID reference list
             const optionId = `${generatedName}-${index}`;
             return (
-              <div key={option.value} className={styles.option}>
+              <View
+                key={option.value}
+                style={rows ? styles.rowOption : horizontal ? styles.inlineOption : styles.option}
+              >
                 <ChoiceFrame
+                  kind="radio"
+                  appearance={rows ? 'rows' : 'plain'}
                   label={option.label}
                   description={option.description}
-                  metadata={appearance === 'rows' ? option.metadata : undefined}
+                  metadata={rows ? option.metadata : undefined}
                   labelId={`${optionId}-label`}
                   descriptionId={option.description ? `${optionId}-description` : undefined}
                   focused={focusedValue === option.value}
@@ -122,32 +134,51 @@ export function RadioGroup<Value extends string = string>({
                   checked={value === option.value}
                   invalid={Boolean(error)}
                   disabled={optionDisabled}
-                  indicator={
-                    <span className={styles.radio}>
-                      <span className={styles.radioDot} />
-                      <input
-                        type="radio"
-                        name={name ?? generatedName}
-                        aria-labelledby={`${optionId}-label`}
-                        aria-describedby={
-                          option.description ? `${optionId}-description` : undefined
-                        }
-                        value={option.value}
-                        checked={value === option.value}
-                        disabled={optionDisabled}
-                        className={styles.nativeInput}
-                        onChange={() => onChange(option.value)}
-                        onKeyDown={preventArrowSelection}
-                      />
-                    </span>
+                  control={
+                    <RadioControl
+                      name={name ?? generatedName}
+                      aria-labelledby={`${optionId}-label`}
+                      aria-describedby={option.description ? `${optionId}-description` : undefined}
+                      value={option.value}
+                      checked={value === option.value}
+                      disabled={optionDisabled}
+                      onSelect={() => onChange(option.value)}
+                      onKeyDown={preventArrowSelection}
+                    />
                   }
                 />
-              </div>
+              </View>
             );
           })}
-        </div>
+        </View>
       </FocusGroup>
       <ChoiceError id={errorId}>{error}</ChoiceError>
-    </fieldset>
+    </View>
   );
 }
+
+const typeRoles = StyleSheet.create(typeStyle);
+
+const styles = StyleSheet.create({
+  group: { minWidth: 0 },
+  labelRow: { flexDirection: 'row', alignItems: 'baseline', marginBottom: space.xs },
+  label: { color: color.text },
+  indicator: { marginStart: space.xs, color: color.textSecondary },
+  description: { marginTop: space.xs, color: color.textSecondary },
+  /** Kept for assistive technology only, when a heading above already shows the label. */
+  visuallyHidden: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    margin: -1,
+    overflow: 'hidden',
+    ...webStyle({ clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }),
+  },
+  options: { alignItems: 'flex-start' },
+  horizontal: { flexDirection: 'row', flexWrap: 'wrap' },
+  rows: { alignItems: 'stretch' },
+  // Room for the outline between choices
+  option: { marginVertical: space.xs },
+  inlineOption: { marginTop: space.xs, marginEnd: space.lg },
+  rowOption: { marginBottom: space.xs },
+});

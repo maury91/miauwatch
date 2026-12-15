@@ -1,6 +1,22 @@
 # Plan: Miauwatch on React Native
 
-Status: Phase 2 in progress (2026-11-30); Phase 1's exit is met, with its TV-only checks left. Follows the Tizen 5.5 native-runtime spike
+**Phase 2 in progress · 2026-12-15.** Native Home demo performance was accepted on the
+Samsung TU8072. Resume the shared design system. Phase 1 still has TV checks outstanding.
+
+**Next steps**
+
+The migration now advances through the native app on the TV (`tizen/js/home-demo`, then the real
+app), screen by screen, until it matches the web app. Design-system controls move as screens need
+them; the TV Storybook stays a test tool, not the way to review.
+
+1. Check the native Home's rail and corner logo on the TU8072, then finish Home: the profile
+   item (the avatar as an image), the rail's actions, and the hero's details as the web shows them.
+2. The login page: the web's sign-in screen (QR code, its states and the static logo) in shared
+   React Native code, replacing the demo's own.
+3. Continue with the pages Home leads to (Search, Details), migrating their design-system
+   components on the way.
+
+This plan follows the Tizen 5.5 native-runtime spike
 (`~/projects/tizen55-webview-spike`, `SPIKE.md`, outside this repository). See
 [Progress](#progress).
 
@@ -230,12 +246,16 @@ Startup is measured against the spike's 3 s.
 
 ### Phase 4: Screens
 
+The native Home demo uses [Preact Signals](react-native-signals.md). Follow that guide
+for state ownership, subscription boundaries and checks as each screen moves to React Native.
+
 Migrate in this order, each one shipping on the web as it lands:
 
 1. **Home.** Bring over the spike's lessons:
    - the fixed focus ring;
    - focused card first in the track;
-   - rows mounted two above and three below;
+   - reuse the demo's five row slots and two-card window steps. Keep the mounted window
+     separate from the fetch range (one row above through three below the selection);
    - prefetch off the key's commit;
    - the hero settling after 300 ms;
    - corner caps instead of masks.
@@ -418,6 +438,81 @@ Phase 2, 2026-11-30 (the TV's Storybook):
   opens one from the config; the `.tpk` builds with it. Not yet run on the TV.
 - Not done: TV screenshots (`ecore_evas` buffer capture), and a faster loop than reinstalling the
   app for each change.
+
+Phase 2, 2026-12-15 (controls: Chip):
+
+- Done: `Chip` is a `View` pill; `FilterChip` is an `ActionBase` pill with the text Button's edge
+  on solid surfaces (on the web still a 1-pixel border that takes room, `edgeTakesRoom`, so the
+  Search snapshots are unchanged); `RemovableChip` is an edged `View` holding two `ActionBase` parts, sized by
+  `frame` (the pill's inner height, the remove part a circle by `aspectRatio`) and
+  `transparentAtRest`. `chip.css.ts` is deleted.
+- Checked: unit tests, the stories in a browser (part heights, `aria-pressed`, `data-nav-part`,
+  over media), Search Filters' play function, and `JsHostTests` (sizes, fills, the 52-point
+  parts and the circle on the TV). Chip's stories are tagged `tv`, Search Filters excepted.
+- Not done: Choice, Field, Menu, OptionList, Dialog; not yet seen on the TV.
+
+Phase 2, 2026-12-15 (controls: Checkbox, Switch, RadioGroup):
+
+- Done: one `ChoiceFrame` draws the indicators (box, circle, track and thumb), the text and a
+  `FocusOutline` (with a new `gap`). On the web it is a `<label>` through react-native-web's
+  `label` role, so a press on the text toggles natively; the native control is a platform file
+  (`ChoiceControl.web.tsx`, none on the TV). RadioGroup's `fieldset` is a `View` with the `group`
+  role; `ErrorMessage` is migrated too, so fields' errors render through react-native-web.
+- Checked: all unit tests, the stories and Virtual Focus' play function in a browser, and
+  `JsHostTests` (indicator sizes and fills, the switch at the row's end with its thumb moved, the
+  outline, the radio's invalid ring, the error). The Choices stories are tagged `tv`, Virtual
+  Focus excepted.
+- Not done: ChoiceTileGroup; not yet seen on the TV.
+
+Phase 2, 2026-12-15 (Home's rail and logo, on the native Home):
+
+- Done: NavRail and NavItem on React Native (NavItem on `ActionBase`, `onPress`, a `CountBadge`
+  pill); `BrandLogo` with a build-time PNG for the TV. The native Home draws the rail and the
+  corner logo, and Left on a row's first card enters the rail (Search first), Right leaves it.
+- Checked: unit tests, the rail's stories and Home's visual snapshots on the web, and
+  `JsHostTests` (the logo's raster and height, the rail expanding with its focus, Right back to
+  the cards). The bundle gains the navigation store through `FocusGroup` (Phase 3 brings it
+  anyway); start-up time on the TV not measured yet.
+- Not done: the profile item, the rail's actions, seeing it on the TV.
+
+### 2026-12-14 — Home demo row and card recycling
+
+Samsung TU8072, native Home demo, baseline `1028550e`. One QR login warm-up followed by three
+process launches per variant in table order. Same profile, category order and final vertical
+offset (−1782 px). Artwork and network caches were not reset. The original `Bench.cs` sequence
+ends with three Down presses 800 ms apart. The table covers that 2.4 s window only. Values
+are medians per launch except the last column, which totals all three launches.
+
+| Variant                          | JS worker ms | Commit batches | Bridge ops | Apply ms | Tick ms | Frame p95 ms | Frames >50 ms |
+| -------------------------------- | -----------: | -------------: | ---------: | -------: | ------: | -----------: | ------------: |
+| Baseline                         |        784.4 |             21 |        145 |    115.3 |   252.1 |         28.7 |             1 |
+| Recycled slots                   |        775.3 |             19 |        128 |    138.2 |   284.5 |         24.0 |             3 |
+| Wait for trailing data           |        923.2 |             14 |        119 |     94.7 |   281.8 |         24.9 |             1 |
+| Fetch one extra list             |        834.8 |             15 |        116 |     84.2 |   280.2 |         23.8 |             1 |
+| Five rows, two-card steps (kept) |        786.7 |             15 |         99 |     85.3 |   188.0 |         26.3 |             1 |
+
+Temporary instrumentation summed elapsed time in `JsHost.WorkerLoop` tasks including promise jobs,
+`ShadowTree.Apply` and animation `Tick` callbacks separately. The threads overlap. The original
+and final builds both measured 60 fps on all three Down passes. Maximum gaps were 49/77/40 ms
+and 38/44/51 ms respectively. The smaller pool kept the original list request range and reduced
+main-loop work. JS worker time was effectively unchanged.
+
+The ten-key latency sample ended earlier with two-card steps, during held Right. Its p90 readings
+were 77/206/257 ms versus 156/126/104 ms on the baseline. Measure the same individual key events
+before concluding whether sustained navigation latency changed.
+
+### 2026-12-15 — Native Home performance accepted
+
+The owner tested the native Home demo with Preact Signals and recycling on the TU8072
+with automatic input disabled. Remote navigation felt acceptable. Pause further tuning
+until a regression appears or shared Home is ready for comparison. Keep the interaction
+logic in shared React Native code.
+
+In the separate [controlled prototype comparison](react-native-signals.md#verification-and-measurement),
+median JS worker time for three Down presses fell from 795 ms to 603 ms (24%). Frame p95
+remained similar. The manual test did not measure the final build's worker time. When
+shared Home lands, repeat the same key sequence with matching categories and artwork,
+and check focus, hero updates and return from Details.
 
 ## Open questions
 

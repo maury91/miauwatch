@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { expect, userEvent, within } from 'storybook/test';
 
+import { rem } from '../foundations';
 import { NavigationStage, StateCell, SurfaceStage } from '../storyHelpers';
 import { Checkbox } from './Checkbox';
 import { RadioGroup } from './RadioGroup';
@@ -9,13 +11,13 @@ import { Switch } from './Switch';
 
 const meta = {
   title: 'Design System/Choices',
-  tags: ['autodocs'],
+  tags: ['autodocs', 'tv'],
   parameters: {
     layout: 'padded',
     docs: {
       description: {
         component:
-          'Checkbox, RadioGroup and Switch share one choice shell: a label wrapping the indicator (with its native control) and the text, so a press anywhere on it toggles. Choices cannot invert, so virtual focus (`focused`) is the white outline around the whole choice. Selection is a white fill with a dark mark, never the brand color. Confirm toggles or selects; arrows only move focus. Switch is for settings that apply at once, Checkbox for form and list choices, RadioGroup for one of a few visible options.',
+          'Checkbox, RadioGroup and Switch share one choice shell: on the web a label wrapping the indicator (with its native control) and the text, so a press anywhere on it toggles. Choices cannot invert, so virtual focus (`focused`) is the white outline around the whole choice. Selection is a white fill with a dark mark, never the brand color. Confirm toggles or selects; arrows only move focus. Switch is for settings that apply at once, Checkbox for form and list choices, RadioGroup for one of a few visible options.',
       },
     },
   },
@@ -32,7 +34,10 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const noop = () => undefined;
-const cell = { width: '18rem' };
+const styles = StyleSheet.create({
+  cell: { width: rem(18) },
+  wide: { width: rem(26) },
+});
 
 /** Focus is virtual: the navigation layer passes `focused`; here it is set directly. */
 export const CheckboxStates: Story = {
@@ -52,14 +57,14 @@ export const CheckboxStates: Story = {
         ] as const
       ).map(([name, props]) => (
         <StateCell key={name} name={name}>
-          <div style={cell}>
+          <View style={styles.cell}>
             <Checkbox
               label="Download all seasons"
               checked={false}
               onCheckedChange={noop}
               {...props}
             />
-          </div>
+          </View>
         </StateCell>
       ))}
     </>
@@ -81,9 +86,9 @@ export const SwitchStates: Story = {
         ] as const
       ).map(([name, props]) => (
         <StateCell key={name} name={name}>
-          <div style={cell}>
+          <View style={styles.cell}>
             <Switch label="Episode syncing" checked={false} onCheckedChange={noop} {...props} />
-          </div>
+          </View>
         </StateCell>
       ))}
     </>
@@ -101,7 +106,7 @@ export const RadioGroupStates: Story = {
   render: () => (
     <>
       <StateCell name="Vertical, 720p focused">
-        <div style={cell}>
+        <View style={styles.cell}>
           <RadioGroup
             label="Preferred quality"
             options={qualities}
@@ -109,10 +114,10 @@ export const RadioGroupStates: Story = {
             onChange={noop}
             focusedValue="720p"
           />
-        </div>
+        </View>
       </StateCell>
       <StateCell name="Horizontal, invalid">
-        <div style={{ width: '26rem' }}>
+        <View style={styles.wide}>
           <RadioGroup
             label="Audio"
             orientation="horizontal"
@@ -124,7 +129,24 @@ export const RadioGroupStates: Story = {
             onChange={noop}
             error="Choose an audio track."
           />
-        </div>
+        </View>
+      </StateCell>
+      <StateCell name="Rows (a panel's list), Dubbed focused">
+        <View style={styles.cell}>
+          <RadioGroup
+            label="Audio"
+            hideLabel
+            appearance="rows"
+            options={[
+              { value: 'original', label: 'Original', description: 'Japanese' },
+              { value: 'dubbed', label: 'Dubbed', description: 'English' },
+              { value: 'commentary', label: 'Commentary' },
+            ]}
+            value="original"
+            onChange={noop}
+            focusedValue="dubbed"
+          />
+        </View>
       </StateCell>
     </>
   ),
@@ -163,6 +185,8 @@ function PlaybackSettings() {
  * selects the focused choice. Moving onto a radio never selects it.
  */
 export const VirtualFocus: Story = {
+  // The navigation layer is the web's until react-native-plan.md's Phase 3
+  tags: ['!tv'],
   render: () => <PlaybackSettings />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

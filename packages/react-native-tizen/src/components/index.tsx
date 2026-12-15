@@ -44,13 +44,15 @@ export interface AccessibilityProps {
 
 /**
  * Props only react-native-web uses, for components that still sit among DOM ones while the web
- * migrates: `data-*` attributes (`dataSet`), the tab order, and mouse movement (pointer focus follows the mouse; the TV has no
- * pointer). The TV ignores them.
+ * migrates: `data-*` attributes (`dataSet`), the tab order, and mouse movement and hover (pointer focus follows the mouse; the TV
+ * has no pointer). The TV ignores them.
  */
 export interface WebProps {
   dataSet?: Record<string, string | number | boolean | undefined>;
   tabIndex?: 0 | -1;
   onMouseMove?: () => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
   /** A field's buttons prevent its default, so the field keeps the DOM focus. */
   onMouseDown?: (event: { preventDefault(): void }) => void;
 }

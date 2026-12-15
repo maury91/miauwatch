@@ -964,11 +964,10 @@ describe('Badge', () => {
         </Badge>
       </>
     );
-    const [label, count] = container.querySelectorAll('[data-kind]');
+    const label = container.querySelector('[data-kind]');
     expect(label).toHaveAttribute('data-tone', 'success');
     expect(label).toHaveTextContent('Clean');
-    expect(count).not.toHaveAttribute('data-tone');
-    expect(screen.getByText('3')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('3').closest('[aria-hidden]')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText('3 unread')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
   });

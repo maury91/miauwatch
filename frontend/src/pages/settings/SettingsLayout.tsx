@@ -101,7 +101,7 @@ function SettingsScreen({
               navId={SETTINGS_NAV.back}
               icon={<ArrowLeftIcon />}
               label={backLabel}
-              onClick={onBack}
+              onPress={onBack}
             />
           </NavRail>
         </div>
