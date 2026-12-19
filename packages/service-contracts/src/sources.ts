@@ -132,6 +132,23 @@ export interface SpecialNames {
    */
   entry?: { titles: string[]; episodes: number; number?: number };
 }
+/**
+ * How one provider took part in a search (since 1.8). `not_needed`: eligible, but the search had
+ * enough before its turn. Times are from the search's start, in milliseconds.
+ */
+export interface ProviderSearchTiming {
+  outcome: 'aborted' | 'failed' | 'not_needed' | 'searched' | 'skipped';
+  /** Why it was skipped or failed: `cooldown`, `flaresolverr`, `searched_recently`, `budget`, `rate_limited`, `error`. */
+  reason?: string;
+  startMs?: number;
+  durationMs?: number;
+  /** Queries answered, and how many of them from the cache. */
+  queries?: number;
+  cached?: number;
+  releases?: number;
+  /** A failure's message, without query strings or source identifiers. */
+  error?: string;
+}
 export type SourceSearchItem =
   | { type: 'candidate'; candidate: SourceCandidate }
   | {
@@ -143,6 +160,8 @@ export type SourceSearchItem =
       retryAfter: string | null; // ISO; when a background re-search is worthwhile
       /** What the title was searched as (since 1.6): anime is recognised by the service too. */
       category?: 'anime' | 'tv' | 'movie';
+      /** Each eligible provider's part in the search, by provider id (since 1.8). */
+      providers?: Record<string, ProviderSearchTiming>;
     };
 
 export interface ProviderView {
@@ -256,7 +275,20 @@ export interface CardigannCatalog {
   sync: CardigannSyncStatus;
 }
 
-export const sources = contract('sources', '1.7', {
+/**
+ * One provider's searches in one hour (since 1.8): those that reached it, and of them the ones
+ * that answered and the ones that failed (the rest were cut short). Kept for 30 days.
+ */
+export interface ProviderSearchHour {
+  providerId: string;
+  /** The hour's start, epoch milliseconds. */
+  hour: number;
+  searches: number;
+  succeeded: number;
+  failed: number;
+}
+
+export const sources = contract('sources', '1.8', {
   search: stream<SourceSearchRequest, SourceSearchItem, 'vpn_required'>(),
   /** Bytes of the .torrent (base64), or null. Tries fileRef → itorrents → torrage. */
   torrentFile: call<{ hash: string; fileRef?: string }, string | null, 'vpn_required'>(),
@@ -300,5 +332,7 @@ export const sources = contract('sources', '1.7', {
   }),
   /** Removes a provider the admin added themselves (not one owned by a repository). */
   removeProvider: call<{ id: string }, void, 'not_found' | 'bad_request'>({ since: 2 }),
+  /** Hourly search counts from `since` (epoch ms), of one provider or all, oldest first. */
+  searchHistory: call<{ since: number; providerId?: string }, ProviderSearchHour[]>({ since: 8 }),
 });
 export type Sources = typeof sources;

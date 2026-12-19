@@ -64,13 +64,20 @@ export const createPlaybackSessionRequestSchema = z
   })
   .strict();
 
-export const audioSourcesRequestSchema = z.object({ playable: playableRefSchema }).strict();
+export const audioSourcesRequestSchema = z
+  .object({
+    playable: playableRefSchema,
+    /** What the client plays: each probed track then says whether it plays here. */
+    preferences: playbackPreferencesSchema.optional(),
+  })
+  .strict();
 
 export const audioSourcesSearchSchema = z
   .object({
     playable: playableRefSchema,
     /** ISO 639-1 */
     language: z.string().regex(/^[a-z]{2,3}$/),
+    preferences: playbackPreferencesSchema.optional(),
   })
   .strict();
 

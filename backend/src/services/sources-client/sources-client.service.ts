@@ -2,6 +2,7 @@ import {
   type CardigannCatalog,
   type CardigannCatalogQuery,
   type CardigannSyncStatus,
+  type ProviderSearchHour,
   type ProviderView,
   type RepositoryView,
   sources,
@@ -10,6 +11,7 @@ import {
 } from '@miauwatch/service-contracts';
 
 import type { ConfigurationService } from '@services/configuration/configuration.service';
+import { recordSearch } from '@services/diagnostics/search-journey';
 import { RemoteService } from '@services/remote/remote-service';
 
 /** Backend access to source websites is exclusively mediated by this service. */
@@ -24,7 +26,7 @@ export class SourcesClientService extends RemoteService<typeof sources> {
   }
 
   search(request: SourceSearchRequest, signal?: AbortSignal): AsyncIterable<SourceSearchItem> {
-    return this.client.search(request, { signal });
+    return recordSearch(request, this.client.search(request, { signal }));
   }
 
   async torrentFile(hash: string, fileRef?: string): Promise<Buffer | null> {
@@ -34,6 +36,11 @@ export class SourcesClientService extends RemoteService<typeof sources> {
 
   providers(): Promise<ProviderView[]> {
     return this.client.providers();
+  }
+
+  /** Hourly search counts from `since` (epoch ms), of one provider or all (rejects `unsupported` before 1.8). */
+  searchHistory(since: number, providerId?: string): Promise<ProviderSearchHour[]> {
+    return this.client.searchHistory({ since, ...(providerId ? { providerId } : {}) });
   }
 
   updateProvider(input: {

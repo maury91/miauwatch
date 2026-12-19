@@ -3,6 +3,7 @@ import type {
   RealtimePlaybackDelivery,
   RealtimePlaybackPieces,
   RealtimePlaybackStage,
+  RealtimePlaybackTransfer,
   RealtimeSourceAvailability,
   RealtimeSourceMessage,
   RealtimeStatusMessage,
@@ -34,6 +35,8 @@ interface RealtimeState {
   playbackAudioFound: Record<string, PlaybackAudioFound>;
   /** Downloaded stretches of each playback's file (thousandths), for the seek bar. */
   playbackPieces: Record<string, RealtimePlaybackPieces['ranges']>;
+  /** How fast each playback's source downloads and uploads, while it does. */
+  playbackTransfers: Record<string, RealtimePlaybackTransfer>;
   /** Where each playback's converted stream is while its player waits for it. */
   playbackStages: Record<string, RealtimePlaybackStage['stage']>;
   /** Pushed source availability per playable key, newer than any details response. */
@@ -48,6 +51,11 @@ interface RealtimeState {
   serverNetworkProtected: boolean | null;
 }
 
+const isTransfer = (value: RealtimePlaybackTransfer) =>
+  [value.downloadSpeed, value.uploadSpeed, value.peers].every(
+    number => typeof number === 'number' && Number.isFinite(number) && number >= 0
+  );
+
 const initialState: RealtimeState = {
   ready: false,
   preparationByMediaId: {},
@@ -55,6 +63,7 @@ const initialState: RealtimeState = {
   playbackDelivered: {},
   playbackAudioFound: {},
   playbackPieces: {},
+  playbackTransfers: {},
   playbackStages: {},
   availabilityByPlayable: {},
   sourceAttempts: {},
@@ -168,6 +177,9 @@ export const realtimeSlice = createSlice({
     },
     playbackPiecesReceived(state, action: PayloadAction<RealtimePlaybackPieces>) {
       state.playbackPieces[action.payload.playbackId] = action.payload.ranges;
+      const { transfer } = action.payload;
+      if (transfer && isTransfer(transfer))
+        state.playbackTransfers[action.payload.playbackId] = transfer;
     },
     playbackStageReceived(state, action: PayloadAction<RealtimePlaybackStage>) {
       state.playbackStages[action.payload.playbackId] = action.payload.stage;
@@ -216,6 +228,10 @@ export const selectPlaybackAudioFound =
 export const selectPlaybackPieces =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
     playbackId === undefined ? null : (state.realtime.playbackPieces[playbackId] ?? null);
+
+export const selectPlaybackTransfer =
+  (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
+    playbackId === undefined ? null : (state.realtime.playbackTransfers?.[playbackId] ?? null);
 
 export const selectPlaybackStage =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
