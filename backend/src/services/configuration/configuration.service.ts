@@ -542,6 +542,8 @@ export class ConfigurationService {
         await instance.reload();
         restarted.push(serviceName);
       }
+      // As every other save does: listeners (the schedule coordinator) see the new values.
+      if (changedServices.size) this.notifyChanges();
 
       return { success: true, restarted, needsProcessRestart };
     });

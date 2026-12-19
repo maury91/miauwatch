@@ -19,6 +19,7 @@ import WebTorrentMock from '../__mocks__/webtorrent';
 import type { AnyMock } from '../helpers/engine';
 import {
   advanceTimersByTimeAsync,
+  createMockContentSource,
   createMockStorage,
   createMockStorageWithHash,
   createMockStorageWithoutContentSource,
@@ -184,6 +185,24 @@ describe('DownloadService', () => {
         ).addTorrent({ hash, magnetLink: `magnet:?xt=urn:btih:${hash}` }, { location: '/x' })
       ).rejects.toMatchObject({ status: 'torrent_closed' });
       expect(mockedTorrentInstance.add).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('http cutoff (torrent-only)', () => {
+    it('refuses to attach an http source while http sources are off', async () => {
+      const { service, configService } = setupTest();
+      configService.set('HTTP_ALLOWED', false);
+
+      await expect(
+        (
+          units(service).torrents as unknown as {
+            addTorrent: (source: object, storage: object) => Promise<Torrent>;
+          }
+        ).addTorrent(
+          { id: 4, hash: 'http:4', transport: 'http', filename: 'video.mp4', size: 10 },
+          { location: '/x' }
+        )
+      ).rejects.toMatchObject({ status: 'torrent_closed' });
     });
   });
 
@@ -2978,6 +2997,22 @@ describe('DownloadService', () => {
       expect(mockStorageService.releaseReservation.mock.calls).toEqual([[9]]);
     });
 
+    it('keeps the reservation of an attached http source', async () => {
+      const { service, mockStorageService } = setupSelection();
+      const http = createMockStorage({ sourceId: 12, location: '/tmp/test-downloads/http' });
+      // An http download sits beside WebTorrent's: never in `client.torrents`.
+      (
+        units(service).torrents as unknown as { httpTorrents: Map<string, unknown> }
+      ).httpTorrents.set('http:12', { infoHash: 'http:12', path: '/tmp/test-downloads/http' });
+      mockStorageService.findReservedStorages.mockResolvedValue([
+        { ...http, contentSource: createMockContentSource({ id: 12, hash: 'HTTP:12' }) },
+      ]);
+
+      await service.sweepExpiredClaims();
+
+      expect(mockStorageService.releaseReservation).not.toHaveBeenCalled();
+    });
+
     it('admits a viewer arriving while it saves the progress only once the torrent is off', async () => {
       const { service, mockStorageService, torrent } = setupSelection();
       mockStorageService.deleteClaims.mockResolvedValue([7]);
@@ -3307,6 +3342,37 @@ describe('DownloadService', () => {
         expiredStorage.sourceId,
         expect.any(Function)
       );
+    });
+
+    it('ends and schedules http source windows after a restart in http-only mode', async () => {
+      const { service, configService, mockStorageService } = setupTest();
+      configService.set('TORRENTS_ALLOWED', false);
+      const http = (minutesAgo: number) => {
+        const sourceId = minutesAgo;
+        return createMockStorage({
+          sourceId,
+          contentSource: createMockContentSource({ id: sourceId, transport: 'http' }),
+          videoCompletedAt: new Date(Date.now() - minutesAgo * 60_000),
+          localOnly: false,
+        });
+      };
+      const live = http(30);
+      const expired = http(120);
+      mockStorageService.getStoragesWithCompletion.mockResolvedValue([live, expired]);
+      const seeding = units(service).seeding as unknown as {
+        detachOrRetry: (sourceId: number, message: string) => Promise<void>;
+        scheduleSeedExpiry: (storage: Storage) => void;
+      };
+      const detach = jest.spyOn(seeding, 'detachOrRetry').mockResolvedValue(undefined);
+      const schedule = jest.spyOn(seeding, 'scheduleSeedExpiry').mockImplementation(() => {});
+      const startup = units(service).startup as unknown as {
+        restoreCompletedDownloads: () => Promise<void>;
+      };
+
+      await startup.restoreCompletedDownloads.call(startup);
+
+      expect(schedule.mock.calls).toEqual([[live]]);
+      expect(detach.mock.calls.map(([sourceId]) => sourceId)).toEqual([expired.sourceId]);
     });
 
     it('retries detaching an expired source when startup removal fails', async () => {

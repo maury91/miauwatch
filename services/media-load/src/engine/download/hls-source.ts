@@ -142,11 +142,27 @@ export function tsSyncOffset(head: Uint8Array): number {
   return -1;
 }
 
+/** Whether `head` opens with TS packets: sync bytes at 0 and a packet apart, as far as it goes. */
+export function startsWithTs(head: Uint8Array): boolean {
+  if (!head.length) return false;
+  for (let index = 0; index < head.length && index <= 2 * TS_PACKET; index += TS_PACKET)
+    if (head[index] !== TS_SYNC) return false;
+  return true;
+}
+
 /** Reads an HLS stream's layout and segments, with the link's headers and mirrors. */
 export class HlsReader {
   private readonly layouts = new Map<string, HlsLayout>();
 
   constructor(private readonly options: RequestOptions) {}
+
+  /**
+   * Forget a link's layout: its host refused the link, and the segment URLs learned with it may
+   * carry the same expired credentials. The fresh link's playlist is read again.
+   */
+  forget(link: HttpLink): void {
+    this.layouts.delete(link.url);
+  }
 
   /**
    * The stream's layout: its playlist (through a master playlist) and every segment's size.
@@ -252,7 +268,8 @@ export class HlsReader {
     link: HttpLink,
     signal?: AbortSignal
   ): Promise<{ skip: number; length: number }> {
-    if (entry.range && !link.stripPrefixUntilTsSync) return { skip: 0, length: entry.range.length };
+    // Every segment's head is read, a byte range's too: the stream is one TS file only if each
+    // segment is TS (packed audio, for one, would pass on its size alone).
     const from = entry.range?.offset ?? 0;
     const headEnd = from + Math.min(HEAD_BYTES, entry.range?.length ?? HEAD_BYTES) - 1;
     const { response } = await this.segmentRequest(
@@ -266,14 +283,10 @@ export class HlsReader {
       : response.status === 206
         ? contentRangeTotal(response)
         : contentLength(response);
-    let skip = 0;
-    if (link.stripPrefixUntilTsSync) {
-      const head = await readHead(response, response.status === 206 ? 0 : from, signal);
-      skip = tsSyncOffset(head);
-      if (skip < 0) throw new ErrorWithStatus('An HLS segment holds no MPEG-TS data', 'add_error');
-    } else {
-      void response.body?.cancel().catch(() => undefined);
-    }
+    const head = await readHead(response, response.status === 206 ? 0 : from, signal);
+    // Without a prefix to strip, the TS data starts at the segment's first byte.
+    const skip = link.stripPrefixUntilTsSync ? tsSyncOffset(head) : startsWithTs(head) ? 0 : -1;
+    if (skip < 0) throw new ErrorWithStatus('An HLS segment holds no MPEG-TS data', 'add_error');
     if (!total || total <= skip)
       throw new ErrorWithStatus('An HLS segment did not report its size', 'add_error');
     return { skip, length: total - skip };

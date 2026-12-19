@@ -553,6 +553,9 @@ export class TorrentAttacher {
     priority: number,
     timeout: number
   ): Promise<Torrent> {
+    // Torrent-only: an http source is never fetched, whoever asks (admission, a restore).
+    if (this.config.get('HTTP_ALLOWED') === false)
+      throw new ErrorWithStatus('Http sources are off (torrent-only mode)', 'torrent_closed');
     this.assertNetworkAllowed();
     const key = source.hash.toLowerCase();
     const existing = this.httpTorrents.get(key);
@@ -573,7 +576,10 @@ export class TorrentAttacher {
       priority,
       bitfield: storage.downloadedPieces?.length ? storage.downloadedPieces : undefined,
       link: () => this.links.get(sourceId),
-      onLinkRefused: () => this.links.delete(sourceId),
+      // Only the refused link: one `putLink` sent since is newer, and stays.
+      onLinkRefused: refused => {
+        if (this.links.get(sourceId) === refused) this.links.delete(sourceId);
+      },
       openStore: (pieceLength, length) =>
         new EncryptedChunkStore(pieceLength, {
           path: storage.location,

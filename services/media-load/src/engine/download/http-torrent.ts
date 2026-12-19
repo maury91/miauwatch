@@ -62,8 +62,11 @@ export interface HttpTorrentOptions {
   openStore: (pieceLength: number, length: number) => EncryptedChunkStore;
   /** The current link; undefined once refused or never sent. */
   link: () => HttpLink | undefined;
-  /** The link was refused: forget it, so the next attach asks the host for another. */
-  onLinkRefused: () => void;
+  /**
+   * `link` was refused: forget it, so the next attach asks the host for another. A newer link
+   * the host sent meanwhile is not the one refused, and stays.
+   */
+  onLinkRefused: (link: HttpLink) => void;
   /** Pieces already in the store (WebTorrent's bitfield bytes). */
   bitfield?: Uint8Array;
   priority?: number;
@@ -193,13 +196,18 @@ export class HttpTorrent extends EventEmitter {
         total = this.hls.length;
         this.rangeSupport = true;
       } else {
-        const response = await this.request(0, 0, probe);
+        const response = await this.request(link, 0, 0, probe);
         void response.body?.cancel().catch(() => undefined);
         total = response.status === 206 ? contentRangeTotal(response) : contentLength(response);
         this.rangeSupport = response.status === 206;
       }
     } catch (error) {
       if (this.paused && controller.signal.aborted) throw fenced();
+      // The code the host refreshes links on.
+      if (error instanceof LinkRefusedError) {
+        this.refused(link);
+        throw new ErrorWithStatus(error.message, 'source_link_expired');
+      }
       throw error;
     } finally {
       this.requests.delete(controller);
@@ -271,6 +279,18 @@ export class HttpTorrent extends EventEmitter {
 
   _deselect(from: number, to: number, isStreamSelection = false) {
     this.deselect(from, to, isStreamSelection);
+  }
+
+  /**
+   * A piece whose data was deleted (storage reclaimed its file): missing again, so it is fetched
+   * again while something selects it. WebTorrent's own method of the same name.
+   */
+  _markUnverified(index: number) {
+    if (index < 0 || index >= this.pieces.length || this.pieces[index] !== null) return;
+    this.pieces[index] = {};
+    this.bitfield.set(index, false);
+    this.done = false;
+    this.schedule();
   }
 
   /** Fetch these pieces before anything else, until they are verified. */
@@ -366,7 +386,9 @@ export class HttpTorrent extends EventEmitter {
       if (complete) this.criticalRanges.splice(index, 1);
     }
     const limit = this.rangeSupport ? CONNECTIONS : 1;
-    while (this.requests.size < limit) {
+    // A run can fail before its first wait (no current link) and destroy the download, freeing
+    // its slot at once: without this check the loop would start it again forever.
+    while (this.requests.size < limit && !this.destroyed && !this.paused) {
       const first = this.rangeSupport ? this.nextPiece() : this.firstMissingFromStart();
       if (first === undefined) return;
       let last = first;
@@ -402,15 +424,19 @@ export class HttpTorrent extends EventEmitter {
       );
     };
     watch();
+    // The link this run asks with: only it is forgotten if its host refuses it.
+    let link: HttpLink | undefined;
     try {
+      link = this.currentLink();
       const start = first * this.pieceLength;
       const end = Math.min(this.length, (last + 1) * this.pieceLength) - 1;
       const chunks = this.hls
-        ? this.hlsReader.read(this.hls, this.currentLink(), start, end, controller.signal)
-        : await this.fileChunks(first, start, end, controller.signal);
+        ? this.hlsReader.read(this.hls, link, start, end, controller.signal)
+        : await this.fileChunks(link, first, start, end, controller.signal);
       let buffer: Uint8Array = new Uint8Array(0);
       for await (const value of chunks) {
-        watch();
+        // Writing to the store and waiting on the download cap are not the host stalling.
+        clearTimeout(stall);
         this.received += value.length;
         this.samples.push([this.now(), value.length]);
         buffer = concat(buffer, value);
@@ -422,6 +448,7 @@ export class HttpTorrent extends EventEmitter {
         }
         if (this.downloadCap) await this.throttle(value.length);
         if (piece > last || controller.signal.aborted) break;
+        watch();
       }
       const stalled = controller.signal.reason instanceof StallError;
       if (piece <= last && (stalled || !controller.signal.aborted))
@@ -431,7 +458,7 @@ export class HttpTorrent extends EventEmitter {
       if (this.destroyed) return;
       // Paused or destroyed: not a failure. A stall is, and is retried.
       if (controller.signal.aborted && !(controller.signal.reason instanceof StallError)) return;
-      if (error instanceof LinkRefusedError) return this.fail(error, 'source_link_expired');
+      if (error instanceof LinkRefusedError) return this.fail(error, 'source_link_expired', link);
       if (error instanceof ErrorWithStatus) return this.fail(error);
       if (++this.retries > MAX_RETRIES) return this.fail(error, 'add_error');
       logger.debug('HttpSource', `Request for pieces ${piece}-${last} failed, retrying`, error);
@@ -473,8 +500,8 @@ export class HttpTorrent extends EventEmitter {
     await new Promise(resolve => setTimeout(resolve, (bytes / share) * 1000));
   }
 
-  private fail(error: unknown, status?: ErrorWithStatus['status']): void {
-    if (status === 'source_link_expired') this.options.onLinkRefused();
+  private fail(error: unknown, status?: ErrorWithStatus['status'], link?: HttpLink): void {
+    if (status === 'source_link_expired' && link) this.refused(link);
     const failure =
       error instanceof ErrorWithStatus
         ? error
@@ -487,19 +514,32 @@ export class HttpTorrent extends EventEmitter {
     if (heard) this.emit('error', failure);
   }
 
+  /** Its host refused `link`: neither it nor the HLS layout read with it is used again. */
+  private refused(link: HttpLink): void {
+    if (link.format === 'hls') this.hlsReader.forget(link);
+    this.options.onLinkRefused(link);
+  }
+
   /** A plain file's bytes from `start` (from its first byte without range support). */
   private async fileChunks(
+    link: HttpLink,
     first: number,
     start: number,
     end: number,
     signal: AbortSignal
   ): Promise<AsyncIterable<Uint8Array>> {
-    const response = await this.request(this.rangeSupport ? start : undefined, end, signal);
+    const response = await this.request(link, this.rangeSupport ? start : undefined, end, signal);
     const offset = response.status === 206 ? contentRangeStart(response) : 0;
     if (response.status === 206 && offset !== start)
       throw new Error(`Range answered from byte ${offset}, not ${start}`);
     if (response.status === 206 && contentRangeTotal(response) !== this.length)
       throw new ErrorWithStatus('The http source changed size', 'source_changed');
+    // The whole file: one of another length is another file, whose bytes must not be stored.
+    const wholeLength = response.status === 200 ? contentLength(response) : 0;
+    if (wholeLength && wholeLength !== this.length) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new ErrorWithStatus('The http source changed size', 'source_changed');
+    }
     if (response.status === 200 && this.rangeSupport) {
       // A host that stops honouring ranges: read in order from here on.
       this.rangeSupport = false;
@@ -521,11 +561,11 @@ export class HttpTorrent extends EventEmitter {
 
   /** One request for bytes `start`-`end` of a plain file (`start` undefined: no Range header). */
   private async request(
+    link: HttpLink,
     start: number | undefined,
     end: number,
     signal?: AbortSignal
   ): Promise<Response> {
-    const link = this.currentLink();
     const headers = new Headers(link.headers);
     if (start !== undefined) headers.set('range', `bytes=${start}-${end}`);
     const { response } = await guardedRequest(
@@ -537,17 +577,9 @@ export class HttpTorrent extends EventEmitter {
     return response;
   }
 
-  /** Starts, turning a refused link into the code the host refreshes links on. */
-  async attach(signal?: AbortSignal): Promise<this> {
-    try {
-      return await this.start(signal);
-    } catch (error) {
-      if (error instanceof LinkRefusedError) {
-        this.options.onLinkRefused();
-        throw new ErrorWithStatus(error.message, 'source_link_expired');
-      }
-      throw error;
-    }
+  /** Starts; a refused link fails with the code the host refreshes links on (see `start`). */
+  attach(signal?: AbortSignal): Promise<this> {
+    return this.start(signal);
   }
 }
 

@@ -75,6 +75,9 @@ export async function guardedRequest(
         options.resolve,
         signal ?? new AbortController().signal
       ).catch(error => {
+        // Cancelled (an attach deadline, a fence) while resolving: the caller's reason, as a
+        // cancelled request would give it, not a refused address.
+        if (signal?.aborted) throw signal.reason;
         throw new ErrorWithStatus(
           error instanceof Error ? error.message : String(error),
           'add_error'

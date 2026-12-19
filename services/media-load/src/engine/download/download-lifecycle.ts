@@ -559,9 +559,10 @@ export class DownloadLifecycle {
    * never loaded again (a restart, an import) kept reserving its full size, which nothing would
    * fill: an abandoned partial download held room the budget could not give anyone else. What it
    * downloaded stays, charged as it is on disk; a new claim reserves again before downloading.
+   * An attached http source is loaded too: its download is still filling the reservation.
    */
   private async releaseUnloadedReservations(): Promise<void> {
-    const loaded = this.torrents.client.torrents;
+    const loaded = this.torrents.all();
     for (const storage of await this.storageService.findReservedStorages()) {
       const hash = storage.contentSource?.hash?.toLowerCase();
       const isLoaded = loaded.some(torrent =>

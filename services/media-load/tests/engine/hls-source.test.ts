@@ -44,6 +44,8 @@ interface HostOptions {
   refuse?: () => boolean;
   ranges?: boolean;
   playlist?: string;
+  /** What a segment holds instead of its TS packets. */
+  segmentBody?: (index: number) => Uint8Array<ArrayBuffer>;
 }
 
 function host(options: HostOptions = {}) {
@@ -73,9 +75,8 @@ function host(options: HostOptions = {}) {
         );
       const segment = /^\/s\/seg_(\d)\.ts\.jpg$/.exec(url.pathname);
       if (!segment) return new Response('missing', { status: 404 });
-      const body = options.prefix
-        ? concat(PREFIX, SEGMENTS[Number(segment[1])]!)
-        : SEGMENTS[Number(segment[1])]!;
+      const own = options.segmentBody?.(Number(segment[1])) ?? SEGMENTS[Number(segment[1])]!;
+      const body = options.prefix ? concat(PREFIX, own) : own;
       const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range') ?? '');
       if (!range || options.ranges === false)
         return new Response(body, { headers: { 'content-length': String(body.length) } });
@@ -263,6 +264,72 @@ describe('HlsReader', () => {
       .catch(error => error);
     // The segment is missing (404): the host's own status surfaces.
     expect(error.message).toContain('404');
+  });
+
+  it('refuses segments that are not MPEG-TS from their first byte', async () => {
+    // Packed AAC (ADTS frames): sized like any segment, but no TS file.
+    const adts = new Uint8Array(4096).map((_, index) => (index % 256 === 0 ? 0xff : 0xf1));
+    const server = host({ segmentBody: () => adts });
+    stops.push(server.stop);
+    const plain = await reader()
+      .layout({ url: `${server.url}/1080/index.m3u8`, headers: {}, format: 'hls' })
+      .catch(error => error);
+    expect(plain).toMatchObject({ status: 'add_error' });
+    expect(plain.message).toContain('MPEG-TS');
+
+    // Byte ranges, whose sizes the playlist gives, are checked too.
+    const ranged = host({
+      segmentBody: () => adts,
+      playlist:
+        '#EXTM3U\n#EXT-X-VERSION:4\n#EXTINF:6,\n#EXT-X-BYTERANGE:2048@0\n/s/seg_0.ts.jpg\n' +
+        '#EXTINF:6,\n#EXT-X-BYTERANGE:2048\n/s/seg_0.ts.jpg\n#EXT-X-ENDLIST\n',
+    });
+    stops.push(ranged.stop);
+    const error = await reader()
+      .layout({ url: `${ranged.url}/1080/index.m3u8`, headers: {}, format: 'hls' })
+      .catch(error => error);
+    expect(error).toMatchObject({ status: 'add_error' });
+  });
+
+  it('reads the playlist again once its link was refused', async () => {
+    let refuse = false;
+    const server = host({ refuse: () => refuse });
+    stops.push(server.stop);
+    const link: HttpLink = { url: `${server.url}/1080/index.m3u8`, headers: {}, format: 'hls' };
+    const hls = reader();
+    const download = new HttpTorrent({
+      hash: 'c'.repeat(40),
+      filename: 'Episode 02.ts',
+      size: 0,
+      path: dir,
+      allowInternal: true,
+      hls,
+      link: () => link,
+      onLinkRefused: () => undefined,
+      openStore: (pieceLength, length) =>
+        new EncryptedChunkStore(pieceLength, {
+          path: dir,
+          files: [{ path: 'Episode 02.ts', length, offset: 0 }],
+          length,
+          encryptionKey: 'test-key',
+          encryptionVersion: 2,
+          filenameSalt: 'a'.repeat(64),
+          contentSalt: 'b'.repeat(64),
+        }),
+    });
+    await download.attach();
+    refuse = true;
+    const failed = new Promise(resolve => download.once('error', resolve));
+    download.files[0]!.select();
+    expect(await failed).toMatchObject({ status: 'source_link_expired' });
+
+    // The fresh link (here the same URL, as a cookie refresh would leave it) is read afresh.
+    refuse = false;
+    const playlistReads = () =>
+      server.seen.filter(request => request.path === '/1080/index.m3u8').length;
+    const before = playlistReads();
+    await hls.layout(link);
+    expect(playlistReads()).toBe(before + 1);
   });
 });
 

@@ -1454,4 +1454,18 @@ describe('sources service configuration extraction', () => {
       MEDIA_LOAD_DISABLE_VPN_CHECK: 'true',
     });
   });
+
+  it('tells change listeners when updateConfigs saves a new SOURCE_ALLOWED_TRANSPORTS', async () => {
+    const configuration = setupTest();
+    jest
+      .spyOn((configuration as unknown as { store: ConfigurationStore }).store, 'save')
+      .mockResolvedValue(undefined);
+    const listener = jest.fn();
+    configuration.subscribeChanges(listener);
+
+    await configuration.updateConfigs([{ key: 'SOURCE_ALLOWED_TRANSPORTS', value: 'http-only' }]);
+
+    // The schedule coordinator reconciles on it: torrent-traffic schedules come and go.
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
 });
