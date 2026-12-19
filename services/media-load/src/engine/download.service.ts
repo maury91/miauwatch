@@ -25,11 +25,11 @@ import { DownloadLifecycle, type StartDownloadOptions } from './download/downloa
 import { DownloadStatus } from './download/download-status';
 import { EngineStartup } from './download/engine-startup';
 import { FileStreamer } from './download/file-streamer';
+import { getTorrentPieceCount } from './download/layout';
 import { PlaybackBandwidth } from './download/playback-bandwidth';
 import { PlaybackState } from './download/playback-state';
 import { SeedScheduler } from './download/seed-scheduler';
 import { StorageHooks } from './download/storage-hooks';
-import { getTorrentPieceCount } from './download/layout';
 import { TorrentAttacher, type TorrentAttacherOptions } from './download/torrent-attacher';
 import type {
   DownloadProgress,

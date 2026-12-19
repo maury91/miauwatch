@@ -156,6 +156,8 @@ export class HttpTorrent extends EventEmitter {
   private readonly hlsReader: HlsReader;
   /** The HLS stream's layout; null for a plain file. */
   private hls: HlsLayout | null = null;
+  /** The link the HLS layout was read with: its segment URLs and credentials belong together. */
+  private hlsLink: HttpLink | null = null;
   private readonly now: () => number;
   private retries = 0;
   private downloadCap = 0;
@@ -193,6 +195,7 @@ export class HttpTorrent extends EventEmitter {
     try {
       if (link.format === 'hls') {
         this.hls = await this.hlsReader.layout(link, probe);
+        this.hlsLink = link;
         total = this.hls.length;
         this.rangeSupport = true;
       } else {
@@ -427,7 +430,10 @@ export class HttpTorrent extends EventEmitter {
     // The link this run asks with: only it is forgotten if its host refuses it.
     let link: HttpLink | undefined;
     try {
-      link = this.currentLink();
+      const current = this.currentLink();
+      // An HLS run reads the segments its layout lists, so with the link that layout came from:
+      // a newer link has its own segment URLs, read when the download attaches again.
+      link = this.hlsLink ?? current;
       const start = first * this.pieceLength;
       const end = Math.min(this.length, (last + 1) * this.pieceLength) - 1;
       const chunks = this.hls

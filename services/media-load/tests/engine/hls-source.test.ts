@@ -331,6 +331,52 @@ describe('HlsReader', () => {
     await hls.layout(link);
     expect(playlistReads()).toBe(before + 1);
   });
+
+  it('reads segments with the link its layout came from, even once a newer one is sent', async () => {
+    const server = host();
+    stops.push(server.stop);
+    const first: HttpLink = {
+      url: `${server.url}/1080/index.m3u8`,
+      headers: { referer: 'https://first.example/' },
+      format: 'hls',
+    };
+    let current = first;
+    const download = new HttpTorrent({
+      hash: 'd'.repeat(40),
+      filename: 'Episode 03.ts',
+      size: 0,
+      path: dir,
+      allowInternal: true,
+      hls: reader(),
+      link: () => current,
+      onLinkRefused: () => undefined,
+      openStore: (pieceLength, length) =>
+        new EncryptedChunkStore(pieceLength, {
+          path: dir,
+          files: [{ path: 'Episode 03.ts', length, offset: 0 }],
+          length,
+          encryptionKey: 'test-key',
+          encryptionVersion: 2,
+          filenameSalt: 'a'.repeat(64),
+          contentSalt: 'b'.repeat(64),
+        }),
+    });
+    await download.attach();
+    const asked = server.seen.length;
+    // A second link arrives (two calls resolved one each) while the first's layout is in use.
+    current = {
+      ...first,
+      url: `${server.url}/master.m3u8`,
+      headers: { referer: 'https://second.example/' },
+    };
+    const done = new Promise(resolve => download.once('done', resolve));
+    download.files[0]!.select();
+    await done;
+    expect(
+      server.seen.slice(asked).every(request => request.referer === 'https://first.example/')
+    ).toBe(true);
+    download.destroy();
+  });
 });
 
 describe('HttpTorrent on an HLS link', () => {

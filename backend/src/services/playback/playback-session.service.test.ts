@@ -3,7 +3,6 @@ import { Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
 import type { Database } from '@database/database';
 
-import { AudioHuntService } from './audio-hunt.service';
 import {
   AudioConversionRequiredError,
   AudioPlaybackError,

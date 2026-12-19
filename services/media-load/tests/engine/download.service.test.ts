@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { HttpLink } from '@miauwatch/service-contracts';
 import type { Torrent } from 'webtorrent';
 // @ts-expect-error WebTorrent's selection list has no types of its own.
 import { Selections } from 'webtorrent/lib/selections.js';
@@ -185,6 +186,54 @@ describe('DownloadService', () => {
         ).addTorrent({ hash, magnetLink: `magnet:?xt=urn:btih:${hash}` }, { location: '/x' })
       ).rejects.toMatchObject({ status: 'torrent_closed' });
       expect(mockedTorrentInstance.add).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('http source links', () => {
+    it('keeps a link sent while a run with the old one was refused', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'http-links-'));
+      let refuseRun!: () => void;
+      const fetch = async (_url: URL, init: RequestInit) => {
+        const range = new Headers(init.headers).get('range');
+        if (range === 'bytes=0-0')
+          return new Response(new Uint8Array(1), {
+            status: 206,
+            headers: { 'content-range': 'bytes 0-0/10' },
+          });
+        // The run's answer comes once the host has sent a newer link.
+        await new Promise<void>(resolve => (refuseRun = resolve));
+        return new Response('expired', { status: 403 });
+      };
+      try {
+        const service = new DownloadService(
+          mockInstance(StorageServiceClass) as Mocked<StorageService>,
+          testConfig(),
+          undefined,
+          { http: { fetch, allowInternal: true } }
+        );
+        const attacher = units(service).torrents as unknown as {
+          putLink: (sourceId: number, link: HttpLink) => void;
+          links: Map<number, HttpLink>;
+          addTorrent: (source: object, storage: object) => Promise<Torrent>;
+        };
+        const old: HttpLink = { url: 'http://127.0.0.1:9/old', headers: {} };
+        const fresh: HttpLink = { url: 'http://127.0.0.1:9/fresh', headers: {} };
+        attacher.putLink(4, old);
+        const download = (await attacher.addTorrent(
+          { id: 4, hash: 'http:4', transport: 'http', filename: 'video.mp4', size: 10 },
+          { location: dir }
+        )) as unknown as EventEmitter & { files: Array<{ select(): void }> };
+        const failed = new Promise(resolve => download.once('error', resolve));
+        download.files[0]!.select();
+        while (!refuseRun) await new Promise(resolve => setTimeout(resolve, 1));
+        attacher.putLink(4, fresh);
+        refuseRun();
+        expect(await failed).toMatchObject({ status: 'source_link_expired' });
+
+        expect(attacher.links.get(4)).toBe(fresh);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 

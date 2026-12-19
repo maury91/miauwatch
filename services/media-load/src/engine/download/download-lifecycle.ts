@@ -562,8 +562,10 @@ export class DownloadLifecycle {
    * An attached http source is loaded too: its download is still filling the reservation.
    */
   private async releaseUnloadedReservations(): Promise<void> {
+    const reserved = await this.storageService.findReservedStorages();
+    // Read after the query: a download attached while it ran counts as loaded.
     const loaded = this.torrents.all();
-    for (const storage of await this.storageService.findReservedStorages()) {
+    for (const storage of reserved) {
       const hash = storage.contentSource?.hash?.toLowerCase();
       const isLoaded = loaded.some(torrent =>
         hash ? torrent.infoHash?.toLowerCase() === hash : torrent.path === storage.location
