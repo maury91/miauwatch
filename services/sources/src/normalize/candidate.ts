@@ -31,15 +31,58 @@ const MAX_HTTP_REF = 31000;
 const MAX_FILE_REF = 15000;
 
 /**
- * Seal an http link, dropping the longest-valued header and re-sealing while the measured
- * sealed ref exceeds the guard cap. Ingestion budgets bound the normal path; this enforces the
- * invariant at the seal site regardless. Mirrors are never dropped here: with no headers left,
- * the media term at its ingestion-bounded worst (href escaped ≤16,384 + mirrors escaped ≤4,000
- * + provider ≤318 + JSON structure) seals to ~27.8k, under the guard cap (measured 27,634).
+ * Seal an http link within the guard cap, measured on the actual sealed string: trailing
+ * subtitle tracks drop last-first (earlier tracks survive; skip always kept, never the media
+ * link dropped), then the renewal context, then — only with no subtitles left — the
+ * longest-valued header at a time.
+ * Ingestion budgets bound the normal path; this enforces the invariant at the seal site
+ * regardless. Loop bounds: ≤ tracks + headers re-seals.
+ * Mirrors are never dropped here: with no headers or subtitles left, the media term at its
+ * ingestion-bounded worst (href escaped ≤16,384 + mirrors escaped ≤4,000 + provider ≤318 +
+ * JSON structure) seals to ~27.8k, under the guard cap (measured 27,634).
  */
-function sealHttpRef(providerId: string, link: HttpLink, seal: (value: string) => string): string {
+/**
+ * What renewing an expired link needs: the provider query that found it and the file it named,
+ * so `renewHttp` can ask that provider again and pick the same file out of its fresh answer.
+ */
+export interface HttpRenewal {
+  query: ProviderQuery;
+  file: string;
+  size: number;
+}
+
+function sealHttpRef(
+  providerId: string,
+  link: HttpLink,
+  seal: (value: string) => string,
+  renew?: HttpRenewal
+): string {
   const headers = { ...link.headers };
-  let sealed = seal(JSON.stringify({ kind: 'http', provider: providerId, ...link, headers }));
+  let payload: Record<string, unknown> = {
+    kind: 'http',
+    provider: providerId,
+    ...link,
+    headers,
+    ...(renew ? { renew } : {}),
+  };
+  let sealed = seal(JSON.stringify(payload));
+  while (sealed.length > MAX_HTTP_REF) {
+    const current = payload.subtitles as unknown[] | undefined;
+    if (!current?.length) break;
+    const trimmed = current.slice(0, -1);
+    if (trimmed.length) payload = { ...payload, subtitles: trimmed };
+    else {
+      const { subtitles: _dropped, ...withoutSubtitles } = payload;
+      payload = withoutSubtitles;
+    }
+    sealed = seal(JSON.stringify(payload));
+  }
+  // Then the renewal context: without it an expired link is only found again by a new search.
+  if (sealed.length > MAX_HTTP_REF && payload.renew) {
+    const { renew: _dropped, ...withoutRenew } = payload;
+    payload = withoutRenew;
+    sealed = seal(JSON.stringify(payload));
+  }
   while (sealed.length > MAX_HTTP_REF && Object.keys(headers).length) {
     const longest = Object.keys(headers).reduce((top, name) =>
       Buffer.byteLength(JSON.stringify(headers[name])) >
@@ -48,7 +91,7 @@ function sealHttpRef(providerId: string, link: HttpLink, seal: (value: string) =
         : top
     );
     delete headers[longest];
-    sealed = seal(JSON.stringify({ kind: 'http', provider: providerId, ...link, headers }));
+    sealed = seal(JSON.stringify({ ...payload, headers }));
   }
   return sealed;
 }
@@ -243,7 +286,11 @@ export function toCandidate(
           transport: 'http' as const,
           filename,
           // `kind` keeps it apart from a torrent's sealed `fileRef`, which `resolveHttp` refuses.
-          httpRef: sealHttpRef(provider.id, raw.link, seal),
+          httpRef: sealHttpRef(provider.id, raw.link, seal, {
+            query,
+            file: filename!,
+            size: Math.max(0, Number(raw.size) || 0),
+          }),
         }
       : {}),
     releaseName: raw.title,

@@ -2,7 +2,7 @@ import type { ProviderSetting } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
 import type { HttpClient } from '../../http/http-client';
-import { httpFilename, httpLink } from '../../normalize/http-link';
+import { httpFilename, httpLink, isUsableSubtitle } from '../../normalize/http-link';
 import { magnetFromParams, normalizeHash } from '../../normalize/magnet';
 import { parseSize } from '../cardigann/filters';
 import type {
@@ -76,6 +76,9 @@ const streamSchema = z
     url: z.string().optional(),
     fileIdx: z.number().optional(),
     sources: z.array(z.string()).optional(),
+    // Standard Stremio subtitles (`{id, url, lang}`): read only for http streams, below.
+    // `unknown` on purpose: a malformed subtitle must drop alone downstream, never this stream.
+    subtitles: z.unknown().optional(),
     behaviorHints: z
       .object({ filename: z.string().optional(), videoSize: z.number().optional() })
       .passthrough()
@@ -262,6 +265,69 @@ export function streamToResult(
   };
 }
 
+const LANGUAGE_ID = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+
+/**
+ * A standard subtitle as an `httpLink` extra, or null when it carries no usable URL. Every field
+ * is read defensively: wrong-typed values drop (the schema leaves subtitles `unknown`).
+ * Language is the first trimmed, BCP47-shaped candidate of `language`, `lang`, then `id`.
+ */
+function standardSubtitle(entry: unknown): Record<string, unknown> | null {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const track = entry as Record<string, unknown>;
+  if (typeof track.url !== 'string') return null;
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const language = [track.language, track.lang, track.id].map(text).find(v => LANGUAGE_ID.test(v));
+  const headers =
+    track.headers && typeof track.headers === 'object' && !Array.isArray(track.headers)
+      ? track.headers
+      : undefined;
+  const id = typeof track.id === 'string' && track.id ? track.id : undefined;
+  const label = typeof track.label === 'string' && track.label ? track.label : undefined;
+  const format = typeof track.format === 'string' && track.format ? track.format : undefined;
+  return {
+    ...(id ? { id } : {}),
+    ...(language ? { language } : {}),
+    ...(label ? { label } : {}),
+    ...(format ? { format } : {}),
+    url: track.url,
+    ...(headers ? { headers } : {}),
+  };
+}
+
+/** The dedupe key `httpLink` will see: the normalized href, or the raw string when unparsable. */
+function urlKey(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Extension tracks first, then standard ones, deduped by normalized URL (first wins, so the
+ * extension wins a shared URL). Only tracks `httpLink` would keep (http(s) URL, vtt/srt format)
+ * reserve a URL, so an unusable entry never shadows a usable one at the same URL.
+ */
+function mergeSubtitles(standard: unknown, extension: unknown): unknown[] {
+  const merged: unknown[] = [];
+  const seen = new Set<string>();
+  const add = (track: unknown) => {
+    if (!isUsableSubtitle(track)) return;
+    const key = urlKey((track as { url: string }).url);
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(track);
+  };
+  if (Array.isArray(extension)) for (const track of extension) add(track);
+  if (Array.isArray(standard))
+    for (const track of standard) {
+      const mapped = standardSubtitle(track);
+      if (mapped) add(mapped);
+    }
+  return merged;
+}
+
 /**
  * A stream served over http (a debrid link, a file host): its file is the one the addon names, of
  * the size it states, fetched with the headers it asks the player to send.
@@ -279,8 +345,16 @@ function urlStreamToResult(
     miauwatch?: unknown;
   };
   // `behaviorHints.miauwatch`: what only this server reads (other clients ignore it): `format`,
-  // `mirrors`, `stripPrefixUntilTsSync`.
-  const link = httpLink(stream.url, proxyHeaders?.request, miauwatch);
+  // `mirrors`, `stripPrefixUntilTsSync`, `subtitles`, `skip`. Standard subtitles merge with the
+  // extension's (extension wins on a shared URL); `httpLink` sanitizes both.
+  const ext =
+    miauwatch && typeof miauwatch === 'object' && !Array.isArray(miauwatch)
+      ? (miauwatch as Record<string, unknown>)
+      : {};
+  const link = httpLink(stream.url, proxyHeaders?.request, {
+    ...ext,
+    subtitles: mergeSubtitles(stream.subtitles, ext.subtitles),
+  });
   if (!link) return null;
   // A playlist's own name (`index.m3u8`) says nothing: an HLS file is named for its release.
   // The URL's last segment only when it names a file: `/resolve/<token>` or `/stream` don't.
@@ -295,7 +369,7 @@ function urlStreamToResult(
     category: kind === 'movie' ? 'Movies' : 'TV',
     files,
     // One file, the episode asked for, unless its name says otherwise.
-    ...(kind === 'tv' && asked ? numbering(title, undefined, asked) : {}),
+    ...(kind === 'tv' && asked ? numbering(title, undefined, asked, hints.filename) : {}),
   };
 }
 
@@ -311,8 +385,12 @@ function lastSegment(url: string): string {
 function numbering(
   title: string,
   files: string[] | undefined,
-  asked: StreamEpisode
+  asked: StreamEpisode,
+  filename?: string
 ): Pick<RawResult, 'season' | 'episode' | 'batch'> {
+  // A file the addon names for an episode is that episode, whatever the release title says.
+  const named = filename?.match(/s(\d{1,2})[ ._-]*e(\d{1,3})/i);
+  if (named) return { season: Number(named[1]), episode: Number(named[2]) };
   // Named for an episode: its own numbering decides, so a mismatch is still caught.
   if (EPISODE_IN_NAME.test(title)) return {};
   // A release holding a differently named file is a pack; the backend matches the episode to

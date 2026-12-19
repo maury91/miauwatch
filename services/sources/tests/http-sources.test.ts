@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { createClient, isContractError, localTransport, management } from '@miauwatch/contract';
 import {
+  type HttpLink,
   type SourceCandidate,
   sources,
   type SourceSearchRequest,
@@ -37,6 +38,67 @@ const URL_STREAM = {
     proxyHeaders: { request: { Referer: 'https://site.example/', Range: 'bytes=0-' } },
   },
 };
+const SUBTITLED_STREAM = {
+  name: 'Example [HTTP]',
+  title: 'Example.Movie.2020.1080p.WEB-DL\n💾 1.5 GB',
+  url: 'https://files.example/v/subtitled.mkv?token=abc',
+  behaviorHints: {
+    filename: 'subtitled.mkv',
+    videoSize: 1_500_000_000,
+    proxyHeaders: { request: { Referer: 'https://site.example/' } },
+    miauwatch: {
+      subtitles: [
+        {
+          id: 'en',
+          language: 'en',
+          label: 'English',
+          format: 'vtt',
+          url: 'https://subs.example/en.vtt?token=1',
+          headers: { Referer: 'https://site.example/' },
+        },
+        { language: 'pt-BR', url: 'https://subs.example/pt.SRT' },
+      ],
+      skip: { intro: { start: 10, end: 100 }, credits: { start: 5000, end: 5400 } },
+    },
+  },
+};
+const SUBTITLED_LINK: HttpLink = {
+  url: SUBTITLED_STREAM.url,
+  headers: { referer: 'https://site.example/' },
+  subtitles: [
+    {
+      id: 'en',
+      language: 'en',
+      label: 'English',
+      format: 'vtt',
+      url: 'https://subs.example/en.vtt?token=1',
+      headers: { referer: 'https://site.example/' },
+    },
+    { language: 'pt-BR', format: 'srt', url: 'https://subs.example/pt.SRT' },
+  ],
+  skip: { intro: { start: 10, end: 100 }, credits: { start: 5000, end: 5400 } },
+};
+// Ten header-heavy tracks (per-track headers are outside the per-track URL cap) seal far past
+// the 32000-char httpRef cap, so the seal site must trim tracks from the end.
+const OVERSIZED_STREAM = {
+  name: 'Example [HTTP]',
+  title: 'Example.Movie.2020.2160p.WEB-DL\n💾 2.5 GB',
+  url: 'https://files.example/v/oversized.mkv?token=def',
+  behaviorHints: {
+    filename: 'oversized.mkv',
+    videoSize: 2_500_000_000,
+    miauwatch: {
+      subtitles: Array.from({ length: 10 }, (_, i) => ({
+        language: 'en',
+        label: `Track ${i}`,
+        format: 'vtt',
+        url: `https://subs.example/t${i}.vtt`,
+        headers: { 'x-pad': 'a'.repeat(3000), 'x-pad-two': 'b'.repeat(3000) },
+      })),
+      skip: { intro: { start: 0, end: 90 } },
+    },
+  },
+};
 const movie: SourceSearchRequest = {
   media: { kind: 'movie', tmdbId: 1, imdbId: 'tt0000001', title: 'Example Movie' },
   purpose: 'interactive',
@@ -67,10 +129,14 @@ it('keeps a provider link to http(s) and to headers the engine may send', () => 
       'X-Bad': 'a\r\nInjected: 1',
       'Bad Name': 'x',
       'X-Number': 5,
+      // Not a ByteString: fetch's Headers would throw on it.
+      'X-Wide': 'Ā',
+      'X-Bell': 'a\x07b',
+      'X-Latin': 'caf\xe9',
     })
   ).toEqual({
     url: 'https://files.example/a%20b',
-    headers: { referer: 'https://site.example/', cookie: 'c=1' },
+    headers: { referer: 'https://site.example/', cookie: 'c=1', 'x-latin': 'caf\xe9' },
   });
 });
 
@@ -129,6 +195,12 @@ it('offers http candidates keyed by their file, only to callers that accept them
     kind: 'http',
     provider: 'stremio-files',
     ...raw.link,
+    // What renewal asks the provider again, and the file it picks from the answer.
+    renew: {
+      query: { kind: 'movie' },
+      file: 'Example.Movie.2020.1080p.WEB-DL.mkv',
+      size: 1_500_000_000,
+    },
   });
   // A refreshed link (another token) is the same source.
   const again = toCandidate(
@@ -221,6 +293,215 @@ it('resolves an http source to its link while its provider is configured', async
   expect(await notFound(candidate!.httpRef!)).toBe(true);
 });
 
+it('renews an expired http link by asking its provider again, past the cached answer', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'sources-http-'));
+  dirs.push(dataDir);
+  let asked = 0;
+  // Each ask re-signs the link; the third moves the file to another path, the fourth drops it.
+  const streams = () => {
+    asked += 1;
+    if (asked >= 4) return [];
+    const path = asked === 3 ? 'w/moved' : 'v';
+    return [
+      {
+        ...URL_STREAM,
+        url: `https://files.example/${path}/Example.Movie.2020.1080p.WEB-DL.mkv?token=t${asked}`,
+      },
+    ];
+  };
+  const created = createSourcesService({
+    animeListsUrl: '',
+    dataDir,
+    resolveHost: fixtureResolver,
+    keyFile: join(dataDir, '.key'),
+    encryptionKey: 'test',
+    fetch: fixtureFetch(url =>
+      url.pathname.endsWith('/manifest.json') ? json(ADDON) : json({ streams: streams() })
+    ),
+  });
+  stops.push(created.stop);
+  const transport = localTransport(created.service);
+  const client = createClient(sources, transport);
+  await createClient(management, transport).applyConfig({
+    values: { SOURCES_DISABLE_VPN_CHECK: 'true', SOURCES_HEDGE_MS: '10' },
+  });
+  const view = await client.addStremioProvider({ url: 'https://files.example/manifest.json' });
+  await client.updateProvider({ id: view.id, enabled: true });
+  let candidate: SourceCandidate | undefined;
+  for await (const item of client.search({ ...movie, acceptHttp: true }))
+    if (item.type === 'candidate' && item.candidate.transport === 'http')
+      candidate = item.candidate;
+  const ref = candidate!.httpRef!;
+  expect(asked).toBe(1);
+
+  // The sealed link alone is the expired one; renewal asks the addon again (not its cache).
+  expect((await client.resolveHttp({ ref })).url).toContain('token=t1');
+  const renewed = await client.renewHttp({ ref });
+  expect(asked).toBe(2);
+  expect(renewed).toEqual({
+    url: 'https://files.example/v/Example.Movie.2020.1080p.WEB-DL.mkv?token=t2',
+    headers: { referer: 'https://site.example/' },
+  });
+  // A file moved to another path is still found by its name and size.
+  expect((await client.renewHttp({ ref })).url).toBe(
+    'https://files.example/w/moved/Example.Movie.2020.1080p.WEB-DL.mkv?token=t3'
+  );
+  const notFound = async (value: string) =>
+    isContractError(
+      await client.renewHttp({ ref: value }).catch((error: unknown) => error),
+      'not_found'
+    );
+  // The addon no longer lists the file.
+  expect(await notFound(ref)).toBe(true);
+  // A ref sealed before renewal existed carries no query to ask again.
+  const { seal: serviceSeal } = createSeal(join(dataDir, '.key'), 'test');
+  const legacy = serviceSeal(
+    JSON.stringify({ kind: 'http', provider: view.id, url: URL_STREAM.url, headers: {} })
+  );
+  expect(await notFound(legacy)).toBe(true);
+  expect(await notFound('garbage')).toBe(true);
+  // Each ask honors the addon's 2 s request spacing.
+}, 20_000);
+
+it('renews in step with the provider: health, an emptied answer, cooldown and shared paths', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'sources-http-'));
+  dirs.push(dataDir);
+  let asked = 0;
+  let answer: 'both' | 'onlyA' | 'fail' | 'empty' = 'both';
+  // Two files behind one generic path, told apart only by the query string.
+  const stream = (file: string) => ({
+    name: 'Example [HTTP]',
+    title: `Example.Movie.2020.1080p.WEB-DL ${file}`,
+    url: `https://files.example/stream?file=${file}&token=t${asked}`,
+    behaviorHints: { filename: `${file}.mkv`, videoSize: 1_000_000_000 },
+  });
+  const created = createSourcesService({
+    animeListsUrl: '',
+    dataDir,
+    resolveHost: fixtureResolver,
+    keyFile: join(dataDir, '.key'),
+    encryptionKey: 'test',
+    fetch: fixtureFetch(url => {
+      if (url.pathname.endsWith('/manifest.json')) return json(ADDON);
+      asked += 1;
+      if (answer === 'fail') return new Response('down', { status: 500 });
+      const streams = { both: [stream('A'), stream('B')], onlyA: [stream('A')], empty: [] };
+      return json({ streams: streams[answer] });
+    }),
+  });
+  stops.push(created.stop);
+  const transport = localTransport(created.service);
+  const client = createClient(sources, transport);
+  await createClient(management, transport).applyConfig({
+    values: { SOURCES_DISABLE_VPN_CHECK: 'true', SOURCES_HEDGE_MS: '10' },
+  });
+  const view = await client.addStremioProvider({ url: 'https://files.example/manifest.json' });
+  await client.updateProvider({ id: view.id, enabled: true });
+  const search = async () => {
+    const found: SourceCandidate[] = [];
+    for await (const item of client.search({ ...movie, acceptHttp: true }))
+      if (item.type === 'candidate' && item.candidate.transport === 'http')
+        found.push(item.candidate);
+    return found;
+  };
+  const found = await search();
+  const refB = found.find(c => c.filename === 'B.mkv')!.httpRef!;
+  const health = async () => (await client.providers()).find(p => p.id === view.id)!.health;
+  const renewFails = async () =>
+    isContractError(
+      await client.renewHttp({ ref: refB }).catch((error: unknown) => error),
+      'not_found'
+    );
+
+  // A failed renewal is the provider failing; the next answer clears it.
+  answer = 'fail';
+  expect(await renewFails()).toBe(true);
+  expect((await health()).lastError).not.toBeNull();
+  answer = 'both';
+  // B is picked by its name and size, not the first file at the shared path.
+  expect((await client.renewHttp({ ref: refB })).url).toContain('file=B');
+  // Alone at the shared path, another file is still not B.
+  answer = 'onlyA';
+  expect(await renewFails()).toBe(true);
+  answer = 'both';
+  expect((await health()).lastError).toBeNull();
+
+  // An emptied answer is not served from the earlier cached page.
+  answer = 'empty';
+  expect(await renewFails()).toBe(true);
+  const before = asked;
+  expect(await search()).toEqual([]);
+  expect(asked).toBe(before + 1);
+
+  // Three failed renewals start the cooldown; a renewal in it doesn't ask the provider.
+  answer = 'fail';
+  for (let i = 0; i < 3; i++) expect(await renewFails()).toBe(true);
+  expect((await health()).state).toBe('cooldown');
+  const cooling = asked;
+  answer = 'both';
+  expect(await renewFails()).toBe(true);
+  expect(asked).toBe(cooling);
+}, 30_000);
+
+it('takes an http stream for the episode its file is named for, not the one asked', () => {
+  const asked = { season: 1, ep: 2 };
+  const stream = (filename: string, title = 'Example Show 1080p') =>
+    streamToResult(
+      { title, url: 'https://files.example/stream?id=1', behaviorHints: { filename } },
+      'tt0000002',
+      'tv',
+      asked
+    );
+  expect(stream('Example.Show.S01E03.mkv')).toMatchObject({ season: 1, episode: 3 });
+  // Even when the release title names the episode asked for.
+  expect(stream('Example.Show.S01E03.mkv', 'Example Show S01E02')).toMatchObject({
+    season: 1,
+    episode: 3,
+  });
+  // A file named for no episode is the one asked for.
+  expect(stream('Example Show.mkv')).toMatchObject({ season: 1, episode: 2 });
+});
+
+it('keeps provider subtitle tracks with their own ids apart at one path', () => {
+  const raw = streamToResult(
+    {
+      ...URL_STREAM,
+      behaviorHints: {
+        ...URL_STREAM.behaviorHints,
+        miauwatch: {
+          subtitles: [
+            {
+              id: 'one',
+              language: 'en',
+              label: 'English',
+              format: 'vtt',
+              url: 'https://subs.example/sub?id=1',
+            },
+            {
+              id: 'two',
+              language: 'en',
+              label: 'English',
+              format: 'vtt',
+              url: 'https://subs.example/sub?id=2',
+            },
+            // The same track re-signed: one identity, as the backend's stable fileId sees it.
+            {
+              id: 'two',
+              language: 'en',
+              label: 'English',
+              format: 'vtt',
+              url: 'https://subs.example/sub?id=2&t=x',
+            },
+          ],
+        },
+      },
+    },
+    'tt0000001',
+    'movie'
+  )!;
+  expect(raw.link!.subtitles!.map(s => s.id)).toEqual(['one', 'two']);
+});
+
 it('marks HLS links and keeps their mirrors and prefix option', () => {
   expect(httpLink('https://cdn.example/v/index.m3u8?t=1')).toEqual({
     url: 'https://cdn.example/v/index.m3u8?t=1',
@@ -253,7 +534,156 @@ it('marks HLS links and keeps their mirrors and prefix option', () => {
   // A file says so even at a .m3u8 URL; extras of a file are dropped.
   expect(
     httpLink('https://cdn.example/a.m3u8', {}, { format: 'file', mirrors: ['https://m.example'] })
-  ).toEqual({ url: 'https://cdn.example/a.m3u8', headers: {} });
+  ).toEqual({ url: 'https://cdn.example/a.m3u8', headers: {}, format: 'file' });
+  // The override is sealed with the link, so resolving it again doesn't infer HLS.
+  const sealedFile = httpLink('https://cdn.example/a.m3u8', {}, { format: 'file' })!;
+  expect(httpLink(sealedFile.url, sealedFile.headers, sealedFile)!.format).toBe('file');
+  // A file at another extension needs no format.
+  expect(httpLink('https://cdn.example/a.mkv', {}, { format: 'file' })!.format).toBeUndefined();
+});
+
+it('keeps valid subtitle tracks and skip on file links (not lost to the format early return)', () => {
+  expect(
+    httpLink(
+      'https://cdn.example/movie.mkv',
+      {},
+      {
+        format: 'file',
+        subtitles: [
+          {
+            id: 'en',
+            language: 'en',
+            label: 'English',
+            format: 'vtt',
+            url: 'https://subs.example/en.vtt?token=1',
+            headers: { Referer: 'https://site.example/', Range: 'bytes=0-', 'X-Bad': 'a\r\nB: 1' },
+          },
+          { language: 'pt-BR', url: 'https://subs.example/pt.SRT' },
+          { id: 5, language: 'not a lang!', label: '  Weird  ', url: 'https://subs.example/w.vtt' },
+        ],
+        skip: { intro: { start: 10, end: 100 }, credits: { start: 5000, end: 5400 } },
+      }
+    )
+  ).toEqual({
+    url: 'https://cdn.example/movie.mkv',
+    headers: {},
+    subtitles: [
+      {
+        id: 'en',
+        language: 'en',
+        label: 'English',
+        format: 'vtt',
+        url: 'https://subs.example/en.vtt?token=1',
+        headers: { referer: 'https://site.example/' },
+      },
+      { language: 'pt-BR', format: 'srt', url: 'https://subs.example/pt.SRT' },
+      { label: 'Weird', format: 'vtt', url: 'https://subs.example/w.vtt' },
+    ],
+    skip: { intro: { start: 10, end: 100 }, credits: { start: 5000, end: 5400 } },
+  });
+  // HLS links carry them too.
+  expect(
+    httpLink(
+      'https://cdn.example/v/index.m3u8',
+      {},
+      {
+        subtitles: [{ url: 'https://subs.example/en.vtt' }],
+        skip: { credits: { start: 300, end: 360 } },
+      }
+    )
+  ).toEqual({
+    url: 'https://cdn.example/v/index.m3u8',
+    headers: {},
+    format: 'hls',
+    subtitles: [{ format: 'vtt', url: 'https://subs.example/en.vtt' }],
+    skip: { credits: { start: 300, end: 360 } },
+  });
+});
+
+it('drops bad subtitle tracks individually and never the link', () => {
+  expect(
+    httpLink(
+      'https://cdn.example/movie.mkv',
+      {},
+      {
+        subtitles: [
+          { format: 'ass', url: 'https://subs.example/en.ass' },
+          { url: 'https://subs.example/en.txt' },
+          { url: 'ftp://subs.example/en.vtt' },
+          { url: 'https://user:pass@subs.example/en.vtt' },
+          { url: 42 },
+          'nonsense',
+          null,
+          { format: 'WEBVTT', url: 'https://subs.example/ok?dl=1' },
+        ],
+      }
+    )
+  ).toEqual({
+    url: 'https://cdn.example/movie.mkv',
+    headers: {},
+    subtitles: [{ format: 'vtt', url: 'https://subs.example/ok?dl=1' }],
+  });
+  // Non-array subtitles / non-object skip: link intact, no fields.
+  expect(httpLink('https://cdn.example/movie.mkv', {}, { subtitles: 'nope', skip: 5 })).toEqual({
+    url: 'https://cdn.example/movie.mkv',
+    headers: {},
+  });
+});
+
+it('caps subtitle tracks at 10 and dedupes by id/language/label/pathname, with no cumulative URL budget', () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    language: 'en',
+    label: `Track ${i}`,
+    url: `https://subs.example/t${i}.vtt`,
+  }));
+  const capped = httpLink('https://cdn.example/movie.mkv', {}, { subtitles: many })!;
+  expect(capped.subtitles).toHaveLength(10);
+  expect(capped.subtitles!.at(-1)!.label).toBe('Track 9');
+
+  const dup = httpLink(
+    'https://cdn.example/movie.mkv',
+    {},
+    {
+      subtitles: [
+        { language: 'en', label: 'English', url: 'https://subs.example/en.vtt?token=1' },
+        { language: 'en', label: 'English', url: 'https://subs.example/en.vtt?token=2' },
+        { language: 'en', label: 'Other', url: 'https://subs.example/en.vtt?token=3' },
+      ],
+    }
+  )!;
+  expect(dup.subtitles).toHaveLength(2);
+
+  // Each URL is 2027 chars, so six tracks total >8192 chars; per-track cap (8192) is the only
+  // URL budget at ingestion — the seal site trims to the sealed ref's actual fit.
+  const big = Array.from({ length: 6 }, (_, i) => ({
+    url: `https://subs.example/${'a'.repeat(2000)}-${i}.vtt`,
+  }));
+  const budgeted = httpLink('https://cdn.example/movie.mkv', {}, { subtitles: big })!;
+  expect(budgeted.subtitles).toHaveLength(6);
+  expect(budgeted.subtitles!.every(t => t.url.includes('subs.example'))).toBe(true);
+});
+
+it('validates skip windows per-window: finite, ordered, non-negative, intro at most 600s', () => {
+  const link = (skip: unknown) => httpLink('https://cdn.example/movie.mkv', {}, { skip })!;
+  expect(link({ intro: { start: 0, end: 90 }, credits: { start: 100, end: 200 } }).skip).toEqual({
+    intro: { start: 0, end: 90 },
+    credits: { start: 100, end: 200 },
+  });
+  // Bad intro never kills good credits, and vice versa.
+  expect(link({ intro: { start: -1, end: 90 }, credits: { start: 100, end: 200 } }).skip).toEqual({
+    credits: { start: 100, end: 200 },
+  });
+  expect(link({ intro: { start: 0, end: 90 }, credits: { start: 200, end: 100 } }).skip).toEqual({
+    intro: { start: 0, end: 90 },
+  });
+  expect(link({ intro: { start: 0, end: Number.NaN } }).skip).toBeUndefined();
+  expect(link({ credits: { start: 0, end: Infinity } }).skip).toBeUndefined();
+  expect(link({ intro: { start: 10, end: 10 } }).skip).toBeUndefined();
+  expect(link({ intro: { start: 0, end: 601 }, credits: { start: 10, end: 20 } }).skip).toEqual({
+    credits: { start: 10, end: 20 },
+  });
+  expect(link({ intro: { start: 0, end: 600 } }).skip).toEqual({ intro: { start: 0, end: 600 } });
+  expect(link({ intro: 'soon' }).skip).toBeUndefined();
 });
 
 it('turns an addon HLS stream into a .ts file', () => {
@@ -494,4 +924,107 @@ it('seals the torrent fileRef only when the measured sealed ref fits its cap', (
   expect(dropped).not.toBeNull();
   expect(dropped.fileRef).toBeUndefined();
   expect(dropped.magnetLink).toContain('magnet:');
+});
+
+it('seals subtitle tracks and skip into the httpRef, unreadable and within the cap', () => {
+  const { seal: realSeal, open } = createSeal('unused', 'test');
+  const raw = streamToResult(SUBTITLED_STREAM, 'tt0000001', 'movie')!;
+  const candidate = toCandidate(
+    raw,
+    provider,
+    'imdb',
+    { kind: 'movie' },
+    { ...movie, acceptHttp: true },
+    realSeal
+  )!;
+  expect(candidate.httpRef!.length).toBeLessThanOrEqual(32000);
+  expect(candidate.httpRef).not.toContain('subs.example');
+  expect(candidate.httpRef).not.toContain('files.example');
+  expect(JSON.parse(open(candidate.httpRef!))).toEqual({
+    kind: 'http',
+    provider: 'stremio-files',
+    ...SUBTITLED_LINK,
+    renew: { query: { kind: 'movie' }, file: 'subtitled.mkv', size: 1_500_000_000 },
+  });
+});
+
+it('drops trailing subtitles, never the media link, until the sealed ref fits the cap', () => {
+  const { seal: realSeal, open } = createSeal('unused', 'test');
+  const raw = streamToResult(OVERSIZED_STREAM, 'tt0000001', 'movie')!;
+  // Ingestion kept all ten tracks: their headers are outside the per-track URL cap.
+  expect(raw.link!.subtitles).toHaveLength(10);
+  const candidate = toCandidate(
+    raw,
+    provider,
+    'imdb',
+    { kind: 'movie' },
+    { ...movie, acceptHttp: true },
+    realSeal
+  )!;
+  expect(candidate).not.toBeNull();
+  expect(candidate.httpRef!.length).toBeLessThanOrEqual(31000);
+  expect(candidate.httpRef).not.toContain('subs.example');
+  const sealed = JSON.parse(open(candidate.httpRef!));
+  expect(sealed.kind).toBe('http');
+  expect(sealed.provider).toBe('stremio-files');
+  expect(sealed.url).toBe(OVERSIZED_STREAM.url);
+  expect(sealed.headers).toEqual({});
+  expect(sealed.skip).toEqual({ intro: { start: 0, end: 90 } });
+  // Earliest tracks survive as a prefix; later ones dropped last-first. Exactly three fit
+  // (deterministic: sealed length depends only on plaintext byte length).
+  expect(sealed.subtitles.length).toBe(3);
+  expect(sealed.subtitles.map((t: { label: string }) => t.label)).toEqual(
+    sealed.subtitles.map((_: unknown, i: number) => `Track ${i}`)
+  );
+});
+
+it('resolves subtitles and skip through search, and an oversized set with surviving tracks', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'sources-http-subs-'));
+  dirs.push(dataDir);
+  const created = createSourcesService({
+    animeListsUrl: '',
+    dataDir,
+    resolveHost: fixtureResolver,
+    keyFile: join(dataDir, '.key'),
+    encryptionKey: 'test',
+    fetch: fixtureFetch(url =>
+      url.pathname.endsWith('/manifest.json')
+        ? json(ADDON)
+        : json({ streams: [SUBTITLED_STREAM, OVERSIZED_STREAM] })
+    ),
+  });
+  stops.push(created.stop);
+  const transport = localTransport(created.service);
+  const client = createClient(sources, transport);
+  await createClient(management, transport).applyConfig({
+    values: { SOURCES_DISABLE_VPN_CHECK: 'true', SOURCES_HEDGE_MS: '10' },
+  });
+  const view = await client.addStremioProvider({ url: 'https://files.example/manifest.json' });
+  await client.updateProvider({ id: view.id, enabled: true });
+
+  const found: SourceCandidate[] = [];
+  for await (const item of client.search({ ...movie, acceptHttp: true, exhaustive: true }))
+    if (item.type === 'candidate' && item.candidate.transport === 'http')
+      found.push(item.candidate);
+  const subtitled = found.find(c => c.filename === 'subtitled.mkv')!;
+  const oversized = found.find(c => c.filename === 'oversized.mkv')!;
+  expect(subtitled).toBeDefined();
+  expect(oversized).toBeDefined();
+  for (const candidate of [subtitled, oversized]) {
+    expect(candidate.httpRef!.length).toBeLessThanOrEqual(32000);
+    expect(candidate.httpRef).not.toContain('subs.example');
+  }
+  // The sealed schema must not strip the new fields on the way back out.
+  expect(await client.resolveHttp({ ref: subtitled.httpRef! })).toEqual(SUBTITLED_LINK);
+  // Oversized subtitles trimmed at sealing (last-first); media and skip intact, earliest
+  // tracks survive, resolve still succeeds within the ref cap.
+  expect(oversized.httpRef!.length).toBeLessThanOrEqual(32000);
+  const resolved = await client.resolveHttp({ ref: oversized.httpRef! });
+  expect(resolved.url).toBe(OVERSIZED_STREAM.url);
+  expect(resolved.headers).toEqual({});
+  expect(resolved.skip).toEqual({ intro: { start: 0, end: 90 } });
+  expect(resolved.subtitles!.length).toBe(3);
+  expect(resolved.subtitles!.map(t => t.label)).toEqual(
+    resolved.subtitles!.map((_, i) => `Track ${i}`)
+  );
 });

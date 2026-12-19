@@ -6,11 +6,11 @@ import type {
 
 import type { AnimeResolver } from '../anime/resolver';
 import type { SourcesConfigService } from '../config/config.service';
-import { BudgetExceeded, type Store } from '../db/store';
+import { BudgetExceeded, ProviderCoolingDown, type Store } from '../db/store';
 import { HttpClient, RateLimitError } from '../http/http-client';
 import { mergeCandidate, toCandidate } from '../normalize/candidate';
 import type { Registry } from '../providers/registry';
-import type { Provider } from '../providers/types';
+import type { Provider, ProviderQuery, RawResult } from '../providers/types';
 import { SingleFlight } from '../util/single-flight';
 import { builtForAnime, variantsFor } from './query-variants';
 import { isSufficient } from './sufficiency';
@@ -24,6 +24,45 @@ export class Planner {
     private now = Date.now,
     private anime?: AnimeResolver
   ) {}
+  /**
+   * One provider asked again, live, for the query that found an http source: the cached answer
+   * holds the same expired links. Rate-limited and budgeted like an interactive search; the fresh
+   * answer replaces the cached one. Concurrent renewals of one query share a single ask. A
+   * provider in its failure cooldown is not asked, as a search would skip it.
+   */
+  async renew(provider: Provider, query: ProviderQuery, signal: AbortSignal): Promise<RawResult[]> {
+    const row = this.store.providers().find(r => r.id === provider.id);
+    if ((row?.cooldown_until ?? 0) > this.now()) throw new ProviderCoolingDown(provider.id);
+    const key = JSON.stringify(query);
+    const result = await this.flights.runCancelable(
+      `${provider.id}:renew:${key}`,
+      signal,
+      async sharedSignal => {
+        const beforeRequest = () => {
+          sharedSignal.throwIfAborted();
+          this.store.reserve(provider.id, provider.rate.dailyBudget, 'interactive');
+        };
+        const scoped = Object.create(this.http) as HttpClient;
+        scoped.request = (url, options = {}) =>
+          this.http.request(url, {
+            ...options,
+            ...provider.rate,
+            signal: sharedSignal,
+            beforeRequest,
+            maxRateWaitMs: 1000,
+          });
+        const page = await provider.search(query, { signal: sharedSignal, http: scoped });
+        // The provider answered: its failures are cleared, as after a search.
+        this.store.success(provider.id);
+        // The shortest search TTL: a renewed link is the kind that expires. An empty answer
+        // expires the cached page at once, so a search doesn't offer the file that's gone.
+        this.store.putCache(provider.id, key, page, page.results.length ? 1800_000 : 0);
+        return page;
+      }
+    );
+    return result.results;
+  }
+
   async *search(
     request: SourceSearchRequest,
     signal: AbortSignal
