@@ -21,6 +21,7 @@ const setupTest = () => {
     downloads: {
       client: { throttleDownload },
       rescheduleSeedExpiry: jest.fn(async () => undefined),
+      stopHttpDownloads: jest.fn(async () => undefined),
       setTorrentAllowed: jest.fn(async () => undefined),
     },
     storage: { reload: jest.fn(async () => undefined) },
@@ -75,6 +76,17 @@ describe('MediaLoadRuntime', () => {
     expect(start).toHaveBeenCalledTimes(2);
     finish();
     await third;
+  });
+
+  it('stops active HTTP downloads when switching to torrent-only', async () => {
+    const { runtime, engine, finish } = setupTest();
+    const started = runtime.activate(settings('1MB'));
+    await Bun.sleep(0);
+    finish();
+    await started;
+    await runtime.activate({ ...settings('1MB'), MEDIA_LOAD_ALLOWED_TRANSPORTS: 'torrent-only' });
+    expect(engine.downloads.stopHttpDownloads).toHaveBeenCalledTimes(1);
+    expect(engine.downloads.setTorrentAllowed).not.toHaveBeenCalled();
   });
 
   it('applies a transport change again when an earlier apply failed partway', async () => {

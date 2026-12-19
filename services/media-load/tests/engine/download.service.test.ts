@@ -238,6 +238,55 @@ describe('DownloadService', () => {
   });
 
   describe('http cutoff (torrent-only)', () => {
+    it('aborts an active HTTP request and detaches the download without removing peers', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'http-cutoff-'));
+      try {
+        let started!: (signal: AbortSignal) => void;
+        const request = new Promise<AbortSignal>(resolve => (started = resolve));
+        const config = testConfig();
+        const service = new DownloadService(mockInstance(StorageServiceClass), config, undefined, {
+          http: {
+            allowInternal: true,
+            fetch: async (_, init) => {
+              if (new Headers(init.headers).get('range') === 'bytes=0-0')
+                return new Response(new Uint8Array(1), {
+                  status: 206,
+                  headers: { 'content-range': 'bytes 0-0/10' },
+                });
+              const signal = init.signal!;
+              started(signal);
+              return new Promise<Response>((_, reject) =>
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+              );
+            },
+          },
+        });
+        service.putLink(4, { url: 'https://example.org/video', headers: {} });
+        const attacher = units(service)
+          .torrents as import('../../src/engine/download/torrent-attacher').TorrentAttacher;
+        const download = await attacher.addTorrent(
+          {
+            id: 4,
+            hash: 'http:4',
+            transport: 'http',
+            filename: 'video.mp4',
+            size: 10,
+            magnetLink: '',
+          },
+          { location: dir, encryptedLayout: null, downloadedPieces: new Uint8Array() }
+        );
+        download.files[0]!.select();
+        const signal = await request;
+        config.set('HTTP_ALLOWED', false);
+        await service.stopHttpDownloads();
+        expect(signal.aborted).toBe(true);
+        expect(attacher.get('http:4')).toBeUndefined();
+        expect(mockedTorrentInstance.remove).not.toHaveBeenCalled();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it('refuses to attach an http source while http sources are off', async () => {
       const { service, configService } = setupTest();
       configService.set('HTTP_ALLOWED', false);

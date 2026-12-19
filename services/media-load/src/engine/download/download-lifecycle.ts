@@ -1,7 +1,6 @@
 import { stat } from 'node:fs/promises';
 
 import type { ClaimRequest } from '@miauwatch/service-contracts';
-import type { Torrent } from 'webtorrent';
 
 import {
   paddedLength,
@@ -39,6 +38,7 @@ import type { PlaybackBandwidth } from './playback-bandwidth';
 import type { PlaybackState } from './playback-state';
 import type { SeedScheduler } from './seed-scheduler';
 import type { TorrentAttacher } from './torrent-attacher';
+import type { Download } from './types';
 import type { GreedyDownload } from './types';
 
 /** A started download, and whether its seeding window has already ended. */
@@ -298,7 +298,7 @@ export class DownloadLifecycle {
   /** Record an attached torrent's geometry, then track, select and check it. */
   private async followAttachedTorrent(
     sourceId: number,
-    torrent: Torrent,
+    torrent: Download,
     layout: EncryptedStorageLayout
   ): Promise<void> {
     const totalPieces = getTorrentPieceCount(torrent);

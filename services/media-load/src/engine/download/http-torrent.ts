@@ -18,12 +18,13 @@ import {
   LinkRefusedError,
   type RequestOptions,
 } from './http-request';
+import type { Download, DownloadFile } from './types';
 
 export type { HttpFetch } from './http-request';
 
 /**
  * An http source driven like a torrent. The rest of the engine (claims, readahead, the file
- * streamer, completion, storage) works on WebTorrent's `Torrent`: its selections, critical
+ * streamer, completion, storage) uses the shared `Download` contract: its selections, critical
  * ranges, bitfield, `verified` events and chunk store. This class offers that same surface for
  * one file fetched with HTTP range requests, written piece by piece into the same encrypted
  * store, so an http source needs no other code path once it is attached.
@@ -110,23 +111,13 @@ interface Selection {
   isStreamSelection: boolean;
 }
 
-/** The single file of an http source, as a torrent's `files` entry. */
-export interface HttpTorrentFile {
-  path: string;
-  name: string;
-  length: number;
-  offset: number;
-  select(priority?: number): void;
-  deselect(): void;
-}
-
-export class HttpTorrent extends EventEmitter {
+export class HttpTorrent extends EventEmitter implements Download {
   readonly infoHash: string;
   readonly name: string;
   readonly path: string;
   readonly pieceLength = HTTP_PIECE_LENGTH;
   length: number;
-  files: HttpTorrentFile[] = [];
+  files: DownloadFile[] = [];
   /** A placeholder per piece, null once verified, as WebTorrent keeps them. */
   pieces: Array<object | null> = [];
   bitfield: PieceBitfield = new PieceBitfield(0);
@@ -141,9 +132,6 @@ export class HttpTorrent extends EventEmitter {
   readonly uploaded = 0;
   readonly uploadSpeed = 0;
   readonly numPeers = 0;
-  readonly wires: never[] = [];
-  readonly torrentFile = undefined;
-  readonly magnetURI = '';
   /** Whether the host honours range requests; without them pieces come in order from the start. */
   rangeSupport = true;
 
@@ -215,6 +203,7 @@ export class HttpTorrent extends EventEmitter {
     } finally {
       this.requests.delete(controller);
     }
+    probe.throwIfAborted();
     if (!total) throw new ErrorWithStatus('The http source did not report its size', 'add_error');
     if (this.length && total !== this.length)
       throw new ErrorWithStatus(
@@ -228,7 +217,7 @@ export class HttpTorrent extends EventEmitter {
       this.bitfield.get(index) ? null : {}
     );
     this.store = this.options.openStore(this.pieceLength, total);
-    const file: HttpTorrentFile = {
+    const file: DownloadFile = {
       path: this.name,
       name: this.name,
       length: total,

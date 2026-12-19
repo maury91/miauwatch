@@ -82,6 +82,10 @@ const startMediaLoad = async () => {
       known(target.sourceId, ctx.fail);
       if (sources.get(target.sourceId)?.transport === 'http' && !links.has(target.sourceId))
         ctx.fail('source_link_expired', 'No link');
+      if (links.get(target.sourceId) === 'https://cdn.invalid/expired') {
+        links.delete(target.sourceId);
+        ctx.fail('source_link_expired', 'Refused');
+      }
       calls.push(`predownload:${target.sourceId}`);
       return true;
     },
@@ -302,6 +306,31 @@ describe('MediaLoadClientService', () => {
       'predownload:7',
     ]);
     // The stored link first; once refused, a renewed one (the stored link is the refused one).
+    expect(renewals).toEqual([false, true]);
+  });
+
+  it.each([true, false])('renews a cold expired link once (renewal works=%s)', async works => {
+    const renewals: boolean[] = [];
+    const { client } = await setupTest(undefined, async (_, renew) => {
+      renewals.push(renew);
+      return {
+        url: renew && works ? 'https://cdn.invalid/fresh' : 'https://cdn.invalid/expired',
+        headers: {},
+      };
+    });
+    const http = source({
+      id: 8,
+      magnetLink: '',
+      transport: 'http',
+      filename: 'a.mp4',
+      url: 'sealed',
+    });
+    const result = client.predownload(target('a.mp4', http), {
+      kind: 'watched',
+      ownerKey: 'user:1',
+    });
+    if (works) await result;
+    else await expect(result).rejects.toMatchObject({ status: 'source_link_expired' });
     expect(renewals).toEqual([false, true]);
   });
 

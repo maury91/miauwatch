@@ -167,6 +167,7 @@ export class MediaLoadRuntime {
       logger.warn('MediaLoad', `Restart the service to apply: ${restartKeys.join(', ')}`);
     const { downloads, storage } = this.running;
     try {
+      if (previous?.HTTP_ALLOWED && !next.HTTP_ALLOWED) await downloads.stopHttpDownloads();
       downloads.client.throttleDownload?.(Number(next.CONTENT_DOWNLOAD_LIMIT));
       downloads.client.throttleUpload?.(Number(next.CONTENT_UPLOAD_LIMIT));
       if (previous?.CONTENT_SEED_DURATION_SECONDS !== next.CONTENT_SEED_DURATION_SECONDS) {

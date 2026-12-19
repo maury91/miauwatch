@@ -6,7 +6,6 @@ import type {
   WarmupRangeProgress,
   WarmupResult,
 } from '@miauwatch/service-contracts';
-import type { Torrent } from 'webtorrent';
 import type WebTorrent from 'webtorrent';
 
 import type { StorageService } from '../storage/storage.service';
@@ -32,6 +31,7 @@ import { SeedScheduler } from './download/seed-scheduler';
 import { StorageHooks } from './download/storage-hooks';
 import { TorrentAttacher, type TorrentAttacherOptions } from './download/torrent-attacher';
 import type {
+  Download,
   DownloadProgress,
   EngineStatus,
   GreedyDownload,
@@ -230,6 +230,11 @@ export class DownloadService {
     }
   }
 
+  /** Stop HTTP transfers without deleting their stored pieces. */
+  async stopHttpDownloads(): Promise<void> {
+    await this.torrents.stopHttpDownloads();
+  }
+
   /** Apply the current seed duration to completed downloads without resetting playback claims. */
   rescheduleSeedExpiry(): Promise<void> {
     return this.seeding.rescheduleSeedExpiry();
@@ -308,7 +313,7 @@ export class DownloadService {
   // Sources and torrents
 
   /** Every attached download, torrents and http sources (see `TorrentAttacher.all`). */
-  allTorrents(): Torrent[] {
+  allTorrents(): Download[] {
     return this.torrents.all();
   }
 

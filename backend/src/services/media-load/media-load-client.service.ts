@@ -149,10 +149,10 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
   }
 
   /** Fetches an http source's current link and hands it to the service. */
-  private async sendLink(source: ContentSource): Promise<void> {
+  private async sendLink(source: ContentSource, renew: boolean): Promise<void> {
     if (!this.linkResolver)
       throw new ErrorWithStatus('No link resolver for http sources', 'source_link_expired');
-    const link = await this.linkResolver(source, this.linked.has(source.id));
+    const link = await this.linkResolver(source, renew);
     // The service may forget the source while the link is resolved: describe it again then.
     await this.withDescribed(source, () => this.client.putLink({ sourceId: source.id, link }));
     this.linked.delete(source.id);
@@ -260,19 +260,22 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
 
   /**
    * Run a call that names `source`, describing it first (and again if the service forgot it). An
-   * http source whose link is missing or was refused gets a fresh one, once, and the call again.
+   * HTTP source may need both its stored link and, if already expired, one provider renewal.
    */
   private async withSource<T>(source: ContentSource, run: () => Promise<T>): Promise<T> {
+    let nextLink: 'renew' | 'stored' | undefined = this.linked.has(source.id) ? 'renew' : 'stored';
     try {
-      return await this.withDescribed(source, run);
-    } catch (error) {
-      if (source.transport !== 'http' || !isExpiredLink(error)) throw toEngineError(error);
-      try {
-        await this.sendLink(source);
-        return await this.withDescribed(source, run);
-      } catch (retryError) {
-        throw toEngineError(retryError);
+      for (;;) {
+        try {
+          return await this.withDescribed(source, run);
+        } catch (error) {
+          if (source.transport !== 'http' || !nextLink || !isExpiredLink(error)) throw error;
+          await this.sendLink(source, nextLink === 'renew');
+          nextLink = nextLink === 'stored' ? 'renew' : undefined;
+        }
       }
+    } catch (error) {
+      throw toEngineError(error);
     }
   }
 

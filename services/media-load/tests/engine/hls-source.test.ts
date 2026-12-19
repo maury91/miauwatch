@@ -184,6 +184,49 @@ it('finds where the TS data starts and which segment holds a byte', () => {
 });
 
 describe('HlsReader', () => {
+  it('keeps layouts separate when the same playlist URL uses different credentials', async () => {
+    const reader = new HlsReader({
+      allowInternal: true,
+      resolve: async () => [],
+      fetch: async (url, init) => {
+        if (url.pathname === '/index.m3u8') {
+          const token = new Headers(init.headers).get('authorization');
+          return new Response(`#EXTM3U\n${token}.ts\n#EXT-X-ENDLIST`);
+        }
+        return new Response(tsPackets(2, 1), { headers: { 'content-length': '376' } });
+      },
+    });
+    const url = 'https://example.org/index.m3u8';
+    const first = { url, headers: { authorization: 'first' } };
+    const second = { url, headers: { authorization: 'second' } };
+    await reader.layout(first);
+    const layout = await reader.layout(second);
+    expect(layout.segments[0]!.url.pathname).toBe('/second.ts');
+    reader.forget(first);
+    expect(await reader.layout(second)).toBe(layout);
+  });
+
+  it('aborts sibling probes when a segment is refused', async () => {
+    let sibling: AbortSignal | undefined;
+    const reader = new HlsReader({
+      allowInternal: true,
+      resolve: async () => [],
+      fetch: async (url, init) => {
+        if (url.pathname === '/index.m3u8')
+          return new Response('#EXTM3U\nfail.ts\nslow.ts\n#EXT-X-ENDLIST');
+        if (url.pathname === '/fail.ts') return new Response(null, { status: 403 });
+        sibling = init.signal!;
+        return new Promise<Response>((_, reject) => {
+          sibling!.addEventListener('abort', () => reject(sibling!.reason), { once: true });
+        });
+      },
+    });
+    await expect(
+      reader.layout({ url: 'https://example.org/index.m3u8', headers: {} })
+    ).rejects.toThrow('403');
+    expect(sibling?.aborted).toBe(true);
+  });
+
   it('learns the layout through a master playlist and reads any range of the concatenation', async () => {
     const server = host({ prefix: true });
     stops.push(server.stop);

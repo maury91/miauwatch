@@ -29,7 +29,7 @@ const HEAD_BYTES = 4096;
 const LAYOUT_CONCURRENCY = 16;
 const TS_PACKET = 188;
 const TS_SYNC = 0x47;
-/** Layouts kept per playlist URL, so attaching the same link again does not ask every segment. */
+/** Layouts kept per resolved link, so attaching the same link again does not ask every segment. */
 const LAYOUT_CACHE = 32;
 
 export interface HlsSegment {
@@ -152,7 +152,9 @@ export function startsWithTs(head: Uint8Array): boolean {
 
 /** Reads an HLS stream's layout and segments, with the link's headers and mirrors. */
 export class HlsReader {
-  private readonly layouts = new Map<string, HlsLayout>();
+  // The same URL can name different segments with different credentials. A fresh putLink
+  // supplies a new object, while reattaching the current link reuses its layout.
+  private readonly layouts = new Map<HttpLink, HlsLayout>();
 
   constructor(private readonly options: RequestOptions) {}
 
@@ -161,7 +163,7 @@ export class HlsReader {
    * carry the same expired credentials. The fresh link's playlist is read again.
    */
   forget(link: HttpLink): void {
-    this.layouts.delete(link.url);
+    this.layouts.delete(link);
   }
 
   /**
@@ -169,7 +171,7 @@ export class HlsReader {
    * @throws ErrorWithStatus `add_error` when the stream can't be one TS file.
    */
   async layout(link: HttpLink, signal?: AbortSignal): Promise<HlsLayout> {
-    const cached = this.layouts.get(link.url);
+    const cached = this.layouts.get(link);
     if (cached) return cached;
     const linkUrl = new URL(link.url);
     let playlist = await this.playlist(linkUrl, link, signal);
@@ -179,14 +181,24 @@ export class HlsReader {
       throw new ErrorWithStatus('The HLS variant is a master playlist', 'add_error');
     const entries = playlist.parsed.segments;
     const sized: Array<{ skip: number; length: number }> = new Array(entries.length);
+    // A failed probe must stop its siblings, even after the caller detaches this download.
+    const probes = new AbortController();
+    const probeSignal = signal ? AbortSignal.any([signal, probes.signal]) : probes.signal;
     let next = 0;
     const worker = async () => {
       while (next < entries.length) {
         const index = next++;
-        sized[index] = await this.size(entries[index]!, link, signal);
+        sized[index] = await this.size(entries[index]!, link, probeSignal);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(LAYOUT_CONCURRENCY, entries.length) }, worker));
+    try {
+      await Promise.all(
+        Array.from({ length: Math.min(LAYOUT_CONCURRENCY, entries.length) }, worker)
+      );
+    } catch (error) {
+      probes.abort(error);
+      throw error;
+    }
     let offset = 0;
     const segments = entries.map((entry, index) => {
       const segment = { ...entry, ...sized[index]!, offset };
@@ -194,7 +206,7 @@ export class HlsReader {
       return segment;
     });
     const layout = { segments, length: offset };
-    this.layouts.set(link.url, layout);
+    this.layouts.set(link, layout);
     if (this.layouts.size > LAYOUT_CACHE) this.layouts.delete(this.layouts.keys().next().value!);
     return layout;
   }
