@@ -119,10 +119,21 @@ it('finds an older season pack from paged title search after irrelevant IMDb res
     type: 'summary',
     providersSearched: ['test-idtitle'],
     complete: true,
+    providers: { 'test-idtitle': { outcome: 'searched', releases: 1, cached: 0 } },
   });
+  const timing = (
+    items.at(-1) as { providers: Record<string, { queries: number; durationMs: number }> }
+  ).providers['test-idtitle']!;
+  expect(timing.queries).toBeGreaterThan(0);
+  expect(timing.durationMs).toBeGreaterThanOrEqual(0);
   const before = calls.length;
-  expect((await collect(client.search(request))).some(i => i.type === 'candidate')).toBe(true);
+  const again = await collect(client.search(request));
+  expect(again.some(i => i.type === 'candidate')).toBe(true);
   expect(calls.length).toBe(before);
+  // Answered from the cache this time
+  expect(again.at(-1)).toMatchObject({
+    providers: { 'test-idtitle': { outcome: 'searched', cached: timing.queries } },
+  });
   db.close();
 });
 it('opens the breaker after three failures and persists cooldown', async () => {
@@ -135,11 +146,50 @@ it('opens the breaker after three failures and persists cooldown', async () => {
   for (let i = 0; i < 3; i++)
     expect((await collect(client.search(request))).at(-1)).toMatchObject({
       providersFailed: ['test-tvapi'],
+      providers: { 'test-tvapi': { outcome: 'failed', reason: 'error', error: 'fixture offline' } },
     });
   expect((await collect(client.search(request))).at(-1)).toMatchObject({
+    providers: { 'test-tvapi': { outcome: 'skipped', reason: 'cooldown' } },
     providersSkipped: ['test-tvapi'],
     complete: false,
   });
+  db.close();
+});
+it('records each search that reaches a provider by hour, keeps 30 days and reports them', async () => {
+  let time = Date.UTC(2026, 11, 1, 10, 30);
+  let offline = false;
+  const { client, admin, db } = setup(
+    url => {
+      if (url.host === 'api.nordvpn.com') return Response.json({ protected: false });
+      if (offline) throw new Error('fixture offline');
+      return Response.json({ torrents: [], torrents_count: 0 });
+    },
+    () => time
+  );
+  useProviders(db, [{ id: 'tvapi', yaml: tvApi('tvapi', 'tv'), priority: 10 }]);
+  await ready(admin);
+  await collect(client.search(request));
+  offline = true;
+  await collect(client.search({ ...request, media: { ...request.media, imdbId: 'tt2' } }));
+  time += 3600_000;
+  await collect(client.search({ ...request, media: { ...request.media, imdbId: 'tt3' } }));
+  const hour = Date.UTC(2026, 11, 1, 10);
+  expect(await client.searchHistory({ since: hour + 1 })).toEqual([
+    { providerId: 'test-tvapi', hour, searches: 2, succeeded: 1, failed: 1 },
+    { providerId: 'test-tvapi', hour: hour + 3600_000, searches: 1, succeeded: 0, failed: 1 },
+  ]);
+  expect(await client.searchHistory({ since: 0, providerId: 'other' })).toEqual([]);
+  db.query("INSERT INTO provider_search_hour VALUES ('old',?,4,4,0)").run(time - 31 * 86400_000);
+  const { Store } = await import('../src/db/store');
+  new Store(
+    db,
+    s => s,
+    s => s,
+    () => time
+  ).prune();
+  expect(db.query("SELECT * FROM provider_search_hour WHERE provider_id='old'").all()).toHaveLength(
+    0
+  );
   db.close();
 });
 it('hedges a slow first tier and propagates cancellation to outstanding requests', async () => {

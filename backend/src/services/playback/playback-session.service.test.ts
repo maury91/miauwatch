@@ -849,6 +849,79 @@ describe('PlaybackSessionService', () => {
     expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 2 }));
   });
 
+  describe('a chosen source that cannot play here', () => {
+    // Source 1 is the viewer's pick for Italian: AV1 with audio that needs converting, which
+    // nothing can do. Source 2 is English only, source 3 has Italian.
+    const sources = {
+      1: { id: 1, videoCodec: VideoCodec.AV1, broadcasters: 50, audioLangProbed: ['en', 'it'] },
+      2: { id: 2, videoCodec: VideoCodec.X264, broadcasters: 40, audioLangProbed: ['en'] },
+      3: { id: 3, videoCodec: VideoCodec.X264, broadcasters: 5, audioLangProbed: ['it'] },
+    } as Record<number, Record<string, unknown> & { id: number }>;
+    const setup = (ids: number[]) => {
+      const grants = { create: jest.fn() };
+      const preparation = {
+        prepare: jest.fn(
+          async (
+            _playable: unknown,
+            options: {
+              sourceId?: number;
+              avoidSourceIds?: number[];
+              acceptSource?: (source: never) => boolean;
+            }
+          ) => {
+            const id =
+              options.sourceId ??
+              ids.find(
+                candidate =>
+                  !options.avoidSourceIds?.includes(candidate) &&
+                  (options.acceptSource?.(sources[candidate] as never) ?? true)
+              );
+            const source = id === undefined ? null : sources[id];
+            return { source, target: source ? movie(source) : null, state: 'ready' };
+          }
+        ),
+      };
+      const audio = {
+        knownDelivery: jest.fn(async (target: { source: { id: number } }) => {
+          if (target.source.id === 1)
+            throw new AudioConversionRequiredError(
+              'Audio conversion requires an H.264 video source.'
+            );
+          return { mode: 'direct', durationSeconds: 60 };
+        }),
+        knownProbe: jest.fn(async () => null),
+      };
+      const service = new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => grants } as never,
+        preparation: preparation as never,
+        config: { getOrThrow: () => 60000 } as never,
+        warmup: { promote: jest.fn() } as never,
+        audioPlaybackService: audio as never,
+        downloads: { releaseClaims: jest.fn(async () => undefined) } as never,
+      });
+      const create = () =>
+        service.create(
+          'user',
+          { kind: 'movie', mediaId: 42 },
+          { quality: 'auto', allowHevc: true, audioLanguage: 'it', audioLanguages: ['it', 'en'] },
+          { sourceId: 1 }
+        );
+      return { create, grants };
+    };
+
+    it('plays another source with its language instead', async () => {
+      const { create, grants } = setup([1, 2, 3]);
+      const session = await create();
+      expect(session?.source.id).toBe(3);
+      expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 3 }));
+    });
+
+    it('refuses it when no other source has the language', async () => {
+      const { create } = setup([1, 2]);
+      await expect(create()).rejects.toMatchObject({ status: 422 });
+    });
+  });
+
   it.each([true, false])(
     'allows HEVC selection for configured conversion or MSE decoding (convert=%s)',
     async convert => {

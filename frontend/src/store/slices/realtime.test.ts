@@ -60,6 +60,7 @@ describe('realtime state', () => {
       playbackDelivered: {},
       playbackAudioFound: {},
       playbackPieces: {},
+      playbackTransfers: {},
       playbackStages: {},
       availabilityByPlayable: {},
       sourceAttempts: {},

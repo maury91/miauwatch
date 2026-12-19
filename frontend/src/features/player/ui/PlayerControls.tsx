@@ -258,6 +258,7 @@ export function PlayerControls({
   selectedAudioTrackIndex,
   onSelectAudioTrack,
   audioMenu,
+  sourceStats,
   downloadedRanges,
   onControlsInsetChange,
   onHeaderInsetChange,
@@ -311,6 +312,8 @@ export function PlayerControls({
   >;
   /** Downloaded parts of the file, drawn under the watched part; null when unknown. */
   downloadedRanges?: DownloadedRanges | null;
+  /** The playing source's peers and speeds (SourceStats), before the menus. */
+  sourceStats?: ReactNode;
   /**
    * Pixels the visible controls cover at the bottom of the player, 0 while they are hidden;
    * subtitles move above them.
@@ -902,6 +905,7 @@ export function PlayerControls({
           start={languageButtons}
           end={
             <Inline gap="sm" align="center">
+              {sourceStats && <span className={styles.sourceStats}>{sourceStats}</span>}
               <SubtitleMenu
                 navId={PLAYER_NAV.subtitles}
                 onOpenChange={onMenuOpenChange}

@@ -12,7 +12,14 @@ import { t } from '@shared/i18n';
 import { selectCurrentSessionId } from '@store/slices/auth';
 import type { RootState } from '@store/store';
 
+import { builtForTizen } from '@shared/config/constants';
+
+import { getAvplay } from '../lib/avplay-media';
+import { playbackPreferences } from '../lib/playback-request';
 import { prebufferKey, type TvBuffer } from '../lib/tv-prebuffer';
+
+/** What this player decodes, so the server says which sources' tracks play here. */
+const sourcePreferences = () => playbackPreferences(builtForTizen && !!getAvplay());
 
 export type PlaybackPreferences =
   import('@miauwatch/backend').CreatePlaybackSessionRequest['preferences'];
@@ -54,7 +61,10 @@ export const playbackApi = createApi({
     getAudioSources: builder.query<AudioSourcesResponse, { playable: PlayableRef }>({
       async queryFn({ playable }, api) {
         return request<AudioSourcesResponse>(api, t('api.failedToLoadAudioSources'), headers =>
-          backendClient.api.playback.sources.$post({ json: { playable } }, { headers })
+          backendClient.api.playback.sources.$post(
+            { json: { playable, preferences: sourcePreferences() } },
+            { headers }
+          )
         );
       },
     }),
@@ -65,7 +75,10 @@ export const playbackApi = createApi({
     >({
       async queryFn(input, api) {
         return request<AudioSourcesResponse>(api, t('api.failedToSearchAudioSources'), headers =>
-          backendClient.api.playback.sources.search.$post({ json: input }, { headers })
+          backendClient.api.playback.sources.search.$post(
+            { json: { ...input, preferences: sourcePreferences() } },
+            { headers }
+          )
         );
       },
       async onQueryStarted({ playable }, { dispatch, queryFulfilled }) {

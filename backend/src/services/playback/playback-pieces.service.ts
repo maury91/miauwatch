@@ -1,5 +1,5 @@
 import { logger } from '@logger';
-import type { EncryptedStorageLayout } from '@miauwatch/service-contracts';
+import type { EncryptedStorageLayout, TransferState } from '@miauwatch/service-contracts';
 
 import type { ContentSource } from '@entities/content-source.entity';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -13,19 +13,33 @@ import {
 } from './downloaded-ranges';
 import type { LivePlayback, PlaybackSessionService } from './playback-session.service';
 
-/** Downloaded stretches of one playback's file, for the player's seek bar. */
+/** How fast a played source moves data: 5-second averages, in bytes per second. */
+export type PlaybackTransfer = Pick<TransferState, 'downloadSpeed' | 'peers' | 'uploadSpeed'>;
+
+/**
+ * Downloaded stretches of one playback's file, for the player's seek bar, and how fast its
+ * source downloads and uploads (once media-load has reported it).
+ */
 export interface PlaybackPiecesUpdate {
   userId: string;
   sessionId?: string;
   playbackId: string;
   ranges: DownloadedRanges;
+  transfer?: PlaybackTransfer;
 }
 
 const TICK_MS = 1_000;
+/** Speeds are read every this many ticks: media-load averages them over 5 s anyway. */
+const TRANSFER_TICKS = 3;
 
 const sameRanges = (a: DownloadedRanges | undefined, b: DownloadedRanges) =>
   a?.length === b.length &&
   a.every(([start, end], index) => start === b[index][0] && end === b[index][1]);
+
+const sameTransfer = (a: PlaybackTransfer | undefined, b: PlaybackTransfer | undefined) =>
+  a?.downloadSpeed === b?.downloadSpeed &&
+  a?.uploadSpeed === b?.uploadSpeed &&
+  a?.peers === b?.peers;
 
 /**
  * Pushes which parts of each played file are downloaded. The sources' verified pieces are
@@ -42,12 +56,16 @@ export class PlaybackPiecesService {
   private readonly listeners = new Set<(update: PlaybackPiecesUpdate) => void>();
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unsubscribe: () => void;
+  /** The played sources' latest speeds. */
+  private transfers = new Map<number, PlaybackTransfer>();
+  private ticks = 0;
+  private readingTransfers = false;
 
   constructor(
     private readonly sessions: Pick<PlaybackSessionService, 'livePlaybacks'>,
     private readonly mediaLoad: Pick<
       MediaLoadClientService,
-      'getStorageBitfields' | 'onPieces' | 'resolveLayout'
+      'getInventory' | 'getStorageBitfields' | 'onPieces' | 'resolveLayout'
     >,
     private readonly sources: { findById(sourceId: number): Promise<ContentSource | null> }
   ) {
@@ -89,23 +107,35 @@ export class PlaybackPiecesService {
       if (!wanted.has(sourceId)) this.requested.delete(sourceId);
     const missing = [...wanted].filter(sourceId => !this.requested.has(sourceId));
     if (missing.length) this.requestSnapshots(missing);
+    if (wanted.size && this.ticks++ % TRANSFER_TICKS === 0) this.readTransfers(wanted);
+    if (!wanted.size) this.transfers.clear();
     for (const playback of playbacks) this.update(playback);
   }
 
   private update(playback: LivePlayback): void {
+    const previous = this.sent.get(playback.playbackId);
+    const transfer = this.transfers.get(playback.sourceId);
     const pieces = this.pieces.get(playback.sourceId);
     const layout = this.layout(playback.sourceId);
-    if (!pieces || !layout) return;
-    const file = playedFile(layout, playback.filePath);
-    if (!file) return;
-    const ranges = downloadedRanges(pieces, layout.pieceLength, file);
-    const previous = this.sent.get(playback.playbackId);
-    if (previous && sameRanges(previous.ranges, ranges)) return;
+    const file = pieces && layout ? playedFile(layout, playback.filePath) : undefined;
+    // Before its pieces are known, a playback's speeds go out with the ranges sent so far
+    const ranges =
+      pieces && layout && file
+        ? downloadedRanges(pieces, layout.pieceLength, file)
+        : (previous?.ranges ?? (transfer ? [] : undefined));
+    if (!ranges) return;
+    if (
+      previous &&
+      sameRanges(previous.ranges, ranges) &&
+      sameTransfer(previous.transfer, transfer)
+    )
+      return;
     const update: PlaybackPiecesUpdate = {
       userId: playback.userId,
       sessionId: playback.sessionId,
       playbackId: playback.playbackId,
       ranges,
+      ...(transfer ? { transfer } : {}),
     };
     this.sent.set(playback.playbackId, update);
     for (const listener of this.listeners) {
@@ -115,6 +145,27 @@ export class PlaybackPiecesService {
         logger.warn('PlaybackPiecesService', 'Ranges listener failed', error);
       }
     }
+  }
+
+  /** The played sources' speeds, from media-load's inventory; one read at a time. */
+  private readTransfers(sourceIds: ReadonlySet<number>): void {
+    if (this.readingTransfers) return;
+    this.readingTransfers = true;
+    void this.mediaLoad
+      .getInventory()
+      .then(inventory => {
+        const transfers = new Map<number, PlaybackTransfer>();
+        for (const item of inventory.items)
+          if (sourceIds.has(item.sourceId) && item.transfer) {
+            const { downloadSpeed, uploadSpeed, peers } = item.transfer;
+            transfers.set(item.sourceId, { downloadSpeed, uploadSpeed, peers });
+          }
+        this.transfers = transfers;
+      })
+      .catch(error => logger.debug('PlaybackPiecesService', 'Transfer speeds unavailable', error))
+      .finally(() => {
+        this.readingTransfers = false;
+      });
   }
 
   private requestSnapshots(sourceIds: number[]): void {

@@ -117,6 +117,7 @@ const audioSource = (id: number, overrides: Partial<AudioSourceDto>): AudioSourc
   videoCodec: 'X264' as AudioSourceDto['videoCodec'],
   size: 2.4 * 1024 ** 3,
   broadcasters: 20,
+  watchers: 6,
   releaseLanguages: [],
   audioTracks: null,
   ...overrides,

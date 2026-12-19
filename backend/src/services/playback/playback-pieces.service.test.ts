@@ -18,6 +18,10 @@ const LAYOUT = {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 const setupTest = (snapshots: StorageBitfield[] = []) => {
+  const transfers = new Map<
+    number,
+    { downloadSpeed: number; uploadSpeed: number; peers: number }
+  >();
   const playbacks: LivePlayback[] = [];
   let piecesListener: ((update: PiecesUpdate) => void) | undefined;
   let resync: (() => void) | undefined;
@@ -31,11 +35,21 @@ const setupTest = (snapshots: StorageBitfield[] = []) => {
       snapshots.filter(snapshot => sourceIds.includes(snapshot.sourceId))
     ),
     resolveLayout: jest.fn(async () => LAYOUT),
+    getInventory: jest.fn(async () => ({
+      items: [...transfers].map(([sourceId, transfer]) => ({
+        sourceId,
+        transfer: { ...transfer, totalDownloaded: 0, totalUploaded: 0 },
+      })),
+    })) as unknown as jest.Mock,
   };
   const sources = {
     findById: jest.fn(async (id: number) => ({ id }) as ContentSource),
   };
-  const service = new PlaybackPiecesService({ livePlaybacks: () => playbacks }, mediaLoad, sources);
+  const service = new PlaybackPiecesService(
+    { livePlaybacks: () => playbacks },
+    mediaLoad as never,
+    sources
+  );
   const sent: PlaybackPiecesUpdate[] = [];
   service.onRanges(update => sent.push(update));
   /** Two ticks: the first starts the snapshot and layout lookups, the second uses them. */
@@ -53,6 +67,7 @@ const setupTest = (snapshots: StorageBitfield[] = []) => {
     settle,
     pieces: (update: PiecesUpdate) => piecesListener!(update),
     resync: () => resync!(),
+    transfers,
   };
 };
 
@@ -66,6 +81,36 @@ const PLAYBACK: LivePlayback = {
 
 describe('PlaybackPiecesService', () => {
   afterEach(() => jest.clearAllMocks());
+
+  it('sends the played source’s speeds with its ranges, and again when they change', async () => {
+    const { service, playbacks, sent, settle, transfers } = setupTest([
+      { sourceId: 7, totalPieces: 10, bitfield: Buffer.from([0b01110000, 0]).toString('base64') },
+    ]);
+    transfers.set(7, { downloadSpeed: 2_000_000, uploadSpeed: 50_000, peers: 12 });
+    transfers.set(8, { downloadSpeed: 1, uploadSpeed: 1, peers: 1 });
+    playbacks.push(PLAYBACK);
+    await settle();
+    expect(sent.at(-1)).toEqual({
+      userId: 'u1',
+      sessionId: 's1',
+      playbackId: 'p1',
+      ranges: [[0, 334]],
+      transfer: { downloadSpeed: 2_000_000, uploadSpeed: 50_000, peers: 12 },
+    });
+    const count = sent.length;
+    // Read every third tick; unchanged speeds send nothing
+    for (let tick = 0; tick < 3; tick++) service.tick();
+    await flush();
+    service.tick();
+    expect(sent).toHaveLength(count);
+
+    transfers.set(7, { downloadSpeed: 500_000, uploadSpeed: 0, peers: 3 });
+    for (let tick = 0; tick < 3; tick++) service.tick();
+    await flush();
+    service.tick();
+    expect(sent.at(-1)?.transfer).toEqual({ downloadSpeed: 500_000, uploadSpeed: 0, peers: 3 });
+    expect(sent.at(-1)?.ranges).toEqual([[0, 334]]);
+  });
 
   it('sends the played file’s ranges from the snapshot, then only when they change', async () => {
     // Pieces 1-3 cover the first third of movie.mkv.
