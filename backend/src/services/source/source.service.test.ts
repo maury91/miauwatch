@@ -1572,7 +1572,10 @@ describe('SourceService', () => {
 
       // But we only return one source so it should be called only once
       expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledTimes(1);
-      expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledWith(sourceToUpdate.hash);
+      expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledWith(
+        sourceToUpdate.hash,
+        sourceToUpdate.magnetLink
+      );
 
       // And it should update the stats for the source
       expect(mockContentSourceRepository.updateStats).toHaveBeenCalledWith(
@@ -1606,7 +1609,10 @@ describe('SourceService', () => {
 
       // It can't getStats if there's no file to load
       expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledTimes(1);
-      expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledWith(sourceWithoutFile.hash);
+      expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledWith(
+        sourceWithoutFile.hash,
+        sourceWithoutFile.magnetLink
+      );
 
       // And it should update the stats for the source
       expect(mockContentSourceRepository.updateStats).toHaveBeenCalledWith(
@@ -1632,7 +1638,10 @@ describe('SourceService', () => {
       await service.syncStatsForSources();
 
       // getStats was correctly called but it failed
-      expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledWith(sourceToUpdate.hash);
+      expect(mockSourceMetadataFileService.getStats).toHaveBeenCalledWith(
+        sourceToUpdate.hash,
+        sourceToUpdate.magnetLink
+      );
 
       // So it should not update the stats for the source
       expect(mockContentSourceRepository.updateStats).not.toHaveBeenCalled();

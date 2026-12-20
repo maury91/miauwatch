@@ -35,10 +35,16 @@ const UDP_HASHES_PER_REQUEST = 70;
 const HTTP_HASHES_PER_REQUEST = 20;
 const HASHES_PER_BATCH = UDP_HASHES_PER_REQUEST;
 const DUMMY_PEER_ID = Buffer.from('01234567890123456789');
+/** A source's own trackers asked on top of the configured ones: a magnet may name dozens. */
+const MAX_EXTRA_TRACKERS = 12;
+
+const usableTracker = (url: string) => /^(?:udp|https?):\/\//.test(url);
 
 interface Pending {
   /** The 20-byte hash trackers know the torrent by, as hex. */
   trackerHash: string;
+  /** The source's own trackers (from its magnet), not among the configured ones. */
+  extraTrackers: Set<string>;
   waiters: Array<{ resolve: (counts: SwarmCounts) => void; reject: (error: Error) => void }>;
 }
 
@@ -46,7 +52,8 @@ interface Pending {
 interface Group {
   hashes: string[];
   counts: SwarmCounts | null;
-  /** Trackers that answered for this group. */
+  /** Trackers asked for this group, and those that answered. */
+  asked: number;
   replies: Set<string>;
   graceTimer: NodeJS.Timeout | null;
   settled: boolean;
@@ -95,8 +102,11 @@ export class ScrapeBatcher {
     };
   }
 
-  /** Seeders and leechers for a v1 or v2 info hash. */
-  scrape(infoHash: string): Promise<SwarmCounts> {
+  /**
+   * Seeders and leechers for a v1 or v2 info hash, from the configured trackers and `trackers`,
+   * the source's own (its magnet's): a release may be announced only on those.
+   */
+  scrape(infoHash: string, trackers: readonly string[] = []): Promise<SwarmCounts> {
     const hash = infoHash.toLowerCase();
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)) {
       return Promise.reject(new ScrapeError(`Invalid info hash ${infoHash}`, 'invalid_hash'));
@@ -104,7 +114,11 @@ export class ScrapeBatcher {
     if (this.closed) {
       return Promise.reject(new ScrapeError('Scraping has stopped', 'scrape_unavailable'));
     }
-    if (!this.udpTrackers.length && !this.httpTrackers.length) {
+    const configured = new Set([...this.udpTrackers, ...this.httpTrackers]);
+    const extra = [...new Set(trackers.map(url => url.trim()))]
+      .filter(url => usableTracker(url) && !configured.has(url))
+      .slice(0, MAX_EXTRA_TRACKERS);
+    if (!configured.size && !extra.length) {
       return Promise.reject(
         new ScrapeError('No UDP or HTTP scrape trackers are configured', 'scrape_unavailable')
       );
@@ -121,7 +135,12 @@ export class ScrapeBatcher {
         return;
       }
       // BEP 52: trackers identify a v2 torrent by its hash truncated to 20 bytes.
-      const pending = this.queue.get(hash) ?? { trackerHash: hash.slice(0, 40), waiters: [] };
+      const pending = this.queue.get(hash) ?? {
+        trackerHash: hash.slice(0, 40),
+        extraTrackers: new Set<string>(),
+        waiters: [],
+      };
+      for (const url of extra) pending.extraTrackers.add(url);
       pending.waiters.push({ resolve, reject });
       this.queue.set(hash, pending);
       if (this.queue.size >= HASHES_PER_BATCH) this.flush();
@@ -171,19 +190,30 @@ export class ScrapeBatcher {
   /** Sends one batch and settles each tracker-hash group on its own. */
   private run(batch: Map<string, Pending>): void {
     const groups = new Map<string, Group>();
-    for (const [hash, { trackerHash }] of batch) {
+    /** Each extra tracker, with the tracker hashes to ask it for. */
+    const extraTrackers = new Map<string, Set<string>>();
+    const configuredCount = this.udpTrackers.length + this.httpTrackers.length;
+    for (const [hash, { trackerHash, extraTrackers: own }] of batch) {
       const group = groups.get(trackerHash) ?? {
         hashes: [],
         counts: null,
+        asked: configuredCount,
         replies: new Set<string>(),
         graceTimer: null,
         settled: false,
       };
       group.hashes.push(hash);
       groups.set(trackerHash, group);
+      for (const url of own) {
+        const hashes = extraTrackers.get(url) ?? new Set<string>();
+        if (!hashes.has(trackerHash)) {
+          hashes.add(trackerHash);
+          group.asked += 1;
+        }
+        extraTrackers.set(url, hashes);
+      }
     }
     const trackerHashes = [...groups.keys()];
-    const trackerCount = this.udpTrackers.length + this.httpTrackers.length;
     const clients: BTClient[] = [];
     let open = groups.size;
 
@@ -239,7 +269,7 @@ export class ScrapeBatcher {
         incomplete: Math.max(group.counts?.incomplete ?? 0, Number(data.incomplete) || 0),
       };
       group.replies.add(data.announce ?? '');
-      if (group.replies.size >= trackerCount) settle(group, null);
+      if (group.replies.size >= group.asked) settle(group, null);
       else group.graceTimer ??= setTimeout(() => settle(group, null), this.graceMs);
     };
 
@@ -276,6 +306,16 @@ export class ScrapeBatcher {
     if (this.httpTrackers.length) {
       for (const chunk of chunks(trackerHashes, HTTP_HASHES_PER_REQUEST)) {
         start(this.httpTrackers, chunk);
+      }
+    }
+    // A source's own trackers, each asked for the hashes that named it
+    for (const [url, hashes] of extraTrackers) {
+      const udp = url.startsWith('udp://');
+      for (const chunk of chunks(
+        [...hashes],
+        udp ? UDP_HASHES_PER_REQUEST : HTTP_HASHES_PER_REQUEST
+      )) {
+        start([url], udp ? chunk.map(hash => Buffer.from(hash, 'hex')) : chunk);
       }
     }
   }

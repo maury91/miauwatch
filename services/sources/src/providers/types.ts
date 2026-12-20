@@ -85,7 +85,7 @@ export interface Provider {
   readonly targetLanguages?: readonly string[];
   readonly id: string;
   readonly name: string;
-  readonly kind: 'cardigann' | 'torznab' | 'stremio' | 'http';
+  readonly kind: 'cardigann' | 'torznab' | 'stremio' | 'http' | 'script';
   readonly caps: ProviderCaps;
   /** The transports this provider can serve; a transport search asks only those that can. */
   readonly transports: SourceTransport[];

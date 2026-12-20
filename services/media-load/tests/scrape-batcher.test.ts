@@ -243,6 +243,40 @@ describe('ScrapeBatcher', () => {
     }
   });
 
+  it("also asks a source's own trackers, each for the hashes that named it", async () => {
+    const OWN = 'udp://own.example:6969/announce';
+    const OWN_HTTP = 'https://own-http.example/announce';
+    const batcher = new ScrapeBatcher([UDP_1]);
+    // A configured tracker named again, a duplicate and a WebSocket one are not asked twice
+    const a = batcher.scrape(hashA, [OWN, UDP_1, ` ${OWN}`, 'wss://ws.example', OWN_HTTP]);
+    const b = batcher.scrape(hashB);
+    jest.advanceTimersByTime(50);
+
+    expect(instances.map(client => client.announce)).toEqual([[UDP_1], [OWN], [OWN_HTTP]]);
+    expect(instances[0].scraped.map(hex)).toEqual([hashA, hashB]);
+    expect(instances[1].scraped.map(hex)).toEqual([hashA]);
+    expect(instances[2].scraped).toEqual([hashA]);
+
+    // The configured tracker doesn't know the release; its own tracker does
+    reply(instances[0], UDP_1, hashA, 0, 0);
+    reply(instances[1], OWN, hashA, 7, 2);
+    reply(instances[2], OWN_HTTP, hashA, 4, 5);
+    // Every tracker asked answered: no grace period
+    await expect(a).resolves.toEqual({ complete: 7, incomplete: 5 });
+    reply(instances[0], UDP_1, hashB, 1);
+    await expect(b).resolves.toEqual({ complete: 1, incomplete: 0 });
+  });
+
+  it("scrapes a source's own trackers when none are configured", async () => {
+    const OWN = 'udp://own.example:6969/announce';
+    const batcher = new ScrapeBatcher([]);
+    const counts = batcher.scrape(hashA, [OWN]);
+    jest.advanceTimersByTime(50);
+    reply(instances[0], OWN, hashA, 2, 1);
+    await expect(counts).resolves.toEqual({ complete: 2, incomplete: 1 });
+    await expect(batcher.scrape(hashB)).rejects.toMatchObject({ code: 'scrape_unavailable' });
+  });
+
   it('rejects invalid hashes, missing trackers and requests after close', async () => {
     await expect(new ScrapeBatcher([UDP_1]).scrape('nope')).rejects.toMatchObject({
       code: 'invalid_hash',

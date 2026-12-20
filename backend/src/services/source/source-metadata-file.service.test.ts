@@ -51,7 +51,11 @@ describe('SourceMetadataFileService', () => {
       { getOrThrow: jest.fn() } as unknown as ConfigService
     );
     await expect(service.getStats(hash)).resolves.toEqual({ broadcasters: 5, watchers: 1 });
-    expect(swarmStats).toHaveBeenCalledWith(hash);
+    expect(swarmStats).toHaveBeenCalledWith(hash, []);
+    // The magnet's own trackers go along
+    const tracker = 'udp://tracker.example:6969/announce';
+    await service.getStats(hash, `magnet:?xt=urn:btih:${hash}&tr=${encodeURIComponent(tracker)}`);
+    expect(swarmStats).toHaveBeenLastCalledWith(hash, [tracker]);
   });
 
   it('rejects metadata with a different info hash', async () => {

@@ -159,7 +159,7 @@ export interface SourceCandidate {
    * the same release found by several is merged into one candidate.
    */
   providers?: string[];
-  providerKind: 'cardigann' | 'torznab' | 'stremio' | 'http';
+  providerKind: 'cardigann' | 'torznab' | 'stremio' | 'http' | 'script';
   matchedBy: MatchedBy;
   accuracy: Accuracy;
   quality: Quality | null;

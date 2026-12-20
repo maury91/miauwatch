@@ -18,15 +18,18 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Playback
 
-- The Audio menu lists each source's seeders (green) and leechers (red), plays first a language's sources that can play on your device, and marks those that can't. Turn on Live source details in Preferences to see, while a video plays, the source's seeders and leechers and its download and upload speeds on a small line above the seek bar (off by default).
+- The Audio menu lists each source's seeders (green) and leechers (red), or Direct for a source streamed from a direct link, which has no peers, plays first a language's sources that can play on your device, and marks those that can't. Turn on Live source details in Preferences to see, while a video plays, the source's seeders and leechers and its download and upload speeds on a small line above the seek bar (off by default).
 - The Audio menu marks the tracks the player switches to instantly, without reloading the video (Instant), and says so under each language that switches that way. On Samsung TVs, after a track that needs converted audio, choosing a track the TV plays itself returns to the TV's own player, so later switches are instant again.
 
 ### Fixes
 
+- Seeder and leecher counts are more accurate: a source's own trackers are checked too, and a release no tracker knows (common for Italian releases) counts the peers sharing it through the DHT instead of showing 0/0.
 - Searching for more sources in a language now also asks addons that only carry that language (such as IlCorsaroViola for Italian), even for titles searched before the addon was added.
 - Choosing a profile on Who's watching no longer leaves Home stuck behind the pulsing logo, as it could on Samsung TVs after picking an admin profile.
 - Switching audio to another language no longer gets stuck on a source the device can't play (such as an AV1 file whose audio would need converting). The player plays another source in that language instead, and keeps it. When there is none, it goes back to the source you were watching and says the language can't play, rather than stopping on an error. Switch to … audio is only offered for sources that can play.
 - Picking a specific source in the Audio menu plays that source, even one that stalled earlier; another source used to play instead.
+- The server no longer stops saving changes while Diagnostics records playback, which could discard watch progress and sign the TV out at the next server restart.
+- A source picked in the Audio menu that gets no data no longer leaves playback stuck on it: the player moves to the best source in the same language (one already downloaded first) instead of asking for the dead one again.
 
 ## 2026-12-13 v0.5.0 Smarter Playback and a more personalized home
 

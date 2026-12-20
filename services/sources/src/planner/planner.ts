@@ -55,7 +55,7 @@ export class Planner {
           this.http.request(url, {
             ...options,
             ...provider.rate,
-            signal: sharedSignal,
+            signal: options.signal ? AbortSignal.any([options.signal, sharedSignal]) : sharedSignal,
             beforeRequest,
             maxRateWaitMs: 1000,
           });
@@ -204,7 +204,9 @@ export class Planner {
                     this.http.request(url, {
                       ...options,
                       ...provider.rate,
-                      signal: sharedSignal,
+                      signal: options.signal
+                        ? AbortSignal.any([options.signal, sharedSignal])
+                        : sharedSignal,
                       beforeRequest,
                       maxRateWaitMs: request.purpose === 'interactive' ? 1000 : 0,
                     });

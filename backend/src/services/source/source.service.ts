@@ -1236,7 +1236,10 @@ export class SourceService {
     // A torrent source the server's setting excludes is not scraped either.
     if (!source || isHttpSource(source) || !this.offers(source))
       return new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    const { broadcasters, watchers } = await this.magnetService.getStats(source.hash);
+    const { broadcasters, watchers } = await this.magnetService.getStats(
+      source.hash,
+      source.magnetLink
+    );
     const nextCheckTime = scheduleNextCheck(
       source.lastStatsCheck && source.nextStatsCheckAt
         ? source.nextStatsCheckAt.getTime() - source.lastStatsCheck.getTime()
@@ -1574,7 +1577,10 @@ export class SourceService {
     await Promise.all(
       sourcesToUpdate.map(async source => {
         try {
-          const { broadcasters, watchers } = await this.magnetService.getStats(source.hash);
+          const { broadcasters, watchers } = await this.magnetService.getStats(
+            source.hash,
+            source.magnetLink
+          );
           const nextCheckTime = scheduleNextCheck(
             source.lastStatsCheck && source.nextStatsCheckAt
               ? source.nextStatsCheckAt.getTime() - source.lastStatsCheck.getTime()

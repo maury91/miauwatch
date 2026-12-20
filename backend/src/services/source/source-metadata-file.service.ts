@@ -165,9 +165,15 @@ export class SourceMetadataFileService {
     return resolution;
   }
 
-  /** Swarm size from the media-load service's tracker scrapes. */
-  public async getStats(hash: string): Promise<{ broadcasters: number; watchers: number }> {
-    return this.mediaLoad.swarmStats(hash);
+  /**
+   * Swarm size from the media-load service: its trackers, the ones `magnetLink` names, and the
+   * DHT when no tracker reports anyone.
+   */
+  public async getStats(
+    hash: string,
+    magnetLink?: string
+  ): Promise<{ broadcasters: number; watchers: number }> {
+    return this.mediaLoad.swarmStats(hash, magnetTrackers(magnetLink));
   }
 
   public getAvailableConcurrency(): number {
@@ -516,5 +522,15 @@ export class SourceMetadataFileService {
     });
 
     return stats;
+  }
+}
+
+/** The trackers a magnet link names (`tr`), as given. */
+export function magnetTrackers(magnetLink?: string): string[] {
+  if (!magnetLink?.startsWith('magnet:?')) return [];
+  try {
+    return new URLSearchParams(magnetLink.slice('magnet:?'.length)).getAll('tr').filter(Boolean);
+  } catch {
+    return [];
   }
 }

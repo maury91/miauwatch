@@ -9,6 +9,7 @@ import type { ProviderRow, Store } from '../db/store';
 import type { HttpClient } from '../http/http-client';
 import { languageCodes } from '../util/language';
 import type { DefinitionIndex, IndexRow } from './cardigann/definition-index';
+import { configureSession, options } from './script/session';
 import {
   addonGuard,
   normalizeManifestUrl,
@@ -188,10 +189,37 @@ export class ProviderAdmin {
         else settings[name] = value;
       }
     }
+    if (row.kind === 'script') {
+      try {
+        const input = patch.settings?.session;
+        if (settings) configureSession(settings, input !== undefined && input !== MASK);
+        if ((patch.enabled ?? row.enabled) && !options(settings ?? saved ?? {}).hosts.length)
+          throw Error('Approve script hosts before enabling');
+      } catch (error) {
+        throw new AdminError(
+          'bad_request',
+          error instanceof Error ? error.message : 'Invalid script settings'
+        );
+      }
+    }
     if (patch.enabled) {
       const problem = await this.prepare(row, signal);
       const reason = problem ?? this.registry.unsupportedReason(row);
       if (reason) throw new AdminError('bad_request', `Cannot enable ${row.name}: ${reason}`);
+    }
+    if (row.kind === 'script') {
+      const current = this.store.provider(id);
+      if (
+        !current ||
+        current.definition !== row.definition ||
+        current.version !== row.version ||
+        current.settings !== row.settings
+      )
+        throw new AdminError('bad_request', 'Provider changed. Reload settings.');
+      if (settings) {
+        this.store.db.query('DELETE FROM query_cache WHERE provider_id=?').run(id);
+        this.store.db.query('DELETE FROM search_memory WHERE provider_id=?').run(id);
+      }
     }
     if (patch.enabled !== undefined) this.store.setEnabled(id, patch.enabled);
     if (patch.priority !== undefined) this.store.setPriorities([[id, patch.priority]]);
