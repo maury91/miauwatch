@@ -392,6 +392,31 @@ it('searches a language by its titles and the title with its release tag only', 
     }).map(v => v.query)
   ).toEqual([{ kind: 'movie', q: 'The Lord of the Rings 2001' }]);
 });
+it('asks a provider serving only that language by id in a language search', () => {
+  const addon = {
+    ...stubProvider,
+    caps: { movie: ['imdbid'], tv: ['imdbid', 'season', 'ep'], anime: [] },
+  } as unknown as Provider;
+  const media = {
+    kind: 'movie' as const,
+    tmdbId: 259316,
+    imdbId: 'tt3183660',
+    title: 'Fantastic Beasts and Where to Find Them',
+    localizedTitles: ['Animali fantastici e dove trovarli'],
+    year: 2016,
+  };
+  const search = (provider: Provider, language: string) =>
+    variantsFor(provider, { media, purpose: 'interactive', language }).map(v => v.query);
+  // An Italian addon in an Italian search: by IMDb id, as its catalogue is all Italian
+  const italian = { ...addon, targetLanguages: ['it'] } as unknown as Provider;
+  expect(search(italian, 'it')).toEqual([{ kind: 'movie', imdbid: 'tt3183660' }]);
+  // Not for another language, nor for an addon of every language (its own search did that)
+  expect(search(italian, 'fr')).toEqual([]);
+  expect(search(addon, 'it')).toEqual([]);
+  // One serving more languages than the one asked for: its id search isn't the language's
+  const bilingual = { ...addon, targetLanguages: ['es', 'en'] } as unknown as Provider;
+  expect(search(bilingual, 'es')).toEqual([]);
+});
 it('preserves season zero specials', () => {
   const c = toCandidate(
     { title: 'Example Show S00E01', hash, season: 0, episode: 1 },

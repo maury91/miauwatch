@@ -864,6 +864,7 @@ export function PlayerControls({
           label={t('player.toolbar')}
           hidden={!shown}
           busyLabel={loading ? t('player.preparing') : undefined}
+          status={sourceStats}
           seek={
             <SeekControl
               label={t('player.seek')}
@@ -905,7 +906,6 @@ export function PlayerControls({
           start={languageButtons}
           end={
             <Inline gap="sm" align="center">
-              {sourceStats && <span className={styles.sourceStats}>{sourceStats}</span>}
               <SubtitleMenu
                 navId={PLAYER_NAV.subtitles}
                 onOpenChange={onMenuOpenChange}

@@ -712,20 +712,23 @@ function PlayerScreen({
               }
               downloadedRanges={source.downloadedRanges}
               sourceStats={
-                <>
-                  <PeerCounts
-                    seeders={session.source.broadcasters}
-                    leechers={session.source.watchers}
-                  />
-                  {source.transfer && (
-                    <span className={styles.transferRates}>
-                      <TransferRates
-                        download={source.transfer.downloadSpeed}
-                        upload={source.transfer.uploadSpeed}
-                      />
-                    </span>
-                  )}
-                </>
+                // Off unless the profile turned it on in Preferences
+                currentUser?.showSourceStats ? (
+                  <>
+                    <PeerCounts
+                      seeders={session.source.broadcasters}
+                      leechers={session.source.watchers}
+                    />
+                    {source.transfer && (
+                      <span className={styles.transferRates}>
+                        <TransferRates
+                          download={source.transfer.downloadSpeed}
+                          upload={source.transfer.uploadSpeed}
+                        />
+                      </span>
+                    )}
+                  </>
+                ) : undefined
               }
               durationSeconds={audioDelivery?.durationSeconds}
               pendingPosition={audio.pendingPosition}

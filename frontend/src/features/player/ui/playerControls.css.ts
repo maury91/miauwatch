@@ -138,11 +138,3 @@ export const volume = style({
   flex: 'none',
   width: '8rem',
 });
-
-/** The playing source's peers and speeds, small beside the menus. */
-export const sourceStats = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  fontSize: typeScale.caption.fontSize,
-  lineHeight: typeScale.caption.lineHeight,
-});

@@ -18,11 +18,12 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Playback
 
-- The Audio menu lists each source's seeders (green) and leechers (red), plays first a language's sources that can play on your device, and marks those that can't. While a video plays, its controls show the source's seeders and leechers and its download and upload speeds.
+- The Audio menu lists each source's seeders (green) and leechers (red), plays first a language's sources that can play on your device, and marks those that can't. Turn on Live source details in Preferences to see, while a video plays, the source's seeders and leechers and its download and upload speeds on a small line above the seek bar (off by default).
 - The Audio menu marks the tracks the player switches to instantly, without reloading the video (Instant), and says so under each language that switches that way. On Samsung TVs, after a track that needs converted audio, choosing a track the TV plays itself returns to the TV's own player, so later switches are instant again.
 
 ### Fixes
 
+- Searching for more sources in a language now also asks addons that only carry that language (such as IlCorsaroViola for Italian), even for titles searched before the addon was added.
 - Choosing a profile on Who's watching no longer leaves Home stuck behind the pulsing logo, as it could on Samsung TVs after picking an admin profile.
 - Switching audio to another language no longer gets stuck on a source the device can't play (such as an AV1 file whose audio would need converting). The player plays another source in that language instead, and keeps it. When there is none, it goes back to the source you were watching and says the language can't play, rather than stopping on an error. Switch to … audio is only offered for sources that can play.
 - Picking a specific source in the Audio menu plays that source, even one that stalled earlier; another source used to play instead.

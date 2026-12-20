@@ -3,7 +3,9 @@ import { FocusScope, NavigationProvider } from '@shared/navigation';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { LanguageButtons } from './LanguageButtons';
 import { PlayerControls } from './PlayerControls';
+import { PeerCounts, TransferRates } from './SourceStats';
 
 /** The player's navigation layer, as PlayerView provides it. */
 const PlayerScope = ({ children }: { children: ReactNode }) => (
@@ -167,6 +169,30 @@ function AudioFlow() {
           onSubtitleOffsetChange={() => {}}
           subtitlePreferencesKey={null}
           overlayContainer={player}
+          languageButtons={
+            <LanguageButtons
+              options={[
+                { kind: 'audio', audioLanguage: 'en', audioTrackIndex: 0, subtitleLanguage: null },
+                {
+                  kind: 'subtitled',
+                  audioLanguage: 'en',
+                  audioTrackIndex: 0,
+                  subtitleLanguage: 'en',
+                },
+              ]}
+              audioTrackIndex={trackIndex}
+              subtitleLanguage={null}
+              onChoose={option => setTrackIndex(option.audioTrackIndex)}
+            />
+          }
+          sourceStats={
+            <>
+              <PeerCounts seeders={233} leechers={244} />
+              <span style={{ marginLeft: '0.75em' }}>
+                <TransferRates download={1_240_000} upload={86_000} />
+              </span>
+            </>
+          }
           audioTracks={audioTracks}
           selectedAudioTrackIndex={trackIndex}
           onSelectAudioTrack={setTrackIndex}
