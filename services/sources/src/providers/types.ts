@@ -105,5 +105,7 @@ export interface Provider {
   test(ctx: {
     signal: AbortSignal;
     http: HttpClient;
+    /** Whether the connection is protected, asked right before a script's live sample. */
+    isProtected?: (signal: AbortSignal) => Promise<boolean>;
   }): Promise<{ success: boolean; message: string }>;
 }

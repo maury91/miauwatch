@@ -88,7 +88,8 @@ const setup = async ({
     dataDir,
     defaultDownloadPath,
     legacyDownloadPath,
-    scrape: { windowMs: 1 },
+    // A source's own tracker hosts resolve to a public address; tests never ask real DNS.
+    scrape: { windowMs: 1, resolve: async () => [{ address: '93.184.216.34', family: 4 }] },
     vpnFetchJson: async () => ({ protected: vpnProtected }),
     vpnRecordMs,
     dht,
@@ -232,7 +233,7 @@ describe('media-load service', () => {
     await client.swarmStats({ hash: 'c'.repeat(40), trackers: [own, tracker] });
     expect(FakeClient.instances.map(instance => instance.opts.announce)).toEqual([
       [tracker],
-      [own],
+      ['udp://93.184.216.34:6969/announce'],
     ]);
   });
 

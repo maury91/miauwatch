@@ -162,6 +162,15 @@ describe('TS helpers', () => {
     expect(pidOf(clock)).toBe(0x101);
     expect(clock[1]! & 0x40).toBe(0);
     expect(clock[3]! >> 4).toBe(0x2);
+    expect(clock[3]! & 0x0f).toBe(0);
+    const nextClock = dataPacket(0x101, 1, 4, true);
+    rewritePacket(nextClock, {
+      remap: new Map(),
+      pcrOnly: new Set([0x101]),
+      drop: new Set(),
+      onlyRemapped: false,
+    });
+    expect(nextClock[3]).toBe(clock[3]);
     expect([...clock.subarray(4, 12)]).toEqual([183, 0x10, 1, 2, 3, 4, 5, 6]);
     expect(clock.subarray(12).every(byte => byte === 0xff)).toBe(true);
 
@@ -225,7 +234,15 @@ describe('HlsReader with audio renditions', () => {
   const english = audioSegments(90);
 
   function host(
-    options: { master?: string; audioBody?: Uint8Array<ArrayBuffer>; badEnglish?: boolean } = {}
+    options: {
+      master?: string;
+      audioBody?: Uint8Array<ArrayBuffer>;
+      badEnglish?: boolean;
+      /** Playlists with a discontinuity before their last segment. */
+      discontinuous?: string[];
+      /** The Italian rendition's last segment carries its audio on another PID. */
+      renumberedItalian?: boolean;
+    } = {}
   ) {
     const bodies = new Map<string, Uint8Array<ArrayBuffer>>();
     videoSegments.forEach((body, index) => bodies.set(`/v${index}.ts`, body));
@@ -233,9 +250,18 @@ describe('HlsReader with audio renditions', () => {
     english.forEach((body, index) =>
       bodies.set(`/en${index}.ts`, options.badEnglish ? (options.audioBody ?? body) : body)
     );
+    if (options.renumberedItalian)
+      bodies.set('/it2.ts', segment(program([stream(0x0f, 0x200)], 0x200), [0x200], 6, 52));
     const media = (prefix: string) =>
       '#EXTM3U\n#EXT-X-TARGETDURATION:6\n' +
-      [0, 1, 2].map(index => `#EXTINF:6.0,\n/${prefix}${index}.ts`).join('\n') +
+      [0, 1, 2]
+        .map(
+          index =>
+            (index === 2 && options.discontinuous?.includes(prefix)
+              ? '#EXT-X-DISCONTINUITY\n'
+              : '') + `#EXTINF:6.0,\n/${prefix}${index}.ts`
+        )
+        .join('\n') +
       '\n#EXT-X-ENDLIST\n';
     const server = Bun.serve({
       port: 0,
@@ -385,6 +411,58 @@ describe('HlsReader with audio renditions', () => {
         .filter(packet => pidOf(packet) === MUXED)
         .every(p => (p[3]! & 0x10) !== 0)
     ).toBe(true);
+  });
+
+  it('keeps the audio the variant carries when the playlist lists it without a language', async () => {
+    const hls = reader();
+    const source = link(
+      host({
+        master:
+          '#EXTM3U\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Main",DEFAULT=YES\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Italiano",LANGUAGE="it",URI="it.m3u8"\n' +
+          '#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\nv.m3u8\n',
+      })
+    );
+    const layout = await hls.layout(source);
+    const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
+    const pmt = readProgram(file)!;
+    expect(pmt.streams.map(s => s.pid)).toEqual([VIDEO, MUXED, 0x1100]);
+    expect(pmt.streams[1]!.descriptors.length).toBe(0);
+  });
+
+  it('lists the default rendition ahead of the audio the variant carries', async () => {
+    const hls = reader();
+    const source = link(
+      host({
+        master:
+          '#EXTM3U\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Deutsch",LANGUAGE="de"\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Italiano",LANGUAGE="it",DEFAULT=YES,URI="it.m3u8"\n' +
+          '#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\nv.m3u8\n',
+      })
+    );
+    const layout = await hls.layout(source);
+    const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
+    expect(readProgram(file)!.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100, MUXED]);
+  });
+
+  it('joins streams across discontinuities that keep their numbering', async () => {
+    const hls = reader();
+    const source = link(host({ discontinuous: ['v', 'it'] }));
+    const layout = await hls.layout(source);
+    const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
+    expect(readProgram(file)!.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100, 0x1101]);
+  });
+
+  it('leaves out a rendition numbered anew after a discontinuity', async () => {
+    const hls = reader();
+    const source = link(host({ discontinuous: ['it'], renumberedItalian: true }));
+    const layout = await hls.layout(source);
+    const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
+    const pmt = readProgram(file)!;
+    expect(pmt.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100]);
+    expect(String.fromCharCode(...pmt.streams[1]!.descriptors.subarray(2, 5))).toBe('eng');
   });
 
   it('leaves out a rendition that is not TS', async () => {

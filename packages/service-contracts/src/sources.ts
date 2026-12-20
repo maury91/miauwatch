@@ -372,7 +372,7 @@ export interface ProviderSearchHour {
 
 export const sources = contract('sources', '1.10', {
   search: stream<SourceSearchRequest, SourceSearchItem, 'vpn_required'>(),
-  /** Bytes of the .torrent (base64), or null. Tries fileRef → itorrents → torrage. */
+  /** Bytes of the .torrent (base64), or null. Tries fileRef → torrage. */
   torrentFile: call<{ hash: string; fileRef?: string }, string | null, 'vpn_required'>(),
   providers: call<void, ProviderView[]>({ since: 1 }),
   updateProvider: call<

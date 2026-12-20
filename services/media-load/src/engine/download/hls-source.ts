@@ -47,6 +47,8 @@ const MAX_SEGMENTS = 20_000;
 const HEAD_BYTES = 4096;
 /** Segment size requests running at once while learning the layout. */
 const LAYOUT_CONCURRENCY = 16;
+/** Discontinuities a joined stream may have; each costs a request to check its program. */
+const MAX_DISCONTINUITIES = 32;
 /** The same, for a stream with audio renditions: several times the segments to size. */
 const MUXED_LAYOUT_CONCURRENCY = 48;
 const TS_SYNC = 0x47;
@@ -101,6 +103,8 @@ interface PlaylistEntry {
   range?: { offset: number; length: number };
   /** `#EXTINF` seconds. */
   duration?: number;
+  /** After `#EXT-X-DISCONTINUITY`: its stream may be numbered anew. */
+  discontinuity?: true;
 }
 
 /** An audio rendition a master playlist lists for its chosen variant. */
@@ -119,8 +123,11 @@ export type ParsedPlaylist =
       variant: URL;
       /** The variant's audio renditions served apart; absent when it has none. */
       audio?: HlsAudioRendition[];
-      /** The language of the audio inside the variant, when the playlist names it. */
-      muxedLanguage?: string;
+      /**
+       * The audio inside the variant, when the playlist lists it (a rendition without a URI),
+       * with its language when it names one and whether it is the default.
+       */
+      muxed?: { language?: string; isDefault?: boolean };
     }
   | { kind: 'media'; segments: PlaylistEntry[] };
 
@@ -159,13 +166,17 @@ export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
         attribute(line, 'GROUP-ID') === best.audio
     );
     const audio: HlsAudioRendition[] = [];
-    let muxedLanguage: string | undefined;
+    let muxed: { language?: string; isDefault?: boolean } | undefined;
     for (const line of group) {
       const uri = attribute(line, 'URI');
       const language = attribute(line, 'LANGUAGE') || undefined;
       if (!uri) {
         // A rendition without a URI is the audio the variant carries itself.
-        muxedLanguage ??= language;
+        const isDefault = attribute(line, 'DEFAULT') === 'YES';
+        muxed = {
+          ...(muxed?.language || language ? { language: muxed?.language ?? language } : {}),
+          ...(muxed?.isDefault || isDefault ? { isDefault: true } : {}),
+        };
         continue;
       }
       const url = new URL(uri, base);
@@ -183,19 +194,22 @@ export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
       kind: 'master',
       variant: best.url,
       ...(audio.length ? { audio } : {}),
-      ...(muxedLanguage ? { muxedLanguage } : {}),
+      ...(muxed ? { muxed } : {}),
     };
   }
   if (!lines.includes('#EXT-X-ENDLIST')) throw unsupported('is live');
   const segments: PlaylistEntry[] = [];
   let pending: { offset?: number; length: number } | undefined;
   let duration: number | undefined;
+  let discontinuity = false;
   const ends = new Map<string, number>();
   for (const line of lines) {
     if (!line) continue;
     if (line.startsWith('#EXTINF:')) {
       const seconds = Number.parseFloat(line.slice('#EXTINF:'.length));
       duration = Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+    } else if (line === '#EXT-X-DISCONTINUITY') {
+      discontinuity = true;
     } else if (line.startsWith('#EXT-X-KEY')) {
       if (attribute(line, 'METHOD') !== 'NONE') throw unsupported('is encrypted');
     } else if (line.startsWith('#EXT-X-MAP')) {
@@ -222,8 +236,10 @@ export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
         url,
         ...(range ? { range } : {}),
         ...(duration !== undefined ? { duration } : {}),
+        ...(discontinuity ? { discontinuity: true as const } : {}),
       });
       duration = undefined;
+      discontinuity = false;
       if (segments.length > MAX_SEGMENTS) throw unsupported('has too many segments');
     }
   }
@@ -257,8 +273,20 @@ export class HlsReader {
   // segments with different credentials, while a fresh putLink of the same link (an attach the
   // backend retries) finds the layout learned, or still being learned, for it.
   private readonly layouts = new Map<string, Promise<HlsLayout>>();
+  /**
+   * Stops the layouts being learned when the connection stops being protected. A caller's own
+   * cancellation doesn't stop shared work, but the network fence must.
+   */
+  private fence = new AbortController();
 
   constructor(private readonly options: RequestOptions) {}
+
+  /** Stop every layout being learned, as the connection is no longer protected. */
+  stop(reason: Error = new Error('The connection is not protected')): void {
+    const fence = this.fence;
+    this.fence = new AbortController();
+    fence.abort(reason);
+  }
 
   /**
    * Forget a link's layout: its host refused the link, and the segment URLs learned with it may
@@ -271,7 +299,8 @@ export class HlsReader {
   /**
    * The stream's layout: its playlist (through a master playlist) and every segment's size, with
    * its audio renditions' segments too when the audio is served apart. `signal` stops the wait,
-   * not the work: a layout started goes on (up to `LAYOUT_DEADLINE_MS`) for the next caller.
+   * not the work: a layout started goes on (up to `LAYOUT_DEADLINE_MS`) for the next caller,
+   * until `stop` (the network fence) ends it.
    * @throws ErrorWithStatus `add_error` when the stream can't be one TS file.
    */
   async layout(link: HttpLink, signal?: AbortSignal): Promise<HlsLayout> {
@@ -282,7 +311,10 @@ export class HlsReader {
       const started = Date.now();
       const host = new URL(link.url).host;
       logger.info('HLS', `Reading the layout of a stream on ${host}`);
-      pending = this.learn(link, AbortSignal.timeout(LAYOUT_DEADLINE_MS)).then(
+      pending = this.learn(
+        link,
+        AbortSignal.any([AbortSignal.timeout(LAYOUT_DEADLINE_MS), this.fence.signal])
+      ).then(
         layout => {
           logger.info('HLS', `Layout of a stream on ${host} read`, {
             seconds: Math.round((Date.now() - started) / 100) / 10,
@@ -319,17 +351,17 @@ export class HlsReader {
     const linkUrl = new URL(link.url);
     let playlist = await this.playlist(linkUrl, link, signal);
     let audio: HlsAudioRendition[] = [];
-    let muxedLanguage: string | undefined;
+    let muxed: { language?: string; isDefault?: boolean } | undefined;
     if (playlist.parsed.kind === 'master') {
       audio = playlist.parsed.audio ?? [];
-      muxedLanguage = playlist.parsed.muxedLanguage;
+      muxed = playlist.parsed.muxed;
       playlist = await this.playlist(playlist.parsed.variant, link, signal);
     }
     if (playlist.parsed.kind !== 'media')
       throw new ErrorWithStatus('The HLS variant is a master playlist', 'add_error');
     const entries = playlist.parsed.segments;
     return audio.length
-      ? this.muxedLayout(entries, audio, muxedLanguage, link, signal)
+      ? this.muxedLayout(entries, audio, muxed, link, signal)
       : this.plainLayout(entries, link, signal);
   }
 
@@ -370,7 +402,7 @@ export class HlsReader {
   private async muxedLayout(
     entries: PlaylistEntry[],
     audio: HlsAudioRendition[],
-    muxedLanguage: string | undefined,
+    muxed: { language?: string; isDefault?: boolean } | undefined,
     link: HttpLink,
     signal?: AbortSignal
   ): Promise<HlsLayout> {
@@ -400,9 +432,23 @@ export class HlsReader {
         }
       })
     );
-    // Each stream's program, from its first segment's head.
+    // Each stream's program, from its first segment's head. The rewrite goes by its PIDs, so a
+    // stream numbered anew after a discontinuity can't join (its audio would go silent there).
+    const steady = async (list: PlaylistEntry[], same: (pmt: Pmt) => boolean) => {
+      const restarts = list.filter(entry => entry.discontinuity);
+      if (restarts.length > MAX_DISCONTINUITIES) return false;
+      for (const entry of restarts) {
+        const pmt = readProgram((await this.size(entry, link, signal, true)).head!);
+        if (!pmt || !same(pmt)) return false;
+      }
+      return true;
+    };
     const video = await this.size(entries[0]!, link, signal, true);
-    const videoPmt = readProgram(video.head!);
+    const firstVideoPmt = readProgram(video.head!);
+    const videoPmt =
+      firstVideoPmt && (await steady(entries, pmt => sameProgram(pmt, firstVideoPmt)))
+        ? firstVideoPmt
+        : null;
     const joined = (
       await Promise.all(
         listed.map(async candidate => {
@@ -413,6 +459,13 @@ export class HlsReader {
             const stream = pmt?.streams.find(isAudio);
             if (!stream)
               throw new ErrorWithStatus('The audio rendition has no audio stream', 'add_error');
+            const keepsStream = (later: Pmt) =>
+              later.streams.some(each => each.pid === stream.pid && each.type === stream.type);
+            if (!(await steady(candidate.entries, keepsStream)))
+              throw new ErrorWithStatus(
+                'The audio rendition changes its streams at a discontinuity',
+                'add_error'
+              );
             return { ...candidate, stream };
           } catch (error) {
             return leftOut(candidate.rendition, error);
@@ -420,9 +473,10 @@ export class HlsReader {
         })
       )
     ).filter(candidate => candidate !== null);
-    const carriesAudio = videoPmt?.streams.some(isAudio) ?? true;
-    const plan =
-      videoPmt && joined.length ? combinedProgram(videoPmt, joined, muxedLanguage) : null;
+    // A program that can't be read says nothing; then the playlist does: the
+    // variant carries audio only where it lists a rendition without a URI.
+    const carriesAudio = firstVideoPmt?.streams.some(isAudio) ?? muxed !== undefined;
+    const plan = videoPmt && joined.length ? combinedProgram(videoPmt, joined, muxed) : null;
     if (!plan) {
       if (!carriesAudio)
         throw new ErrorWithStatus(
@@ -768,15 +822,16 @@ export function groupsOf(video: PlaylistEntry[], audio: PlaylistEntry[]): number
 
 /**
  * The video's program with each rendition's audio added (as many as fit in one PMT packet),
- * and how each stream's packets are rewritten. Audio the video carries itself stays, named,
- * when the playlist says what it is; otherwise the renditions replace it, as players do.
+ * and how each stream's packets are rewritten. Audio the video carries itself stays when the
+ * playlist lists it (named, when the playlist names its language); otherwise the renditions
+ * replace it, as players do.
  */
 function combinedProgram(
   video: Pmt,
   renditions: Array<{ rendition: HlsAudioRendition; stream: Pmt['streams'][number] }>,
-  muxedLanguage: string | undefined
+  muxed: { language?: string; isDefault?: boolean } | undefined
 ): { renditions: number; rules: PacketRule[] } | null {
-  const keepMuxed = muxedLanguage !== undefined;
+  const keepMuxed = muxed !== undefined;
   const hidden = keepMuxed ? [] : video.streams.filter(isAudio).map(stream => stream.pid);
   const own = video.streams.flatMap(stream =>
     !isAudio(stream)
@@ -784,9 +839,12 @@ function combinedProgram(
       : !keepMuxed
         ? []
         : [
-            hasLanguage(stream.descriptors)
+            hasLanguage(stream.descriptors) || !muxed?.language
               ? stream
-              : { ...stream, descriptors: withLanguage(stream.descriptors, iso639(muxedLanguage)) },
+              : {
+                  ...stream,
+                  descriptors: withLanguage(stream.descriptors, iso639(muxed.language)),
+                },
           ]
   );
   for (let count = renditions.length; count > 0; count--) {
@@ -799,7 +857,16 @@ function combinedProgram(
         descriptors: withLanguage(stream.descriptors, iso639(rendition.language)),
       },
     }));
-    const packet = pmtPacket({ ...video, streams: [...own, ...added.map(entry => entry.stream)] });
+    // Players with no language preference take the first audio: the playlist's default.
+    const muxedFirst = muxed?.isDefault || !renditions.some(({ rendition }) => rendition.isDefault);
+    const streams = muxedFirst
+      ? [...own, ...added.map(entry => entry.stream)]
+      : [
+          ...own.filter(stream => !isAudio(stream)),
+          ...added.map(entry => entry.stream),
+          ...own.filter(isAudio),
+        ];
+    const packet = pmtPacket({ ...video, streams });
     if (!packet) continue;
     const videoRule: PacketRule = {
       pmt: { pid: video.pid, packet },
@@ -858,4 +925,17 @@ async function readHead(response: Response, skip: number, signal?: AbortSignal) 
 
 function throwRange(): never {
   throw new Error('A segment range was answered from another byte');
+}
+
+/** Whether a later program numbers its streams as `first` does. */
+function sameProgram(later: Pmt, first: Pmt): boolean {
+  return (
+    later.pid === first.pid &&
+    later.pcrPid === first.pcrPid &&
+    later.streams.length === first.streams.length &&
+    later.streams.every(
+      (stream, index) =>
+        stream.pid === first.streams[index]!.pid && stream.type === first.streams[index]!.type
+    )
+  );
 }

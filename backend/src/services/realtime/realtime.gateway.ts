@@ -79,7 +79,7 @@ type Coordinate = [number, number];
 
 type FocusMessage = {
   type: 'focus';
-  preferences?: PreloadIntentRequest['preferences'];
+  preferences?: unknown;
   subtitleLanguage?: string;
   clientSequence: number;
   navigationRevision: number;
@@ -417,7 +417,8 @@ export class RealtimeGateway {
         if (!this.isFocus(message)) return this.invalid(state, 'Invalid focus');
         if (message.clientSequence <= state.sequence) return;
         state.focused = message.media;
-        state.preferences = message.preferences;
+        // Preferences this server can't read (a client newer than it) drop, not the focus
+        state.preferences = preloadPreferencesSchema.safeParse(message.preferences).data;
         state.subtitleLanguage = message.subtitleLanguage;
         state.view = message.view;
         state.sequence = Math.max(state.sequence, message.clientSequence);
@@ -853,8 +854,6 @@ export class RealtimeGateway {
     return (
       this.isSequence(value.clientSequence) &&
       this.isSequence(value.navigationRevision) &&
-      (value.preferences === undefined ||
-        preloadPreferencesSchema.safeParse(value.preferences).success) &&
       (value.subtitleLanguage === undefined ||
         (typeof value.subtitleLanguage === 'string' &&
           /^[a-z]{2,3}$/i.test(value.subtitleLanguage))) &&

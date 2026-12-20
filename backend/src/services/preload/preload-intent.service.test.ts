@@ -106,7 +106,16 @@ describe('PreloadIntentService', () => {
 
   it('applies audio and device preferences and rechecks the same title when they change', async () => {
     jest.useFakeTimers();
-    const prepare = jest.fn().mockReturnValue(new Promise(() => {}));
+    // Runs until aborted, as a real preparation does
+    const prepare = jest.fn(
+      (
+        _playable: unknown,
+        options: { signal: AbortSignal; preferences: { audioLanguage?: string } }
+      ) =>
+        new Promise((_, reject) =>
+          options.signal.addEventListener('abort', () => reject(options.signal.reason))
+        )
+    );
     const service = new PreloadIntentService(
       { prepare } as never,
       undefined,

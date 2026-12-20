@@ -1404,6 +1404,29 @@ describe('SourceService', () => {
     expect(mockContentSourceRepository.updateSourceFile).not.toHaveBeenCalled();
   });
 
+  it('asks the sources service once for a missing file, unless peers can resolve it too', async () => {
+    const {
+      service,
+      mockContentSource1,
+      mockContentSourceRepository,
+      mockSourcesClient,
+      mockSourceMetadataFileService,
+    } = setupTest();
+    mockContentSourceRepository.findById.mockResolvedValue({
+      ...mockContentSource1,
+      file: undefined,
+    });
+    mockSourcesClient.torrentFile.mockResolvedValue(null);
+    mockSourceMetadataFileService.resolvesBeyondSources.mockReturnValue(false);
+    await service.processSourceMetadata(mockContentSource1.id).catch(() => undefined);
+    expect(mockSourcesClient.torrentFile).toHaveBeenCalledTimes(1);
+    expect(mockSourceMetadataFileService.getSourceMetadataFile).not.toHaveBeenCalled();
+
+    mockSourceMetadataFileService.resolvesBeyondSources.mockReturnValue(true);
+    await service.processSourceMetadata(mockContentSource1.id).catch(() => undefined);
+    expect(mockSourceMetadataFileService.getSourceMetadataFile).toHaveBeenCalledTimes(1);
+  });
+
   it('fetches a queued source file only for a source that keeps one', async () => {
     const { service, mockContentSource1, mockContentSourceRepository, mockConfigService } =
       setupTest();
@@ -1598,6 +1621,27 @@ describe('SourceService', () => {
         newWatchers,
         expect.any(Date)
       );
+    });
+
+    it("asks the torrent file's trackers once its magnet link was cleared", async () => {
+      const { service, mockSource1, mockContentSourceRepository, mockSourceMetadataFileService } =
+        setupTest();
+      const tracker = 'udp://own.example:6969/announce';
+      (parseTorrent as unknown as jest.Mock).mockResolvedValueOnce({
+        name: 'Release',
+        announce: [tracker],
+      });
+      const stored = createMockSourceForStats({
+        hash: mockSource1.hash,
+        magnetLink: '',
+        file: Buffer.from('torrent'),
+      });
+      mockContentSourceRepository.findSourceThatNeedsStatsUpdate.mockResolvedValueOnce([stored]);
+
+      await service.syncStatsForSources();
+
+      const [, magnet] = mockSourceMetadataFileService.getStats.mock.calls[0]!;
+      expect(magnet).toContain(`tr=${encodeURIComponent(tracker)}`);
     });
 
     it('should update stats also for sources without file', async () => {

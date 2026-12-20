@@ -138,7 +138,7 @@ async function run(call: ScriptCall, logs: string[]): Promise<unknown[]> {
       };
       if (current.outcome) {
         if (current.outcome.error !== undefined) throw new Stop(classify(current.outcome.error));
-        if ((current.outcome.streams ?? '').length > LIMITS.outputBytes)
+        if (Buffer.byteLength(current.outcome.streams ?? '', 'utf8') > LIMITS.outputBytes)
           throw new Stop('Script output exceeds its limit');
         const streams = JSON.parse(current.outcome.streams ?? '[]');
         return Array.isArray(streams) ? streams : [];

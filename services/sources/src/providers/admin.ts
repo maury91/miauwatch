@@ -244,7 +244,11 @@ export class ProviderAdmin {
     this.changed();
     return this.list();
   }
-  async test(id: string, signal: AbortSignal): Promise<{ success: boolean; message: string }> {
+  async test(
+    id: string,
+    signal: AbortSignal,
+    isProtected?: (signal: AbortSignal) => Promise<boolean>
+  ): Promise<{ success: boolean; message: string }> {
     const row = this.store.provider(id);
     if (!row) throw new AdminError('not_found', `Unknown provider ${id}`);
     const problem = await this.prepare(row, signal);
@@ -260,7 +264,7 @@ export class ProviderAdmin {
         row.kind === 'script'
           ? providerHttp(this.http, this.store, instance, signal, 'interactive')
           : this.http;
-      return await instance.test({ signal, http });
+      return await instance.test({ signal, http, ...(isProtected ? { isProtected } : {}) });
     } catch (error) {
       return {
         success: false,

@@ -35,6 +35,9 @@ export async function installScript(
   const bytes = await response.arrayBuffer();
   const digest = createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
   if (script.sha256 && digest !== script.sha256) return 'Script SHA-256 mismatch';
+  // The digest stays the downloaded bytes' (the one a repository publishes). SQLite drops a
+  // leading byte order mark from stored text, so the code is stored without it and `code()`
+  // accepts the digest of the code with one.
   const code = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   signal.throwIfAborted();
   const current = store.provider(row.id);
@@ -170,7 +173,9 @@ export class ScriptProvider implements Provider {
         [string]
       >('SELECT code,digest FROM provider_scripts WHERE provider_id=?')
       .get(this.id);
-    if (!row || createHash('sha256').update(row.code).digest('hex') !== row.digest)
+    const matches = (text: string) =>
+      createHash('sha256').update(text).digest('hex') === row?.digest;
+    if (!row || !(matches(row.code) || matches('\uFEFF' + row.code)))
       throw Error('Missing or corrupted script');
     return row;
   }
@@ -217,7 +222,15 @@ export class ScriptProvider implements Provider {
    * Loads the bundle offline. An enabled provider also runs one sample title live and reports the
    * hosts it needed but are not approved, which is how an admin finds the list to approve.
    */
-  async test({ signal, http }: { signal: AbortSignal; http: HttpClient }) {
+  async test({
+    signal,
+    http,
+    isProtected,
+  }: {
+    signal: AbortSignal;
+    http: HttpClient;
+    isProtected?: (signal: AbortSignal) => Promise<boolean>;
+  }) {
     const { code, digest } = this.code();
     await execute(
       { code, settings: this.config.values, args: [], test: true },
@@ -229,6 +242,9 @@ export class ScriptProvider implements Provider {
     const loaded = 'Loaded getStreams. SHA-256 ' + digest;
     if (!this.store.provider(this.id)?.enabled || !this.config.hosts.length)
       return { success: true, message: loaded + '. Enable it to run a live sample.' };
+    // Checked here, at the live request: the provider can be enabled while the offline run goes.
+    if (isProtected && !(await isProtected(signal)))
+      return { success: false, message: 'Live script tests require a protected connection' };
     const query: ProviderQuery = this.caps.movie.length
       ? { kind: 'movie', tmdbid: 603 }
       : { kind: 'tv', tmdbid: 1399, season: 1, ep: 1 };

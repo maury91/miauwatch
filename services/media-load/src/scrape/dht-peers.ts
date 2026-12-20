@@ -50,8 +50,15 @@ export class DhtPeerCounter {
     const lookup = this.lookup(dht, hash).finally(() => this.running.delete(hash));
     this.running.set(hash, lookup);
     const peers = await lookup;
+    this.evictExpired();
     this.cache.set(hash, { peers, expiresAt: Date.now() + this.cacheTtlMs });
     return peers;
+  }
+
+  /** Counts of other hashes expire too: without this, every hash ever counted stayed cached. */
+  private evictExpired(): void {
+    const now = Date.now();
+    for (const [hash, entry] of this.cache) if (entry.expiresAt <= now) this.cache.delete(hash);
   }
 
   private lookup(dht: PeerDht, hash: string): Promise<number> {

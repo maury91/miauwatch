@@ -273,7 +273,9 @@ function keepPcr(packet: Uint8Array): void {
   const discontinuity = packet[5]! & 0x80;
   // No payload: a stream reader has nothing to start a stream from.
   packet[1] = packet[1]! & ~0x40;
-  packet[3] = 0x20 | (packet[3]! & 0x0f);
+  // A packet without payload must not advance the continuity counter; every packet of this PID
+  // now has none, so one fixed counter keeps them in sequence.
+  packet[3] = 0x20;
   packet[4] = 183;
   packet[5] = discontinuity | 0x10;
   packet.set(pcr, 6);

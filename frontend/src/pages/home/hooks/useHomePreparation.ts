@@ -112,9 +112,15 @@ export function useHomePreparation({
   const lastPreparation = useRef<PreloadPreparationSnapshot | null>(null);
   const lastPreparationSession = useRef(sessionId);
   const sourceCache = useRef(new Map<number, PreloadPreparationSource>());
+  /**
+   * A server older than this app refuses an intent naming `preferences` (its schema is strict).
+   * After that refusal the heartbeat leaves them out, until the focus or the session changes.
+   */
+  const withoutPreferences = useRef(false);
 
   const resetIntentState = intentState.reset;
   useSessionChange(sessionId, () => {
+    withoutPreferences.current = false;
     latestIntentSession.current = null;
     lastPreparationSession.current = sessionId;
     lastPreparation.current = null;
@@ -137,25 +143,36 @@ export function useHomePreparation({
     if (!sessionId || realtimeReady || focusedMediaId === undefined || !focusedKind) return;
     // Catalog updates can recreate card DTOs; only a focus change renews the lease early.
     const focused = episodeFocus ?? { kind: focusedKind, mediaId: focusedMediaId };
+    withoutPreferences.current = false;
+    let stopped = false;
     const publish = () => {
       if (document.visibilityState === 'hidden') return;
       const sequence = nextPreloadSequence();
       lastIntentSequence.current = sequence;
-      void publishIntent({
+      const sent = withoutPreferences.current ? undefined : preferences;
+      const request = publishIntent({
         clientId: PRELOAD_CLIENT_ID,
         intent: {
           sequence,
-          preferences,
+          ...(sent ? { preferences: sent } : {}),
           subtitleLanguage,
           view,
           focused,
           reachable: [],
         },
       });
+      void request?.then(result => {
+        if (stopped || !sent || !refusedBody(result)) return;
+        withoutPreferences.current = true;
+        publish();
+      });
     };
     publish();
     const heartbeat = window.setInterval(publish, INTENT_HEARTBEAT_MS);
-    return () => window.clearInterval(heartbeat);
+    return () => {
+      stopped = true;
+      window.clearInterval(heartbeat);
+    };
   }, [
     episodeFocus,
     focusedKind,
@@ -201,6 +218,12 @@ export function useHomePreparation({
     [cache, fallback, intentFailedForMovieId]
   );
 }
+
+/** Whether a request was refused for its body (a 400), as a server older than the app does. */
+const refusedBody = (result: unknown): boolean => {
+  const error = (result as { error?: { status?: unknown } } | undefined)?.error;
+  return error?.status === 400;
+};
 
 /** Same as far as browsing shows: the state and source, not the warmup progress. */
 const sameBrowsePreparation = (

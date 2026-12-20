@@ -241,7 +241,9 @@ const FLAG_LANGUAGES: Record<string, string> = {
   LT: 'LITHUANIAN',
 };
 const FLAG = /([\u{1F1E6}-\u{1F1FF}])([\u{1F1E6}-\u{1F1FF}])/gu;
-const SUBTITLES_LINE = /sub/i;
+// A subtitle label ("Subs:", "Subtitles", "Sub ITA", "Sottotitoli"), not a title that merely
+// contains the letters ("The Substance").
+const SUBTITLES_LINE = /\b(?:subs?|subtitles?|subbed|sottotitoli|vostfr)\b/i;
 
 /** The languages a stream's flags name, as release-name words; a subtitle line's flags aren't. */
 export function flaggedLanguages(text: string): string[] {
@@ -308,7 +310,9 @@ export function streamToResult(
   const trackers = (stream.sources ?? [])
     .filter(source => source.startsWith('tracker:'))
     .map(source => source.slice('tracker:'.length));
-  const files = filename && filename !== title ? [filename] : undefined;
+  // Against the name before the flags' languages were added: a stream named by its own file is no
+  // pack because its title gained "ITA".
+  const files = filename && filename !== named ? [filename] : undefined;
   const params = new URLSearchParams();
   for (const tracker of trackers) params.append('tr', tracker);
   return {

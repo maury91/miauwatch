@@ -122,6 +122,22 @@ describe('RealtimeGateway subtitle warm-up language', () => {
     }
   });
 
+  it('keeps the focus when it carries preferences this server cannot read, without them', async () => {
+    const { gateway, preload, focus } = await setupTest();
+    try {
+      focus('it', { audioLanguage: 'it', allowHevc: true, laterSetting: 1 });
+      expect(preload.update).toHaveBeenLastCalledWith(
+        'user',
+        'session',
+        'client',
+        expect.objectContaining({ subtitleLanguage: 'it' })
+      );
+      expect(preload.update.mock.calls.at(-1)?.[3]).not.toHaveProperty('preferences');
+    } finally {
+      gateway.close();
+    }
+  });
+
   it.each(['italian', '../en', 12, null])(
     'rejects invalid focus language %j before updating interest',
     async language => {

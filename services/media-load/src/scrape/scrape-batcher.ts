@@ -1,5 +1,6 @@
 import type { SwarmCounts, SwarmStatsError } from '@miauwatch/service-contracts';
 import { redactSourceIdentifiers } from '@miauwatch/service-contracts';
+import { publicAddress, type ResolveHost, resolveHost } from '@miauwatch/vpn-guard';
 import { Client as BTClient } from 'bittorrent-tracker';
 
 /** A scrape failure; `code` is the contract error code. */
@@ -27,6 +28,8 @@ export interface ScrapeBatcherOptions {
   timeoutMs?: number;
   /** How long a successful result is reused. */
   cacheTtlMs?: number;
+  /** Resolves a source's own tracker's host, which must be public. */
+  resolve?: ResolveHost;
 }
 
 /** BEP 15 fits about 74 hashes in one UDP scrape packet. */
@@ -38,7 +41,20 @@ const DUMMY_PEER_ID = Buffer.from('01234567890123456789');
 /** A source's own trackers asked on top of the configured ones: a magnet may name dozens. */
 const MAX_EXTRA_TRACKERS = 12;
 
-const usableTracker = (url: string) => /^(?:udp|https?):\/\//.test(url);
+/**
+ * A source's own trackers come from third-party magnets, so only UDP ones are asked, at the public
+ * address their host resolved to. An HTTP tracker client follows redirects and resolves the host
+ * again itself, which could reach an internal service.
+ */
+const usableOwnTracker = (url: string) => {
+  if (!url.startsWith('udp://')) return false;
+  try {
+    // A malformed address ('udp://[') is no tracker; parsing it later would throw mid-batch.
+    return !!new URL(url).hostname;
+  } catch {
+    return false;
+  }
+};
 
 interface Pending {
   /** The 20-byte hash trackers know the torrent by, as hex. */
@@ -75,7 +91,12 @@ export class ScrapeBatcher {
   private readonly queue = new Map<string, Pending>();
   /** Requests already sent to trackers; later callers for the same hash join them. */
   private readonly inFlight = new Map<string, Pending>();
-  private readonly cache = new Map<string, { counts: SwarmCounts; expiresAt: number }>();
+  /** Results, with the source trackers asked for them: a request naming another asks again. */
+  private readonly cache = new Map<
+    string,
+    { counts: SwarmCounts; expiresAt: number; trackers: Set<string> }
+  >();
+  private readonly resolve: ResolveHost;
   /** Settles every sent batch with the given error; called on close. */
   private readonly activeBatches = new Set<(error: Error) => void>();
   private flushTimer: NodeJS.Timeout | null = null;
@@ -91,6 +112,7 @@ export class ScrapeBatcher {
     this.graceMs = options.graceMs ?? 1_000;
     this.timeoutMs = options.timeoutMs ?? 5_000;
     this.cacheTtlMs = options.cacheTtlMs ?? 60_000;
+    this.resolve = options.resolve ?? resolveHost;
   }
 
   /** Hashes waiting or in flight, and how many scrapes succeeded or failed so far. */
@@ -116,7 +138,7 @@ export class ScrapeBatcher {
     }
     const configured = new Set([...this.udpTrackers, ...this.httpTrackers]);
     const extra = [...new Set(trackers.map(url => url.trim()))]
-      .filter(url => usableTracker(url) && !configured.has(url))
+      .filter(url => usableOwnTracker(url) && !configured.has(url))
       .slice(0, MAX_EXTRA_TRACKERS);
     if (!configured.size && !extra.length) {
       return Promise.reject(
@@ -124,13 +146,15 @@ export class ScrapeBatcher {
       );
     }
     this.sweepCache();
+    const covers = (trackers: Set<string>) => extra.every(url => trackers.has(url));
     const cached = this.cache.get(hash);
-    if (cached && cached.expiresAt > Date.now()) return Promise.resolve({ ...cached.counts });
-    if (cached) this.cache.delete(hash);
+    if (cached && cached.expiresAt > Date.now() && covers(cached.trackers))
+      return Promise.resolve({ ...cached.counts });
+    if (cached && cached.expiresAt <= Date.now()) this.cache.delete(hash);
 
     return new Promise<SwarmCounts>((resolve, reject) => {
       const sent = this.inFlight.get(hash);
-      if (sent) {
+      if (sent && covers(sent.extraTrackers)) {
         sent.waiters.push({ resolve, reject });
         return;
       }
@@ -231,10 +255,11 @@ export class ScrapeBatcher {
       const expiresAt = Date.now() + this.cacheTtlMs;
       for (const hash of group.hashes) {
         const pending = batch.get(hash)!;
-        this.inFlight.delete(hash);
+        // A later request naming other trackers may have been sent for the hash meanwhile.
+        if (this.inFlight.get(hash) === pending) this.inFlight.delete(hash);
         if (group.counts) {
           this.completed += 1;
-          if (!this.closed) this.cache.set(hash, { counts: group.counts, expiresAt });
+          if (!this.closed) this.remember(hash, group.counts, pending.extraTrackers, expiresAt);
           for (const waiter of pending.waiters) waiter.resolve({ ...group.counts });
         } else {
           const failure =
@@ -308,16 +333,48 @@ export class ScrapeBatcher {
         start(this.httpTrackers, chunk);
       }
     }
-    // A source's own trackers, each asked for the hashes that named it
+    // A source's own trackers, each asked for the hashes that named it, once its host is known to
+    // be public. One that isn't is never asked, like a tracker that never answers.
+    const signal = new AbortController().signal;
     for (const [url, hashes] of extraTrackers) {
-      const udp = url.startsWith('udp://');
-      for (const chunk of chunks(
-        [...hashes],
-        udp ? UDP_HASHES_PER_REQUEST : HTTP_HASHES_PER_REQUEST
-      )) {
-        start([url], udp ? chunk.map(hash => Buffer.from(hash, 'hex')) : chunk);
-      }
+      void publicAddress(new URL(url), this.resolve, signal).then(
+        address => {
+          if (open === 0) return;
+          const pinned = new URL(url);
+          pinned.hostname = address.includes(':') ? `[${address}]` : address;
+          for (const chunk of chunks([...hashes], UDP_HASHES_PER_REQUEST))
+            start(
+              [pinned.href],
+              chunk.map(hash => Buffer.from(hash, 'hex'))
+            );
+        },
+        error => debug(`Skipping tracker ${url}: ${error instanceof Error ? error.message : error}`)
+      );
     }
+  }
+
+  /**
+   * Stores a result; one still fresh for the hash adds its trackers and keeps the higher counts,
+   * expiring when the older observation does: new coverage doesn't make old counts fresh.
+   */
+  private remember(
+    hash: string,
+    counts: SwarmCounts,
+    trackers: Set<string>,
+    expiresAt: number
+  ): void {
+    const previous = this.cache.get(hash);
+    const fresh = previous && previous.expiresAt > Date.now() ? previous : null;
+    this.cache.set(hash, {
+      counts: fresh
+        ? {
+            complete: Math.max(fresh.counts.complete, counts.complete),
+            incomplete: Math.max(fresh.counts.incomplete, counts.incomplete),
+          }
+        : counts,
+      expiresAt: fresh ? Math.min(fresh.expiresAt, expiresAt) : expiresAt,
+      trackers: new Set([...(fresh?.trackers ?? []), ...trackers]),
+    });
   }
 }
 

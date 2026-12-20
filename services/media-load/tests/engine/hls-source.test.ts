@@ -191,7 +191,22 @@ describe('parseHlsPlaylist', () => {
           '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8\n',
         base
       )
-    ).toMatchObject({ muxedLanguage: 'de', audio: [{ language: 'it' }] });
+    ).toMatchObject({
+      muxed: { language: 'de', isDefault: true },
+      audio: [{ language: 'it' }],
+    });
+  });
+
+  it('keeps listed audio the variant carries itself even when no language is named', () => {
+    expect(
+      parseHlsPlaylist(
+        '#EXTM3U\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Main",DEFAULT=YES\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Italiano",LANGUAGE="it",URI="it.m3u8"\n' +
+          '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8\n',
+        base
+      )
+    ).toMatchObject({ muxed: { isDefault: true }, audio: [{ language: 'it' }] });
   });
 
   it('refuses streams that cannot be one TS file', () => {
@@ -251,6 +266,32 @@ describe('HlsReader', () => {
     expect(layout.segments[0]!.url.pathname).toBe('/second.ts');
     reader.forget(first);
     expect(await reader.layout(second)).toBe(layout);
+  });
+
+  it('goes on learning after a caller gives up, but stops at the network fence', async () => {
+    let probe: AbortSignal | undefined;
+    const reader = new HlsReader({
+      allowInternal: true,
+      resolve: async () => [],
+      fetch: async (url, init) => {
+        if (url.pathname === '/index.m3u8') return new Response('#EXTM3U\nslow.ts\n#EXT-X-ENDLIST');
+        probe = init.signal!;
+        return new Promise<Response>((_, reject) => {
+          probe!.addEventListener('abort', () => reject(probe!.reason), { once: true });
+        });
+      },
+    });
+    const link = { url: 'https://example.org/index.m3u8', headers: {} };
+    const caller = new AbortController();
+    const waiting = reader.layout(link, caller.signal);
+    await Bun.sleep(5);
+    caller.abort(new Error('gave up'));
+    await expect(waiting).rejects.toThrow('gave up');
+    expect(probe?.aborted).toBe(false);
+    const shared = reader.layout(link);
+    reader.stop();
+    await expect(shared).rejects.toThrow('The connection is not protected');
+    expect(probe?.aborted).toBe(true);
   });
 
   it('aborts sibling probes when a segment is refused', async () => {

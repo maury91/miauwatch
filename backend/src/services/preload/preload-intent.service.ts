@@ -79,6 +79,9 @@ export interface PreloadIntentResult {
  * losing it is safe because catalog/source metadata is durable and payload
  * warming is required to stop when the lease expires.
  */
+/** How long a replacement preparation waits for the aborted one to settle. */
+const ABORTED_PREPARATION_WAIT_MS = 10_000;
+
 export class PreloadIntentService {
   private readonly changeListeners = new Set<
     (event: {
@@ -90,6 +93,12 @@ export class PreloadIntentService {
   >();
   private readonly leases = new Map<IntentLeaseKey, PreloadLease>();
   private readonly preparations = new Map<string, PreparationEntry>();
+  /**
+   * The preparation running for each key, until it settles. A replacement waits for an aborted
+   * one: both warm the same slot, and the aborted one's cleanup would otherwise pause the slot
+   * the replacement reused.
+   */
+  private readonly running = new Map<string, Promise<void>>();
   private readonly sourceMetadataCache = new Map<string, PreloadPreparationSource>();
   private readonly cleanupTimer: ReturnType<typeof setInterval>;
   private dwellTimer: ReturnType<typeof setTimeout> | undefined;
@@ -404,7 +413,16 @@ export class PreloadIntentService {
             reason: target.view,
             data: { view: target.view, level },
           });
-          void this.lookUpResume(level, target.userId, target.playable)
+          // Bounded: a preparation that ignores its abort must not hold the title's warmup.
+          const previous = Promise.race([
+            this.running.get(key) ?? Promise.resolve(),
+            new Promise<void>(resolve => setTimeout(resolve, ABORTED_PREPARATION_WAIT_MS)),
+          ]);
+          const run = previous
+            .then(() => {
+              controller.signal.throwIfAborted();
+              return this.lookUpResume(level, target.userId, target.playable);
+            })
             .then(resumeFraction =>
               withJourney(journey, () =>
                 this.preparation?.prepare(target.playable, {
@@ -487,6 +505,10 @@ export class PreloadIntentService {
                 this.emitPreparationChangeForKey(key);
               }
             });
+          this.running.set(key, run);
+          void run.finally(() => {
+            if (this.running.get(key) === run) this.running.delete(key);
+          });
         },
         target.view === 'browse' ? 350 : 0
       );

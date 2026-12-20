@@ -43,6 +43,17 @@ describe('SourceMetadataFileService', () => {
     expect(download.getSourceMetadataFile).not.toHaveBeenCalled();
   });
 
+  it('only resolves beyond the sources service with WebTorrent on', () => {
+    expect(setupTest().service.resolvesBeyondSources()).toBe(false);
+    const withPeers = new SourceMetadataFileService(
+      {} as MediaLoadClientService,
+      new StatsService(),
+      { getOrThrow: jest.fn() } as unknown as ConfigService,
+      { webTorrentMetadata: true }
+    );
+    expect(withPeers.resolvesBeyondSources()).toBe(true);
+  });
+
   it('gets swarm stats from the media-load service', async () => {
     const swarmStats = jest.fn().mockResolvedValue({ broadcasters: 5, watchers: 1 });
     const service = new SourceMetadataFileService(

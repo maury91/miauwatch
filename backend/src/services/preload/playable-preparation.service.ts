@@ -396,7 +396,14 @@ export class PlayablePreparationService {
         bitrate,
         complete
       ).filter(source => likelyHasAudio(source, language) && !this.hasFailed(source.id, complete));
-      const ready = matches.find(source => knowsFiles(source));
+      // Among the matches with known files, as `select` picks: the requested quality first.
+      const ready = this.select(
+        matches.filter(source => knowsFiles(source)),
+        options.preferences,
+        false,
+        bitrate,
+        complete
+      );
       const pending = matches.filter(source => !isHttpSource(source) && !source.file).slice(0, 4);
       if (ready || pending.length) {
         const match =
@@ -421,6 +428,12 @@ export class PlayablePreparationService {
     }
     if (usableSource) {
       return finishMovie(usableSource);
+    }
+    // The viewer's choice, still without its file list: its peers send that list too, so start
+    // it now. Asking the metadata caches first cost a minute when they didn't have it.
+    const pinned = sources.length === 1 ? sources[0] : undefined;
+    if (options.through === 'warm' && pinned && pinned.id === options.sourceId) {
+      return finishMovie(pinned);
     }
 
     let fallbackSource = this.select(sources, options.preferences, false, bitrate, complete);
@@ -1102,7 +1115,12 @@ export class PlayablePreparationService {
       return { playable, source, target, state: 'cold', warmup: emptyWarmup('failed') };
     }
     if (options.signal?.aborted) {
-      await this.warmup.pause(options.ownerKey ?? playableKey(playable), slot.generation);
+      // With its claim: a replacement that reused the slot since keeps it warming.
+      await this.warmup.pause(
+        options.ownerKey ?? playableKey(playable),
+        slot.generation,
+        slot.claim
+      );
       this.throwIfAborted(options.signal);
     }
     if (slot.state === 'ready') {

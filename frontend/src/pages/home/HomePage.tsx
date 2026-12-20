@@ -7,7 +7,10 @@ import type { NotificationItem } from '@features/notifications/api/notifications
 import { notificationPlayable } from '@features/notifications/lib/notification-copy';
 import { getAvplay } from '@features/player/lib/avplay-media';
 import { storedLanguageChoice } from '@features/player/lib/language-choice';
-import { preferredAudioLanguage } from '@features/player/lib/language-options';
+import {
+  preferredAudioLanguage,
+  preferredAudioLanguageOfUnknownTitle,
+} from '@features/player/lib/language-options';
 import { getPlayerTitle } from '@features/player/lib/playback-copy';
 import { playbackPreferences } from '@features/player/lib/playback-request';
 import { subtitleLanguageForMedia } from '@features/player/lib/subtitle-language';
@@ -341,10 +344,12 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     (detailTarget
       ? storedLanguageChoice(progressEntries, detailTarget).audioLanguage
       : undefined) ??
-    preferredAudioLanguage(
-      titleLanguages(languagePreferencesOf(currentUser), titleLanguage?.anime ?? false),
-      titleLanguage?.originalLanguage ?? null
-    );
+    (titleLanguage
+      ? preferredAudioLanguage(
+          titleLanguages(languagePreferencesOf(currentUser), titleLanguage.anime),
+          titleLanguage.originalLanguage
+        )
+      : preferredAudioLanguageOfUnknownTitle(languagePreferencesOf(currentUser)));
   const preferences = useMemo(() => {
     if (typeof document === 'undefined') return undefined;
     const caps = playbackPreferences(builtForTizen && !!getAvplay(), audioLanguage);

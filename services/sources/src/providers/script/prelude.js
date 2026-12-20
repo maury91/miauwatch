@@ -97,6 +97,22 @@
     for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 255;
     return bytes;
   }
+  // Windows-1252's 0x80–0x9F, which the Encoding Standard also uses for latin1 and ascii labels.
+  const WINDOWS_1252 = [
+    0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039,
+    0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc,
+    0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+  ];
+  function windows1252Decode(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 8000) {
+      const chunk = A.from(bytes.subarray(i, i + 8000), byte =>
+        byte >= 0x80 && byte <= 0x9f ? WINDOWS_1252[byte - 0x80] : byte
+      );
+      out += fromCharCode.apply(null, chunk);
+    }
+    return out;
+  }
   function bytesToLatin1(bytes) {
     let out = '';
     for (let i = 0; i < bytes.length; i += 8000)
@@ -176,7 +192,7 @@
       if (this.kind === 'utf-8' && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
         start = 3;
       const view = start ? bytes.subarray(start) : bytes;
-      return this.kind === 'utf-8' ? utf8Decode(view) : bytesToLatin1(view);
+      return this.kind === 'utf-8' ? utf8Decode(view) : windows1252Decode(view);
     }
   }
 
@@ -419,7 +435,12 @@
     }
     text() {
       this.bodyUsed = true;
-      if (this._text === null) this._text = utf8Decode(this._bytes);
+      if (this._text === null) {
+        // As fetch does: a UTF-8 byte order mark is not part of the text.
+        const b = this._bytes;
+        const bom = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf;
+        this._text = utf8Decode(bom ? b.subarray(3) : b);
+      }
       return P.resolve(this._text);
     }
     json() {
@@ -505,8 +526,20 @@
   // ---- module shell and entry point
   const module = { exports: {} };
   let outcome = null;
+  // The plain helper the first script runtime offered next to fetch; kept for bundles written to it.
+  const http = {
+    request: async (url, init) => {
+      const r = await fetch(url, init);
+      const headers = {};
+      r.headers.forEach((value, name) => {
+        headers[name] = value;
+      });
+      return { status: r.status, headers, text: await r.text() };
+    },
+  };
   const globals = {
     fetch,
+    http,
     Headers,
     Response,
     TextEncoder,

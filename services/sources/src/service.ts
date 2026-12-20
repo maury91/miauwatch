@@ -308,10 +308,8 @@ export function createSourcesService(options: SourcesServiceOptions): {
     testProvider: ({ id }, ctx) =>
       guarded(ctx, async () => {
         const signal = AbortSignal.any([ctx.signal, stopping.signal]);
-        const row = store.provider(String(id));
-        if (row?.kind === 'script' && row.enabled && !(await vpn.isProtected(signal)))
-          return { success: false, message: 'Live script tests require a protected connection' };
-        return admin.test(String(id), signal);
+        // A script checks protection itself, right before its live sample.
+        return admin.test(String(id), signal, sampleSignal => vpn.isProtected(sampleSignal));
       }),
     repositories: () => repositories.list(),
     addRepository: ({ url }, ctx) =>

@@ -41,6 +41,15 @@ describe('DhtPeerCounter', () => {
     expect(dht.lookup).toHaveBeenCalledTimes(1);
   });
 
+  it("drops other hashes' expired counts", async () => {
+    const counter = new DhtPeerCounter(() => fakeDht(1), { cacheTtlMs: 5 });
+    await counter.count('a'.repeat(40));
+    await Bun.sleep(10);
+    await counter.count('b'.repeat(40));
+    const cache = (counter as unknown as { cache: Map<string, unknown> }).cache;
+    expect([...cache.keys()]).toEqual(['b'.repeat(40)]);
+  });
+
   it('gives no count without a DHT', async () => {
     expect(await new DhtPeerCounter(() => null).count('a'.repeat(40))).toBeNull();
   });

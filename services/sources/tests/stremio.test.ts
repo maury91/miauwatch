@@ -275,6 +275,17 @@ it("names the languages a stream's flags mark, without renaming a direct link's 
   expect(
     streamToResult({ infoHash: HASH_A, title: 'Film.2020.ITA.1080p\n🇮🇹 🇪🇺 👤 4' }, 'tt1', 'movie')
   ).toMatchObject({ title: 'Film.2020.ITA.1080p', seeders: 4 });
+  // A title holding the letters "sub" is no subtitle line
+  expect(flaggedLanguages('The Substance (2024) 🇮🇹\nSub ITA: 🇫🇷')).toEqual(['ITA']);
+  // A torrent named by its own file stays one file, not a pack, once its flag adds ITA
+  const named = streamToResult(
+    { infoHash: HASH_A, name: 'Addon 🇮🇹', behaviorHints: { filename: 'Show.1080p.mkv' } },
+    'tt1',
+    'tv',
+    { season: 2, ep: 5 }
+  );
+  expect(named).toMatchObject({ title: 'Show.1080p.mkv ITA', season: 2, episode: 5 });
+  expect(named?.files).toBeUndefined();
 });
 
 it('carries standard addon subtitles and the miauwatch skip on an http stream', () => {

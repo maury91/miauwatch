@@ -30,6 +30,7 @@ import type { ReleaseLanguageContext } from '@utils/release-language-estimate.ut
 import { scheduleNextCheck } from '@utils/scheduling.util';
 import { SingleFlight } from '@utils/singleflight.util';
 import { sleep } from '@utils/time';
+import { magnetForTorrentFile } from '@utils/torrent-file.util';
 import { traced } from '@utils/tracing.util';
 import { providerSourcesToEntities } from '@utils/transformers.util';
 
@@ -1242,7 +1243,7 @@ export class SourceService {
       return new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const { broadcasters, watchers } = await this.magnetService.getStats(
       source.hash,
-      source.magnetLink
+      await trackerMagnet(source)
     );
     const nextCheckTime = scheduleNextCheck(
       source.lastStatsCheck && source.nextStatsCheckAt
@@ -1583,7 +1584,7 @@ export class SourceService {
         try {
           const { broadcasters, watchers } = await this.magnetService.getStats(
             source.hash,
-            source.magnetLink
+            await trackerMagnet(source)
           );
           const nextCheckTime = scheduleNextCheck(
             source.lastStatsCheck && source.nextStatsCheckAt
@@ -1632,7 +1633,9 @@ export class SourceService {
 
     try {
       let file = await this.sourcesClient.torrentFile(source.hash, source.url ?? undefined);
-      if (!file) {
+      // Asking the sources service a second time, through the resolver's one-at-a-time queue,
+      // only doubled a miss (and queued a viewer's choice behind background jobs).
+      if (!file && this.magnetService.resolvesBeyondSources()) {
         file = await this.magnetService.getSourceMetadataFile(source.magnetLink, source.hash);
       }
 
@@ -1670,4 +1673,17 @@ export class SourceService {
       );
     }
   }
+}
+
+/**
+ * The magnet naming a source's trackers. Saving its torrent file clears its magnet link, so its
+ * trackers then come from the file: a release announced only on its own tracker keeps its counts.
+ */
+async function trackerMagnet(source: {
+  hash: string;
+  magnetLink?: string | null;
+  file?: Uint8Array | null;
+}): Promise<string | undefined> {
+  if (source.magnetLink) return source.magnetLink;
+  return source.file ? magnetForTorrentFile(source.hash, source.file) : undefined;
 }

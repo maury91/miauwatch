@@ -32,9 +32,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Searching for more sources in a language now also asks addons that only carry that language (such as IlCorsaroViola for Italian), even for titles searched before the addon was added.
 - Choosing a profile on Who's watching no longer leaves Home stuck behind the pulsing logo, as it could on Samsung TVs after picking an admin profile.
 - Switching audio to another language no longer gets stuck on a source the device can't play (such as an AV1 file whose audio would need converting). The player plays another source in that language instead, and keeps it. When there is none, it goes back to the source you were watching and says the language can't play, rather than stopping on an error. Switch to … audio is only offered for sources that can play.
-- Picking a specific source in the Audio menu plays that source, even one that stalled earlier; another source used to play instead.
+- Picking a specific source in the Audio menu plays that source, even one that stalled earlier; another source used to play instead. A torrent the server hasn't opened before now starts within seconds: it used to wait 45 seconds or more first.
 - The server no longer stops saving changes while Diagnostics records playback, which could discard watch progress and sign the TV out at the next server restart.
 - A source picked in the Audio menu that gets no data no longer leaves playback stuck on it: the player moves to the best source in the same language (one already downloaded first) instead of asking for the dead one again.
+- Anime prepared while you browse Home's rows no longer gets the audio language meant for other titles when your profile picks a different one for anime.
 - In a browser, switching audio track or seeking on a source stored as an MPEG-TS file (`.ts`) works: before, the player could fail with "The selected source could not provide the requested playback position" or a conversion error.
 
 ## 2026-12-13 v0.5.0 Smarter Playback and a more personalized home

@@ -12,7 +12,7 @@ import { afterEach, expect, it } from 'bun:test';
 
 import { LIMITS, type ScriptRequest, type ScriptResponse } from '../src/providers/script/protocol';
 import { execute, FetchRefused, ScriptFailed } from '../src/providers/script/runtime';
-import { hostAllowed, options } from '../src/providers/script/session';
+import { hostAllowed, options, reply } from '../src/providers/script/session';
 import { createSourcesService } from '../src/service';
 import { fixtureFetch, fixtureResolver } from './http-fixture';
 
@@ -105,6 +105,37 @@ it('passes binary bodies both ways and answers requests concurrently', async () 
   expect(peak).toBe(3);
 });
 
+it('keeps byte order marks and decodes Windows-1252 like a browser', async () => {
+  const body = new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d]);
+  const sent = await reply(new Response(body), new URL('https://a.example.com/'), false, true);
+  expect(sent.binary).not.toBeNull();
+  const { streams } = await run(
+    `module.exports.getStreams = function () {
+      return fetch('https://a.example.com/').then(function (r) { return r.arrayBuffer().then(function (b) {
+          return [Array.from(new Uint8Array(b)).join(','),
+            new TextDecoder('windows-1252').decode(new Uint8Array([0x80, 0x92, 0xe9]))];
+        }); });
+    }`,
+    [],
+    async () => sent
+  );
+  expect(streams).toEqual(['239,187,191,123,125', '€’é']);
+  // A JSON body with a byte order mark still parses
+  const parsed = await run(
+    `module.exports.getStreams = () => fetch('https://a.example.com/').then(r => r.json()).then(j => [j]);`,
+    [],
+    async () => sent
+  );
+  expect(parsed.streams).toEqual([{}]);
+});
+
+it('measures script output in UTF-8 bytes', async () => {
+  const wide = await failure(
+    run(`module.exports.getStreams = () => [{ title: '€'.repeat(200000) }];`)
+  );
+  expect(wide?.message).toBe('Script output exceeds its limit');
+});
+
 it('stops scripts that spin, allocate, hang or are cancelled', async () => {
   const spin = await failure(run('module.exports.getStreams = () => { for (;;) {} }'));
   expect(spin?.message).toBe('Script exceeded its CPU time');
@@ -135,6 +166,22 @@ it('stops scripts that spin, allocate, hang or are cancelled', async () => {
   expect((await waiting)?.message).toBe('cancelled');
   expect(Date.now() - started).toBeLessThan(2000);
 }, 20_000);
+
+it('keeps the http.request helper: status, lower-case headers and text', async () => {
+  const { streams } = await run(
+    `module.exports.getStreams = function () {
+      return http.request('https://a.example.com/x', { method: 'POST', body: 'q' }).then(function (r) { return [r]; });
+    }`,
+    [],
+    async request => {
+      expect(request).toMatchObject({ url: 'https://a.example.com/x', method: 'POST', body: 'q' });
+      return ok(request.url, 'page', { status: 201, headers: { 'Content-Type': 'text/html' } });
+    }
+  );
+  expect(streams).toEqual([
+    { status: 201, headers: { 'content-type': 'text/html' }, text: 'page' },
+  ]);
+});
 
 it('rejects fetches past the request limit without ending the call', async () => {
   let answered = 0;
@@ -235,7 +282,11 @@ function site(redirectTo = 'https://site.example.com/home') {
   return { seen, handler };
 }
 
-async function install(handler: (url: URL, init: RequestInit) => Promise<Response>) {
+async function install(
+  handler: (url: URL, init: RequestInit) => Promise<Response>,
+  /** Configuration applied once the repository is installed. */
+  later?: Record<string, string>
+) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sources-script-'));
   dirs.push(dataDir);
   const created = createSourcesService({
@@ -248,11 +299,12 @@ async function install(handler: (url: URL, init: RequestInit) => Promise<Respons
   });
   stops.push(created.stop);
   const transport = localTransport(created.service);
-  await createClient(management, transport).applyConfig({
-    values: { SOURCES_DISABLE_VPN_CHECK: 'true', SOURCES_HEDGE_MS: '10' },
-  });
+  const config = createClient(management, transport);
+  const values = { SOURCES_DISABLE_VPN_CHECK: 'true', SOURCES_HEDGE_MS: '10' };
+  await config.applyConfig({ values });
   const client = createClient(sources, transport);
   await client.addRepository({ url: 'https://repo.example.com/manifest.json' });
+  if (later) await config.applyConfig({ values: { ...values, ...later } });
   return client;
 }
 
@@ -327,7 +379,7 @@ it('refuses a followed redirect to an unapproved host and names it in the test',
   expect(test.success).toBe(false);
   expect(test.message).toContain('Requested unapproved hosts: tracker.example.org');
   expect(test.message).toContain('Host tracker.example.org is not approved');
-  expect(seen.some(r => r.url.includes('tracker.example.org'))).toBe(false);
+  expect(seen.some(r => new URL(r.url).host === 'tracker.example.org')).toBe(false);
 });
 
 it('keeps a host session away from the script while it rotates', async () => {
@@ -349,13 +401,42 @@ it('keeps a host session away from the script while it rotates', async () => {
   expect(seen.find(r => r.url.endsWith('/go'))!.cookie).toBe('sid=secret');
   expect(seen.find(r => r.url.endsWith('/api/search'))!.cookie).toBe('sid=fresh');
   // Requests to other origins never carry it.
-  expect(seen.filter(r => !r.url.includes('site.example.com')).every(r => !r.cookie)).toBe(true);
+  expect(seen.filter(r => new URL(r.url).host !== 'site.example.com').every(r => !r.cookie)).toBe(
+    true
+  );
 });
 
 const grant = {
   allowedHosts: 'api.example.com,site.example.com,*.media.example.com',
   session: 'https://site.example.com sid=secret',
 };
+
+it('installs and loads a bundle that starts with a byte order mark', async () => {
+  const { handler } = site();
+  const client = await install(async (url, init) =>
+    url.pathname === '/providers/example.js' ? new Response('\uFEFF' + BUNDLE) : handler(url, init)
+  );
+  const test = await client.testProvider({ id: 'example-hls' });
+  expect(test.message).toStartWith('Loaded getStreams');
+  expect(test.success).toBe(true);
+});
+
+it('checks protection right before the live sample, and still loads the script offline', async () => {
+  const { seen, handler } = site();
+  const client = await install(
+    async (url, init) =>
+      url.host === 'api.nordvpn.com' ? Response.json({ protected: false }) : handler(url, init),
+    { SOURCES_DISABLE_VPN_CHECK: 'false' }
+  );
+  const id = 'example-hls';
+  expect((await client.testProvider({ id })).success).toBe(true);
+  await client.updateProvider({ id, enabled: true, settings: grant });
+  expect(await client.testProvider({ id })).toEqual({
+    success: false,
+    message: 'Live script tests require a protected connection',
+  });
+  expect(seen.filter(r => new URL(r.url).host === 'site.example.com')).toHaveLength(0);
+});
 
 it('charges live script tests against the provider budget', async () => {
   const { handler, seen } = site();
@@ -366,7 +447,7 @@ it('charges live script tests against the provider budget', async () => {
     success: false,
     message: 'Daily request budget reached',
   });
-  expect(seen.filter(r => r.url.startsWith('https://site.example.com'))).toHaveLength(0);
+  expect(seen.filter(r => new URL(r.url).origin === 'https://site.example.com')).toHaveLength(0);
 });
 
 for (const status of [401, 200]) {

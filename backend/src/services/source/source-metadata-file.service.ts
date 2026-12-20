@@ -176,6 +176,14 @@ export class SourceMetadataFileService {
     return this.mediaLoad.swarmStats(hash, magnetTrackers(magnetLink));
   }
 
+  /**
+   * Whether this resolver can find metadata the sources service can't. Only WebTorrent does: the
+   * sources route asks the sources service the same question again.
+   */
+  public resolvesBeyondSources(): boolean {
+    return 'webTorrent' in this.services;
+  }
+
   public getAvailableConcurrency(): number {
     return this.concurrency - this.activeWorkers;
   }

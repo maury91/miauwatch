@@ -310,7 +310,8 @@ export async function fetchForScript(
   }
 }
 
-async function reply(
+/** A site's response as the script receives it. Exported for tests. */
+export async function reply(
   response: Response,
   url: URL,
   redirected: boolean,
@@ -326,7 +327,11 @@ async function reply(
   const bytes = new Uint8Array(await response.arrayBuffer());
   let text = '';
   let binary: string | null = null;
+  // A body starting with a byte order mark goes as bytes: decoding as text would drop it, and the
+  // script's arrayBuffer() would no longer be what the site sent.
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   try {
+    if (bom) throw new Error('Byte order mark');
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     binary = Buffer.from(bytes).toString('latin1');
