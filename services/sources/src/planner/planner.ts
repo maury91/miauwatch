@@ -166,7 +166,11 @@ export class Planner {
           durationMs: this.now() - startedAt - timing.startMs!,
           releases: count,
         });
-        this.store.recordSearch(provider.id, outcome);
+        try {
+          this.store.recordSearch(provider.id, outcome);
+        } catch {
+          console.warn('Sources: could not record provider search history');
+        }
       };
       try {
         for (const variant of variantsFor(provider, request, anime)) {

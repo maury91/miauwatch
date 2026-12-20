@@ -862,6 +862,7 @@ export class PlayablePreparationService {
       data: {
         workClass: options.workClass,
         ...(options.resolveOnly ? { resolveOnly: true } : {}),
+        pickedProvider: source.source,
         pickedRank: rankOf.get(source.id) ?? null,
         total: sources.length,
         ...(options.avoidSourceIds?.length ? { avoided: [...options.avoidSourceIds] } : {}),

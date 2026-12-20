@@ -81,6 +81,10 @@ export const createPlaybackRoutes = ({
               ...(request.deferDownload ? { deferDownload: true } : {}),
               ...(request.avoidSourceIds?.length ? { avoidSourceIds: request.avoidSourceIds } : {}),
               ...(request.sourceId ? { sourceId: request.sourceId } : {}),
+              ...(request.previousPlaybackId
+                ? { previousPlaybackId: request.previousPlaybackId }
+                : {}),
+              ...(request.showSourceStats ? { showSourceStats: true } : {}),
               sessionId: session.sessionId,
             }
           );

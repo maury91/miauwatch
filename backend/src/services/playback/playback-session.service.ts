@@ -121,6 +121,7 @@ export interface PlaybackDeliveryUpdate {
 
 /** A session that may still be playing, for per-playback pushes. */
 export interface LivePlayback {
+  transfer?: PlaybackHealth['transfer'];
   playbackId: string;
   userId: string;
   sessionId?: string;
@@ -146,6 +147,8 @@ export interface PlaybackSourceAttempt {
 }
 
 export interface CreateSessionOptions {
+  previousPlaybackId?: string;
+  showSourceStats?: boolean;
   avoidSourceIds?: readonly number[];
   /** The source the viewer chose; played while it is a candidate. */
   sourceId?: number;
@@ -194,6 +197,8 @@ const SKIP_RESOLVE_TIMEOUT_MS = 2_000;
 interface LiveSession {
   /** Hash of the session's streaming key, to tell which playback a stream request serves. */
   keyHash: string;
+  showSourceStats?: boolean;
+  transfer?: PlaybackHealth['transfer'];
   /** The source journey the session belongs to, when one is recorded. */
   journey?: SourceJourneyHandle;
   /** What the health samples saw over the session, summarised in its journey when it ends. */
@@ -202,7 +207,10 @@ interface LiveSession {
     speedSum: number;
     maxPeers: number;
     weakVerdicts: number;
-    firstByteSeen: boolean;
+    firstByteAt?: number;
+    lastByteAt?: number;
+    deliveringSince?: number;
+    proven?: boolean;
     streamSeen: boolean;
   };
   sourceId: number;
@@ -628,7 +636,9 @@ export class PlaybackSessionService {
     preferences: AudioPlaybackPreferences & PlaybackPreferences,
     options: CreateSessionOptions = {}
   ): Promise<PlaybackSession | null> {
-    const journey = options.deferDownload ? undefined : this.journeys?.beginPlay(userId, playable);
+    const journey = options.deferDownload
+      ? undefined
+      : this.journeys?.beginPlay(userId, playable, options.previousPlaybackId, options.sessionId);
     if (!journey) return this.createSession(userId, playable, preferences, options);
     const span = journey.span('session', {
       status: 'creating',
@@ -1178,6 +1188,7 @@ export class PlaybackSessionService {
     const journey = currentJourney();
     this.rememberSession(playbackId, {
       keyHash: this.hash(streamingKey),
+      showSourceStats: options.showSourceStats,
       ...(journey ? { journey } : {}),
       sourceId: prepared.source.id,
       userId,
@@ -1275,7 +1286,7 @@ export class PlaybackSessionService {
       sourceId: live.sourceId,
       data: {
         durationMs: Date.now() - live.createdAt,
-        proven: !!live.provenRecorded,
+        proven: !!observed?.proven,
         ...(observed
           ? {
               samples: observed.samples,
@@ -1318,8 +1329,9 @@ export class PlaybackSessionService {
           });
       }
       await forEachConcurrently([...files.values()], HEALTH_LOOKUP_CONCURRENCY, async file => {
+        const includeTransfer = file.viewers.some(id => this.liveSessions.get(id)?.showSourceStats);
         const health = await downloads
-          .getPlaybackHealth(file.sourceId, file.filePath)
+          .getPlaybackHealth(file.sourceId, file.filePath, includeTransfer)
           .catch(error => {
             logger.debug(
               'PlaybackSessionService',
@@ -1328,7 +1340,6 @@ export class PlaybackSessionService {
             );
             return null;
           });
-        if (!health || health.local) return;
         // The lookup took time: a session that expired meanwhile is not judged.
         const answeredAt = Math.max(now, Date.now());
         for (const playbackId of file.viewers) {
@@ -1343,7 +1354,8 @@ export class PlaybackSessionService {
           )
             continue;
           try {
-            this.assessHealth(playbackId, live, health, now);
+            if (live.showSourceStats) live.transfer = health?.transfer;
+            if (health && !health.local) this.assessHealth(playbackId, live, health, now);
           } catch (error) {
             logger.warn('PlaybackSessionService', `Could not judge ${playbackId}`, error);
           }
@@ -1398,25 +1410,11 @@ export class PlaybackSessionService {
         speedSum: 0,
         maxPeers: 0,
         weakVerdicts: 0,
-        firstByteSeen: false,
         streamSeen: false,
       });
       observed.samples++;
       observed.speedSum += health.downloadSpeed;
       observed.maxPeers = Math.max(observed.maxPeers, health.peers);
-      if (!startup && !observed.firstByteSeen && health.lastDeliveryAt !== null) {
-        observed.firstByteSeen = true;
-        live.journey.firstByte(health.lastDeliveryAt);
-        live.journey.event('stream', {
-          status: 'first_byte',
-          sourceId: live.sourceId,
-          data: {
-            waitedMs: health.lastDeliveryAt - live.createdAt,
-            peers: health.peers,
-            downloadSpeed: health.downloadSpeed,
-          },
-        });
-      }
     }
     live.samples.push({ at: now, peers: health.peers, downloadSpeed: health.downloadSpeed });
     if (live.samples.length > SAMPLE_HISTORY) live.samples.shift();
@@ -1477,11 +1475,6 @@ export class PlaybackSessionService {
    */
   private recordProvenPlay(live: LiveSession, now: number): void {
     live.provenRecorded = true;
-    live.journey?.proven(live.sourceId);
-    live.journey?.event('proven', {
-      sourceId: live.sourceId,
-      data: { sinceSessionMs: now - live.createdAt },
-    });
     if (!this.playedSources) return;
     Promise.resolve()
       .then(() => this.playedSources!.recordPlayed(live.sourceId, now))
@@ -1636,6 +1629,7 @@ export class PlaybackSessionService {
           sessionId: live.sessionId,
           sourceId: live.sourceId,
           filePath: live.filePath,
+          ...(live.transfer ? { transfer: live.transfer } : {}),
         });
     return playbacks;
   }
@@ -1657,7 +1651,7 @@ export class PlaybackSessionService {
    * from now on, before its file is resolved: the wait for its file list is the viewer's, and
    * its startup counts from here.
    */
-  noteStreamRequested(streamingKey: string): void {
+  noteStreamRequested(streamingKey: string): (() => void) | undefined {
     const keyHash = this.hash(streamingKey);
     for (const [playbackId, live] of this.liveSessions) {
       if (live.keyHash !== keyHash) continue;
@@ -1665,7 +1659,12 @@ export class PlaybackSessionService {
         live.deferred = false;
         live.createdAt = Date.now();
         // The next episode prepared ahead is played now: its journey starts here.
-        const journey = this.journeys?.beginPlay(live.userId, live.playable);
+        const journey = this.journeys?.beginPlay(
+          live.userId,
+          live.playable,
+          undefined,
+          live.sessionId
+        );
         if (journey) {
           live.journey = journey;
           journey.event('session', {
@@ -1682,7 +1681,6 @@ export class PlaybackSessionService {
             speedSum: 0,
             maxPeers: 0,
             weakVerdicts: 0,
-            firstByteSeen: false,
             streamSeen: false,
           })
         : undefined;
@@ -1695,7 +1693,39 @@ export class PlaybackSessionService {
           data: { sinceSessionMs: Date.now() - live.createdAt },
         });
       }
-      return;
+      if (!observed || observed.proven) return;
+      // Only bytes from this grant count, including local files and remux segments.
+      return () => {
+        const journey = live.journey;
+        if (!journey || observed.proven) return;
+        const now = Date.now();
+        if (observed.firstByteAt === undefined) {
+          observed.firstByteAt = now;
+          journey.firstByte(now);
+          journey.event('stream', {
+            status: 'first_byte',
+            sourceId: live.sourceId,
+            data: { waitedMs: now - live.createdAt },
+          });
+        }
+        if (
+          observed.lastByteAt === undefined ||
+          now - observed.lastByteAt > PROVEN_PLAY_DELIVERY_MS
+        )
+          observed.deliveringSince = now;
+        observed.lastByteAt = now;
+        if (
+          observed.deliveringSince !== undefined &&
+          now - observed.deliveringSince >= PROVEN_PLAY_MS
+        ) {
+          observed.proven = true;
+          journey.proven(live.sourceId);
+          journey.event('proven', {
+            sourceId: live.sourceId,
+            data: { sinceSessionMs: now - live.createdAt },
+          });
+        }
+      };
     }
   }
 

@@ -2,6 +2,8 @@ import { logger } from '@logger';
 import { Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
 import type { Database } from '@database/database';
+import type { SourceJourney } from '@entities/source-journey.entity';
+import { SourceJourneyRecorder } from '@services/diagnostics/source-journey.recorder';
 
 import {
   AudioConversionRequiredError,
@@ -570,7 +572,7 @@ describe('PlaybackSessionService', () => {
   });
 
   describe('source health monitor', () => {
-    const setupMonitor = () => {
+    const setupMonitor = (journeys?: SourceJourneyRecorder) => {
       jest.useFakeTimers();
       jest.setSystemTime(100_000);
       const health = {
@@ -609,6 +611,7 @@ describe('PlaybackSessionService', () => {
           knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct', durationSeconds: 3_600 }),
         } as never,
         sourceHealth,
+        journeys,
         downloads,
         playedSources,
       });
@@ -652,6 +655,52 @@ describe('PlaybackSessionService', () => {
 
     afterEach(() => jest.useRealTimers());
 
+    it('requests transfer data once per shared file and only exposes it to opted-in sessions', async () => {
+      const { service, downloads, health, start } = setupMonitor();
+      await start();
+      await service.checkHealth();
+      expect(downloads.getPlaybackHealth.mock.calls).toEqual([[1, 'movie.mkv', false]]);
+      await service.create(
+        'other',
+        { kind: 'movie', mediaId: 1 },
+        { quality: 'auto', allowHevc: false },
+        { showSourceStats: true }
+      );
+      const transfer = { downloadSpeed: 120, uploadSpeed: 42, peers: 3, seeders: 1, leechers: 2 };
+      Object.assign(health, { transfer });
+      await service.checkHealth();
+      expect(downloads.getPlaybackHealth.mock.calls).toHaveLength(2);
+      expect(downloads.getPlaybackHealth).toHaveBeenLastCalledWith(1, 'movie.mkv', true);
+      expect(service.livePlaybacks().map(row => row.transfer)).toEqual([undefined, transfer]);
+    });
+
+    it('measures first media bytes and continuous delivery per grant, including local playback', async () => {
+      const save = jest.fn(async (_rows: SourceJourney[]) => {});
+      const recorder = new SourceJourneyRecorder({ save, latestPreparations: async () => [] });
+      const { service, health, start, tick, deliver } = setupMonitor(recorder);
+      const first = (await start())!;
+      const second = (await start())!;
+      const send = service.noteStreamRequested(first.streamingKey)!;
+      service.noteStreamRequested(second.streamingKey);
+      deliver();
+      await tick(1000);
+      health.local = true;
+      send();
+      for (let i = 0; i < 9; i++) {
+        await tick(20000);
+        send();
+      }
+      await recorder.flush();
+      const rows = save.mock.calls.flatMap(([rows]) => rows);
+      const row = (id: string) =>
+        rows.filter(item => item.id === recorder.forPlayback(id)?.id).at(-1);
+      expect(row(first.playbackId)?.firstByteAt?.getTime()).toBe(101000);
+      expect(row(first.playbackId)?.status).toBe('proven');
+      expect(row(second.playbackId)?.firstByteAt).toBeNull();
+      expect(row(second.playbackId)?.status).toBe('playing');
+      await recorder.close();
+    });
+
     it('continues sampling other sessions after a health lookup fails', async () => {
       const { service, downloads, preparation, start } = setupMonitor();
       await start();
@@ -667,8 +716,8 @@ describe('PlaybackSessionService', () => {
       await service.checkHealth();
 
       expect(downloads.getPlaybackHealth.mock.calls).toEqual([
-        [1, 'movie.mkv'],
-        [3, 'movie.mkv'],
+        [1, 'movie.mkv', false],
+        [3, 'movie.mkv', false],
       ]);
     });
 
@@ -684,7 +733,7 @@ describe('PlaybackSessionService', () => {
 
       await tick(2_000);
 
-      expect(downloads.getPlaybackHealth.mock.calls).toEqual([[1, 'movie.mkv']]);
+      expect(downloads.getPlaybackHealth.mock.calls).toEqual([[1, 'movie.mkv', false]]);
       // Both starving viewers get their own backup.
       for (const session of [first, second])
         expect(downloads.warmSource).toHaveBeenCalledWith(

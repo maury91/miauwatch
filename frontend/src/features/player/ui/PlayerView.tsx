@@ -716,8 +716,8 @@ function PlayerScreen({
                 currentUser?.showSourceStats ? (
                   <>
                     <PeerCounts
-                      seeders={session.source.broadcasters}
-                      leechers={session.source.watchers}
+                      seeders={source.transfer?.seeders}
+                      leechers={source.transfer?.leechers}
                     />
                     {source.transfer && (
                       <span className={styles.transferRates}>

@@ -56,6 +56,11 @@ export const createPlaybackSessionRequestSchema = z
   .object({
     playable: playableRefSchema,
     preferences: playbackPreferencesSchema,
+    showSourceStats: z.boolean().optional(),
+    previousPlaybackId: z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .optional(),
     deferDownload: z.boolean().optional(),
     prebufferKey: z
       .string()
@@ -86,6 +91,8 @@ export const audioSourcesSearchSchema = z
 export interface CreatePlaybackSessionRequest {
   playable: PlayableRef;
   preferences: z.infer<typeof playbackPreferencesSchema>;
+  showSourceStats?: boolean;
+  previousPlaybackId?: string;
   deferDownload?: boolean;
   prebufferKey?: string;
   /** Sources this player already failed to play, so selection moves on to another one. */

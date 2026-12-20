@@ -22,6 +22,12 @@ export type SourceJourneyStatus =
 /** Whether a play used the source its preparation got ready (see `SourceJourney.preparation`). */
 export type SourceJourneyPreparation = 'hit' | 'miss' | 'none';
 
+export interface ProviderFacts
+  extends Omit<ProviderContributionDto, 'durationMs' | 'firstReleaseMs'> {
+  durations: number[];
+  firstReleases: number[];
+}
+
 export interface SourceJourneySummaryDto {
   id: string;
   kind: SourceJourneyKind;

@@ -256,6 +256,8 @@ export interface RealtimePlaybackPieces {
 }
 
 export interface RealtimePlaybackTransfer {
+  seeders?: number;
+  leechers?: number;
   downloadSpeed: number;
   uploadSpeed: number;
   peers: number;

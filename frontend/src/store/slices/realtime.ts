@@ -52,9 +52,13 @@ interface RealtimeState {
 }
 
 const isTransfer = (value: RealtimePlaybackTransfer) =>
-  [value.downloadSpeed, value.uploadSpeed, value.peers].every(
-    number => typeof number === 'number' && Number.isFinite(number) && number >= 0
-  );
+  [
+    value.downloadSpeed,
+    value.uploadSpeed,
+    value.peers,
+    value.seeders === undefined ? 0 : value.seeders,
+    value.leechers === undefined ? 0 : value.leechers,
+  ].every(number => typeof number === 'number' && Number.isFinite(number) && number >= 0);
 
 const initialState: RealtimeState = {
   ready: false,
@@ -180,6 +184,7 @@ export const realtimeSlice = createSlice({
       const { transfer } = action.payload;
       if (transfer && isTransfer(transfer))
         state.playbackTransfers[action.payload.playbackId] = transfer;
+      else delete state.playbackTransfers[action.payload.playbackId];
     },
     playbackStageReceived(state, action: PayloadAction<RealtimePlaybackStage>) {
       state.playbackStages[action.payload.playbackId] = action.payload.stage;

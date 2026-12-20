@@ -1,6 +1,7 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 import type {
+  ProviderFacts,
   SourceJourneyKind,
   SourceJourneyPreparation,
   SourceJourneyStatus,
@@ -94,6 +95,10 @@ export class SourceJourney {
 
   @Column({ type: 'varchar', length: 8, nullable: true })
   preparation: SourceJourneyPreparation | null;
+
+  /** Only provider IDs, counts and timings. No titles, release names or errors. */
+  @Column({ type: 'simple-json', nullable: true, select: false })
+  providerFacts?: ProviderFacts[] | null;
 
   /** The OpenTelemetry trace of the request that started it, when tracing is on. */
   @Column({ type: 'varchar', length: 32, nullable: true })

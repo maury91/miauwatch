@@ -155,6 +155,33 @@ it('opens the breaker after three failures and persists cooldown', async () => {
   });
   db.close();
 });
+it('keeps provider outcomes independent of failed history writes', async () => {
+  let offline = false;
+  const { client, admin, db } = setup(url => {
+    if (url.host === 'api.nordvpn.com') return Response.json({ protected: false });
+    if (offline) throw new Error('fixture offline');
+    return Response.json({ torrents: [], torrents_count: 0 });
+  });
+  useProviders(db, [{ id: 'tvapi', yaml: tvApi('tvapi', 'tv'), priority: 10 }]);
+  await ready(admin);
+  db.exec(
+    "CREATE TRIGGER reject_history BEFORE INSERT ON provider_search_hour BEGIN SELECT RAISE(FAIL, 'history unavailable'); END"
+  );
+  expect((await collect(client.search(request))).at(-1)).toMatchObject({
+    providersSearched: ['test-tvapi'],
+    providersFailed: [],
+  });
+  offline = true;
+  expect(
+    (await collect(client.search({ ...request, media: { ...request.media, imdbId: 'tt2' } }))).at(
+      -1
+    )
+  ).toMatchObject({
+    providersFailed: ['test-tvapi'],
+    providers: { 'test-tvapi': { error: 'fixture offline' } },
+  });
+  db.close();
+});
 it('records each search that reaches a provider by hour, keeps 30 days and reports them', async () => {
   let time = Date.UTC(2026, 11, 1, 10, 30);
   let offline = false;

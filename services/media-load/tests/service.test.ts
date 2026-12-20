@@ -431,6 +431,28 @@ describe('media-load service', () => {
     expect(await runtime.running.storage.getStorageBySource(2)).toMatchObject({ location });
   });
 
+  it('adds only the requested source’s connected peer counts and rates to opted-in health checks', async () => {
+    const { client, apply, runtime } = await setup();
+    await apply({}, { importStorage: false });
+    await client.importStorage({ items: [imported(1)] });
+    await client.completeImport();
+    const sample = {
+      peers: 5,
+      seeders: 3,
+      leechers: 2,
+      downloadSpeed: 120,
+      uploadSpeed: 30,
+      httpDownloadSpeed: 0,
+    };
+    const live = jest.spyOn(runtime.running.transfers, 'liveFor').mockReturnValue(sample);
+    expect((await client.playbackHealth({ sourceId: 1 }))?.transfer).toBeUndefined();
+    expect(live).not.toHaveBeenCalled();
+    expect(
+      (await client.playbackHealth({ sourceId: 1, includeTransfer: true }))?.transfer
+    ).toMatchObject(sample);
+    expect(live).toHaveBeenCalledWith(1);
+  });
+
   it('imports stored sources once, keeping their files and non-playback claims', async () => {
     const { client, apply } = await setup();
     await apply({}, { importStorage: false });

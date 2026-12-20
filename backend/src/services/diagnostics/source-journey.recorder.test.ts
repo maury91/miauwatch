@@ -60,12 +60,39 @@ describe('SourceJourneyRecorder', () => {
     const first = recorder.beginPlay('user-1', movie)!;
     first.sessionCreated('playback-1', 7);
     first.sessionEnded('playback-1');
-    const second = recorder.beginPlay('user-1', movie)!;
+    expect(recorder.beginPlay('user-1', movie)!.id).not.toBe(first.id);
+    expect(recorder.beginPlay('user-2', movie, 'playback-1')!.id).not.toBe(first.id);
+    expect(recorder.beginPlay('user-1', movie, 'playback-1', 'other-session')!.id).not.toBe(
+      first.id
+    );
+    const second = recorder.beginPlay('user-1', movie, 'playback-1')!;
     second.sessionCreated('playback-2', 9);
 
     expect(second.id).toBe(first.id);
     expect(recorder.beginPlay('user-2', movie)!.id).not.toBe(first.id);
     expect(recorder.forPlayback('playback-2')?.id).toBe(first.id);
+  });
+
+  it('keeps journey success without crediting a replacement source or letting a late proof change the final source', async () => {
+    const { recorder, journeys } = setup();
+    const first = recorder.beginPlay('user', movie)!;
+    first.sessionCreated('a', 1);
+    first.proven(1);
+    first.sessionEnded('a');
+    const next = recorder.beginPlay('user', movie, 'a')!;
+    next.event('selection', { sourceId: 2, data: { pickedProvider: 'second', candidates: [] } });
+    next.sessionCreated('b', 2);
+    first.proven(1);
+    await recorder.flush();
+    expect(journeys.get(first.id)).toMatchObject({
+      status: 'proven',
+      finalSourceId: 2,
+      providerFacts: [{ provider: 'second', played: 1, proven: 0 }],
+    });
+    next.proven(2);
+    await recorder.flush();
+    expect(journeys.get(first.id)?.providerFacts?.[0]?.proven).toBe(1);
+    await recorder.close();
   });
 
   it('ends a journey that made no session as failed, and starts afresh after it', async () => {

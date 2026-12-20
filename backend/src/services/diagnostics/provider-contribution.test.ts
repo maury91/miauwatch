@@ -1,7 +1,7 @@
 import type { SourceJourneyEvent } from '@entities/source-journey.entity';
 import type { SourceJourneyStats } from '@repositories/source-journey.repository';
 
-import { providerContribution } from './provider-contribution';
+import { providerContribution, providerFacts } from './provider-contribution';
 
 const percentiles = (values: number[]) => ({
   count: values.length,
@@ -68,9 +68,16 @@ describe('providerContribution', () => {
       step('j1', 4, 'selection', { candidates: [{ id: 8, provider: 'tpb' }] }, 8),
       step('j2', 1, 'selection', { candidates: [{ id: 7, provider: 'yts' }] }, 7),
     ];
+    const journeys = [play('j1', { finalSourceId: 8 }), play('j2', { provenAt: null })];
     const result = providerContribution(
-      [play('j1', { finalSourceId: 8 }), play('j2', { provenAt: null })],
-      steps,
+      journeys.map(row => ({
+        ...row,
+        providerFacts: providerFacts(
+          row,
+          steps.filter(step => step.journeyId === row.id),
+          new Set([8])
+        ),
+      })),
       percentiles
     );
     const by = Object.fromEntries(result.map(entry => [entry.provider, entry]));
@@ -94,8 +101,9 @@ describe('providerContribution', () => {
   });
 
   it('counts searches from a sources service without per-provider timing', () => {
-    const [entry] = providerContribution(
-      [],
+    const row = play('j1');
+    row.providerFacts = providerFacts(
+      row,
       [
         step('j1', 1, 'search', {
           providers: {},
@@ -104,8 +112,9 @@ describe('providerContribution', () => {
           providersSkipped: ['yts'],
         }),
       ],
-      percentiles
+      new Set()
     );
+    const [entry] = providerContribution([row], percentiles);
     expect(entry).toMatchObject({ provider: 'yts', searches: 1, skipped: 1 });
     expect(entry!.durationMs.count).toBe(0);
   });

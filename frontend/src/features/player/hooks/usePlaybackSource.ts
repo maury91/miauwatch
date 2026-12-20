@@ -163,6 +163,7 @@ export function usePlaybackSource({
   );
   const [status, setStatus] = useState<PlaybackStatus>('checking');
   const [attempt, setAttempt] = useState(0);
+  const previous = useRef<{ key: string; playbackId: string } | null>(null);
   const requestId = useRef(0);
   const sessionInFlight = useRef<{
     key: string;
@@ -425,6 +426,7 @@ export function usePlaybackSource({
     directFailedWhilePending.current = null;
     sessionSubtitleKey.current = null;
     const sessionKey = JSON.stringify([playable, attempt]);
+    if (previous.current?.key !== playableKey) previous.current = null;
     if (sessionInFlight.current?.key !== sessionKey) {
       resetSessionRequest();
       dispatch(realtimeActions.sourceAttemptCleared(playable));
@@ -447,6 +449,7 @@ export function usePlaybackSource({
         key: sessionKey,
         promise: createSession({
           playable,
+          ...(previous.current ? { previousPlaybackId: previous.current.playbackId } : {}),
           ...(avoidSourceIds.length ? { avoidSourceIds } : {}),
           ...(chosen ? { sourceId: chosen.sourceId } : reload ? { sourceId: reload.sourceId } : {}),
           preferences: playbackPreferences(
@@ -458,6 +461,7 @@ export function usePlaybackSource({
     void sessionInFlight.current.promise
       .then(result => {
         if (currentRequest !== requestId.current) return;
+        previous.current = { key: playableKey, playbackId: result.playbackId };
         const failed = failedSources.current;
         if (failed.key === JSON.stringify(playable) && failed.ids.has(result.source.id)) {
           // Nothing new to try: the only sources left already failed here.
@@ -525,7 +529,16 @@ export function usePlaybackSource({
         }
       });
     };
-  }, [attempt, avplay, canRequest, createSession, playable, resetSessionRequest, dispatch]);
+  }, [
+    attempt,
+    avplay,
+    canRequest,
+    createSession,
+    playable,
+    playableKey,
+    resetSessionRequest,
+    dispatch,
+  ]);
 
   return {
     session: session ?? (holdsThisTitle ? heldSession : null),

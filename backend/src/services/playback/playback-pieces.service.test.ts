@@ -18,10 +18,6 @@ const LAYOUT = {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 const setupTest = (snapshots: StorageBitfield[] = []) => {
-  const transfers = new Map<
-    number,
-    { downloadSpeed: number; uploadSpeed: number; peers: number }
-  >();
   const playbacks: LivePlayback[] = [];
   let piecesListener: ((update: PiecesUpdate) => void) | undefined;
   let resync: (() => void) | undefined;
@@ -35,12 +31,6 @@ const setupTest = (snapshots: StorageBitfield[] = []) => {
       snapshots.filter(snapshot => sourceIds.includes(snapshot.sourceId))
     ),
     resolveLayout: jest.fn(async () => LAYOUT),
-    getInventory: jest.fn(async () => ({
-      items: [...transfers].map(([sourceId, transfer]) => ({
-        sourceId,
-        transfer: { ...transfer, totalDownloaded: 0, totalUploaded: 0 },
-      })),
-    })) as unknown as jest.Mock,
   };
   const sources = {
     findById: jest.fn(async (id: number) => ({ id }) as ContentSource),
@@ -67,7 +57,6 @@ const setupTest = (snapshots: StorageBitfield[] = []) => {
     settle,
     pieces: (update: PiecesUpdate) => piecesListener!(update),
     resync: () => resync!(),
-    transfers,
   };
 };
 
@@ -83,32 +72,34 @@ describe('PlaybackPiecesService', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('sends the played source’s speeds with its ranges, and again when they change', async () => {
-    const { service, playbacks, sent, settle, transfers } = setupTest([
+    const { service, playbacks, sent, settle } = setupTest([
       { sourceId: 7, totalPieces: 10, bitfield: Buffer.from([0b01110000, 0]).toString('base64') },
     ]);
-    transfers.set(7, { downloadSpeed: 2_000_000, uploadSpeed: 50_000, peers: 12 });
-    transfers.set(8, { downloadSpeed: 1, uploadSpeed: 1, peers: 1 });
-    playbacks.push(PLAYBACK);
+    const transfer = {
+      downloadSpeed: 2_000_000,
+      uploadSpeed: 50_000,
+      peers: 12,
+      seeders: 8,
+      leechers: 4,
+    };
+    playbacks.push({ ...PLAYBACK, transfer });
     await settle();
     expect(sent.at(-1)).toEqual({
       userId: 'u1',
       sessionId: 's1',
       playbackId: 'p1',
       ranges: [[0, 334]],
-      transfer: { downloadSpeed: 2_000_000, uploadSpeed: 50_000, peers: 12 },
+      transfer,
     });
     const count = sent.length;
-    // Read every third tick; unchanged speeds send nothing
-    for (let tick = 0; tick < 3; tick++) service.tick();
-    await flush();
     service.tick();
     expect(sent).toHaveLength(count);
-
-    transfers.set(7, { downloadSpeed: 500_000, uploadSpeed: 0, peers: 3 });
-    for (let tick = 0; tick < 3; tick++) service.tick();
-    await flush();
+    playbacks[0]!.transfer = { ...transfer, seeders: 9, leechers: 3 };
     service.tick();
-    expect(sent.at(-1)?.transfer).toEqual({ downloadSpeed: 500_000, uploadSpeed: 0, peers: 3 });
+    expect(sent.at(-1)?.transfer).toMatchObject({ seeders: 9, leechers: 3 });
+    playbacks[0]!.transfer = { ...transfer, downloadSpeed: 500_000 };
+    service.tick();
+    expect(sent.at(-1)?.transfer?.downloadSpeed).toBe(500_000);
     expect(sent.at(-1)?.ranges).toEqual([[0, 334]]);
   });
 

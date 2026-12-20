@@ -16,6 +16,8 @@ import type {
   SourceJourneyRepository,
 } from '@repositories/source-journey.repository';
 
+import { providerFacts } from './provider-contribution';
+
 /** Journeys are written in batches this often; nothing on the playback path waits on a write. */
 const FLUSH_MS = 2_000;
 /** A Watch this soon after the last step of the viewer's journey for the title continues it. */
@@ -94,6 +96,8 @@ export interface JourneySpan {
 interface ActiveJourney {
   row: SourceJourney;
   viewerKey: string | null;
+  sessionId?: string;
+  provenSources: Set<number>;
   seq: number;
   events: Map<number, SourceJourneyEvent>;
   dirty: boolean;
@@ -106,6 +110,8 @@ interface ActiveJourney {
 }
 
 export interface BeginOptions {
+  previousPlaybackId?: string;
+  sessionId?: string;
   /** Keep the journey out of the database this long (or until it ends), so it can be discarded. */
   holdMs?: number;
 }
@@ -195,12 +201,7 @@ export class SourceJourneyHandle {
   }
 
   proven(sourceId: number): void {
-    this.recorder.patch(this.id, journey => {
-      journey.provenAt ??= new Date();
-      journey.status = 'proven';
-      journey.finalSourceId = sourceId;
-      journey.outcomeReason = null;
-    });
+    this.recorder.proven(this.id, sourceId);
   }
 
   /** No session could be made; ends the journey unless a session of it still plays. */
@@ -244,7 +245,7 @@ export function withJourney<T>(journey: SourceJourneyHandle | undefined, fn: () 
  */
 export class SourceJourneyRecorder {
   private readonly active = new Map<string, ActiveJourney>();
-  /** The journey each viewer (user and title) is on, for a recreated session to continue. */
+  /** Preparations by viewer/title, plays by the last playback ID supplied on a restart. */
   private readonly byViewer = new Map<string, string>();
   private readonly byPlayback = new Map<string, string>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -263,8 +264,13 @@ export class SourceJourneyRecorder {
    * The journey of a viewer pressing Watch: a new one, or theirs for the title when it is still
    * under way (a session recreated on another source continues the journey that needed it).
    */
-  beginPlay(userId: string, playable: MediaIntentRef): SourceJourneyHandle | undefined {
-    return this.begin('play', playable, userId);
+  beginPlay(
+    userId: string,
+    playable: MediaIntentRef,
+    previousPlaybackId?: string,
+    sessionId?: string
+  ): SourceJourneyHandle | undefined {
+    return this.begin('play', playable, userId, { previousPlaybackId, sessionId });
   }
 
   begin(
@@ -281,12 +287,22 @@ export class SourceJourneyRecorder {
     }
     if (!collecting) return undefined;
     const playableKey = playableJourneyKey(playable);
-    const viewerKey = userId ? `${kind}|${userId}|${playableKey}` : null;
+    const viewerKey =
+      kind === 'play'
+        ? options.previousPlaybackId
+          ? 'play|' + options.previousPlaybackId
+          : null
+        : userId
+          ? `${kind}|${userId}|${playableKey}`
+          : null;
     const now = Date.now();
     const existingId = viewerKey ? this.byViewer.get(viewerKey) : undefined;
     const existing = existingId ? this.active.get(existingId) : undefined;
     if (
       existing &&
+      existing.row.userId === userId &&
+      existing.row.playable === playableKey &&
+      existing.sessionId === options.sessionId &&
       !existing.row.endedAt &&
       (existing.liveSessions.size > 0 || now - existing.row.lastActivityAt.getTime() < CONTINUE_MS)
     )
@@ -317,7 +333,9 @@ export class SourceJourneyRecorder {
     } satisfies SourceJourney;
     this.active.set(id, {
       row,
-      viewerKey,
+      viewerKey: kind === 'play' ? null : viewerKey,
+      sessionId: options.sessionId,
+      provenSources: new Set(),
       seq: 0,
       events: new Map(),
       dirty: true,
@@ -327,7 +345,7 @@ export class SourceJourneyRecorder {
       holdUntil: now + (options.holdMs ?? 0),
       written: false,
     });
-    if (viewerKey) this.byViewer.set(viewerKey, id);
+    if (kind !== 'play' && viewerKey) this.byViewer.set(viewerKey, id);
     this.schedule();
     return new SourceJourneyHandle(this, id);
   }
@@ -402,6 +420,9 @@ export class SourceJourneyRecorder {
   sessionCreated(journeyId: string, playbackId: string, sourceId: number): void {
     const journey = this.active.get(journeyId);
     if (!journey) return;
+    if (journey.viewerKey) this.byViewer.delete(journey.viewerKey);
+    journey.viewerKey = 'play|' + playbackId;
+    this.byViewer.set(journey.viewerKey, journeyId);
     journey.liveSessions.add(playbackId);
     this.byPlayback.set(playbackId, journeyId);
     journey.row.sessions += 1;
@@ -418,6 +439,16 @@ export class SourceJourneyRecorder {
       void this.linkPreparation(journey, sourceId).catch(error =>
         logger.debug('SourceJourneyRecorder', 'Could not link a preparation', error)
       );
+  }
+
+  proven(journeyId: string, sourceId: number): void {
+    const journey = this.active.get(journeyId);
+    if (!journey) return;
+    journey.provenSources.add(sourceId);
+    journey.row.provenAt ??= new Date();
+    journey.row.status = 'proven';
+    journey.row.outcomeReason = null;
+    this.touch(journey);
   }
 
   sessionEnded(journeyId: string, playbackId: string): void {
@@ -550,7 +581,11 @@ export class SourceJourneyRecorder {
       if (!journey.dirty && !journey.dirtyEvents.size) continue;
       if (!journey.row.endedAt && now < journey.holdUntil) continue;
       journey.written = true;
-      if (journey.dirty) journeys.push({ ...journey.row });
+      if (journey.dirty)
+        journeys.push({
+          ...journey.row,
+          providerFacts: providerFacts(journey.row, journey.events.values(), journey.provenSources),
+        });
       for (const seq of journey.dirtyEvents) {
         const event = journey.events.get(seq);
         if (event) events.push({ ...event });

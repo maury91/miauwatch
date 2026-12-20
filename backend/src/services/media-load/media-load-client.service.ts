@@ -352,9 +352,17 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     );
   }
 
-  getPlaybackHealth(sourceId: number, filePath?: string): Promise<PlaybackHealth | null> {
+  getPlaybackHealth(
+    sourceId: number,
+    filePath?: string,
+    includeTransfer = false
+  ): Promise<PlaybackHealth | null> {
     return this.engine(() =>
-      this.client.playbackHealth({ sourceId, ...(filePath !== undefined ? { filePath } : {}) })
+      this.client.playbackHealth({
+        sourceId,
+        ...(includeTransfer ? { includeTransfer } : {}),
+        ...(filePath !== undefined ? { filePath } : {}),
+      })
     );
   }
 

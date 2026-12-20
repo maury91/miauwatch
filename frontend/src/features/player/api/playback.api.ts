@@ -10,7 +10,7 @@ import { authenticatedRequest } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
 import { builtForTizen } from '@shared/config/constants';
 import { t } from '@shared/i18n';
-import { selectCurrentSessionId } from '@store/slices/auth';
+import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import type { RootState } from '@store/store';
 
 import { getAvplay } from '../lib/avplay-media';
@@ -26,6 +26,7 @@ export type PlaybackPreferences =
 export interface CreatePlaybackSessionRequest {
   playable: PlayableRef;
   preferences: PlaybackPreferences;
+  previousPlaybackId?: string;
   deferDownload?: boolean;
   /** Sources this browser failed to play, so the backend picks another one. */
   avoidSourceIds?: number[];
@@ -124,20 +125,28 @@ export const playbackApi = createApi({
       },
     }),
     createSession: builder.mutation<CreatePlaybackSessionResponse, CreatePlaybackSessionRequest>({
-      async queryFn({ playable, preferences, deferDownload, avoidSourceIds, sourceId }, api) {
-        const session = selectCurrentSessionId(api.getState() as RootState);
-        const headers: Record<string, string> = session ? { 'X-Session-Id': session } : {};
+      async queryFn(
+        { playable, preferences, previousPlaybackId, deferDownload, avoidSourceIds, sourceId },
+        api
+      ) {
+        const state = api.getState() as Parameters<typeof selectCurrentUser>[0];
+        const session = selectCurrentSessionId(state);
+        const showSourceStats = selectCurrentUser(state)?.showSourceStats;
         const key =
           session && !deferDownload && !sourceId && !avoidSourceIds?.length
             ? prebufferKey(session, playable, preferences.audioLanguage)
             : undefined;
-        return authenticatedRequest<CreatePlaybackSessionResponse>({
-          requestFn: () =>
+        return request<CreatePlaybackSessionResponse>(
+          api,
+          t('api.failedToStartPlayback'),
+          headers =>
             backendClient.api.playback.sessions.$post(
               {
                 json: {
                   playable,
                   preferences,
+                  ...(showSourceStats ? { showSourceStats } : {}),
+                  ...(previousPlaybackId ? { previousPlaybackId } : {}),
                   ...(key ? { prebufferKey: key } : {}),
                   ...(deferDownload ? { deferDownload } : {}),
                   // Sources this browser failed to play, so the backend picks another one.
@@ -146,16 +155,8 @@ export const playbackApi = createApi({
                 },
               },
               { headers }
-            ),
-          session,
-          errorContext: t('api.failedToStartPlayback'),
-          onInvalidSession: () => {
-            api.dispatch({ type: 'auth/clearAuth' });
-            api.dispatch(
-              authApi.endpoints.listSessions.initiate(undefined, { forceRefetch: true })
-            );
-          },
-        });
+            )
+        );
       },
     }),
   }),

@@ -34,6 +34,7 @@ export type SourceJourneyStats = Pick<
   | 'outcomeReason'
   | 'preparation'
   | 'provenAt'
+  | 'providerFacts'
   | 'sessionAt'
   | 'sessions'
   | 'sourcesActivated'
@@ -101,6 +102,7 @@ export class SourceJourneyRepository {
         streamOpenedAt: true,
         firstByteAt: true,
         provenAt: true,
+        providerFacts: true,
         sessions: true,
         sourcesActivated: true,
         finalSourceId: true,
@@ -135,21 +137,6 @@ export class SourceJourneyRepository {
       )
     );
     return found.filter(row => row !== null);
-  }
-
-  /**
-   * The steps that tell which provider a source came from and how it fared (searches,
-   * selections, failovers), for journeys started since: the newest `limit`, decrypted.
-   */
-  async providerSteps(since: Date, limit: number): Promise<SourceJourneyEvent[]> {
-    return this.events
-      .createQueryBuilder('event')
-      .innerJoin(SourceJourney, 'journey', 'journey.id = event.journeyId')
-      .where('journey.startedAt >= :since', { since })
-      .andWhere('event.type IN (:...types)', { types: ['failover', 'search', 'selection'] })
-      .orderBy('event.startedAt', 'DESC')
-      .take(limit)
-      .getMany();
   }
 
   /** How often each step type ended for each reason, for journeys started since. */

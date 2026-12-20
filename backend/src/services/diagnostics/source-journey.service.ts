@@ -15,9 +15,6 @@ import type { UserRepository } from '@repositories/user.repository';
 
 import { providerContribution } from './provider-contribution';
 
-/** Steps decrypted for the provider breakdown at most: the newest are kept. */
-const PROVIDER_STEPS_LIMIT = 20_000;
-
 const elapsed = (from: Date, to: Date | null) => (to ? to.getTime() - from.getTime() : null);
 
 function percentiles(values: number[]): Percentiles {
@@ -42,7 +39,7 @@ export class SourceJourneyService {
   constructor(
     private readonly journeys: Pick<
       SourceJourneyRepository,
-      'find' | 'forPlayable' | 'list' | 'providerSteps' | 'reasonCounts' | 'statsSince'
+      'find' | 'forPlayable' | 'list' | 'reasonCounts' | 'statsSince'
     >,
     private readonly users: Pick<UserRepository, 'findById'>,
     /** The COLLECT_DIAGNOSTICS setting, reported with the summary. */
@@ -80,10 +77,9 @@ export class SourceJourneyService {
   }
 
   async stats(since: Date): Promise<SourceJourneyStatsDto> {
-    const [rows, reasons, providerSteps] = await Promise.all([
+    const [rows, reasons] = await Promise.all([
       this.journeys.statsSince(since),
       this.journeys.reasonCounts(since),
-      this.journeys.providerSteps(since, PROVIDER_STEPS_LIMIT),
     ]);
     const plays = rows.filter(row => row.kind === 'play');
     const byStatus: Record<string, number> = {};
@@ -126,7 +122,7 @@ export class SourceJourneyService {
       preparations: [...preparations.values()].sort(
         (left, right) => left.kind.localeCompare(right.kind) || right.count - left.count
       ),
-      providers: providerContribution(rows, providerSteps, percentiles),
+      providers: providerContribution(rows, percentiles),
       reasons: reasons.sort((left, right) => right.count - left.count),
     };
   }

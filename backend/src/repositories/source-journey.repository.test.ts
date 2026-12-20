@@ -5,7 +5,9 @@ import { DataSource } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { ENTITIES } from '@database/entities';
+import { AddJourneyProviderFacts1797984000000 } from '@database/schema-migrations/AddJourneyProviderFacts1797984000000';
 import type { SourceJourney, SourceJourneyEvent } from '@entities/source-journey.entity';
+import { SourceJourneyService } from '@services/diagnostics/source-journey.service';
 import { EncryptionService } from '@services/encryption/encryption.service';
 import { EncryptedColumns } from '@utils/encrypted-column.util';
 
@@ -140,6 +142,37 @@ describe('SourceJourneyRepository', () => {
     await dataSource.destroy();
   });
 
+  it('backfills provider facts, reads them without decrypting steps, and replaces them on a later flush', async () => {
+    const { dataSource, journeys } = await setupTest();
+    const row = journey(new Date());
+    const steps = [
+      event(row, 1, {
+        data: JSON.stringify({
+          candidates: [{ id: 7, provider: 'one', title: 'private release' }],
+        }),
+      }),
+      event(row, 2, { type: 'proven', sourceId: 6 }),
+    ];
+    await journeys.save([row], steps);
+    const runner = dataSource.createQueryRunner();
+    const migration = new AddJourneyProviderFacts1797984000000();
+    await migration.down(runner);
+    await migration.up(runner);
+    await runner.release();
+    const since = new Date(0);
+    const [stats] = await journeys.statsSince(since);
+    expect(stats?.providerFacts).toMatchObject([{ provider: 'one', played: 1, proven: 0 }]);
+    expect(JSON.stringify(stats)).not.toContain('private release');
+    await dataSource.query("UPDATE source_journey_event SET d = 'unreadable'");
+    const service = new SourceJourneyService(journeys, { findById: jest.fn() });
+    expect((await service.stats(since)).providers).toMatchObject([
+      { provider: 'one', played: 1, proven: 0 },
+    ]);
+    await journeys.save([{ ...row, providerFacts: [] }], []);
+    expect((await service.stats(since)).providers).toEqual([]);
+    await dataSource.destroy();
+  });
+
   it('counts reasons and deletes journeys past retention with their steps', async () => {
     const { dataSource, journeys } = await setupTest();
     const old = journey(new Date(Date.now() - 40 * 24 * 60 * 60 * 1000));
@@ -162,21 +195,6 @@ describe('SourceJourneyRepository', () => {
       { type: 'selection', reason: 'rank', count: 1 },
     ]);
     expect(await journeys.statsSince(since)).toHaveLength(1);
-    // Searches, selections and failovers of recent journeys, newest first
-    expect(
-      (await journeys.providerSteps(since, 10)).map(step => [step.journeyId, step.type])
-    ).toEqual(
-      expect.arrayContaining([
-        [recent.id, 'selection'],
-        [recent.id, 'failover'],
-      ])
-    );
-    expect(await journeys.providerSteps(since, 1)).toHaveLength(1);
-    // Their details come back decrypted
-    expect(
-      (await journeys.providerSteps(since, 10)).find(step => step.type === 'selection')!.data
-    ).toBe(JSON.stringify({ candidates: [] }));
-
     expect(
       await journeys.deleteStartedBefore(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))
     ).toBe(1);

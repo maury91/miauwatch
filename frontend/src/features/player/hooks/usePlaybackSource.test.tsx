@@ -217,7 +217,7 @@ describe('usePlaybackSource', () => {
     act(() => result.current.handleMediaError());
     await waitFor(() => expect(result.current.session?.source.id).toBe(2));
     expect(createSession).toHaveBeenLastCalledWith(
-      expect.objectContaining({ avoidSourceIds: [1] })
+      expect.objectContaining({ avoidSourceIds: [1], previousPlaybackId: 'playback-1' })
     );
 
     act(() => result.current.handleMediaError());

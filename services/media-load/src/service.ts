@@ -221,10 +221,16 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
       engineCall(ctx, async () =>
         engine().downloads.prepareSubtitleFiles(await runtime.target(target), paths)
       ),
-    playbackHealth: async ({ sourceId, filePath }) => {
+    playbackHealth: async ({ sourceId, filePath, includeTransfer }) => {
       const health = await engine().downloads.getPlaybackHealth(sourceId, filePath);
       // The same view of the connection as the engine's fence.
-      return health && { ...health, networkProtected: vpn.state !== 'unprotected' };
+      return (
+        health && {
+          ...health,
+          networkProtected: vpn.state !== 'unprotected',
+          ...(includeTransfer ? { transfer: engine().transfers.liveFor(sourceId) } : {}),
+        }
+      );
     },
     releaseClaims: ({ sourceId, ownerKey, kind }) =>
       engine().downloads.releaseClaims(sourceId, ownerKey, kind),

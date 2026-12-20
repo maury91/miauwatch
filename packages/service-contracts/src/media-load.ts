@@ -101,6 +101,11 @@ export interface EncryptedStorageLayout {
 
 /** A source's state as its viewers experience it, for judging the swarm. */
 export interface PlaybackHealth {
+  /** Five-second connected peer counts and rates for players requesting live details. */
+  transfer?: Pick<
+    TransferState,
+    'downloadSpeed' | 'uploadSpeed' | 'peers' | 'seeders' | 'leechers'
+  >;
   streaming: boolean;
   local: boolean;
   hasMetadata: boolean;
@@ -441,7 +446,10 @@ export const mediaLoad = contract('media-load', '1.5', {
   mediaFiles: call<{ target: TargetRef }, EncryptedStorageLayout, MediaLoadError>(),
   /** Download subtitle sidecars beside a target, kept as long as the target. */
   prepareSubtitleFiles: call<{ target: TargetRef; paths: string[] }, void, MediaLoadError>(),
-  playbackHealth: call<SourceInput & { filePath?: string }, PlaybackHealth | null>(),
+  playbackHealth: call<
+    SourceInput & { filePath?: string; includeTransfer?: boolean },
+    PlaybackHealth | null
+  >(),
   releaseClaims: call<SourceInput & { ownerKey: string; kind?: ClaimKind }, void>(),
 
   warmSource: call<
