@@ -1,8 +1,9 @@
 import type { TransferState } from '@miauwatch/service-contracts';
-import type { Torrent, Wire } from 'webtorrent';
 
 import { logger } from '../lib/logger';
 import type { TransferRepository, TransferWindow } from '../storage/transfer.repository';
+import { HttpTorrent } from './download/http-torrent';
+import type { Download } from './download/types';
 
 type Live = Required<
   Pick<
@@ -31,6 +32,8 @@ const IDLE: Live = {
   leechers: 0,
 };
 
+type Wire = NonNullable<Download['wires']>[number];
+
 /** A web seed is a torrent's HTTP source (BEP 19): its bytes are a direct HTTP download. */
 const isWebSeed = (wire: Wire) => wire.type === 'webSeed';
 
@@ -51,10 +54,10 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
  */
 export class TransferStats {
   /** Byte counters of each torrent at the end of the previous window (they start at 0). */
-  private readonly counters = new WeakMap<Torrent, { received: number; uploaded: number }>();
+  private readonly counters = new WeakMap<Download, { received: number; uploaded: number }>();
   /** Bytes each web seed had downloaded at the end of the previous window. */
   private readonly webSeedCounters = new WeakMap<Wire, number>();
-  private peerCounts = new Map<Torrent, PeerCount>();
+  private peerCounts = new Map<Download, PeerCount>();
   private live = new Map<number, Live>();
   private ticks = 0;
   private windowStart: number;
@@ -66,7 +69,7 @@ export class TransferStats {
   private readonly historyRetentionMs: number;
 
   constructor(
-    private readonly client: { torrents: Torrent[] },
+    private readonly client: { torrents: Download[] },
     private readonly repository: TransferRepository,
     options: TransferStatsOptions = {}
   ) {
@@ -127,7 +130,10 @@ export class TransferStats {
       if (!storage) continue;
       const downloaded = Math.max(0, current.received - previous.received);
       const uploaded = Math.max(0, current.uploaded - previous.uploaded);
-      const httpDownloaded = Math.min(downloaded, this.webSeedBytes(torrent));
+      const httpDownloaded =
+        torrent instanceof HttpTorrent
+          ? downloaded
+          : Math.min(downloaded, this.webSeedBytes(torrent));
       const peers = peerCounts.get(torrent);
       const sample: Live = {
         downloadSpeed: Math.round(downloaded / seconds),
@@ -160,7 +166,7 @@ export class TransferStats {
    * What the torrent's web seeds downloaded since the previous window. A web seed's counter
    * starts at 0 when it connects; one that disconnected mid-window loses its last bytes.
    */
-  private webSeedBytes(torrent: Torrent): number {
+  private webSeedBytes(torrent: Download): number {
     let bytes = 0;
     for (const wire of torrent.wires ?? []) {
       if (!isWebSeed(wire)) continue;

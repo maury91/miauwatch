@@ -44,7 +44,11 @@ const setupTest = (authenticated = true) => {
     if (authenticated)
       c.set('sessionInfo', {
         sessionId: 'session-1',
-        user: { id: USER_ID, email: storedUser.email, role: UserRole.USER },
+        user: {
+          id: USER_ID,
+          email: storedUser.email,
+          role: UserRole.USER,
+        },
       });
     await next();
   });

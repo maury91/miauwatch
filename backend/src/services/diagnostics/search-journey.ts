@@ -49,7 +49,7 @@ export async function* recordSearch(
           providersSkipped: summary.providersSkipped,
           complete: summary.complete,
           ...(summary.category ? { category: summary.category } : {}),
-          // Each provider's outcome and timing, from a sources service of contract 1.8 or later
+          // Each provider's outcome and timing, from a sources service of contract 1.10 or later
           ...(summary.providers ? { providerTimings: summary.providers } : {}),
         }
       : {}),

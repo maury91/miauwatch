@@ -73,6 +73,8 @@ export interface AudioHuntRequest {
   preferences: PlaybackPreferences & { audioLanguage: string };
   /** Sources not to inspect (the one already playing). */
   exclude?: readonly number[];
+  /** Only sources this accepts may be hunted (the server's allowed transports, when set). */
+  acceptSource?: (source: ContentSource) => boolean;
   /** A prepared episode gets the first probe. */
   preparedSourceId?: number;
   /** Remove storage created solely to inspect losing candidates. */
@@ -211,6 +213,7 @@ export class AudioHuntService {
       playable,
       preferences,
       exclude = [],
+      acceptSource,
       budget,
       preparedSourceId,
       discardRejected,
@@ -284,7 +287,8 @@ export class AudioHuntService {
           preferences,
           taken,
           stop.signal,
-          preparedSourceId
+          preparedSourceId,
+          acceptSource
         );
         return candidate && { ...candidate, order: taken.size - 1 };
       });
@@ -428,7 +432,8 @@ export class AudioHuntService {
     preferences: PlaybackPreferences & { audioLanguage: string },
     taken: Set<number>,
     signal: AbortSignal,
-    preparedSourceId?: number
+    preparedSourceId?: number,
+    acceptSource?: (source: ContentSource) => boolean
   ): Promise<
     | { noRoom: true }
     | { source: ContentSource; target: PlaybackTarget | null; unresolved: boolean }
@@ -438,6 +443,7 @@ export class AudioHuntService {
       through: 'warm',
       resolveOnly: true,
       avoidSourceIds: [...taken],
+      ...(acceptSource ? { acceptSource } : {}),
       ...(preparedSourceId !== undefined && !taken.size ? { sourceId: preparedSourceId } : {}),
       preferences,
       workClass: 'background',

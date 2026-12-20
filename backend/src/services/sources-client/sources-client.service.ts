@@ -2,6 +2,7 @@ import {
   type CardigannCatalog,
   type CardigannCatalogQuery,
   type CardigannSyncStatus,
+  type HttpLink,
   type ProviderSearchHour,
   type ProviderView,
   type RepositoryView,
@@ -25,8 +26,29 @@ export class SourcesClientService extends RemoteService<typeof sources> {
     });
   }
 
+  /**
+   * A transport search accepts http sources only for the http transport, never for torrent.
+   * Without a transport (background searches) every search accepts them: the backend resolves
+   * their links and stores no URL.
+   */
   search(request: SourceSearchRequest, signal?: AbortSignal): AsyncIterable<SourceSearchItem> {
-    return recordSearch(request, this.client.search(request, { signal }));
+    return recordSearch(
+      request,
+      this.client.search(
+        { ...request, acceptHttp: request.transport ? request.transport === 'http' : true },
+        { signal }
+      )
+    );
+  }
+
+  /** The current link of an http source, from its sealed reference (`ContentSource.url`). */
+  resolveHttp(ref: string): Promise<HttpLink> {
+    return this.client.resolveHttp({ ref });
+  }
+
+  /** A fresh link for an http source whose link expired: its provider is asked again. */
+  renewHttp(ref: string): Promise<HttpLink> {
+    return this.client.renewHttp({ ref });
   }
 
   async torrentFile(hash: string, fileRef?: string): Promise<Buffer | null> {
@@ -38,7 +60,7 @@ export class SourcesClientService extends RemoteService<typeof sources> {
     return this.client.providers();
   }
 
-  /** Hourly search counts from `since` (epoch ms), of one provider or all (rejects `unsupported` before 1.8). */
+  /** Hourly search counts from `since` (epoch ms), of one provider or all (rejects `unsupported` before 1.10). */
   searchHistory(since: number, providerId?: string): Promise<ProviderSearchHour[]> {
     return this.client.searchHistory({ since, ...(providerId ? { providerId } : {}) });
   }

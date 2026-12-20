@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { Torrent } from 'webtorrent';
 
+import { HttpTorrent } from '../../src/engine/download/http-torrent';
 import { TransferStats } from '../../src/engine/transfer-stats';
 import { testDatabase } from '../helpers/engine';
 
@@ -77,6 +78,32 @@ describe('TransferStats', () => {
       totalUploaded: 500_000,
     });
     expect(repository.history(1, end)).toHaveLength(1);
+  });
+
+  it('counts direct HTTP downloads as HTTP even without web seed wires', async () => {
+    const { stats, torrents, window } = await setup();
+    const http = new HttpTorrent({
+      hash: '1'.repeat(40),
+      filename: 'movie.mp4',
+      path: '/downloads/1',
+      size: 1_000_000,
+      link: () => undefined,
+      onLinkRefused: () => undefined,
+      openStore: () => {
+        throw new Error('No store needed for transfer counters');
+      },
+    });
+    torrents.push(http);
+    const start = window(Date.now());
+    window(start, () => {
+      http.received += 1000;
+    });
+    expect(stats.liveFor(1)).toMatchObject({
+      downloadSpeed: 1000,
+      httpDownloadSpeed: 1000,
+      seeders: 0,
+      leechers: 0,
+    });
   });
 
   it('splits web seed bytes from peers, counts seeders and leechers, and sums every source in 5-minute buckets', async () => {

@@ -109,6 +109,16 @@ try {
   const sourcesClientService = new SourcesClientService(configurationService);
   await sourcesClientService.initialize();
   const mediaLoadClient = new MediaLoadClientService(configurationService);
+  // Http sources are fetched from links only the sources service can open, and they expire: a
+  // link handed over before was lost or refused, so its provider is asked for a fresh one (the
+  // stored link when it can't be renewed, as before).
+  mediaLoadClient.setLinkResolver((source, renew) =>
+    renew
+      ? sourcesClientService
+          .renewHttp(source.url ?? '')
+          .catch(() => sourcesClientService.resolveHttp(source.url ?? ''))
+      : sourcesClientService.resolveHttp(source.url ?? '')
+  );
   await mediaLoadClient.initialize();
 
   // Initialize DB
@@ -134,7 +144,11 @@ try {
   const backgroundWorker = new BackgroundJobWorker(backgroundJobs);
   const listService = new ListService(db, catalogClient, listClient, backgroundJobs);
   const sourceHealthService = new SourceHealthService();
-  const sourceAvailabilityService = new SourceAvailabilityService(db, notificationService);
+  const sourceAvailabilityService = new SourceAvailabilityService(
+    db,
+    notificationService,
+    configurationService
+  );
   // Every file list that becomes known decides whether its source is real.
   mediaLoadClient.onLayout((sourceId, layout) => {
     sourceAvailabilityService.recordFiles(sourceId, layout.files).catch(error => {
@@ -168,7 +182,7 @@ try {
     sourceHealthService,
     sourceAvailabilityService
   );
-  const streamService = new StreamService(db, mediaService, playbackTargetService);
+  const streamService = new StreamService(db, mediaService, playbackTargetService, sourceService);
   const audioPlaybackService = new AudioPlaybackService(
     mediaLoadClient,
     configurationService,
@@ -278,11 +292,11 @@ try {
     watchOnce: watchOnceService,
     users: db.getUserRepository(),
     audioHunt: audioHuntService,
+    sourcesClient: sourcesClientService,
   });
   const audioSourcesService = new AudioSourcesService(
     mediaService,
     sourceService,
-    db.getEpisodeSourceRepository(),
     db.getMediaProbeRepository(),
     () => audioPlaybackService.canConvertHevc()
   );
@@ -335,6 +349,7 @@ try {
     playbackSessionService,
     streamService,
     sourceSubtitles: sourceSubtitlesService,
+    sourcesClient: sourcesClientService,
   });
 
   const serverService = {
