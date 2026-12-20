@@ -13,6 +13,7 @@ import type {
   PreloadIntentRequest,
   ReachableIntent,
 } from '@mytypes/playable.types';
+import { preloadPreferencesSchema } from '@mytypes/playable.types';
 import type { PreloadPreparationSnapshot } from '@mytypes/preload.types';
 import type { ProgressRequest } from '@mytypes/progress.types';
 import type { AuthService } from '@services/auth/auth.service';
@@ -78,6 +79,7 @@ type Coordinate = [number, number];
 
 type FocusMessage = {
   type: 'focus';
+  preferences?: PreloadIntentRequest['preferences'];
   subtitleLanguage?: string;
   clientSequence: number;
   navigationRevision: number;
@@ -132,6 +134,7 @@ interface ClientState {
   sessionId: string;
   clientId: string;
   focused: MediaIntentRef | null;
+  preferences?: PreloadIntentRequest['preferences'];
   subtitleLanguage?: string;
   view: PreloadIntentRequest['view'];
   map: MapMessage | null;
@@ -414,6 +417,7 @@ export class RealtimeGateway {
         if (!this.isFocus(message)) return this.invalid(state, 'Invalid focus');
         if (message.clientSequence <= state.sequence) return;
         state.focused = message.media;
+        state.preferences = message.preferences;
         state.subtitleLanguage = message.subtitleLanguage;
         state.view = message.view;
         state.sequence = Math.max(state.sequence, message.clientSequence);
@@ -553,6 +557,7 @@ export class RealtimeGateway {
       sequence,
       view: state.view,
       focused: state.focused,
+      ...(state.preferences ? { preferences: state.preferences } : {}),
       ...(state.subtitleLanguage ? { subtitleLanguage: state.subtitleLanguage } : {}),
       reachable: this.reachable(state.map),
     });
@@ -848,6 +853,8 @@ export class RealtimeGateway {
     return (
       this.isSequence(value.clientSequence) &&
       this.isSequence(value.navigationRevision) &&
+      (value.preferences === undefined ||
+        preloadPreferencesSchema.safeParse(value.preferences).success) &&
       (value.subtitleLanguage === undefined ||
         (typeof value.subtitleLanguage === 'string' &&
           /^[a-z]{2,3}$/i.test(value.subtitleLanguage))) &&

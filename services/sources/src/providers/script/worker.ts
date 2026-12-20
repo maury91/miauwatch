@@ -1,99 +1,191 @@
-import { getQuickJS } from 'quickjs-emscripten';
+import { readFileSync } from 'node:fs';
 
-// Only JSON crosses the VM boundary. In particular no host Promise, Error or
-// Response object is visible to the bundle. Pump queued jobs between IO turns.
-const bootstrap = `
-globalThis.module = { exports: {} };
-globalThis.exports = module.exports;
-globalThis.console = {log(){},warn(){},error(){},debug(){},info(){}};
-const queue = [];
-let outcome;
-globalThis.fetch = (url, init = {}) => new Promise((resolve,reject) => {
-  queue.push({url, init, resolve, reject});
-});
-globalThis.http = {request: async (url,init) => {
-  const r = await fetch(url,init);
-  return {status:r.status,headers:r.fields,text:await r.text()};
-}};
-function reply(r) {
-  const task = queue.shift();
-  if (!r) return task.reject(new Error('Request failed'));
-  task.resolve({status:r.status,ok:r.status>=200 && r.status<300,url:r.url,
-    fields:r.headers,headers:{get:k=>r.headers[String(k).toLowerCase()] ?? null},
-    text:async()=>r.text,json:async()=>JSON.parse(r.text)});
-}
-function poll() {
-  if (outcome) return JSON.stringify(outcome);
-  if (!queue.length) throw Error('Unsettled promise');
-  const {url,init} = queue[0];
-  return JSON.stringify({request:{url,method:init.method,headers:init.headers}});
-}
-`;
+import { getQuickJS, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
+
+import {
+  type FromWorker,
+  LIMITS,
+  type ScriptCall,
+  type ScriptRequest,
+  type ToWorker,
+} from './protocol';
+
+/**
+ * One call per worker; the parent terminates it afterwards. QuickJS starts with no host globals,
+ * and only JSON strings cross the boundary: no host object, Promise or function is visible to the
+ * bundle. The parent owns the network, the request budget and the wall clock.
+ */
+// Plain JavaScript for the VM, kept out of TypeScript so it is never mistaken for host code.
+const PRELUDE = readFileSync(new URL('./prelude.js', import.meta.url), 'utf8');
 const port = self as unknown as Worker;
-port.onmessage = async ({ data }) => {
-  try {
-    const vm = (await getQuickJS()).newContext();
-    try {
-      const runtime = vm.runtime;
-      runtime.setMemoryLimit(64 * 1024 * 1024);
-      runtime.setMaxStackSize(512 * 1024);
-      let remaining = 5000;
-      let start = performance.now();
-      runtime.setInterruptHandler(() => performance.now() - start >= remaining);
-      function evaluate(source: string) {
-        const result = vm.evalCode(source);
-        if (result.error) {
-          result.error.dispose();
-          throw Error();
-        }
-        try {
-          return vm.typeof(result.value) === 'string' ? vm.getString(result.value) : '';
-        } finally {
-          result.value.dispose();
-        }
-      }
-      evaluate(bootstrap);
-      evaluate(
-        'globalThis.SCRAPER_SETTINGS=JSON.parse(' +
-          JSON.stringify(JSON.stringify(data.settings)) +
-          ');'
-      );
-      evaluate('(function(module,exports){\n' + data.code + '\n})(module,exports)');
-      evaluate(`const run = module.exports.getStreams || globalThis.getStreams;
-        if(typeof run !== 'function') throw Error();
-        ${
-          data.test
-            ? 'outcome={streams:[]}'
-            : `Promise.resolve(run(...JSON.parse(${JSON.stringify(JSON.stringify(data.args))}))).then(
-          streams => {outcome={streams}}, () => {outcome={failed:true}})`
-        }`);
-      for (;;) {
-        const jobs = runtime.executePendingJobs(1000);
-        if (jobs.error) {
-          jobs.error.dispose();
-          throw Error();
-        }
-        if (performance.now() - start >= remaining) throw Error();
-        if (jobs.value === 1000) continue;
-        const message = evaluate('poll()');
-        if (message.length > 512 * 1024) throw Error();
-        const parsed = JSON.parse(message);
-        if (!parsed.request) {
-          port.postMessage(parsed);
-          break;
-        }
-        remaining -= performance.now() - start;
-        const response = await new Promise(resolve => {
-          port.onmessage = event => resolve(event.data);
-          port.postMessage(parsed);
-        });
-        start = performance.now();
-        evaluate('reply(JSON.parse(' + JSON.stringify(JSON.stringify(response)) + '))');
-      }
-    } finally {
-      vm.dispose();
-    }
-  } catch {
-    port.postMessage({ failed: true });
-  }
+const inbox: ToWorker[] = [];
+let wake: (() => void) | null = null;
+port.onmessage = ({ data }: MessageEvent<ToWorker>) => {
+  inbox.push(data);
+  wake?.();
 };
+
+class Stop extends Error {}
+
+function next(timeoutMs: number): Promise<void> {
+  if (inbox.length) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = timeoutMs >= 0 ? setTimeout(done, timeoutMs) : undefined;
+    function done() {
+      clearTimeout(timer);
+      wake = null;
+      resolve();
+    }
+    wake = done;
+  });
+}
+
+async function run(call: ScriptCall, logs: string[]): Promise<unknown[]> {
+  const QuickJS = await getQuickJS();
+  const runtime = QuickJS.newRuntime();
+  runtime.setMemoryLimit(LIMITS.memoryBytes);
+  runtime.setMaxStackSize(LIMITS.stackBytes);
+  let cpu = 0;
+  let slice = 0;
+  let interrupted = false;
+  let closing = false;
+  runtime.setInterruptHandler(() => {
+    interrupted ||= cpu + (performance.now() - slice) >= LIMITS.cpuMs;
+    return interrupted && !closing;
+  });
+  const vm: QuickJSContext = runtime.newContext();
+  let collect = () => {};
+  const classify = (message: string) =>
+    interrupted
+      ? 'Script exceeded its CPU time'
+      : /out of memory/i.test(message)
+        ? 'Script exceeded its memory'
+        : message.slice(0, 300);
+  const reason = (error: QuickJSHandle) => {
+    const dumped = vm.dump(error) as { message?: string } | string;
+    error.dispose();
+    return classify(typeof dumped === 'string' ? dumped : String(dumped?.message ?? 'error'));
+  };
+  function timed<T>(fn: () => T): T {
+    slice = performance.now();
+    try {
+      return fn();
+    } finally {
+      cpu += performance.now() - slice;
+    }
+  }
+  function evaluate(source: string, filename: string): QuickJSHandle {
+    const result = timed(() => vm.evalCode(source, filename));
+    if (result.error) throw new Stop(reason(result.error));
+    return result.value;
+  }
+  try {
+    const api = evaluate(PRELUDE, 'prelude.js');
+    const fn = (name: string) => vm.getProp(api, name);
+    const [settings, start, state, reply, tick, readLogs] = [
+      'settings',
+      'start',
+      'state',
+      'reply',
+      'tick',
+      'logs',
+    ].map(fn);
+    const invoke = (handle: QuickJSHandle, ...args: (string | boolean)[]): string => {
+      const values = args.map(a =>
+        typeof a === 'string' ? vm.newString(a) : a ? vm.true : vm.false
+      );
+      try {
+        const result = timed(() => vm.callFunction(handle, vm.undefined, ...values));
+        if (result.error) throw new Stop(reason(result.error));
+        const out = vm.typeof(result.value) === 'string' ? vm.getString(result.value) : '';
+        result.value.dispose();
+        return out;
+      } finally {
+        for (const value of values) value.dispose();
+      }
+    };
+    const drain = () => {
+      for (;;) {
+        const jobs = timed(() => runtime.executePendingJobs(256));
+        if (jobs.error) throw new Stop(reason(jobs.error));
+        if (interrupted) throw new Stop('Script exceeded its CPU time');
+        if (jobs.value < 256) return;
+      }
+    };
+    collect = () => {
+      closing = true;
+      logs.push(...(JSON.parse(invoke(readLogs)) as string[]));
+    };
+
+    invoke(settings, JSON.stringify(call.settings));
+    // A Nuvio bundle is CommonJS or assigns globalThis.getStreams; both run as a plain script.
+    evaluate(
+      '(function(module, exports){\n' + call.code + '\n})(module, exports);',
+      'script.js'
+    ).dispose();
+    invoke(start, JSON.stringify(call.args), call.test);
+
+    for (;;) {
+      drain();
+      const raw = invoke(state);
+      if (raw.length > LIMITS.outputBytes + LIMITS.requestBytes * LIMITS.concurrentRequests * 2)
+        throw new Stop('Script output exceeds its limit');
+      const current = JSON.parse(raw) as {
+        outcome: { error?: string; streams?: string } | null;
+        requests: (ScriptRequest & { id: number })[];
+        pending: number;
+        nextTimer: number;
+      };
+      if (current.outcome) {
+        if (current.outcome.error !== undefined) throw new Stop(classify(current.outcome.error));
+        if ((current.outcome.streams ?? '').length > LIMITS.outputBytes)
+          throw new Stop('Script output exceeds its limit');
+        const streams = JSON.parse(current.outcome.streams ?? '[]');
+        return Array.isArray(streams) ? streams : [];
+      }
+      for (const { id, ...request } of current.requests)
+        port.postMessage({ type: 'request', id, request } satisfies FromWorker);
+      if (!current.pending && current.nextTimer < 0)
+        throw new Stop('Script stopped without returning streams');
+      await next(current.nextTimer);
+      while (inbox.length) {
+        const message = inbox.shift()!;
+        if (message.type === 'response')
+          invoke(
+            reply,
+            JSON.stringify({ id: message.id, error: message.error, ...message.response })
+          );
+      }
+      invoke(tick);
+    }
+  } finally {
+    try {
+      collect();
+    } catch {
+      // Logs are a diagnostic; a context out of memory may not produce them.
+    }
+    // Nothing is disposed: the parent terminates this worker, which frees the whole WASM heap, and
+    // freeing a runtime that ran out of memory trips QuickJS's leak assertion.
+  }
+}
+
+const first = (await new Promise<ToWorker>(resolve => {
+  if (inbox.length) return resolve(inbox.shift()!);
+  wake = () => {
+    wake = null;
+    resolve(inbox.shift()!);
+  };
+})) as ToWorker;
+if (first.type === 'start') {
+  const logs: string[] = [];
+  try {
+    const streams = await run(first.call, logs);
+    port.postMessage({ type: 'done', streams, logs } satisfies FromWorker);
+  } catch (error) {
+    port.postMessage({
+      type: 'failed',
+      reason: error instanceof Stop ? error.message : 'Script runtime failed',
+      logs,
+    } satisfies FromWorker);
+  }
+}

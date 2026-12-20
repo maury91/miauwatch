@@ -94,12 +94,14 @@ export function useHomePreparation({
   episodeFocus,
   selectedMedia,
   view,
+  preferences,
   subtitleLanguage,
 }: {
   sessionId: string | null;
   episodeFocus?: Extract<PlayableRef, { kind: 'episode' }> | null;
   selectedMedia: MediaDto | null;
   view: HomeView;
+  preferences?: import('@features/preload/api/preload.api').PreloadPreferences;
   subtitleLanguage: string;
 }): PreparationInputs {
   const [updateIntent, intentState] = useUpdateIntentMutation();
@@ -143,6 +145,7 @@ export function useHomePreparation({
         clientId: PRELOAD_CLIENT_ID,
         intent: {
           sequence,
+          preferences,
           subtitleLanguage,
           view,
           focused,
@@ -160,6 +163,7 @@ export function useHomePreparation({
     publishIntent,
     realtimeReady,
     sessionId,
+    preferences,
     subtitleLanguage,
     view,
   ]);

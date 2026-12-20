@@ -55,7 +55,8 @@ export interface HttpLink {
   expiresAt?: string;
   /**
    * What `url` names: one file (the default), or an HLS playlist (master or media) whose
-   * MPEG-TS segments are stored, concatenated, as one `.ts` file.
+   * MPEG-TS segments are stored, concatenated, as one `.ts` file (audio renditions served apart
+   * are interleaved into it as extra audio tracks).
    */
   format?: 'file' | 'hls';
   /**

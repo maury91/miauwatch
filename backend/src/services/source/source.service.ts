@@ -1220,14 +1220,18 @@ export class SourceService {
     return cleared;
   }
 
-  public async processSourceMetadata(sourceId: number): Promise<void> {
+  // Preload, Watch and queued verification can all ask for the same torrent at once.
+  @SingleFlight(sourceId => sourceId)
+  public async processSourceMetadata(sourceId: number): Promise<ContentSource | undefined> {
     const source = await this.contentSourceRepository.findById(sourceId);
     // An http source has no .torrent to fetch, whatever it knows; a torrent source the server's
     // setting excludes is never fetched either (http-only means no torrent traffic).
-    if (!source || isHttpSource(source) || knowsFiles(source) || !this.offers(source)) return;
+    if (!source || isHttpSource(source) || !this.offers(source)) return;
+    if (knowsFiles(source)) return source;
     await this.downloadSourceFileForSource(source as unknown as SourceProcessingResult);
     const updated = await this.contentSourceRepository.findById(sourceId);
     if (!updated?.file) throw new Error('Source metadata could not be resolved');
+    return updated;
   }
 
   public async processSourceStats(sourceId: number): Promise<Date> {

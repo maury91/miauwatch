@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type { ContentSource } from '@entities/content-source.entity';
 import type { IntentLeaseKey, MediaIntentRef, PreloadIntentRequest } from '@mytypes/playable.types';
 import { playableKey } from '@mytypes/playable.types';
@@ -30,7 +32,7 @@ interface PreparationDetails {
   warmup: PreloadWarmupSnapshot;
 }
 
-type PreparationEntry =
+type PreparationEntry = { preferences?: PreloadIntentRequest['preferences'] } & (
   | {
       state: 'complete';
       level: PreparationLevel;
@@ -45,7 +47,8 @@ type PreparationEntry =
       timer: ReturnType<typeof setTimeout>;
       playable: Exclude<MediaIntentRef, { kind: 'show' }>;
       details: PreparationDetails;
-    };
+    }
+);
 
 export interface PreloadLease {
   key: IntentLeaseKey;
@@ -53,6 +56,7 @@ export interface PreloadLease {
   sessionId: string;
   clientId: string;
   sequence: number;
+  preferences?: PreloadIntentRequest['preferences'];
   subtitleLanguage?: string;
   view: PreloadIntentRequest['view'];
   focused: MediaIntentRef | null;
@@ -108,7 +112,8 @@ export class PreloadIntentService {
     private readonly warmup?: SourceWarmupController,
     private readonly progress?: Pick<ProgressRepository, 'findByKey'>,
     /** Records warm preparations as `preload` journeys, for a later Watch to link to. */
-    private readonly journeys?: Pick<SourceJourneyRecorder, 'begin'>
+    private readonly journeys?: Pick<SourceJourneyRecorder, 'begin'>,
+    private readonly canConvertHevc = () => false
   ) {
     this.cleanupTimer = setInterval(() => this.expire(), 1_000);
     if (typeof this.cleanupTimer === 'object' && 'unref' in this.cleanupTimer) {
@@ -172,6 +177,7 @@ export class PreloadIntentService {
       sessionId,
       clientId,
       sequence: intent.sequence,
+      preferences: intent.preferences,
       subtitleLanguage: intent.subtitleLanguage,
       view: intent.view,
       focused: intent.focused,
@@ -197,6 +203,7 @@ export class PreloadIntentService {
     const previousOutcome =
       previousPreparation?.state === 'complete' &&
       samePlayable &&
+      isDeepStrictEqual(previousPreparation.preferences, intent.preferences) &&
       this.levelRank(previousPreparation.level) >= this.levelRank(requestedLevel) &&
       (previousPreparation.outcome === 'no_source' ||
         previousPreparation.outcome === 'unavailable' ||
@@ -282,6 +289,7 @@ export class PreloadIntentService {
         playable: Exclude<MediaIntentRef, { kind: 'show' }>;
         view: PreloadIntentRequest['view'];
         level: PreparationLevel;
+        preferences?: PreloadIntentRequest['preferences'];
         subtitleLanguage?: string;
         userId: string;
       }
@@ -296,6 +304,7 @@ export class PreloadIntentService {
           playable: lease.focused,
           view: lease.view,
           level,
+          preferences: lease.preferences,
           subtitleLanguage: lease.subtitleLanguage,
           userId: lease.userId,
         });
@@ -325,7 +334,16 @@ export class PreloadIntentService {
     if (!this.preparation) return;
     for (const [key, target] of wanted) {
       const level = target.level;
-      const existing = this.preparations.get(key);
+      let existing = this.preparations.get(key);
+      if (existing && !isDeepStrictEqual(existing.preferences, target.preferences)) {
+        if (existing.state === 'pending') {
+          clearTimeout(existing.timer);
+          existing.controller.abort();
+        }
+        // Keep the live slot until the replacement has a playable target.
+        this.preparations.delete(key);
+        existing = undefined;
+      }
       // Keep details warmup during handoff. A direct episode transition already starts an
       // interactive session, so it must not also start a competing speculative download.
       if (!existing && target.view === 'player' && target.playable.kind === 'episode') continue;
@@ -392,11 +410,13 @@ export class PreloadIntentService {
                 this.preparation?.prepare(target.playable, {
                   through: level,
                   ...(resumeFraction ? { resumeFraction } : {}),
-                  // Keep speculative preparation compatible with the default player
-                  // policy so Watch can promote the same selected source.
                   preferences: {
                     quality: 'auto',
-                    allowHevc: false,
+                    ...target.preferences,
+                    allowHevc: target.preferences
+                      ? target.preferences.allowHevc || this.canConvertHevc()
+                      : false,
+                    decodesHevc: target.preferences?.allowHevc,
                     ...(target.subtitleLanguage
                       ? { subtitleLanguage: target.subtitleLanguage }
                       : {}),
@@ -433,6 +453,7 @@ export class PreloadIntentService {
                 else this.sourceMetadataCache.delete(key);
                 this.preparations.set(key, {
                   state: 'complete',
+                  preferences: target.preferences,
                   level,
                   playable: target.playable,
                   outcome: result?.source
@@ -454,6 +475,7 @@ export class PreloadIntentService {
               if (current?.state === 'pending' && current.controller === controller) {
                 this.preparations.set(key, {
                   state: 'complete',
+                  preferences: target.preferences,
                   level,
                   playable: target.playable,
                   outcome: 'error',
@@ -470,6 +492,7 @@ export class PreloadIntentService {
       );
       this.preparations.set(key, {
         state: 'pending',
+        preferences: target.preferences,
         level,
         controller,
         timer,

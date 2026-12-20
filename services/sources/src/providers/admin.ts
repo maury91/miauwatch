@@ -5,7 +5,7 @@ import type {
   ProviderView,
 } from '@miauwatch/service-contracts';
 
-import type { ProviderRow, Store } from '../db/store';
+import { BudgetExceeded, type ProviderRow, type Store } from '../db/store';
 import type { HttpClient } from '../http/http-client';
 import { languageCodes } from '../util/language';
 import type { DefinitionIndex, IndexRow } from './cardigann/definition-index';
@@ -17,6 +17,7 @@ import {
   StremioProvider,
   unusableReason,
 } from './stremio/stremio';
+import { providerHttp } from './budget';
 import { MASK, type Registry } from './registry';
 
 export class AdminError extends Error {
@@ -255,11 +256,20 @@ export class ProviderAdmin {
         message: this.registry.unsupportedReason(row) ?? 'This provider type is not supported yet',
       };
     try {
-      return await instance.test({ signal, http: this.http });
+      const http =
+        row.kind === 'script'
+          ? providerHttp(this.http, this.store, instance, signal, 'interactive')
+          : this.http;
+      return await instance.test({ signal, http });
     } catch (error) {
       return {
         success: false,
-        message: error instanceof Error ? error.message.slice(0, 300) : 'Test failed',
+        message:
+          error instanceof BudgetExceeded
+            ? 'Daily request budget reached'
+            : error instanceof Error
+              ? error.message.slice(0, 300)
+              : 'Test failed',
       };
     }
   }

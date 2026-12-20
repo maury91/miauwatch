@@ -821,6 +821,20 @@ describe('SourceService', () => {
       expect(offered).toEqual([]);
     });
 
+    it('shares in-flight metadata between preload and Watch and releases it after completion', async () => {
+      const { service, mockContentSourceRepository } = withCeiling('all');
+      const known = { ...torrentStored(), file: Buffer.from('cached') };
+      mockContentSourceRepository.findById.mockResolvedValue(known);
+      const both = await Promise.all([
+        service.processSourceMetadata(72),
+        service.processSourceMetadata(72),
+      ]);
+      expect(both).toEqual([known, known]);
+      expect(mockContentSourceRepository.findById).toHaveBeenCalledTimes(1);
+      await service.processSourceMetadata(72);
+      expect(mockContentSourceRepository.findById).toHaveBeenCalledTimes(2);
+    });
+
     it('http-only ceiling: torrent stats scrapes and metadata fetches never run', async () => {
       const {
         service,

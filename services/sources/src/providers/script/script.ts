@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 
+import type { HttpLink } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
 import type { ProviderRow, Store } from '../../db/store';
 import type { HttpClient } from '../../http/http-client';
 import { httpFilename, httpLink } from '../../normalize/http-link';
 import type { Provider, ProviderCaps, ProviderQuery, RawResult } from '../types';
-import { execute } from './runtime';
-import { approved, fetchForScript, options } from './session';
+import { LIMITS } from './protocol';
+import { execute, ScriptFailed } from './runtime';
+import { approved, checkGrant, fetchForScript, options } from './session';
 
 export interface ScriptDefinition {
   url: string;
@@ -27,7 +29,7 @@ export async function installScript(
     signal,
     blockInternal: true,
     redirect: 'error',
-    maxBytes: 1024 * 1024,
+    maxBytes: LIMITS.scriptBytes,
   });
   if (!response.ok) return 'Script download failed';
   const bytes = await response.arrayBuffer();
@@ -55,30 +57,57 @@ const stream = z.object({
   size: z.number().int().nonnegative().or(z.string()).optional(),
   headers: z.unknown(),
   format: z.string().optional(),
+  /** Nuvio scrapers name the format `type` ("hls"). */
+  type: z.string().optional(),
   subtitles: z.unknown(),
   skip: z.unknown(),
   behaviorHints: z
     .object({
       filename: z.string().optional(),
       videoSize: z.number().int().nonnegative().optional(),
+      headers: z.unknown(),
       proxyHeaders: z.object({ request: z.unknown() }).optional(),
     })
     .optional(),
 });
-function normalize(value: unknown, hosts: string[], query: ProviderQuery): RawResult[] {
+const formatOf = (value?: string) =>
+  value === 'm3u8' || value === 'hls' ? 'hls' : value === 'file' ? 'file' : undefined;
+/** Streams on unapproved hosts are dropped; their hosts are collected for the provider test. */
+function normalize(
+  value: unknown,
+  hosts: string[],
+  query: ProviderQuery,
+  dropped?: Set<string>
+): RawResult[] {
   const parsed = stream.safeParse(value);
   if (!parsed.success) return [];
   const s = parsed.data;
-  if (!approved(s.url, hosts)) return [];
+  const refuse = (raw: string) => {
+    const url = URL.parse(raw);
+    dropped?.add(url?.protocol === 'https:' ? url.hostname : (url?.protocol ?? 'invalid URL'));
+    return [];
+  };
+  if (!approved(s.url, hosts)) return refuse(s.url);
   const hints = s.behaviorHints;
-  const link = httpLink(s.url, s.headers ?? hints?.proxyHeaders?.request, {
-    format: s.format === 'm3u8' ? 'hls' : s.format,
-    subtitles: s.subtitles,
+  const link = httpLink(s.url, s.headers ?? hints?.headers ?? hints?.proxyHeaders?.request, {
+    format: formatOf(s.format ?? s.type),
+    subtitles: Array.isArray(s.subtitles)
+      ? s.subtitles.map(entry => {
+          if (!entry || typeof entry !== 'object') return entry;
+          // Nuvio names a track's language and label `language`/`name`, Stremio `lang`.
+          const track = entry as Record<string, unknown>;
+          return {
+            ...track,
+            language: track.language ?? track.lang,
+            label: track.label ?? track.name,
+          };
+        })
+      : undefined,
     skip: s.skip,
   });
   if (!link) return [];
   for (const sub of link.subtitles ?? []) {
-    if (!approved(sub.url, hosts)) return [];
+    if (!approved(sub.url, hosts)) return refuse(sub.url);
     delete sub.headers;
   }
   for (const key of Object.keys(link.headers))
@@ -128,6 +157,12 @@ export class ScriptProvider implements Provider {
       new URL(script.url).host +
       '. Review the code and approve hosts before enabling.';
   }
+  // A sealed reference may outlive an administrator removing a host.
+  allowsLink(link: HttpLink) {
+    return [link.url, ...(link.subtitles ?? []).map(track => track.url)].every(url =>
+      approved(url, this.config.hosts)
+    );
+  }
   private code() {
     const row = this.store.db
       .query<
@@ -139,7 +174,50 @@ export class ScriptProvider implements Provider {
       throw Error('Missing or corrupted script');
     return row;
   }
-  async test({ signal }: { signal: AbortSignal }) {
+  /** The arguments a Nuvio bundle (`getStreams(tmdbId, mediaType, season, episode)`) or a native one takes. */
+  private args(query: ProviderQuery, settings: Record<string, unknown>) {
+    const mediaType = query.kind === 'movie' ? 'movie' : 'tv';
+    if (!this.script.sha256)
+      return [String(query.tmdbid), mediaType, query.season ?? null, query.ep ?? null];
+    return [
+      {
+        kind: query.kind,
+        ids: { tmdb: query.tmdbid, ...(query.imdbid ? { imdb: query.imdbid } : {}) },
+        season: query.season,
+        episode: query.ep,
+        absoluteEpisode: query.absoluteEpisode,
+        titles: query.titles,
+        settings,
+      },
+    ];
+  }
+  private async run(
+    query: ProviderQuery,
+    signal: AbortSignal,
+    http: HttpClient,
+    blocked?: Set<string>
+  ) {
+    const { code, digest } = this.code();
+    const settings = this.config.values;
+    const context = { store: this.store, id: this.id, http, blocked, digest, config: this.config };
+    const result = await execute(
+      { code, settings, args: this.args(query, settings), test: false },
+      signal,
+      (request, stop) => fetchForScript(context, request, stop)
+    ).catch(error => {
+      // A guest may include authenticated response bodies in its errors or logs.
+      if (this.config.connection && error instanceof ScriptFailed)
+        throw new ScriptFailed('Authenticated script failed', []);
+      throw error;
+    });
+    checkGrant(context);
+    return this.config.connection ? { streams: result.streams, logs: [] } : result;
+  }
+  /**
+   * Loads the bundle offline. An enabled provider also runs one sample title live and reports the
+   * hosts it needed but are not approved, which is how an admin finds the list to approve.
+   */
+  async test({ signal, http }: { signal: AbortSignal; http: HttpClient }) {
     const { code, digest } = this.code();
     await execute(
       { code, settings: this.config.values, args: [], test: true },
@@ -148,27 +226,43 @@ export class ScriptProvider implements Provider {
         throw Error('Network disabled during script validation');
       }
     );
-    return { success: true, message: 'Loaded getStreams (offline). SHA-256 ' + digest };
+    const loaded = 'Loaded getStreams. SHA-256 ' + digest;
+    if (!this.store.provider(this.id)?.enabled || !this.config.hosts.length)
+      return { success: true, message: loaded + '. Enable it to run a live sample.' };
+    const query: ProviderQuery = this.caps.movie.length
+      ? { kind: 'movie', tmdbid: 603 }
+      : { kind: 'tv', tmdbid: 1399, season: 1, ep: 1 };
+    const blocked = new Set<string>();
+    const dropped = new Set<string>();
+    const hostList = (set: Set<string>) => [...set].slice(0, 12).join(', ');
+    let found: unknown[] = [];
+    let logs: string[] = [];
+    let failure: string | null = null;
+    try {
+      ({ streams: found, logs } = await this.run(query, signal, http, blocked));
+    } catch (error) {
+      if (!(error instanceof ScriptFailed)) throw error;
+      failure = error.message;
+      logs = error.logs;
+    }
+    const kept = found
+      .slice(0, 100)
+      .flatMap(item => normalize(item, this.config.hosts, query, dropped));
+    const parts = [
+      loaded,
+      failure
+        ? `Sample failed: ${failure}`
+        : `Sample ${query.kind === 'movie' ? 'movie' : 'episode'} (TMDB ${query.tmdbid}): ${found.length} streams, ${kept.length} usable`,
+      blocked.size ? `Requested unapproved hosts: ${hostList(blocked)}` : '',
+      dropped.size ? `Streams on unapproved hosts: ${hostList(dropped)}` : '',
+      logs.length ? 'Last log: ' + logs.slice(-3).join(' | ').slice(0, 300) : '',
+    ];
+    return { success: !failure && kept.length > 0, message: parts.filter(Boolean).join('. ') };
   }
   async search(query: ProviderQuery, { signal, http }: { signal: AbortSignal; http: HttpClient }) {
     if (!query.tmdbid || !this.config.hosts.length)
       throw Error('Script needs a TMDB ID and approved hosts');
-    const { code } = this.code();
-    const settings = this.config.values;
-    const args = this.script.sha256
-      ? [
-          {
-            kind: query.kind,
-            ids: { tmdb: query.tmdbid },
-            season: query.season,
-            episode: query.ep,
-            settings,
-          },
-        ]
-      : [query.tmdbid, query.kind, query.season, query.ep];
-    const streams = await execute({ code, settings, args, test: false }, signal, (request, stop) =>
-      fetchForScript(this.store, this.id, this.config.hosts, http, stop, request)
-    );
+    const { streams } = await this.run(query, signal, http);
     return {
       hasMore: false,
       results: streams.slice(0, 100).flatMap(item => normalize(item, this.config.hosts, query)),

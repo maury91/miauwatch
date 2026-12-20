@@ -21,6 +21,7 @@ import { DefinitionStore } from './providers/cardigann/definition-store';
 import { parseSources } from './providers/cardigann/sources';
 import { disableProviders, preloadProviders } from './providers/preload';
 import { Registry } from './providers/registry';
+import { ScriptProvider } from './providers/script/script';
 import type { ProviderQuery, RawResult } from './providers/types';
 import { RepositoryService } from './repositories/repository.service';
 import { TorrentFileService } from './torrent-file/torrent-file.service';
@@ -305,7 +306,13 @@ export function createSourcesService(options: SourcesServiceOptions): {
         return admin.reorder(ids);
       }),
     testProvider: ({ id }, ctx) =>
-      guarded(ctx, () => admin.test(String(id), AbortSignal.any([ctx.signal, stopping.signal]))),
+      guarded(ctx, async () => {
+        const signal = AbortSignal.any([ctx.signal, stopping.signal]);
+        const row = store.provider(String(id));
+        if (row?.kind === 'script' && row.enabled && !(await vpn.isProtected(signal)))
+          return { success: false, message: 'Live script tests require a protected connection' };
+        return admin.test(String(id), signal);
+      }),
     repositories: () => repositories.list(),
     addRepository: ({ url }, ctx) =>
       guarded(ctx, () =>
@@ -384,7 +391,8 @@ export function createSourcesService(options: SourcesServiceOptions): {
         }
         const provider = (await registry.providers()).find(p => p.id === sealed.provider);
         const link = provider ? httpLink(sealed.url, sealed.headers, sealed) : null;
-        if (!link) return ctx.fail('not_found', 'The http source is no longer available');
+        if (!link || (provider instanceof ScriptProvider && !provider.allowsLink(link)))
+          return ctx.fail('not_found', 'The http source is no longer available');
         return link;
       });
     },
@@ -434,7 +442,8 @@ export function createSourcesService(options: SourcesServiceOptions): {
         const pool = atPath.length ? atPath : same;
         const match = pool.length === 1 ? pool[0] : undefined;
         const link = match ? httpLink(match.link.url, match.link.headers, match.link) : null;
-        if (!link) return ctx.fail('not_found', 'The http source is no longer available');
+        if (!link || (provider instanceof ScriptProvider && !provider.allowsLink(link)))
+          return ctx.fail('not_found', 'The http source is no longer available');
         return link;
       });
     },

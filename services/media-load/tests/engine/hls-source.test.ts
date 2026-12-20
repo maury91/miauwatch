@@ -135,11 +135,63 @@ describe('parseHlsPlaylist', () => {
     expect(parsed).toEqual({
       kind: 'media',
       segments: [
-        { url: new URL('https://cdn.example/a/all.ts'), range: { offset: 0, length: 100 } },
-        { url: new URL('https://cdn.example/a/all.ts'), range: { offset: 100, length: 50 } },
-        { url: new URL('https://cdn.example/other.ts') },
+        {
+          url: new URL('https://cdn.example/a/all.ts'),
+          range: { offset: 0, length: 100 },
+          duration: 6,
+        },
+        {
+          url: new URL('https://cdn.example/a/all.ts'),
+          range: { offset: 100, length: 50 },
+          duration: 6,
+        },
+        { url: new URL('https://cdn.example/other.ts'), duration: 6 },
       ],
     });
+  });
+
+  it("lists the chosen variant's audio renditions, the default first", () => {
+    expect(
+      parseHlsPlaylist(
+        '#EXTM3U\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="lo",NAME="English",LANGUAGE="en",URI="lo-en.m3u8"\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="English",LANGUAGE="en",URI="en.m3u8"\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="Italiano, doppiato",LANGUAGE="it",DEFAULT=YES,URI="it.m3u8"\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="English again",LANGUAGE="en",URI="en.m3u8"\n' +
+          '#EXT-X-STREAM-INF:BANDWIDTH=900,AUDIO="lo"\nlow.m3u8\n' +
+          '#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="hi"\nhigh.m3u8\n',
+        base
+      )
+    ).toEqual({
+      kind: 'master',
+      variant: new URL('https://cdn.example/a/high.m3u8'),
+      audio: [
+        {
+          url: new URL('https://cdn.example/a/it.m3u8'),
+          language: 'it',
+          name: 'Italiano, doppiato',
+          isDefault: true,
+        },
+        {
+          url: new URL('https://cdn.example/a/en.m3u8'),
+          language: 'en',
+          name: 'English',
+          isDefault: false,
+        },
+      ],
+    });
+  });
+
+  it('names the audio a variant carries itself', () => {
+    expect(
+      parseHlsPlaylist(
+        '#EXTM3U\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Deutsch",LANGUAGE="de",DEFAULT=YES\n' +
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Italiano",LANGUAGE="it",URI="it.m3u8"\n' +
+          '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8\n',
+        base
+      )
+    ).toMatchObject({ muxedLanguage: 'de', audio: [{ language: 'it' }] });
   });
 
   it('refuses streams that cannot be one TS file', () => {
@@ -159,11 +211,6 @@ describe('parseHlsPlaylist', () => {
     expect(
       refused('#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:6,\na.m4s\n#EXT-X-ENDLIST\n')
     ).toContain('fMP4');
-    expect(
-      refused(
-        '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8\n'
-      )
-    ).toContain('audio apart');
     expect(refused('#EXTM3U\n#EXT-X-ENDLIST\n')).toContain('no segment');
   });
 });

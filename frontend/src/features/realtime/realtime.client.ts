@@ -289,6 +289,7 @@ export interface RealtimeServerNetwork {
 
 export interface RealtimeFocus {
   type: 'focus';
+  preferences?: import('@features/preload/api/preload.api').PreloadPreferences;
   subtitleLanguage?: string;
   clientSequence: number;
   navigationRevision: number;
