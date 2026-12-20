@@ -59,10 +59,10 @@ export type JourneyEventType =
   | 'lookup'
   /** A session's lifetime on its source, summarised when it ends. */
   | 'playback'
-  /** Which preparation should have readied a play, and whether the play used its source. */
-  | 'preparation'
   /** Where the next episode's prefetch stands while this one plays. */
   | 'prefetch'
+  /** Which preparation should have readied a play, and whether the play used its source. */
+  | 'preparation'
   /** The source played long enough uninterrupted to count as working. */
   | 'proven'
   /** The viewer was told to start a new session. */

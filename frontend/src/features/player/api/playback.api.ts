@@ -8,11 +8,10 @@ import type {
 import { createApi } from '@reduxjs/toolkit/query/react';
 import { authenticatedRequest } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
+import { builtForTizen } from '@shared/config/constants';
 import { t } from '@shared/i18n';
 import { selectCurrentSessionId } from '@store/slices/auth';
 import type { RootState } from '@store/store';
-
-import { builtForTizen } from '@shared/config/constants';
 
 import { getAvplay } from '../lib/avplay-media';
 import { playbackPreferences } from '../lib/playback-request';
