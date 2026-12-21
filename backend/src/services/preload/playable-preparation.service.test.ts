@@ -419,7 +419,8 @@ describe('PlayablePreparationService', () => {
     const setupCapped = (
       sources: object[],
       downloadedIds: number[] = [],
-      quality: Quality | 'auto' = 'auto'
+      quality: Quality | 'auto' = 'auto',
+      limits: { maxVideoQuality?: 'FHD'; maxBitrateKbps?: number } = { maxBitrateKbps: 8_000 }
     ) => {
       const mediaService = {
         getMovieByMediaId: jest.fn().mockResolvedValue({ local: { id: 7, runtime: 100 } }),
@@ -445,7 +446,7 @@ describe('PlayablePreparationService', () => {
           { kind: 'movie', mediaId: 42 },
           {
             through,
-            preferences: { quality, allowHevc: true, maxBitrateKbps: 8_000 },
+            preferences: { quality, allowHevc: true, ...limits },
             workClass: 'interactive',
           }
         );
@@ -489,6 +490,28 @@ describe('PlayablePreparationService', () => {
       const { prepare } = setupCapped([fresh, downloaded], [downloaded.id]);
 
       expect((await prepare('warm')).source).toBe(downloaded);
+    });
+
+    it("ranks sources within the viewer's picture class first", async () => {
+      const lean4k = source(1, 4.5, 10_000);
+      const fhd = { ...source(2, 3, 5_000), quality: Quality.FHD };
+      const limits = { maxVideoQuality: 'FHD' as const, maxBitrateKbps: 8_000 };
+
+      expect((await setupCapped([lean4k, fhd], [], 'auto', limits).prepare('warm')).source).toBe(
+        fhd
+      );
+      // Released only above it: still plays
+      expect((await setupCapped([lean4k], [], 'auto', limits).prepare('warm')).source).toBe(lean4k);
+    });
+
+    it("passes over a finished download above the viewer's picture class", async () => {
+      const downloaded4k = source(1, 4, 10_000);
+      const fhd = { ...source(2, 3, 5_000), quality: Quality.FHD };
+      const { prepare } = setupCapped([downloaded4k, fhd], [downloaded4k.id], 'auto', {
+        maxVideoQuality: 'FHD',
+      });
+
+      expect((await prepare('warm')).source).toBe(fhd);
     });
 
     it('falls back to the leanest source when none fits', async () => {

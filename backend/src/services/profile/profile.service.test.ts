@@ -48,6 +48,35 @@ describe('ProfileService', () => {
     expect(setup.userRepository.findById).toHaveBeenCalledWith(USER_ID);
   });
 
+  it('reads the playback limits once, keeps them as saved, and applies them over the device', async () => {
+    const setup = await setupTest();
+    dataDir = setup.dataDir;
+    setup.userRepository.findById.mockResolvedValue({
+      id: USER_ID,
+      maxVideoQuality: 'FHD',
+      maxBitrateKbps: null,
+    } as never);
+    const device = { allowHevc: true, maxBitrateKbps: 8_000 };
+
+    expect(await setup.service.withPlaybackLimits(USER_ID, device)).toEqual({
+      ...device,
+      maxVideoQuality: 'FHD',
+    });
+    await setup.service.playbackLimits(USER_ID);
+    expect(setup.userRepository.findById).toHaveBeenCalledTimes(1);
+
+    await setup.service.updatePlaybackLimits(USER_ID, {
+      maxVideoQuality: null,
+      maxBitrateKbps: 11_000,
+    });
+    expect(setup.service.knownPlaybackLimits(USER_ID)).toEqual({ maxBitrateKbps: 11_000 });
+    expect(await setup.service.withPlaybackLimits(USER_ID, device)).toEqual({
+      allowHevc: true,
+      maxBitrateKbps: 11_000,
+    });
+    expect(setup.userRepository.findById).toHaveBeenCalledTimes(1);
+  });
+
   describe('language preferences', () => {
     const languages = {
       interface: 'it',

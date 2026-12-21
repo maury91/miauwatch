@@ -261,6 +261,13 @@ export class RemuxRepository {
   }
 
   /** Forget a remux's files and progress, to build it again from the start. */
+  /** A new plan for a remux, which is then built again. */
+  replacePlan(id: number, plan: RemuxPlan): void {
+    this.db
+      .query('UPDATE remux SET plan = ?, updatedAt = ? WHERE id = ?')
+      .run(this.encryption.encryptString(JSON.stringify(plan)), Date.now(), id);
+  }
+
   reset(id: number): void {
     this.db.transaction(() => {
       this.db.query('DELETE FROM remux_file WHERE remuxId = ?').run(id);

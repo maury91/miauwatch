@@ -95,7 +95,8 @@ const setup = async (options: { complete?: boolean; retryMs?: number } = {}) => 
       if (complete.error) throw complete.error;
       return complete.value && !complete.downloading.has(sourceId);
     },
-    readSource: async () => new Response('source bytes'),
+    readSource: async (sourceId: number, filePath: string) =>
+      new Response(sourceId === 1 ? 'source bytes' : `${sourceId}:${filePath}`),
     ffmpegPath: ffmpeg,
     retryMs: options.retryMs ?? 20,
   });
@@ -243,6 +244,94 @@ describe('RemuxService', () => {
     expect(service.find(1, 'Show/E01.mkv')?.state).toBe('queued');
     complete.value = true;
     expect((await done).state).toBe('complete');
+  });
+
+  describe('synced tracks', () => {
+    const synced: RemuxPlan = {
+      ...plan,
+      synced: [
+        {
+          source: { sourceId: 2, filePath: 'Show/E02.mkv', matchKind: 'movie' },
+          audioIndex: 1,
+          pieces: [{ aStart: 0, aEnd: 12, bStart: 1, rate: 1 }],
+          channels: 2,
+          language: 'ita',
+          title: null,
+        },
+      ],
+    };
+
+    it('reads the other file as a second input and waits for it to download', async () => {
+      const { service, settled, complete, storage } = await setup();
+      complete.downloading.add(2);
+      const done = settled(1);
+      await service.request(1, 'Show/E01.mkv', synced, 'next');
+      await Bun.sleep(60);
+      expect(service.find(1, 'Show/E01.mkv')?.state).toBe('queued');
+      complete.downloading.delete(2);
+      expect((await done).state).toBe('complete');
+      expect(await text(await service.read(1, 'Show/E01.mkv', 'seg00000.ts'))).toBe(
+        'segment 0:source bytes|2:Show/E02.mkv'
+      );
+      // Its track is counted as 12 s of stereo AC-3 at 192 kbit/s on top
+      expect(storage.reserveAdditional).toHaveBeenCalledWith(1, 11 + 960_000 + 288_000, false);
+    });
+
+    it('builds a finished remux again when its synced tracks change, not otherwise', async () => {
+      const { service, settled } = await setup();
+      let done = settled(1);
+      await service.request(1, 'Show/E01.mkv', plan, 'next');
+      expect((await done).state).toBe('complete');
+      // The same plan again: kept
+      await service.request(1, 'Show/E01.mkv', plan, 'next');
+      expect(service.find(1, 'Show/E01.mkv')?.state).toBe('complete');
+
+      done = settled(1);
+      const replanned = await service.request(1, 'Show/E01.mkv', synced, 'next');
+      expect(replanned.state).toBe('queued');
+      expect((await done).state).toBe('complete');
+      expect(await text(await service.read(1, 'Show/E01.mkv', 'seg00000.ts'))).toContain(
+        '2:Show/E02.mkv'
+      );
+    });
+
+    it('keeps a finished remux whose original is gone instead of building it again', async () => {
+      const { service, settled, complete } = await setup();
+      const done = settled(1);
+      await service.request(1, 'Show/E01.mkv', plan, 'next');
+      expect((await done).state).toBe('complete');
+      complete.downloading.add(1);
+      const kept = await service.request(1, 'Show/E01.mkv', synced, 'next');
+      expect(kept.state).toBe('complete');
+      expect(kept.synced).toBeUndefined();
+      expect(await text(await service.read(1, 'Show/E01.mkv', 'seg00000.ts'))).toBe(
+        'segment 0:source bytes'
+      );
+    });
+
+    it('reports the synced tracks it is built with', async () => {
+      const { service, settled } = await setup();
+      const done = settled(1);
+      await service.request(1, 'Show/E01.mkv', synced, 'next');
+      expect((await done).synced).toEqual(synced.synced);
+    });
+
+    it('stops a running remux whose synced tracks change, and builds it with them', async () => {
+      const { service, settled } = await setup();
+      process.env.FAKE_FFMPEG_HANG = '1';
+      await service.request(1, 'Show/E01.mkv', plan, 'next');
+      for (let tries = 0; service.find(1, 'Show/E01.mkv')?.state !== 'running'; tries++) {
+        expect(tries).toBeLessThan(200);
+        await Bun.sleep(10);
+      }
+      delete process.env.FAKE_FFMPEG_HANG;
+      const done = settled(1);
+      await service.request(1, 'Show/E01.mkv', synced, 'next');
+      expect((await done).state).toBe('complete');
+      expect(await text(await service.read(1, 'Show/E01.mkv', 'seg00000.ts'))).toContain(
+        '2:Show/E02.mkv'
+      );
+    });
   });
 
   it('starts a waiting remux as soon as its file is recorded complete', async () => {
