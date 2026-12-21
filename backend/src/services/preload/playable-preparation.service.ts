@@ -5,8 +5,10 @@ import parseTorrent from 'parse-torrent';
 import type { ContentSource } from '@entities/content-source.entity';
 import type { EpisodeSource } from '@entities/episode-source.entity';
 import { ErrorWithStatus } from '@errors/error-with-status.error';
+import { ORIGINAL_AUDIO_LANGUAGE } from '@mytypes/language-preferences.types';
 import type { PlayableRef } from '@mytypes/playable.types';
 import type { PreloadWarmupSnapshot, PreloadWarmupState } from '@mytypes/preload.types';
+import type { UserRepository } from '@repositories/user.repository';
 import { currentJourney } from '@services/diagnostics/source-journey.recorder';
 import type { MediaService } from '@services/media/media.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -25,6 +27,7 @@ import { isUsableSource } from '@services/source/source-availability.service';
 import type { SourceHealthService } from '@services/source/source-health.service';
 import { isHttpSource, knowsFiles } from '@services/source/source-transport';
 import { containsPlayableVideo, isVideoFile, mainVideoPath } from '@services/source/video-files';
+import { isAnimeDetail } from '@utils/media-language.util';
 import {
   likelyHasAudio,
   madeForOtherLanguage,
@@ -94,6 +97,8 @@ export interface SourceAttempt {
 }
 
 export interface PreparationOptions {
+  userId?: string;
+  onProfileAudio?: (language: string) => void;
   through: 'catalog' | 'local' | 'metadata' | 'sources' | 'warm';
   preferences: PlaybackPreferences;
   workClass: 'background' | 'interactive';
@@ -154,6 +159,7 @@ function recordNoRoom(sourceIds: ReadonlySet<number>): void {
 const MAX_SOURCE_ATTEMPTS = 8;
 
 export interface PlayablePreparationServiceOptions {
+  users?: Pick<UserRepository, 'findAudioPreference'>;
   mediaService: MediaService;
   sourceService: SourceService;
   warmup?: SourceWarmupController;
@@ -173,6 +179,7 @@ type PreparationStorage = Partial<
 
 /** Shared inline preparation seam for focus, details, and Watch. */
 export class PlayablePreparationService {
+  private readonly users?: PlayablePreparationServiceOptions['users'];
   private readonly mediaService: MediaService;
   private readonly sourceService: SourceService;
   private readonly warmup?: SourceWarmupController;
@@ -181,6 +188,7 @@ export class PlayablePreparationService {
   private readonly sourceHealth?: Pick<SourceHealthService, 'hasFailed'>;
 
   constructor({
+    users,
     mediaService,
     sourceService,
     warmup,
@@ -188,12 +196,42 @@ export class PlayablePreparationService {
     targets,
     sourceHealth,
   }: PlayablePreparationServiceOptions) {
+    this.users = users;
     this.mediaService = mediaService;
     this.sourceService = sourceService;
     this.warmup = warmup;
     this.storage = storage;
     this.targets = targets;
     this.sourceHealth = sourceHealth;
+  }
+
+  // Read only when the client omitted its choice. The catalog request runs concurrently.
+  private async withProfile<T extends { detail: Parameters<typeof isAnimeDetail>[0] }>(
+    lookup: Promise<T | null>,
+    options: PreparationOptions
+  ): Promise<[T | null, PreparationOptions]> {
+    if (
+      !options.userId ||
+      options.preferences.audioLanguage ||
+      !this.users ||
+      options.through === 'catalog'
+    )
+      return [await lookup, options];
+    const [media, audio] = await Promise.all([
+      lookup,
+      this.users.findAudioPreference(options.userId),
+    ]);
+    if (!media || !audio) return [media, options];
+    const choice = audio.anime && isAnimeDetail(media.detail) ? audio.anime : audio.default;
+    const language = streamLanguageCode(
+      choice === ORIGINAL_AUDIO_LANGUAGE ? media.detail.originalLanguage : choice
+    );
+    if (language === 'und' || !/^[a-z]{2,3}$/.test(language)) return [media, options];
+    options.onProfileAudio?.(language);
+    return [
+      media,
+      { ...options, preferences: { ...options.preferences, audioLanguage: language } },
+    ];
   }
 
   private readonly episodeFileSizeCache = new Map<string, PlayedFile | null>();
@@ -213,7 +251,11 @@ export class PlayablePreparationService {
     if (playable.kind === 'episode') return this.prepareEpisode(playable, options);
 
     this.throwIfAborted(options.signal);
-    const media = await this.mediaService.getMovieByMediaId(playable.mediaId);
+    const [media, resolved] = await this.withProfile(
+      this.mediaService.getMovieByMediaId(playable.mediaId),
+      options
+    );
+    options = resolved;
     this.throwIfAborted(options.signal);
     if (!media) {
       return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
@@ -529,7 +571,11 @@ export class PlayablePreparationService {
     options: PreparationOptions
   ): Promise<PreparedPlayable> {
     this.throwIfAborted(options.signal);
-    const show = await this.mediaService.getTVShowByMediaId(playable.showMediaId);
+    const [show, resolved] = await this.withProfile(
+      this.mediaService.getTVShowByMediaId(playable.showMediaId),
+      options
+    );
+    options = resolved;
     if (!show)
       return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
     if (options.through === 'catalog')
@@ -1248,6 +1294,9 @@ export class PlayablePreparationService {
       const index = ranked.findIndex(source => source.id === warmSourceId);
       if (index > 0) ranked.unshift(...ranked.splice(index, 1));
     }
+    // Stable within each transport. Audio, device compatibility and bitrate still take precedence.
+    if (this.sourceService.preferHttp?.())
+      ranked.sort((a, b) => Number(isHttpSource(b)) - Number(isHttpSource(a)));
     // Releases named as needing video conversion (Hi10P, H.265 the client does not decode) go
     // after the rest. A release made for another language's market (a French dub) plays last,
     // whatever its quality or bitrate: the viewer may not understand it.

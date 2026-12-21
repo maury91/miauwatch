@@ -22,7 +22,7 @@ import { parseSources } from './providers/cardigann/sources';
 import { disableProviders, preloadProviders } from './providers/preload';
 import { Registry } from './providers/registry';
 import { ScriptProvider } from './providers/script/script';
-import type { ProviderQuery, RawResult } from './providers/types';
+import type { Provider, ProviderQuery, RawResult } from './providers/types';
 import { RepositoryService } from './repositories/repository.service';
 import { TorrentFileService } from './torrent-file/torrent-file.service';
 import { createSeal } from './util/seal';
@@ -66,6 +66,8 @@ const searchSchema = z
       .optional(),
     exhaustive: z.boolean().optional(),
     acceptHttp: z.boolean().optional(),
+    preferHttp: z.boolean().optional(),
+    supplemental: z.boolean().optional(),
     transport: z.enum(['torrent', 'http']).optional(),
   })
   .refine(r => r.media.kind === 'movie' || (r.season !== undefined && r.episode !== undefined));
@@ -78,6 +80,7 @@ const sealedLinkSchema = z.object({
   url: z.string(),
   headers: z.record(z.string(), z.unknown()).optional(),
   format: z.unknown().optional(),
+  playlist: z.unknown().optional(),
   mirrors: z.unknown().optional(),
   stripPrefixUntilTsSync: z.unknown().optional(),
   // Carried through opaquely like the fields above; `httpLink` re-validates them on resolve.
@@ -102,6 +105,9 @@ const linkPath = (url: string): string | null => {
     return null;
   }
 };
+/** The link as media-load gets it: with its provider's connection limit, read live. */
+const withConnections = (link: HttpLink, provider: Provider | undefined): HttpLink =>
+  provider?.connections ? { ...link, connections: provider.connections } : link;
 const fileSchema = z.object({
   hash: z.string().regex(/^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$/),
   fileRef: z.string().max(16000).optional(),
@@ -391,7 +397,7 @@ export function createSourcesService(options: SourcesServiceOptions): {
         const link = provider ? httpLink(sealed.url, sealed.headers, sealed) : null;
         if (!link || (provider instanceof ScriptProvider && !provider.allowsLink(link)))
           return ctx.fail('not_found', 'The http source is no longer available');
-        return link;
+        return withConnections(link, provider);
       });
     },
     // The link renewed: the provider that found it is asked again, live, for the same query, and
@@ -442,7 +448,7 @@ export function createSourcesService(options: SourcesServiceOptions): {
         const link = match ? httpLink(match.link.url, match.link.headers, match.link) : null;
         if (!link || (provider instanceof ScriptProvider && !provider.allowsLink(link)))
           return ctx.fail('not_found', 'The http source is no longer available');
-        return link;
+        return withConnections(link, provider);
       });
     },
   });

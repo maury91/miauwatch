@@ -427,6 +427,7 @@ export class PreloadIntentService {
               withJourney(journey, () =>
                 this.preparation?.prepare(target.playable, {
                   through: level,
+                  userId: target.userId,
                   ...(resumeFraction ? { resumeFraction } : {}),
                   preferences: {
                     quality: 'auto',

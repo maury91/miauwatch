@@ -948,6 +948,76 @@ describe('PlayablePreparationService', () => {
     ...(onSourceAttempt ? { onSourceAttempt } : {}),
   });
 
+  it.each([
+    ['it', null, 'it'],
+    ['original', null, 'ja'],
+    ['it', 'fr', 'fr'],
+  ])(
+    'uses the profile audio %s with anime override %s when omitted',
+    async (normal, anime, expected) => {
+      const sourceService = movieService([candidate(1, 100)]);
+      const users = {
+        findAudioPreference: jest.fn().mockResolvedValue({ default: normal, anime }),
+      };
+      const service = new PlayablePreparationService({
+        sourceService: sourceService as never,
+        users: users as never,
+        mediaService: {
+          getMovieByMediaId: jest.fn().mockResolvedValue({
+            local: { id: 7 },
+            detail: { mediaType: 'movie', originalLanguage: 'ja', genres: [{ id: 16 }] },
+          }),
+        } as never,
+      });
+      const onProfileAudio = jest.fn();
+      const options = {
+        ...warmOptions(),
+        through: 'sources' as const,
+        userId: 'viewer',
+        onProfileAudio,
+      };
+      await service.prepare({ kind: 'movie', mediaId: 42 }, options);
+      expect(onProfileAudio).toHaveBeenCalledWith(expected);
+      expect(sourceService.getSourcesForMovieWithOnDemandSearch.mock.calls[0][2]).toBe(expected);
+      await service.prepare(
+        { kind: 'movie', mediaId: 42 },
+        { ...options, preferences: { ...options.preferences, audioLanguage: 'es' } }
+      );
+      expect(sourceService.getSourcesForMovieWithOnDemandSearch.mock.calls[1][2]).toBe('es');
+      expect(users.findAudioPreference).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('prefers direct files only when enabled and keeps the requested language ahead of transport', async () => {
+    const torrent = { ...candidate(1, 9000, true), audioLangProbed: ['it'] };
+    const direct = {
+      ...candidate(2, 100, true),
+      transport: 'http',
+      url: 'sealed',
+      filename: 'movie.mp4',
+      file: null,
+      audioLangProbed: ['it'],
+    };
+    let prefer = false;
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: jest.fn().mockResolvedValue({ local: { id: 7 } }),
+      } as never,
+      sourceService: { ...movieService([torrent, direct]), preferHttp: () => prefer } as never,
+      targets: movieTargets as never,
+    });
+    const prepare = () =>
+      service.prepare(
+        { kind: 'movie', mediaId: 42 },
+        { ...warmOptions(), preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'it' } }
+      );
+    expect((await prepare()).source).toBe(torrent);
+    prefer = true;
+    expect((await prepare()).source).toBe(direct);
+    direct.audioLangProbed = ['en'];
+    expect((await prepare()).source).toBe(torrent);
+  });
+
   function audioRace(targets: unknown = movieTargets) {
     const warm = { ...candidate(1, 9000, true), audioLangProbed: ['en'] };
     const matches = [2, 3, 4, 5, 6].map(id => ({

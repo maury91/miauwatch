@@ -212,6 +212,7 @@ try {
     }
   );
   const playablePreparationService = new PlayablePreparationService({
+    users: db.getUserRepository(),
     mediaService,
     sourceService,
     warmup: sourceWarmupController,

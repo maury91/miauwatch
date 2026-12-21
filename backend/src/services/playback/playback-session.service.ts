@@ -543,6 +543,7 @@ export class PlaybackSessionService {
     const ahead = this.prefetchedSource(userId, playable, [], preferences.audioLanguage);
     const prepared = await this.preparation.prepare(playable, {
       through: 'local',
+      userId,
       workClass: 'background',
       preferences,
       resumeFraction,
@@ -741,6 +742,10 @@ export class PlaybackSessionService {
     ) =>
       this.preparation.prepare(playable, {
         through: options.deferDownload ? 'sources' : 'warm',
+        userId,
+        onProfileAudio: audioLanguage => {
+          preferences = { ...preferences, audioLanguage };
+        },
         ...(resumeFraction ? { resumeFraction } : {}),
         ...(avoid.length ? { avoidSourceIds: avoid } : {}),
         ...(sourceId ? { sourceId } : {}),

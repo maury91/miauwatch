@@ -138,15 +138,25 @@ const attribute = (line: string, name: string): string | undefined =>
  * Reads a playlist. A master playlist names its highest-bandwidth variant and that variant's
  * audio renditions. A media playlist must be complete (`#EXT-X-ENDLIST`), unencrypted and of
  * MPEG-TS segments; anything else (a live stream, encryption, fMP4) cannot be one TS file and is
- * refused.
+ * refused. Its URIs resolve against `base`; with none (a playlist given inline, which has no
+ * location) each must be absolute.
  * @throws ErrorWithStatus `add_error` naming what the playlist needs that is not supported.
  */
-export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
+export function parseHlsPlaylist(text: string, base: URL | null): ParsedPlaylist {
   const lines = text.split(/\r?\n/).map(line => line.trim());
   if (lines[0]?.replace(/^﻿/, '') !== '#EXTM3U')
     throw new ErrorWithStatus('The http source is not an HLS playlist', 'add_error');
   const unsupported = (what: string) =>
     new ErrorWithStatus(`The HLS stream ${what}, which is not supported`, 'add_error');
+  const resolve = (uri: string): URL => {
+    const url = base ? URL.parse(uri, base) : URL.parse(uri);
+    if (!url)
+      throw new ErrorWithStatus(
+        base ? 'The HLS playlist has an invalid URI' : 'The inline HLS playlist has a relative URI',
+        'add_error'
+      );
+    return url;
+  };
   if (lines.some(line => line.startsWith('#EXT-X-STREAM-INF'))) {
     let best: { bandwidth: number; url: URL; audio?: string } | null = null;
     for (const [index, line] of lines.entries()) {
@@ -155,7 +165,7 @@ export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
       if (!uri) continue;
       const bandwidth = Number(attribute(line, 'BANDWIDTH')) || 0;
       if (!best || bandwidth > best.bandwidth)
-        best = { bandwidth, url: new URL(uri, base), audio: attribute(line, 'AUDIO') };
+        best = { bandwidth, url: resolve(uri), audio: attribute(line, 'AUDIO') };
     }
     if (!best) throw new ErrorWithStatus('The HLS master playlist lists no stream', 'add_error');
     const group = lines.filter(
@@ -179,7 +189,7 @@ export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
         };
         continue;
       }
-      const url = new URL(uri, base);
+      const url = resolve(uri);
       if (audio.some(known => known.url.href === url.href)) continue;
       audio.push({
         url,
@@ -221,7 +231,7 @@ export function parseHlsPlaylist(text: string, base: URL): ParsedPlaylist {
         offset: offset === undefined ? undefined : Number(offset),
       };
     } else if (!line.startsWith('#')) {
-      const url = new URL(line, base);
+      const url = resolve(line);
       let range: PlaylistEntry['range'];
       if (pending) {
         // Without an offset a range continues the previous range of the same resource.
@@ -349,7 +359,11 @@ export class HlsReader {
 
   private async learn(link: HttpLink, signal: AbortSignal): Promise<HlsLayout> {
     const linkUrl = new URL(link.url);
-    let playlist = await this.playlist(linkUrl, link, signal);
+    // An inline master is read as given; the playlists it names are fetched as any other.
+    let playlist =
+      link.playlist === undefined
+        ? await this.playlist(linkUrl, link, signal)
+        : { parsed: this.inline(link.playlist), url: linkUrl };
     let audio: HlsAudioRendition[] = [];
     let muxed: { language?: string; isDefault?: boolean } | undefined;
     if (playlist.parsed.kind === 'master') {
@@ -693,6 +707,13 @@ export class HlsReader {
     return { parsed: parseHlsPlaylist(text + decoder.decode(), final), url: final };
   }
 
+  /** A playlist given inline: bounded like a fetched one, with only absolute URIs. */
+  private inline(text: string): ParsedPlaylist {
+    if (Buffer.byteLength(text) > MAX_PLAYLIST_BYTES)
+      throw new ErrorWithStatus('The HLS playlist is too large', 'add_error');
+    return parseHlsPlaylist(text, null);
+  }
+
   /** A segment's size and prefix, from its head; with its TS head too when `keepHead`. */
   private async size(
     entry: PlaylistEntry,
@@ -762,6 +783,7 @@ export class HlsReader {
 function layoutKey(link: HttpLink): string {
   return JSON.stringify([
     link.url,
+    link.playlist ?? null,
     Object.entries(link.headers).sort(([a], [b]) => a.localeCompare(b)),
     link.mirrors ?? [],
     link.stripPrefixUntilTsSync ?? false,
