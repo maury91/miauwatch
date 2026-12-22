@@ -25,10 +25,10 @@ import { PeerCounts } from './SourceStats';
 import ChevronRightIcon from '~icons/mdi/chevron-right';
 import HeadphonesIcon from '~icons/mdi/headphones';
 import InstantIcon from '~icons/mdi/lightning-bolt';
-import SyncedIcon from '~icons/mdi/sync';
 import DirectIcon from '~icons/mdi/link-variant';
 import SearchIcon from '~icons/mdi/magnify';
 import PlayIcon from '~icons/mdi/play';
+import SyncedIcon from '~icons/mdi/sync';
 
 export type AudioTrack = NonNullable<
   NonNullable<CreatePlaybackSessionResponse['delivery']>['audioTracks']
