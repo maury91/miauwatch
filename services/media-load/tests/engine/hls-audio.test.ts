@@ -252,6 +252,7 @@ describe('HlsReader with audio renditions', () => {
     );
     if (options.renumberedItalian)
       bodies.set('/it2.ts', segment(program([stream(0x0f, 0x200)], 0x200), [0x200], 6, 52));
+    bodies.set('/sub0.vtt', new TextEncoder().encode('WEBVTT\n\n00:00.000 --> 00:01.000\nCiao\n'));
     const media = (prefix: string) =>
       '#EXTM3U\n#EXT-X-TARGETDURATION:6\n' +
       [0, 1, 2]
@@ -278,6 +279,8 @@ describe('HlsReader with audio renditions', () => {
           );
         const playlist = /^\/(v|it|en)\.m3u8$/.exec(path);
         if (playlist) return new Response(media(playlist[1]!));
+        if (path === '/subs.m3u8')
+          return new Response('#EXTM3U\n#EXTINF:18,\n/sub0.vtt\n#EXT-X-ENDLIST\n');
         const body = bodies.get(path);
         if (!body) return new Response('missing', { status: 404 });
         const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range') ?? '');
@@ -315,7 +318,7 @@ describe('HlsReader with audio renditions', () => {
   it('interleaves every rendition into one TS file whose PMT names each language', async () => {
     const hls = reader();
     const source = link(host());
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const total = [...videoSegments, ...italian, ...english].reduce((sum, s) => sum + s.length, 0);
     expect(layout.length).toBe(total);
     expect(layout.mux?.groups.length).toBe(3);
@@ -395,7 +398,7 @@ describe('HlsReader with audio renditions', () => {
         `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Italiano",LANGUAGE="it",URI="${base}/subs.m3u8"\n` +
         `#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a",SUBTITLES="s"\n${base}/v.m3u8\n`,
     };
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     expect(masterReads).toBe(0);
     expect(layout.mux?.groups.length).toBe(3);
     const pmt = readProgram(await readAll(hls.read(layout, source, 0, layout.length - 1)))!;
@@ -404,17 +407,23 @@ describe('HlsReader with audio renditions', () => {
       [0x0f, 0x1100],
     ]);
     expect(String.fromCharCode(...pmt.streams[1]!.descriptors.subarray(2, 5))).toBe('ita');
-    // Both playlists it names were read with the provider's headers; the subtitles were not.
+    expect(layout.subtitles.map(file => [file.language, file.segments.length])).toEqual([
+      ['it', 1],
+    ]);
+    // Every playlist it names was read with the provider's headers, the subtitles' too.
     expect(seen.filter(line => line.endsWith('.m3u8 https://site.example/')).sort()).toEqual([
       '/it.m3u8 https://site.example/',
+      '/subs.m3u8 https://site.example/',
       '/v.m3u8 https://site.example/',
     ]);
-    expect(seen.some(line => line.startsWith('/subs.m3u8'))).toBe(false);
     // Another inline playlist at the same URL is another layout.
-    const other = await hls.layout({
-      ...source,
-      playlist: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000\n${base}/v.m3u8\n`,
-    });
+    const other = await hls.layout(
+      {
+        ...source,
+        playlist: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000\n${base}/v.m3u8\n`,
+      },
+      'video'
+    );
     expect(other).not.toBe(layout);
     expect(other.mux).toBeUndefined();
   });
@@ -422,15 +431,18 @@ describe('HlsReader with audio renditions', () => {
   it('refuses an inline master playlist with a relative URI', async () => {
     const base = host();
     const error = await reader()
-      .layout({
-        url: `${base}/v.m3u8`,
-        headers: {},
-        format: 'hls',
-        playlist:
-          '#EXTM3U\n' +
-          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="it",URI="it.m3u8"\n' +
-          `#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\n${base}/v.m3u8\n`,
-      })
+      .layout(
+        {
+          url: `${base}/v.m3u8`,
+          headers: {},
+          format: 'hls',
+          playlist:
+            '#EXTM3U\n' +
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="it",URI="it.m3u8"\n' +
+            `#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\n${base}/v.m3u8\n`,
+        },
+        'video'
+      )
       .catch(error => error);
     expect(error).toMatchObject({ status: 'add_error' });
     expect(error.message).toContain('relative URI');
@@ -441,15 +453,15 @@ describe('HlsReader with audio renditions', () => {
     const base = host();
     masterReads = 0;
     const gaveUp = new AbortController();
-    const first = hls.layout(link(base), gaveUp.signal);
+    const first = hls.layout(link(base), 'video', gaveUp.signal);
     gaveUp.abort(new Error('the backend gave up'));
     await expect(first).rejects.toThrow('the backend gave up');
     // The same link sent again (a new object) joins the layout still being learned.
-    const layout = await hls.layout(link(base));
+    const layout = await hls.layout(link(base), 'video');
     expect(layout.mux?.groups.length).toBe(3);
     expect(masterReads).toBe(1);
     // Other credentials are another layout.
-    await hls.layout({ ...link(base), headers: { authorization: 'other' } });
+    await hls.layout({ ...link(base), headers: { authorization: 'other' } }, 'video');
     expect(masterReads).toBe(2);
   });
 
@@ -464,7 +476,7 @@ describe('HlsReader with audio renditions', () => {
           '#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\nv.m3u8\n',
       })
     );
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
     const pmt = readProgram(file)!;
     expect(pmt.streams.map(s => s.pid)).toEqual([VIDEO, MUXED, 0x1100]);
@@ -487,7 +499,7 @@ describe('HlsReader with audio renditions', () => {
           '#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\nv.m3u8\n',
       })
     );
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
     const pmt = readProgram(file)!;
     expect(pmt.streams.map(s => s.pid)).toEqual([VIDEO, MUXED, 0x1100]);
@@ -505,7 +517,7 @@ describe('HlsReader with audio renditions', () => {
           '#EXT-X-STREAM-INF:BANDWIDTH=5000,AUDIO="a"\nv.m3u8\n',
       })
     );
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
     expect(readProgram(file)!.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100, MUXED]);
   });
@@ -513,7 +525,7 @@ describe('HlsReader with audio renditions', () => {
   it('joins streams across discontinuities that keep their numbering', async () => {
     const hls = reader();
     const source = link(host({ discontinuous: ['v', 'it'] }));
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
     expect(readProgram(file)!.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100, 0x1101]);
   });
@@ -521,7 +533,7 @@ describe('HlsReader with audio renditions', () => {
   it('leaves out a rendition numbered anew after a discontinuity', async () => {
     const hls = reader();
     const source = link(host({ discontinuous: ['it'], renumberedItalian: true }));
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
     const pmt = readProgram(file)!;
     expect(pmt.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100]);
@@ -531,7 +543,7 @@ describe('HlsReader with audio renditions', () => {
   it('leaves out a rendition that is not TS', async () => {
     const hls = reader();
     const source = link(host({ audioBody: new Uint8Array(4000).fill(0xff) }));
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     const file = await readAll(hls.read(layout, source, 0, layout.length - 1));
     const pmt = readProgram(file)!;
     expect(pmt.streams.map(s => s.pid)).toEqual([VIDEO, 0x1100]);
@@ -544,7 +556,7 @@ describe('HlsReader with audio renditions', () => {
   it('plays the audio the variant carries when no rendition can join', async () => {
     const hls = reader();
     const source = link(host({ audioBody: new Uint8Array(4000).fill(0xff), badEnglish: true }));
-    const layout = await hls.layout(source);
+    const layout = await hls.layout(source, 'video');
     expect(layout.mux).toBeUndefined();
     expect(await readAll(hls.read(layout, source, 0, layout.length - 1))).toEqual(
       concat(...videoSegments)
@@ -556,7 +568,7 @@ describe('HlsReader with audio renditions', () => {
     videoSegments.splice(0, 3, ...[0, 1, 2].map(index => segment(silent, [VIDEO], 40, index)));
     try {
       const source = link(host({ audioBody: new Uint8Array(4000).fill(0xff), badEnglish: true }));
-      await expect(reader().layout(source)).rejects.toThrow('audio apart');
+      await expect(reader().layout(source, 'video')).rejects.toThrow('audio apart');
     } finally {
       videoSegments.splice(
         0,
