@@ -377,6 +377,62 @@ describe('RemuxService', () => {
     );
   });
 
+  it('keeps the old plan on the old media when a new plan cannot be stored whole', async () => {
+    const { service, settled, database } = await setup();
+    const done = settled(1);
+    await service.request(1, 'Show/E01.mkv', plan, 'next');
+    await done;
+    const reset = jest.spyOn(database.getRemuxRepository(), 'reset').mockImplementation(() => {
+      throw new Error('stopped');
+    });
+    try {
+      await expect(
+        service.request(1, 'Show/E01.mkv', { ...plan, synced: [italian] }, 'next')
+      ).rejects.toThrow('stopped');
+    } finally {
+      reset.mockRestore();
+    }
+    const kept = service.find(1, 'Show/E01.mkv');
+    expect(kept).toMatchObject({ state: 'complete', readySeconds: 12 });
+    expect(kept?.synced).toBeUndefined();
+  });
+
+  it.each([
+    ['segment', 'segment 0:'],
+    ['sidecar', 'WEBVTT'],
+  ])('leaves out a %s still being written when its remux got a new plan', async (_kind, start) => {
+    const { service, settled, database } = await setup();
+    const repository = database.getRemuxRepository();
+    const { encryption } = database;
+    const encrypt = encryption.encryptBuffer.bind(encryption);
+    let replanned: Promise<RemuxStatus> | null = null;
+    // The upload passed its first check: the new plan is stored before its file is written
+    const encrypting = jest
+      .spyOn(encryption, 'encryptBuffer')
+      .mockImplementation((data, deterministic) => {
+        if (!replanned && Buffer.from(data).toString().startsWith(start))
+          replanned = service.request(1, 'Show/E01.mkv', { ...plan, synced: [italian] }, 'next');
+        return encrypt(data, deterministic);
+      });
+    const add = repository.addFile.bind(repository);
+    const states: Array<string | undefined> = [];
+    const adding = jest.spyOn(repository, 'addFile').mockImplementation((id, file) => {
+      states.push(repository.findById(id)?.state);
+      return add(id, file);
+    });
+    try {
+      const done = settled(1);
+      await service.request(1, 'Show/E01.mkv', plan, 'next');
+      expect(await done).toMatchObject({ state: 'complete', synced: [italian] });
+      expect(await replanned!).toMatchObject({ state: 'queued', readySeconds: 0, bytes: 0 });
+    } finally {
+      encrypting.mockRestore();
+      adding.mockRestore();
+    }
+    expect(states).toContain('running');
+    expect(states).not.toContain('queued');
+  });
+
   it('starts a waiting remux as soon as its file is recorded complete', async () => {
     const { service, settled, complete, filesComplete } = await setup({
       complete: false,

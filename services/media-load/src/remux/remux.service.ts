@@ -221,8 +221,7 @@ export class RemuxService {
       job.stopped ??= 'requeue';
       job.child?.kill('SIGKILL');
     }
-    this.deps.repository.replacePlan(record.id, plan);
-    this.deps.repository.reset(record.id);
+    this.deps.repository.replan(record.id, plan);
     this.emit(record.id);
     return this.deps.repository.findById(record.id)!;
   }
@@ -493,6 +492,9 @@ export class RemuxService {
     const encrypted = this.deps.encryption.encryptBuffer(body);
     await writeFile(`${path}.part`, encrypted);
     await rename(`${path}.part`, path);
+    // Stopped while it was written: the remux may be queued again already, with nothing ready.
+    // The stopped job deletes the file once its uploads end.
+    if (job.stopped) return;
     repository.addFile(job.record.id, {
       name,
       kind,
