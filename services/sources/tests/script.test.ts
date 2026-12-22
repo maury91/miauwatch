@@ -615,3 +615,37 @@ it('takes a data: master playlist whose URIs are all on approved hosts, and rene
   });
   await expect(client.resolveHttp({ ref })).rejects.toThrow('no longer available');
 });
+
+it('renews inline masters that share their video but not their audio, each its own', async () => {
+  let token = 0;
+  const bundle = INLINE_BUNDLE.replace(
+    /return \[\n[\s\S]*?\n {6}\];/,
+    `return ['audio-a', 'audio-b'].map(function (host) {
+        return { name: 'Dual', title: 'Example Movie 1080p', type: 'hls',
+          url: data + btoa(master(found.token, host + '.media.example.com')) };
+      });`
+  );
+  const client = await install(async url => {
+    if (url.host === 'repo.example.com')
+      return url.pathname === '/manifest.json' ? json(REPOSITORY) : new Response(bundle);
+    if (url.href === 'https://api.example.com/3/token') return json({ token: ++token });
+    return new Response('not found', { status: 404 });
+  });
+  await client.updateProvider({
+    id: 'example-hls',
+    enabled: true,
+    settings: { allowedHosts: 'api.example.com,*.media.example.com' },
+  });
+  const refs: string[] = [];
+  for await (const item of client.search({ ...movie, acceptHttp: true }))
+    if (item.type === 'candidate') refs.push(item.candidate.httpRef!);
+  expect(refs).toHaveLength(2);
+  const hosts: string[] = [];
+  for (const ref of refs) {
+    const before = /audio-[ab]/.exec((await client.resolveHttp({ ref })).playlist!)![0];
+    const renewed = await client.renewHttp({ ref });
+    expect(renewed.playlist).toContain(`https://${before}.media.example.com/a/it.m3u8?t=${token}`);
+    hosts.push(before);
+  }
+  expect(hosts.sort()).toEqual(['audio-a', 'audio-b']);
+});

@@ -192,7 +192,7 @@ export class RemuxService {
     // Other synced tracks (a new map, a better source for a language): built again, unless a
     // file it reads is gone (an evicted original): the remux it has is all there is.
     if (!sameSynced(record.plan, plan) && (await this.fileComplete({ ...record, plan })))
-      record = await this.replan(record, plan);
+      record = this.replan(record, plan);
     const job = this.job;
     if (job?.record.id === record.id) {
       // The stored priority only rises: the running job ranks as it does now, so a queued remux
@@ -207,19 +207,23 @@ export class RemuxService {
   }
 
   /**
-   * Give a remux a new plan and build it again: a running build is stopped (and queued again by
-   * its run), a finished one's files are deleted.
+   * Give a remux a new plan and build it again. It is queued with nothing ready at once, so its
+   * new tracks are never reported over media built without them; the old files go when it runs
+   * (or, for a running build, as that stops).
    */
-  private async replan(record: RemuxRecord, plan: RemuxPlan): Promise<RemuxRecord> {
+  private replan(record: RemuxRecord, plan: RemuxPlan): RemuxRecord {
+    const current = this.deps.repository.findById(record.id);
+    // Given this plan by another request, while this one checked the files
+    if (current && sameSynced(current.plan, plan)) return current;
     logger.info('Remux', `Remux ${record.id} gets other synced tracks: building it again`);
-    this.deps.repository.replacePlan(record.id, plan);
     const job = this.job;
     if (job?.record.id === record.id) {
-      job.stopped = 'requeue';
+      job.stopped ??= 'requeue';
       job.child?.kill('SIGKILL');
-    } else {
-      await this.discard(record);
     }
+    this.deps.repository.replacePlan(record.id, plan);
+    this.deps.repository.reset(record.id);
+    this.emit(record.id);
     return this.deps.repository.findById(record.id)!;
   }
 
@@ -359,7 +363,10 @@ export class RemuxService {
       if (!(await this.fileComplete(record))) continue;
       // Shut down while the file was checked: nothing is left to stop a remux started now.
       if (this.closed) return false;
-      await this.run(record);
+      const current = this.deps.repository.findById(record.id);
+      if (current?.state !== 'queued') continue;
+      // Given another plan meanwhile, whose files were not checked: look at the queue again.
+      if (sameSynced(current.plan, record.plan)) await this.run(current);
       return true;
     }
     // Files still downloading are looked at again later.

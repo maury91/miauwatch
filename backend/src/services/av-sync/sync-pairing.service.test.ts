@@ -361,6 +361,24 @@ describe('SyncPairingService', () => {
       expect(onMapsChanged).toHaveBeenCalledWith(A);
     });
 
+    it('stores the dense measurement at once when media-load already has it', async () => {
+      const { service, maps, mediaLoad } = setup([playing]);
+      mediaLoad.requestSync.mockImplementationOnce(async (_a, _b, request) => ({
+        key: '',
+        request,
+        state: 'complete',
+        priority: 'next',
+        result: result(0.9),
+      }));
+      await service.report(A, 1, 'it');
+      expect(maps.complete).toHaveBeenCalledWith(
+        syncKeyHash(expected),
+        result(0.9),
+        true,
+        new Date(NOW)
+      );
+    });
+
     it('rejects a map reported again after its dense measurement', async () => {
       const { service, maps, mediaLoad, onMapsChanged } = setup([{ ...playing, dense: true }]);
       expect(await service.report(A, 1, 'it')).toBe('rejected');

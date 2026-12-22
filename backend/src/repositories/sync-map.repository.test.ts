@@ -55,7 +55,8 @@ describe('SyncMapRepository', () => {
     await maps.failed(syncKeyHash(request), 'boom');
     expect((await maps.find(syncKeyHash(request)))?.state).toBe('failed');
 
-    await maps.requested(request, 'it');
+    const reopened = await maps.requested(request, 'it');
+    expect(reopened).toMatchObject({ state: 'pending', attempts: 2, error: null });
     const row = await maps.find(syncKeyHash(request));
     expect(row).toMatchObject({ state: 'pending', attempts: 2, error: null });
     expect(syncRequestOf(row!)).toEqual(request);

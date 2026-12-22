@@ -95,11 +95,16 @@ export function measureAudio(
     if (anchor) anchors.push(anchor);
   }
 
-  const fit = () =>
-    orderedSegments(
-      fitLines(anchors, { tolerance: opts.tolerance, minAnchors: 3, minSegmentAnchors: 2 })
-    );
-  let segments = fit();
+  /** The main line, and the segments it and the lines parallel to it make. */
+  const fit = () => {
+    const lines = fitLines(anchors, {
+      tolerance: opts.tolerance,
+      minAnchors: 3,
+      minSegmentAnchors: 2,
+    });
+    return { main: lines[0], segments: orderedSegments(lines) };
+  };
+  let { main, segments } = fit();
   let windows = starts.length;
   // A cut, or a match that fits no line, may be a piece too short for the first pass to see
   // twice: look again between every pair of windows.
@@ -115,11 +120,16 @@ export function measureAudio(
     }
     windows += midpoints.length;
     anchors.sort((x, y) => x.tA - y.tA);
-    segments = fit();
+    ({ main, segments } = fit());
   }
-  if (!segments.length) return rejected('no-match', anchors, windows);
+  if (!main || !segments.length) return rejected('no-match', anchors, windows);
 
-  const refined = segments.map(line => refineLine(line, a, haystack, windowFrames));
+  // The other segments keep the main line's rate: two anchors alone would turn a frame's error
+  // into a drift.
+  const refinedMain = refineLine(main, a, haystack, windowFrames);
+  const refined = segments.map(line =>
+    line === main ? refinedMain : refineLine(line, a, haystack, windowFrames, refinedMain.rate)
+  );
   const pieces = toPieces(refined, a, haystack, durationA, windowFrames / R);
   const inliers = refined.reduce((n, line) => n + line.anchors.length, 0);
   const meanScore = refined.flatMap(l => l.anchors).reduce((s, x) => s + x.score, 0) / inliers;
@@ -224,10 +234,16 @@ export function locate(
 
 /**
  * Each anchor matched again at the line's own speed, near where the line puts it, then the line
- * refitted: anchors were found at the best of a few speeds, which can lean a window's centre by a
- * frame or two.
+ * refitted (at `rate` when given): anchors were found at the best of a few speeds, which can lean a
+ * window's centre by a frame or two.
  */
-function refineLine(line: Line, a: Float32Array, haystack: Haystack, windowFrames: number): Line {
+function refineLine(
+  line: Line,
+  a: Float32Array,
+  haystack: Haystack,
+  windowFrames: number,
+  rate = KNOWN_RATES.includes(line.rate) ? line.rate : undefined
+): Line {
   const anchors = line.anchors.map(anchor => {
     const start = Math.round(anchor.tA * R - windowFrames / 2);
     const needle = stretch(a.subarray(start, start + windowFrames), line.rate);
@@ -235,8 +251,7 @@ function refineLine(line: Line, a: Float32Array, haystack: Haystack, windowFrame
     const match = haystack.searchNear(needle, predicted - REFINE_FRAMES, predicted + REFINE_FRAMES);
     return match ? { ...anchor, tB: (match.lag + needle.length / 2) / R } : anchor;
   });
-  const exact = KNOWN_RATES.includes(line.rate);
-  const fitted = leastSquares(anchors, exact ? line.rate : undefined);
+  const fitted = leastSquares(anchors, rate);
   return { ...fitted, anchors };
 }
 

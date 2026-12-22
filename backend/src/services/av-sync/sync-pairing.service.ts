@@ -299,6 +299,8 @@ export class SyncPairingService {
     if (remeasure)
       await this.deps.mediaLoad
         .requestSync(aSource, bSource, { ...syncRequestOf(row), dense: true }, 'next')
+        // Already measured in media-load: no event will follow, so it is stored now
+        .then(status => this.record(status))
         .catch(error =>
           logger.warn(
             'SyncPairingService',

@@ -562,19 +562,25 @@ export class RealtimeGateway {
     }
   }
 
+  /**
+   * The device's preferences held to the viewer's saved limits. A device that sent none is taken
+   * as one without H.265 when there are limits to apply, and left to the service's defaults else.
+   */
+  private intentPreferences(state: ClientState) {
+    const limits = this.limits?.knownPlaybackLimits(state.userId) ?? {};
+    if (state.preferences) return applyLimits(state.preferences, limits);
+    return limits.maxVideoQuality || limits.maxBitrateKbps
+      ? applyLimits<NonNullable<ClientState['preferences']>>({ allowHevc: false }, limits)
+      : undefined;
+  }
+
   private updateIntent(state: ClientState, sequence: number) {
+    const preferences = this.intentPreferences(state);
     return this.preload.update(state.userId, state.sessionId, state.clientId, {
       sequence,
       view: state.view,
       focused: state.focused,
-      ...(state.preferences
-        ? {
-            preferences: applyLimits(
-              state.preferences,
-              this.limits?.knownPlaybackLimits(state.userId) ?? {}
-            ),
-          }
-        : {}),
+      ...(preferences ? { preferences } : {}),
       ...(state.subtitleLanguage ? { subtitleLanguage: state.subtitleLanguage } : {}),
       reachable: this.reachable(state.map),
     });

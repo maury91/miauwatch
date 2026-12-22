@@ -77,6 +77,21 @@ describe('ProfileService', () => {
     expect(setup.userRepository.findById).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps limits saved while an older read was under way', async () => {
+    const setup = await setupTest();
+    dataDir = setup.dataDir;
+    let answer!: (user: unknown) => void;
+    setup.userRepository.findById.mockReturnValue(
+      new Promise(resolve => (answer = resolve)) as never
+    );
+    const read = setup.service.playbackLimits(USER_ID);
+    await setup.service.updatePlaybackLimits(USER_ID, { maxBitrateKbps: 11_000 });
+    answer({ id: USER_ID, maxVideoQuality: null, maxBitrateKbps: 4_000 });
+
+    expect(await read).toEqual({ maxBitrateKbps: 11_000 });
+    expect(setup.service.knownPlaybackLimits(USER_ID)).toEqual({ maxBitrateKbps: 11_000 });
+  });
+
   describe('language preferences', () => {
     const languages = {
       interface: 'it',

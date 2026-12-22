@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { mapTime, MEASURE_VERSION, type SyncPiece, type SyncResult } from '../../src/av-sync/types';
-import { parseFrames, videoArgs, videoEnvelope } from '../../src/av-sync/video';
+import { parseFrames, videoArgs, videoEnvelope, type VideoSource } from '../../src/av-sync/video';
 import { checkWithVideo } from '../../src/av-sync/video-check';
 import { shots, syntheticVideo } from './synthetic';
 
@@ -139,5 +139,20 @@ describe('checkWithVideo', () => {
     expect(result.video!.cutsSnapped).toBe(1);
     expect(Math.abs(result.pieces[0].aEnd - at)).toBeLessThan(0.05);
     expect(result.pieces[1].aStart).toBe(result.pieces[0].aEnd);
+  });
+
+  it('keeps a cut inside a piece shorter than the reach', async () => {
+    // One shot change, 4 s before a 3 s piece starts, lines up on both pieces.
+    const cut = 296;
+    const still = (at: number): VideoSource => ({
+      frames: async (start, length) =>
+        start <= at && at < start + length ? [{ t: at, score: 40 }] : [],
+    });
+    const pieces = [
+      { aStart: 300, aEnd: 303, bStart: 300, rate: 1 },
+      { aStart: 303, aEnd: LENGTH, bStart: 303, rate: 1 },
+    ];
+    const result = await checkWithVideo(audioMap(pieces), still(cut), still(cut));
+    expect(result.pieces).toEqual(pieces);
   });
 });

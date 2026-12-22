@@ -29,6 +29,15 @@ const plan: RemuxPlan = {
   ],
 };
 
+const italian: NonNullable<RemuxPlan['synced']>[number] = {
+  source: { sourceId: 2, filePath: 'Show/E02.mkv', matchKind: 'movie' },
+  audioIndex: 1,
+  pieces: [{ aStart: 0, aEnd: 12, bStart: 1, rate: 1 }],
+  channels: 2,
+  language: 'ita',
+  title: null,
+};
+
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
@@ -332,6 +341,40 @@ describe('RemuxService', () => {
         '2:Show/E02.mkv'
       );
     });
+  });
+
+  it('never reports new synced tracks over media built without them', async () => {
+    const { service, settled, events } = await setup();
+    const synced: RemuxPlan = { ...plan, synced: [italian] };
+    process.env.FAKE_FFMPEG_HANG = '1';
+    await service.request(1, 'Show/E01.mkv', plan, 'next');
+    for (let tries = 0; service.find(1, 'Show/E01.mkv')?.state !== 'running'; tries++) {
+      expect(tries).toBeLessThan(200);
+      await Bun.sleep(10);
+    }
+    delete process.env.FAKE_FFMPEG_HANG;
+    events.length = 0;
+    const done = settled(1);
+    const answer = await service.request(1, 'Show/E01.mkv', synced, 'next');
+    expect(answer).toMatchObject({ state: 'queued', readySeconds: 0, synced: [italian] });
+    expect(events[0]).toMatchObject({ state: 'queued', readySeconds: 0 });
+    await done;
+  });
+
+  it('builds the plan a queued remux was given while its file was checked', async () => {
+    const { service, settled, complete } = await setup();
+    let open!: () => void;
+    complete.gate = new Promise(resolve => (open = resolve));
+    const done = settled(1);
+    await service.request(1, 'Show/E01.mkv', plan, 'next');
+    // The queue pass still checks the first plan's file when this one is stored
+    complete.gate = null;
+    await service.request(1, 'Show/E01.mkv', { ...plan, synced: [italian] }, 'next');
+    open();
+    expect((await done).synced).toEqual([italian]);
+    expect(await text(await service.read(1, 'Show/E01.mkv', 'seg00000.ts'))).toContain(
+      '2:Show/E02.mkv'
+    );
   });
 
   it('starts a waiting remux as soon as its file is recorded complete', async () => {

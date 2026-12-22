@@ -150,7 +150,11 @@ export class SyncedTracksService {
         if (!probe) continue;
         const tracks = await this.forFile(a, probe, [], false);
         const position = tracks.findIndex(
-          track => track.source.sourceId === b.source.id && track.source.filePath === b.filePath
+          track =>
+            track.source.sourceId === b.source.id &&
+            track.source.filePath === b.filePath &&
+            // B can bring several languages: each is a track of its own
+            streamLanguageCode(track.language ?? undefined) === code
         );
         if (position < 0) continue;
         const own = (probe.streams ?? []).filter(stream => stream.codec_type === 'audio');

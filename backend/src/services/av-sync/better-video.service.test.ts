@@ -126,6 +126,7 @@ describe('BetterVideoService', () => {
     });
     const request = (overrides: Partial<BetterVideoRequest> = {}): BetterVideoRequest => ({
       key: 'k',
+      viewer: 'user',
       playable: { kind: 'movie', mediaId: 7 } as never,
       b: target(b),
       language: 'it',
@@ -181,6 +182,22 @@ describe('BetterVideoService', () => {
     expect(mediaLoad.removeStorageWithResult.mock.calls.map(([id]) => id).sort()).toEqual([
       2, 3, 4, 5,
     ]);
+  });
+
+  it('shares a search between requests alike, not with another viewer or other limits', async () => {
+    const { service, request } = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: FAST },
+    });
+    const first = service.search(request());
+    expect(service.search(request())).toBe(first);
+    expect(service.search(request({ viewer: 'other' }))).not.toBe(first);
+    const limited = service.search(
+      request({ preferences: { quality: 'auto', allowHevc: true, maxVideoQuality: 'FHD' } })
+    );
+    expect((await first)?.target.source.id).toBe(2);
+    expect(await limited).toBeNull();
   });
 
   it('takes a better picture with the viewer’s own language without syncing it', async () => {

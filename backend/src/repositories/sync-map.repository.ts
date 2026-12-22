@@ -65,7 +65,13 @@ export class SyncMapRepository {
         requestedAt: now,
         error: null,
       });
-      return { ...existing, state: 'pending', attempts: existing.attempts + 1, requestedAt: now };
+      return {
+        ...existing,
+        state: 'pending',
+        attempts: existing.attempts + 1,
+        requestedAt: now,
+        error: null,
+      };
     }
     return this.repository.save(
       this.repository.create({

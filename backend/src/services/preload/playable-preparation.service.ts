@@ -22,6 +22,7 @@ import {
   type PlayedSize,
   preferWithinBitrate,
   preferWithinQuality,
+  type SourceLimits,
   withinLimits,
 } from '@services/playback/source-filters';
 import type { SourceService } from '@services/source/source.service';
@@ -1263,13 +1264,17 @@ export class PlayablePreparationService {
       ? compatible.filter(source => likelyHasAudio(source, audioLanguage))
       : [];
     const group = wanted.length ? wanted : compatible;
-    const withinCap =
-      preferences.maxVideoQuality || (preferences.maxBitrateKbps && bitrate)
-        ? group.filter(source =>
-            withinLimits(source, preferences, bitrate?.runtimeSeconds, bitrate?.sizeOf)
-          )
-        : [];
-    const capped = withinCap.length ? withinCap : group;
+    const within = (limits: SourceLimits) =>
+      group.filter(source =>
+        withinLimits(source, limits, bitrate?.runtimeSeconds, bitrate?.sizeOf)
+      );
+    const { maxBitrateKbps, maxVideoQuality } = preferences;
+    // Within both limits; else within the bitrate (a stall is worse than a picture above the
+    // class); else within the class.
+    const capped =
+      [{ maxBitrateKbps, maxVideoQuality }, { maxBitrateKbps }, { maxVideoQuality }]
+        .map(within)
+        .find(sources => sources.length) ?? group;
     const understood = capped.filter(
       source => !madeForOtherLanguage(source, viewerLanguages(preferences))
     );

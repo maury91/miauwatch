@@ -205,6 +205,7 @@ export class SyncService {
     const started = Date.now();
     const ownerKey = `sync:${job.token}`;
     const attached: number[] = [];
+    let outcome: Pick<SyncStatus, 'error' | 'result' | 'state'>;
     try {
       for (const track of [a, b]) {
         if (!this.deps.attach || attached.includes(track.target.sourceId)) continue;
@@ -218,8 +219,7 @@ export class SyncService {
       );
       // A pair rejected while a file could not be read was not measured: it may match.
       if (result.rejected && job.readFailure) throw new Error(job.readFailure);
-      job.status.state = 'complete';
-      job.status.result = result;
+      outcome = { state: 'complete', result };
       logger.info(
         'Sync',
         `Measured source ${a.target.sourceId} against ${b.target.sourceId} in ` +
@@ -228,19 +228,24 @@ export class SyncService {
             `${result.pieces.length} pieces, confidence ${result.confidence.toFixed(2)}`)
       );
     } catch (error) {
-      job.status.state = 'failed';
-      job.status.error = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      outcome = { state: 'failed', error: message };
       logger.warn(
         'Sync',
-        `Measuring source ${a.target.sourceId} against ${b.target.sourceId} failed: ${job.status.error}`
+        `Measuring source ${a.target.sourceId} against ${b.target.sourceId} failed: ${message}`
       );
-    } finally {
-      this.running = null;
-      for (const sourceId of attached)
-        await this.deps
-          .release?.(sourceId, ownerKey)
-          .catch(error => logger.warn('Sync', `Releasing source ${sourceId} failed`, error));
     }
+    // Still running until its sources are released, so a request meanwhile joins it instead of
+    // measuring the pair again.
+    for (const sourceId of attached) {
+      try {
+        await this.deps.release?.(sourceId, ownerKey);
+      } catch (error) {
+        logger.warn('Sync', `Releasing source ${sourceId} failed`, error);
+      }
+    }
+    Object.assign(job.status, outcome);
+    this.running = null;
     if (this.closed) return;
     this.finished.delete(job.status.key);
     this.finished.set(job.status.key, job.status);

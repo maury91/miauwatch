@@ -13,7 +13,7 @@ import { TORRENTIO_ID, TORRENTIO_MANIFEST } from './db/migrations';
 import { BudgetExceeded, ProviderCoolingDown, Store } from './db/store';
 import type { ResolveHost } from './http/destination';
 import { type Fetch, HttpClient, RateLimitError } from './http/http-client';
-import { httpLink } from './normalize/http-link';
+import { httpLink, linkLocations } from './normalize/http-link';
 import { Planner } from './planner/planner';
 import { AdminError, ProviderAdmin } from './providers/admin';
 import { DefinitionIndex } from './providers/cardigann/definition-index';
@@ -443,7 +443,16 @@ export function createSourcesService(options: SourcesServiceOptions): {
         // `/stream?file=…` path names no file on its own. Ambiguous is not found.
         const same = withLink.filter(sameFile);
         const atPath = path === null ? [] : same.filter(r => linkPath(r.link.url) === path);
-        const pool = atPath.length ? atPath : same;
+        // Inline masters can share their video and differ in audio: the one naming the same
+        // playlists is the one it was.
+        const named =
+          typeof sealed.playlist === 'string'
+            ? linkLocations({ url: sealed.url, playlist: sealed.playlist }).join('\n')
+            : null;
+        const sameNames = atPath.filter(
+          r => named !== null && !!r.link.playlist && linkLocations(r.link).join('\n') === named
+        );
+        const pool = [sameNames, atPath, same].find(matches => matches.length) ?? [];
         const match = pool.length === 1 ? pool[0] : undefined;
         const link = match ? httpLink(match.link.url, match.link.headers, match.link) : null;
         if (!link || (provider instanceof ScriptProvider && !provider.allowsLink(link)))

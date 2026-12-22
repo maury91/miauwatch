@@ -55,6 +55,8 @@ const playbackTrackSchema = z.object({
   copyAudio: z.boolean().optional(),
   canPlayDirect: z.boolean().optional(),
   mimeType: z.string().optional(),
+  synced: z.boolean().optional(),
+  syncedFrom: z.number().int().optional(),
 });
 
 const playbackDeliveryDetailsSchema = z.object({

@@ -138,6 +138,9 @@ export class ProfileService {
     const known = this.limits.get(userId);
     if (known) return known;
     const user = await this.userRepository.findById(userId);
+    // Saved while this read was under way: what was read may be older
+    const saved = this.limits.get(userId);
+    if (saved) return saved;
     const limits = user ? limitsOf(user) : {};
     this.limits.set(userId, limits);
     return limits;

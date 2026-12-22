@@ -95,6 +95,18 @@ describe('measureAudio', () => {
     expectMatches(result.pieces, lacking);
   });
 
+  it('keeps every piece at one rate when it is no known ratio', () => {
+    const rate = 1.0005;
+    const truth = [
+      { aStart: 0, aEnd: 420, bStart: 2, rate },
+      { aStart: 420, aEnd: LENGTH, bStart: 32 + 420 * rate, rate },
+    ];
+    const result = measure(original, truth, LENGTH + 40);
+    expect(result.pieces).toHaveLength(2);
+    expect(Math.abs(result.pieces[0].rate - rate)).toBeLessThan(0.0002);
+    expect(result.pieces[1].rate).toBe(result.pieces[0].rate);
+  });
+
   it('finds a scene B adds to within a second', () => {
     const result = measure(original, adding, LENGTH + 40);
     expect(result.pieces).toHaveLength(2);

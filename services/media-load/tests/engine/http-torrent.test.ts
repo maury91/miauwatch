@@ -237,6 +237,24 @@ describe('HttpTorrent', () => {
     expect(server.most).toBe(1);
   });
 
+  it('keeps the background run when the critical pieces are already stored', async () => {
+    const server = trickling();
+    const held = new PieceBitfield(3);
+    held.set(2);
+    const { download } = torrent(
+      { url: server.url, headers: {}, connections: 1 },
+      { bitfield: held.buffer }
+    );
+    await download.attach();
+    const done = until(download, 'done');
+    download.select(0, 1);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    download.critical(2, 2);
+    await done;
+    // The probe and one uninterrupted run
+    expect(server.ranges).toHaveLength(2);
+  });
+
   it('fetches critical pieces on another connection by default, keeping the run', async () => {
     const server = trickling();
     const { download } = torrent({ url: server.url, headers: {} });

@@ -1348,6 +1348,7 @@ export class PlaybackSessionService {
     void this.betterVideo
       .search({
         key: `${wanted.target.source.id}:${wanted.target.filePath}:${streamLanguageCode(playing.language)}`,
+        viewer: live.userId,
         playable: live.playable,
         b: wanted.target,
         language: playing.language,

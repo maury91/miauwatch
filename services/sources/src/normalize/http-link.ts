@@ -327,6 +327,17 @@ function httpUrl(value: unknown): URL | null {
 }
 
 /**
+ * Every location a link names, without queries (they change as it is re-signed): an inline
+ * playlist's are all its URIs, so a master with another audio or subtitles differs.
+ */
+export function linkLocations(link: Pick<HttpLink, 'playlist' | 'url'>): string[] {
+  return (link.playlist ? (playlistUris(link.playlist) ?? []) : [new URL(link.url)])
+    .map(url => url.origin + url.pathname)
+    .filter((location, index, all) => all.indexOf(location) === index)
+    .sort();
+}
+
+/**
  * The key an http source is known by where sources are keyed by info hash: the provider, the
  * file (name, size, and the link's path, as a size and name alone say little of an HLS stream)
  * and the title and episode it was found for, so two titles' files at one generic path differ. Stable across link refreshes that only change the query
@@ -339,12 +350,6 @@ export function httpSourceHash(
   link: HttpLink,
   episode?: { tmdbId?: number; season?: number; episode?: number }
 ): string {
-  // An inline playlist is known by every location it names, so a master that swaps its audio
-  // or subtitles for others is another source.
-  const locations = (link.playlist ? (playlistUris(link.playlist) ?? []) : [new URL(link.url)])
-    .map(url => url.origin + url.pathname)
-    .filter((location, index, all) => all.indexOf(location) === index)
-    .sort();
   return createHash('sha1')
     .update(
       [
@@ -352,7 +357,7 @@ export function httpSourceHash(
         provider,
         filename,
         size,
-        locations.join('\n'),
+        linkLocations(link).join('\n'),
         episode?.tmdbId ?? '',
         episode?.season ?? '',
         episode?.episode ?? '',

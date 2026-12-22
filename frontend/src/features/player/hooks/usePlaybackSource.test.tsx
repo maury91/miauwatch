@@ -404,6 +404,21 @@ describe('usePlaybackSource', () => {
     expect(handlers.onSessionCreated).toHaveBeenLastCalledWith(sessionFor(5), 3);
   });
 
+  it("forgets the chosen track when the server plays another source: it is not that file's", async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValue({ unwrap: () => Promise.resolve(sessionFor(6)) });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+
+    act(() => result.current.chooseSource(5, 'it', 3));
+    await waitFor(() => expect(result.current.session?.source.id).toBe(6));
+    act(() => result.current.restartSession());
+    await waitFor(() => expect(handlers.onSessionCreated).toHaveBeenCalledTimes(3));
+    expect(createSession.mock.lastCall?.[0]).toMatchObject({ sourceId: 6 });
+    expect(handlers.onSessionCreated).toHaveBeenLastCalledWith(sessionFor(6), undefined);
+  });
+
   it('asks again for a chosen source that failed here before, instead of avoiding it', async () => {
     createSession
       .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(5)) })

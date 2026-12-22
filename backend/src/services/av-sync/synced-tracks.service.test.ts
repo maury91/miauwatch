@@ -213,6 +213,23 @@ describe('SyncedTracksService', () => {
       expect(await service.offerFor(B, 'ita', { ...A, sourceId: 9 })).toBeNull();
     });
 
+    it('offers the track in the language asked for when B brings several', async () => {
+      const probe = {
+        streams: [
+          { codec_type: 'video', height: 720 },
+          { codec_type: 'audio', tags: { language: 'ita' } },
+          { codec_type: 'audio', tags: { language: 'ger' } },
+        ],
+      };
+      const { deps } = setup([row(), row({ language: 'de', bDub: 1 })]);
+      deps.probes.find.mockImplementation((async (sourceId: number) =>
+        sourceId === 1 ? aProbe : JSON.stringify(probe)) as never);
+      const service = new SyncedTracksService(deps);
+      // A's own track, then German and Italian
+      expect(await service.offerFor(B, 'de')).toMatchObject({ audioTrackIndex: 1 });
+      expect(await service.offerFor(B, 'it')).toMatchObject({ audioTrackIndex: 2 });
+    });
+
     it('offers nothing when A already speaks the language', async () => {
       const service = offering([row({ language: 'en' })]);
       expect(await service.offerFor(B, 'en')).toBeNull();

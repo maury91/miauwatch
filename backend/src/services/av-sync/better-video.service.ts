@@ -53,8 +53,13 @@ const RESUME_LEAD_BYTES = 16 * 1024 * 1024;
 const AHEAD_MOVE_SECONDS = 20;
 
 export interface BetterVideoRequest {
-  /** Concurrent requests with the same key (one file, one language) share one search. */
+  /** The playing file and language, as the logs name the search. */
   key: string;
+  /**
+   * Who watches. Their concurrent requests with the same key and preferences share one search;
+   * another viewer's position and limits are their own.
+   */
+  viewer: string;
   playable: PlayableRef;
   /** The playing file (B), whose audio is kept. */
   b: PlaybackTarget;
@@ -144,7 +149,8 @@ export class BetterVideoService {
   }
 
   search(request: BetterVideoRequest): Promise<BetterVideoFind | null> {
-    const running = this.searches.get(request.key);
+    const id = JSON.stringify([request.key, request.viewer, request.preferences]);
+    const running = this.searches.get(id);
     if (running) {
       running.wanted.add(request.wanted);
       return running.result;
@@ -155,8 +161,8 @@ export class BetterVideoService {
         logger.warn('BetterVideo', `Looking for a better picture for ${request.key} failed`, error);
         return null;
       })
-      .finally(() => this.searches.delete(request.key));
-    this.searches.set(request.key, { result, wanted });
+      .finally(() => this.searches.delete(id));
+    this.searches.set(id, { result, wanted });
     return result;
   }
 

@@ -202,6 +202,34 @@ describe('SyncService', () => {
     expect(claims.slice(2)).toEqual(['release 7 sync', 'release 8 sync']);
   });
 
+  it('joins a request made while its sources are released, and survives a release that throws', async () => {
+    let released!: () => void;
+    let runs = 0;
+    const service = new SyncService(
+      {
+        readSource: async () => new Response('bytes'),
+        attach: async () => undefined,
+        release: sourceId => {
+          if (sourceId === 8) throw new Error('gone');
+          return new Promise<void>(resolve => (released = resolve));
+        },
+      },
+      async () => {
+        runs++;
+        return measured;
+      }
+    );
+    services.push(service);
+    const { key } = service.request(request(7, 8), 'next');
+    await Bun.sleep(5);
+    expect(service.find(key)).toMatchObject({ state: 'running' });
+    expect(service.request(request(7, 8), 'next').state).toBe('running');
+    released();
+    await Bun.sleep(5);
+    expect(service.find(key)).toMatchObject({ state: 'complete', result: measured });
+    expect(runs).toBe(1);
+  });
+
   it('fails a rejection measured while a file could not be read, so it is asked again', async () => {
     const reject = (accepted: boolean) =>
       new SyncService(

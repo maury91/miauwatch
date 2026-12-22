@@ -504,6 +504,17 @@ describe('PlayablePreparationService', () => {
       expect((await setupCapped([lean4k], [], 'auto', limits).prepare('warm')).source).toBe(lean4k);
     });
 
+    it('keeps the bitrate over the class and the requested quality when none fits both', async () => {
+      const heavyFhd = { ...source(1, 12, 10_000), quality: Quality.FHD };
+      const lean4k = source(2, 4.5, 5_000);
+      const { prepare } = setupCapped([heavyFhd, lean4k], [], Quality.FHD, {
+        maxVideoQuality: 'FHD',
+        maxBitrateKbps: 8_000,
+      });
+
+      expect((await prepare('sources')).source).toBe(lean4k);
+    });
+
     it("passes over a finished download above the viewer's picture class", async () => {
       const downloaded4k = source(1, 4, 10_000);
       const fhd = { ...source(2, 3, 5_000), quality: Quality.FHD };

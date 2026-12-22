@@ -304,8 +304,9 @@ export class HttpTorrent extends EventEmitter implements Download {
     this.criticalRanges.push([from, to]);
     // Every connection busy (as soon as one is, for a provider allowing one): a background run
     // gives its connection up rather than make a seek wait for its remaining pieces, unless it is
-    // already fetching these. The pieces it stored are kept. Without ranges nothing is gained.
-    if (this.rangeSupport && this.requests.size >= this.connections()) {
+    // already fetching these. The pieces it stored are kept. Without ranges nothing is gained, nor
+    // when every piece asked for is stored or on its way.
+    if (this.rangeSupport && this.requests.size >= this.connections() && this.anyWanted(from, to)) {
       for (const [controller, run] of this.runs)
         if (!run.critical && (run.last < from || run.first > to)) {
           controller.abort(new PreemptedError('preempted'));
@@ -375,6 +376,12 @@ export class HttpTorrent extends EventEmitter implements Download {
   private wanted(index: number): boolean {
     if (this.pieces[index] === null || this.inFlight.has(index)) return false;
     return this.isCritical(index) || this.selections.some(s => index >= s.from && index <= s.to);
+  }
+
+  private anyWanted(from: number, to: number): boolean {
+    for (let index = Math.max(0, from); index <= to && index < this.pieces.length; index++)
+      if (this.wanted(index)) return true;
+    return false;
   }
 
   /** The first piece to fetch next: critical ranges first, then selections by priority. */

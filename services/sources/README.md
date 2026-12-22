@@ -95,7 +95,9 @@ tagged with the requested language. Text searches can add localized and language
 queries alongside exact ID searches. Supplemental searches skip recently completed providers
 for the same title, episode, audio language and transport preferences. Evidence
 from this show comes first, then matching targets, category evidence, matching site locales,
-general providers, and finally other targets. Exhaustive searches retain all eligible providers.
+general providers, and finally other targets. With `preferHttp` (the backend's
+`SOURCE_PREFER_HTTP`), providers that offer HTTP sources are asked before the others: this comes
+ahead of the order above, which then applies among each of the two. Exhaustive searches retain all eligible providers.
 These preferences never assign audio tracks to releases.
 
 ## Cardigann definitions and Torznab

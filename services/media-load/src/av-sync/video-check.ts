@@ -200,6 +200,8 @@ async function snapCuts(
       times.every(t => near(cutsB, inB(offset, t)));
     const candidates = cutsA.filter(e => {
       if (Math.abs(e - estimate) > reach) return false;
+      // A short piece keeps its other end: the cut stays inside the two it joins.
+      if (e <= one.aStart || e + gap >= two.aEnd) return false;
       if (gap > 0 && !near(cutsA, e + gap)) return false;
       if (!near(cutsB, inB(offsetOne, e)) || !near(cutsB, inB(offsetTwo, e + gap))) return false;
       const before = cutsA.filter(t => t < e - opts.snapTolerance && t >= e - SIDE_SECONDS);

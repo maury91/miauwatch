@@ -238,7 +238,7 @@ export function usePlaybackSource({
         failedSources.current.ids.add(failedId);
         const chosen = chosenSource.current;
         if (chosen?.key === playableKey && chosen.sourceId === failedId)
-          chosenSource.current = { ...chosen, sourceId: undefined };
+          chosenSource.current = { ...chosen, sourceId: undefined, audioTrackIndex: undefined };
         if (reloadSource.current?.sourceId === failedId) reloadSource.current = null;
       }
       if (keepPicture && sessionRef.current) {
@@ -499,9 +499,14 @@ export function usePlaybackSource({
           return;
         }
         // The server played another source in the chosen language instead (the chosen one
-        // can't play here): later sessions ask for that one, rather than the chosen one again.
+        // can't play here): later sessions ask for that one, rather than the chosen one again,
+        // on its own track: the index chosen was the other file's.
         if (chosen && chosenSource.current === chosen && result.source.id !== chosen.sourceId)
-          chosenSource.current = { ...chosen, sourceId: result.source.id };
+          chosenSource.current = {
+            ...chosen,
+            sourceId: result.source.id,
+            audioTrackIndex: undefined,
+          };
         setStatus(result.preparation.state === 'warm' ? 'ready' : 'preparing');
         performance.mark?.('playback-session');
         onSessionCreated(

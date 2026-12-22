@@ -9,6 +9,7 @@ import type { ConfigService } from '@mytypes/configuration';
 import type { MediaProbeRepository } from '@repositories/media-probe.repository';
 import type { SyncedTracksService } from '@services/av-sync/synced-tracks.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
+import { streamLanguageCode } from '@utils/stream-language.util';
 
 import { FragmentedMp4Timeline } from './fragmented-mp4';
 import type { PlaybackTarget } from './playback-target';
@@ -806,15 +807,22 @@ export class AudioPlaybackService {
     };
   }
 
-  /** The synced track at a delivery's `index`, with B's source; null when it is gone. */
-  private async syncedTrackAt(
+  /**
+   * The synced track a delivery listed as `listed`, with B's source; null when it is gone. Found
+   * by its source and language: its place moves when another one is withdrawn meanwhile.
+   */
+  private async syncedTrackOf(
     target: PlaybackTarget,
-    index: number
+    listed: PlaybackAudioTrack
   ): Promise<{ track: RemuxSyncedTrack; source: ContentSource } | null> {
     const probe = await this.knownProbe(target);
     if (!this.synced || !probe) return null;
-    const own = (probe.streams ?? []).filter(stream => stream.codec_type === 'audio').length;
-    const track = (await this.synced.tracks.forFile(target, probe, [], false))[index - own];
+    const track = (await this.synced.tracks.forFile(target, probe, [], false)).find(
+      item =>
+        item.source.sourceId === listed.syncedFrom &&
+        streamLanguageCode(item.language ?? undefined) ===
+          streamLanguageCode(listed.language ?? undefined)
+    );
     const source = track && (await this.synced.sources.findById(track.source.sourceId));
     return track && source ? { track, source } : null;
   }
@@ -1184,7 +1192,7 @@ export class AudioPlaybackService {
     if (!selected?.mimeType)
       throw new AudioPlaybackError('The selected source cannot be remuxed for playback.', 422);
     // Another release's track: its file is read beside this one
-    const synced = selected.synced ? await this.syncedTrackAt(target, selectedAudioTrack) : null;
+    const synced = selected.synced ? await this.syncedTrackOf(target, selected) : null;
     if (selected.synced && !synced)
       throw new AudioPlaybackError('The requested audio track is unavailable.', 422);
     const previous = this.jobs.get(owner);

@@ -96,7 +96,7 @@ describe('synced tracks in a delivery', () => {
       undefined,
       { find: async () => JSON.stringify(result), save: async () => undefined },
       undefined,
-      { tracks: { forFile }, sources: { findById: async () => null } }
+      { tracks: { forFile }, sources: { findById: async () => ({ id: 8 }) as never } }
     );
     return { service, forFile };
   };
@@ -123,6 +123,23 @@ describe('synced tracks in a delivery', () => {
     // Asked for a live conversion: no remux support needed
     expect(forFile).toHaveBeenCalledWith(target, expect.anything(), [], false);
     expect(delivery?.defaultAudioTrackIndex).toBe(0);
+  });
+
+  it('refuses a synced track withdrawn since it was listed, rather than play the next one', async () => {
+    const german = { ...italian, language: 'ger', audioIndex: 1 };
+    const { service, forFile } = setup(probe('\n00000000: 0164 0028 ffe1 00ab'));
+    forFile.mockResolvedValueOnce([german, italian]).mockResolvedValue([italian]);
+    await expect(
+      service.stream(
+        target,
+        'viewer',
+        0,
+        new Date(Date.now() + 60_000),
+        new AbortController().signal,
+        1
+      )
+    ).rejects.toThrow('The requested audio track is unavailable.');
+    expect(forFile).toHaveBeenCalledTimes(2);
   });
 
   it('lists none when the video cannot go through Media Source Extensions', async () => {
