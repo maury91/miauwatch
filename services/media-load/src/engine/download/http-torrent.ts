@@ -185,6 +185,8 @@ export class HttpTorrent extends EventEmitter implements Download {
   /** The link the HLS layout was read with: its segment URLs and credentials belong together. */
   private hlsLink: HttpLink | null = null;
   private readonly now: () => number;
+  /** Provider-reported video size, kept apart from `length` (the summed total once started). */
+  private readonly providerSize: number;
   private retries = 0;
   private downloadCap = 0;
   /** When the bytes received so far are due at the cap, all runs together. */
@@ -197,6 +199,7 @@ export class HttpTorrent extends EventEmitter implements Download {
     this.name = options.filename;
     this.path = options.path;
     this.length = options.size;
+    this.providerSize = options.size;
     this.priority = options.priority ?? 1;
     this.requestOptions = {
       fetch: options.fetch ?? ((url, init) => fetch(url, init as RequestInit)),
@@ -252,16 +255,18 @@ export class HttpTorrent extends EventEmitter implements Download {
     if (!videoLength)
       throw new ErrorWithStatus('The http source did not report its size', 'add_error');
     // Sidecars appended below are not part of the video's size. Pieces already stored are of a
-    // file of one exact size; a provider's figure is often rounded ("48.1 GB"), so it only
-    // tells another file (a sample, an error) from the video.
-    const known = this.options.storedFiles?.[0]?.length;
+    // file of one exact size, and so is the one an earlier start() found (`length` holds the summed total
+    // since then). A provider's figure is often rounded ("48.1 GB"), so it only tells another
+    // file (a sample, an error) from the video.
+    const known = this.options.storedFiles?.[0]?.length ?? this.files[0]?.length;
     if (
       known
         ? videoLength !== known
-        : this.length && Math.abs(videoLength - this.length) > this.length * REPORTED_SIZE_MARGIN
+        : this.providerSize &&
+          Math.abs(videoLength - this.providerSize) > this.providerSize * REPORTED_SIZE_MARGIN
     )
       throw new ErrorWithStatus(
-        `The http source is ${videoLength} bytes, not the ${known ?? this.length} expected`,
+        `The http source is ${videoLength} bytes, not the ${known ?? this.providerSize} expected`,
         'source_changed'
       );
     // HLS subtitle renditions append after the video in the same piece space.
