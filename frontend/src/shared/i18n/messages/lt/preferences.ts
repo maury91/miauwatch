@@ -23,7 +23,7 @@ export const preferences: Translation<typeof english> = {
     'Kol rodomas vaizdo įrašas, virš peržiūros juostos rodo šaltinio dalintojus, siuntėjus ir atsisiuntimo bei išsiuntimo greitį.',
   'preferences.dualSource': 'Ieškoti geresnės vaizdo kokybės',
   'preferences.dualSourceDescription':
-    'Kai pasirenkate ne originalų garsą, fone ieškoti ryškesnės filmo kopijos ir perjungti į ją su sinchronizuotu jūsų garsu.',
+    'Automatiškai perjungti į ryškesnę kopiją, kai ji paruošta, išlaikant jūsų garsą ir tęsiant atkūrimą, jei geresnė kopija nepasiekiama.',
   'preferences.playback': 'Atkūrimas',
   'preferences.maxVideoQuality': 'Didžiausia vaizdo kokybė',
   'preferences.maxVideoQualityDescription':

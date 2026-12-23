@@ -1,16 +1,23 @@
+import { ContractError } from '@miauwatch/contract';
+import type { SyncMapPiece, TimeCoverage } from '@miauwatch/service-contracts';
+
 import type { ContentSource } from '@entities/content-source.entity';
 import type { ProbeResult } from '@services/playback/audio-playback.service';
 import type { PlaybackTarget } from '@services/playback/playback-target';
 
 import {
+  AHEAD_SECONDS,
   AHEAD_TIMEOUT_MS,
   type BetterVideoRequest,
   BetterVideoService,
+  HANDOFF_SECONDS,
   LENGTH_TOLERANCE_SECONDS,
   MAX_CANDIDATES,
   MAX_PROBES,
+  PAUSED_LIMIT_MS,
   sameLength,
   SPEED_WATCH_MS,
+  toVideoTime,
 } from './better-video.service';
 
 const source = (
@@ -35,6 +42,15 @@ const probe = (height: number, duration: number, ...languages: string[]): ProbeR
 });
 
 const RUNTIME = 7_980;
+const MB = 1024 * 1024;
+
+/** `held` of the `seconds` asked for from `start` are stored; the rest is one range. */
+const covers = (start: number, held: number, seconds: number): TimeCoverage => ({
+  verifiedThroughSeconds: held > 0 ? start + held : null,
+  covered: held >= seconds,
+  durationSeconds: RUNTIME,
+  ranges: [{ start: 1000 * MB, end: 1080 * MB }],
+});
 
 describe('sameLength', () => {
   it('matches one edition across a PAL speed-up, and not another edition', () => {
@@ -61,6 +77,9 @@ describe('BetterVideoService', () => {
     readyAfter = {},
     position = async () => 0.4,
     fileLengths = {},
+    coverage,
+    pieces = [{ aStart: 0, aEnd: RUNTIME, bStart: 0, rate: 1 }],
+    paused = () => false,
   }: {
     candidates: ContentSource[];
     probes: Record<number, ProbeResult>;
@@ -76,6 +95,11 @@ describe('BetterVideoService', () => {
     position?: () => Promise<number>;
     /** A file's length as media-load reports it; unknown otherwise. */
     fileLengths?: Record<number, number>;
+    /** What a file's verified bytes hold from `start` (seconds), instead of `readyAfter`. */
+    coverage?: (id: number, start: number, seconds: number, clock: number) => TimeCoverage;
+    pieces?: SyncMapPiece[];
+    /** When a source is held back for the viewer's playback. */
+    paused?: (clock: number) => boolean;
   }) => {
     let clock = 0;
     const prepare = jest.fn(async (_playable: unknown, options: { sourceId: number }) => {
@@ -87,20 +111,25 @@ describe('BetterVideoService', () => {
     const mediaLoad = {
       getStorageState: jest.fn(async () => null),
       predownload: jest.fn(async (_target: PlaybackTarget, _claim?: unknown) => true),
-      isFileComplete: jest.fn(async () => false),
+      isFileComplete: jest.fn(async (_id: number) => false),
+      getTimeCoverage: jest.fn(
+        async (id: number, _path: string, start: { seconds: number }, seconds: number) =>
+          coverage
+            ? coverage(id, start.seconds, seconds, clock)
+            : covers(start.seconds, clock >= (readyAfter[id] ?? 0) ? seconds : 0, seconds)
+      ),
       warmSource: jest.fn(
         async (_target: PlaybackTarget, _bytes: number, _owner: string, _fraction?: number) => ({
           firstPiece: 0,
           lastPiece: 10,
         })
       ),
-      getRangeProgress: jest.fn(async (id: number) => ({
-        isComplete: clock >= (readyAfter[id] ?? 0),
-      })),
+      getRangeProgress: jest.fn(async (_id: number) => ({ isComplete: false, verifiedBytes: 0 })),
       getWarmupTargetBytes: () => 64_000_000,
       getPlaybackHealth: jest.fn(async (id: number) => ({
         downloadSpeed: speedAt ? speedAt(id, clock) : (speeds[id] ?? 0),
         fileLength: fileLengths[id] ?? null,
+        paused: paused(clock),
       })),
       releaseClaims: jest.fn(async (_id: number, _owner?: string, _kind?: string) => undefined),
       removeStorageWithResult: jest.fn(async (_id: number, _conditions?: unknown) => ({
@@ -115,7 +144,7 @@ describe('BetterVideoService', () => {
       preparation: { prepare } as never,
       audio: { probeFile: async (item: PlaybackTarget) => probes[item.source.id]! } as never,
       mediaLoad: mediaLoad as never,
-      pairing: { measure } as never,
+      pairing: { measure, pieces: async () => pieces } as never,
       originalLanguage: async () => original,
       sources: async () => [b, ...candidates],
       hasFailed: id => failed.includes(id),
@@ -162,7 +191,7 @@ describe('BetterVideoService', () => {
     expect(prepare.mock.calls[0]![1]).toMatchObject({
       sourceId: 2,
       resolveOnly: true,
-      preferences: { audioLanguage: 'en' },
+      preferences: { audioLanguage: 'it' },
     });
     expect(measure.mock.calls.map(([a]) => a.id)).toEqual([5, 6]);
     expect(measure.mock.calls[1]![2]).toMatchObject({
@@ -182,6 +211,21 @@ describe('BetterVideoService', () => {
     expect(mediaLoad.removeStorageWithResult.mock.calls.map(([id]) => id).sort()).toEqual([
       2, 3, 4, 5,
     ]);
+  });
+
+  it('tries the winner of the race behind the playing file first', async () => {
+    const { service, request, prepare } = setup({
+      candidates: [source(2, '4K'), source(3, 'FHD')],
+      probes: {
+        1: probe(720, RUNTIME, 'ita'),
+        2: probe(2160, RUNTIME, 'ita'),
+        3: probe(1080, RUNTIME, 'ita'),
+      },
+      speeds: { 2: FAST, 3: FAST },
+    });
+    const found = await service.search(request({ firstSourceId: 3 }));
+    expect(found?.target.source.id).toBe(3);
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 
   it('shares a search between requests alike, not with another viewer or other limits', async () => {
@@ -209,6 +253,24 @@ describe('BetterVideoService', () => {
     const found = await service.search(request());
     expect(found).toMatchObject({ target: { source: { id: 2 } }, native: true });
     expect(measure).not.toHaveBeenCalled();
+  });
+
+  it('takes the playing file’s only track, untagged, for the language it is expected in', async () => {
+    const one = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'und'), 2: probe(2160, RUNTIME, 'eng') },
+      speeds: { 2: FAST },
+      outcomes: { 2: 'playable' },
+    });
+    expect(await one.service.search(one.request())).toMatchObject({ native: false });
+    expect(one.measure).toHaveBeenCalledTimes(1);
+    // Which of two is meant can't be told
+    const two = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'und', 'und'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: FAST },
+    });
+    expect(await two.service.search(two.request())).toBeNull();
   });
 
   it('does not count candidates it could not inspect, or with neither language', async () => {
@@ -261,28 +323,216 @@ describe('BetterVideoService', () => {
     expect(await steady.service.search(steady.request())).not.toBeNull();
   });
 
-  it('waits until a minute past the viewer is downloaded, following them as they watch', async () => {
+  it('waits until two minutes past the viewer are downloaded, following them as they watch', async () => {
     let at = 0.4;
     const { service, request, mediaLoad } = setup({
       candidates: [source(2, '4K')],
       probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'eng', 'ita') },
       speeds: { 2: FAST },
-      readyAfter: { 2: SPEED_WATCH_MS + 60_000 },
+      coverage: (_id, start, seconds, clock) => ({
+        ...covers(start, clock >= SPEED_WATCH_MS + 60_000 ? seconds : 0, seconds),
+        ranges: [{ start: Math.round(start) * MB, end: Math.round(start + seconds) * MB }],
+      }),
       position: async () => {
-        at += 0.002; // ~16 s of a 2 h 13 film per check
+        at += 0.001; // ~8 s of a 2 h 13 film per look
         return at;
       },
     });
     const found = await service.search(request());
     expect(found?.native).toBe(true);
-    const windows = mediaLoad.warmSource.mock.calls.slice(1);
-    // A minute of a 4 GB, 7 980 s file is ~36 MB at its rate, plus the margin and media-load's lead
-    expect(windows[0]![1]).toBeGreaterThan(36_000_000 + 16 * 1024 * 1024);
-    // Claimed again as the viewer moved on
-    expect(new Set(windows.map(call => call[3])).size).toBeGreaterThan(1);
+    expect(found!.window.endSeconds - found!.window.startSeconds).toBeGreaterThanOrEqual(
+      AHEAD_SECONDS
+    );
+    const claims = mediaLoad.predownload.mock.calls
+      .map(([, claim]) => claim as { ownerKey: string; rangeStart?: number })
+      .filter(claim => claim.rangeStart);
+    // Claimed again as the viewer moved on, always by the same upgrade owner
+    expect(new Set(claims.map(claim => claim.rangeStart)).size).toBeGreaterThan(1);
+    expect(new Set(claims.map(claim => claim.ownerKey)).size).toBe(1);
+    expect(claims[0]!.ownerKey).toMatch(/^better-video:.+:0$/);
   });
 
-  it('moves on from a source that never gets a minute ahead', async () => {
+  it.each([
+    [119, false],
+    // Two minutes, but nothing for the time the switch takes
+    [120, false],
+    [AHEAD_SECONDS + HANDOFF_SECONDS, true],
+  ])('with %s verified seconds ahead, offers: %s', async (held, offered) => {
+    const { service, request } = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: FAST },
+      coverage: (_id, start, seconds) => covers(start, held, seconds),
+    });
+    expect(!!(await service.search(request()))).toBe(offered);
+  });
+
+  it('gives up at once when the file cannot show how much time it holds', async () => {
+    const unknown = () => ({
+      verifiedThroughSeconds: null,
+      covered: false,
+      durationSeconds: null,
+      ranges: [],
+    });
+    const older = () => {
+      throw new ContractError('unsupported', 'media-load is older than timeCoverage');
+    };
+    for (const coverage of [unknown, older]) {
+      const { service, request, mediaLoad } = setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+        speeds: { 2: FAST },
+        coverage,
+      });
+      expect(await service.search(request())).toBeNull();
+      expect(mediaLoad.getTimeCoverage).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('checks again where the viewer is after a seek during the check', async () => {
+    let position = 0.4;
+    const starts: number[] = [];
+    const { service, request } = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: FAST },
+      position: async () => position,
+      coverage: (_id, start, seconds) => {
+        starts.push(start);
+        position = 0.6; // They seek while the first answer is on its way
+        return covers(start, seconds, seconds);
+      },
+    });
+    const found = await service.search(request());
+    expect(starts[0]).toBeCloseTo(0.4 * RUNTIME);
+    expect(found!.window.startSeconds).toBeCloseTo(0.6 * RUNTIME);
+  });
+
+  it('checks a synced source where its map puts the viewer, and both files hold it', async () => {
+    const pieces = [
+      { aStart: 0, aEnd: 1000, bStart: 0, rate: 1 },
+      { aStart: 1030, aEnd: RUNTIME, bStart: 1000, rate: 1 },
+    ];
+    expect(toVideoTime(pieces, 2000)).toBe(2030);
+    expect(toVideoTime([{ aStart: 10, aEnd: 100, bStart: 0, rate: 0.5 }], 20)).toBe(50);
+    // Past the first piece and before the second: a cut
+    expect(toVideoTime([{ ...pieces[0]! }, { ...pieces[1]!, bStart: 1005 }], 1002)).toBeNull();
+    const starts = new Map<number, number>();
+    const run = (audioHeld: number) =>
+      setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'eng') },
+        speeds: { 2: FAST },
+        outcomes: { 2: 'playable' },
+        position: async () => 0.5,
+        pieces,
+        coverage: (id, start, seconds) => {
+          starts.set(id, start);
+          return covers(start, id === 1 ? audioHeld : seconds, seconds);
+        },
+      });
+    const good = run(150);
+    const found = await good.service.search(good.request());
+    expect(found).toMatchObject({ native: false, pieces });
+    expect(starts.get(1)).toBeCloseTo(RUNTIME / 2);
+    expect(starts.get(2)).toBeCloseTo(RUNTIME / 2 + 30);
+    const silent = run(60);
+    expect(await silent.service.search(silent.request())).toBeNull();
+  });
+
+  it('does not count time held back for the viewer against the source', async () => {
+    const run = (paused: (clock: number) => boolean) =>
+      setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+        speedAt: (_id, clock) => (paused(clock) ? 0 : FAST),
+        paused,
+      });
+    const once = run(clock => clock <= 40_000);
+    expect(await once.service.search(once.request())).not.toBeNull();
+    const always = run(() => true);
+    expect(await always.service.search(always.request())).toBeNull();
+    expect(always.mediaLoad.getPlaybackHealth.mock.calls.length).toBeLessThanOrEqual(
+      PAUSED_LIMIT_MS / 2_000 + 1 // and one for its bitrate
+    );
+  });
+
+  it('judges windows that finish early by what they brought, not by the idle speed after', async () => {
+    const run = (bytes: number) => {
+      const context = setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+        speeds: { 2: 0 },
+      });
+      let call = 0;
+      context.mediaLoad.getRangeProgress.mockImplementation(async () => {
+        const done = call++ % 2 === 1; // Empty when claimed, complete at the next sample
+        return { isComplete: done, verifiedBytes: done ? bytes : 0 };
+      });
+      return context;
+    };
+    const fast = run(64_000_000);
+    expect(await fast.service.search(fast.request())).not.toBeNull();
+    // A window so small says nothing: the idle speed is all there is
+    const tiny = run(1_000);
+    tiny.mediaLoad.getRangeProgress.mockResolvedValue({ isComplete: false, verifiedBytes: 0 });
+    expect(await tiny.service.search(tiny.request())).toBeNull();
+  });
+
+  it('leaves out a native source of another length, and sources the player failed to play', async () => {
+    const { service, request, prepare } = setup({
+      candidates: [source(2, '4K'), source(3, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME + 20, 'ita') },
+      speeds: { 2: FAST },
+    });
+    expect(await service.search(request({ avoidSourceIds: [3] }))).toBeNull();
+    expect(prepare.mock.calls.map(([, options]) => options.sourceId)).toEqual([2]);
+  });
+
+  it('syncs the same single episode, never a file of several', async () => {
+    const run = (matchKind: 'combined' | 'single') => {
+      const context = setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'eng') },
+        speeds: { 2: FAST },
+        outcomes: { 2: 'playable' },
+        fileLengths: { 2: 4_000_000_000 },
+      });
+      context.prepare.mockImplementation(async () => ({
+        source: source(2, '4K'),
+        target: { ...target(source(2, '4K')), matchKind },
+      }));
+      return {
+        ...context,
+        found: context.service.search(
+          context.request({
+            playable: { kind: 'episode', showMediaId: 1, seasonNumber: 1, episodeNumber: 2 },
+            b: { ...target(b), matchKind },
+          })
+        ),
+      };
+    };
+    const single = run('single');
+    expect((await single.found)?.native).toBe(false);
+    expect(single.measure.mock.calls[0]![2]).toMatchObject({
+      a: { target: { matchKind: 'single' } },
+      b: { target: { matchKind: 'single' } },
+    });
+    expect(await run('combined').found).toBeNull();
+  });
+
+  it.each([119, 120, 121])('checks %s seconds remaining on a verified movie', async remaining => {
+    const { service, request, mediaLoad } = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, 240, 'ita'), 2: probe(2160, 240, 'ita') },
+      position: async () => (240 - remaining) / 240,
+    });
+    mediaLoad.isFileComplete.mockResolvedValue(true);
+    expect(!!(await service.search(request()))).toBe(remaining >= 120);
+    expect(mediaLoad.warmSource).not.toHaveBeenCalled();
+  });
+
+  it('moves on from a source that never gets two minutes ahead', async () => {
     const { service, request } = setup({
       candidates: [source(2, '4K'), source(3, 'FHD')],
       probes: {
@@ -426,18 +676,19 @@ describe('BetterVideoService', () => {
     expect(second.measure).not.toHaveBeenCalled();
   });
 
-  it('does not look when the viewer hears the original language, or it is unknown', async () => {
+  it('finds native upgrades even if the viewer hears the original language or it is unknown', async () => {
     for (const [language, original] of [
       ['en', 'en'],
       ['it', null],
     ] as const) {
       const { service, request, prepare } = setup({
         candidates: [source(2, '4K')],
-        probes: { 1: probe(720, RUNTIME, 'ita', 'eng') },
+        probes: { 1: probe(720, RUNTIME, 'ita', 'eng'), 2: probe(2160, RUNTIME, language) },
+        speeds: { 2: FAST },
         original,
       });
-      expect(await service.search(request({ language }))).toBeNull();
-      expect(prepare).not.toHaveBeenCalled();
+      expect((await service.search(request({ language })))?.native).toBe(true);
+      expect(prepare).toHaveBeenCalled();
     }
   });
 

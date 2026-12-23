@@ -1008,8 +1008,20 @@ describe('DownloadService', () => {
       const metadataTorrent = Object.assign(new EventEmitter(), {
         infoHash: hash,
         torrentFile,
+        _peers: new Map(
+          [
+            { addr: '1.1.1.1:1', type: 'tcpOutgoing', connected: false },
+            { addr: '2.2.2.2:2', type: 'tcpIncoming', connected: true },
+            { addr: '3.3.3.3:3', type: 'tcpOutgoing', connected: true },
+          ].map(peer => [peer.addr, peer])
+        ),
       });
-      const added = Object.assign(new EventEmitter(), { infoHash: hash, destroyed: false });
+      const addPeer = jest.fn((_peer: string) => true);
+      const added = Object.assign(new EventEmitter(), {
+        addPeer,
+        infoHash: hash,
+        destroyed: false,
+      });
       mockedTorrentInstance.add
         .mockImplementationOnce((_id: unknown, _opts: unknown, onReady: (t: unknown) => void) => {
           setImmediate(() => onReady(metadataTorrent));
@@ -1037,6 +1049,8 @@ describe('DownloadService', () => {
       expect(metadataId).toBe(`magnet:?xt=urn:btih:${hash}`);
       expect(contentId).toEqual(torrentFile);
       expect(contentOptions.bitfield).toEqual(new Uint8Array(3));
+      // Those the lookup could reach, the connected one first
+      expect(addPeer.mock.calls).toEqual([['3.3.3.3:3'], ['1.1.1.1:1']]);
     });
 
     it.each([
@@ -2654,6 +2668,38 @@ describe('DownloadService', () => {
         expect(aligned).toBeLessThan(GB);
       });
 
+      it('reserves only the windows of two races trying one source, not its whole file', async () => {
+        const { service, mockStorageService } = setupTest();
+        mockStorageService.getAllocationMode.mockReturnValue('sparse');
+        const layout = {
+          pieceLength: MB,
+          encryptionVersion: 2,
+          files: [{ path: 'movie.mkv', offset: 0, length: 16 * GB }],
+        } as EncryptedStorageLayout;
+        const lifecycle = (service as unknown as Record<string, unknown>).lifecycle as {
+          getSelectedFilesReservation(...args: unknown[]): Promise<{ bytes: number }>;
+        };
+        const reserved = async (other: Record<string, unknown>) => {
+          mockStorageService.getLiveClaims.mockResolvedValue([
+            { path: 'movie.mkv', ownerKey: 'race:5:b', rangeStart: 0, ...other },
+          ] as never);
+          const { bytes } = await lifecycle.getSelectedFilesReservation(
+            target({ id: 12, size: 16 * GB }),
+            'movie.mkv',
+            { kind: 'warmup', ownerKey: 'race:5:a', rangeEnd: 4 * MB },
+            { reservedBytes: 20 * MB },
+            null,
+            layout
+          );
+          return bytes;
+        };
+        const both = await reserved({ kind: 'warmup', rangeEnd: 64 * MB });
+        expect(both).toBeGreaterThanOrEqual(84 * MB);
+        expect(both).toBeLessThan(128 * MB);
+        // A viewer's claim still reserves all of it
+        expect(await reserved({ kind: 'watched', rangeEnd: null })).toBeGreaterThanOrEqual(16 * GB);
+      });
+
       it("counts another claimed file once, not again as the warmed file's data", async () => {
         const { service, mockStorageService } = setupTest();
         mockStorageService.getAllocationMode.mockReturnValue('sparse');
@@ -2882,6 +2928,7 @@ describe('DownloadService', () => {
         deselect: jest.fn(),
         _select: jest.fn(),
         _deselect: jest.fn(),
+        critical: jest.fn(),
         bitfield: { get: () => false },
       } as unknown as Torrent & { _select: AnyMock; _deselect: AnyMock };
       (setup.service.client as unknown as { torrents: Torrent[] }).torrents = [torrent];
@@ -2908,6 +2955,9 @@ describe('DownloadService', () => {
       expect(files[0].select).toHaveBeenCalledWith(10);
       expect(files[1].select).not.toHaveBeenCalled();
       expect(torrent.select).toHaveBeenCalledWith(2, 3, 1);
+      // Only the opening is urgent, not a whole file.
+      expect(torrent.critical).toHaveBeenCalledTimes(1);
+      expect(torrent.critical).toHaveBeenCalledWith(2, 3);
     });
 
     it('keeps a small Matroska tail selected with its warm prefix and releases both together', async () => {

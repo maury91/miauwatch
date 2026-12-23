@@ -1,4 +1,5 @@
 import { logger } from '@logger';
+import { UPGRADE_CLAIM_PREFIX } from '@miauwatch/service-contracts';
 import type { Quality } from '@miauwatch/source-metadata-extractor';
 import parseTorrent from 'parse-torrent';
 
@@ -11,17 +12,22 @@ import type { PreloadWarmupSnapshot, PreloadWarmupState } from '@mytypes/preload
 import type { UserRepository } from '@repositories/user.repository';
 import { currentJourney } from '@services/diagnostics/source-journey.recorder';
 import type { MediaService } from '@services/media/media.service';
-import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
-import { conversionLast } from '@services/playback/conversion-alternatives';
+import type {
+  LinkOptions,
+  MediaLoadClientService,
+} from '@services/media-load/media-load-client.service';
+import { conversionLast, namedForConversion } from '@services/playback/conversion-alternatives';
 import type { PlaybackTarget } from '@services/playback/playback-target';
 import type { PlaybackTargetService } from '@services/playback/playback-target.service';
 import {
   filterSources,
   filterVideoCodecSources,
+  fitsBitrate,
   type MaxVideoQuality,
   type PlayedSize,
   preferWithinBitrate,
   preferWithinQuality,
+  qualityRank,
   type SourceLimits,
   withinLimits,
 } from '@services/playback/source-filters';
@@ -41,6 +47,7 @@ import {
 import { streamLanguageCode } from '@utils/stream-language.util';
 import { byPlaybackRank } from '@utils/streaming-score.util';
 
+import { type RaceOptions, raceSources } from './source-race';
 import type { SourceWarmupController } from './source-warmup.controller';
 
 export interface PlaybackPreferences {
@@ -92,6 +99,26 @@ export interface PreparedPlayable {
   noRoom?: boolean;
   /** The source's file could not be checked now (an error, not a verdict): it is not ruled out. */
   unresolved?: boolean;
+  /** The race going on behind the direct link this start plays (see `playFirstLink`). */
+  upgrade?: SourceUpgrade;
+}
+
+/** A better source being looked for while the first link that worked plays. */
+export interface SourceUpgrade {
+  /** Whether the race ended. */
+  over: boolean;
+  /** Its winner, already downloading. */
+  sourceId?: number;
+  /** Ends the race: nobody watches anymore. */
+  stop(): void;
+}
+
+/** What the races of one start share, to play the first link that works. */
+interface FirstLink {
+  playing?: ContentSource;
+  /** The start went past its race without a winner: nothing is left to race behind a link. */
+  raced?: boolean;
+  found(result: PreparedPlayable): void;
 }
 
 /** Which candidate is being tried: `position` of `total` compatible sources. */
@@ -107,6 +134,7 @@ export interface PreparationOptions {
   through: 'catalog' | 'local' | 'metadata' | 'sources' | 'warm';
   preferences: PlaybackPreferences;
   workClass: 'background' | 'interactive';
+  selection?: 'immediate' | 'quality';
   ownerKey?: string;
   signal?: AbortSignal;
   onSourceSelected?: (source: ContentSource) => void;
@@ -119,6 +147,18 @@ export interface PreparationOptions {
    * take a while for a pack fetched from peers).
    */
   acceptSource?: (source: ContentSource) => boolean;
+  /**
+   * Only direct links likely to have the viewer's audio, after asking their providers for the
+   * title: what is played when its torrents don't deliver.
+   */
+  directOnly?: boolean;
+  /**
+   * Play the first direct link that works, and race on behind it for a better picture
+   * (`PreparedPlayable.upgrade`). For viewers who can be moved to one while they watch.
+   */
+  playFirstLink?: boolean;
+  /** Set by the service on the races of such a start. */
+  firstLink?: FirstLink;
   /** The source the viewer chose (one in another language): played while it is a candidate. */
   sourceId?: number;
   /**
@@ -160,6 +200,32 @@ function recordNoRoom(sourceIds: ReadonlySet<number>): void {
   });
 }
 
+/**
+ * How long a start may take to find its source before direct links are looked for beside it: what
+ * is stored or known resolves well within it, a torrent without peers takes half a minute.
+ */
+const DIRECT_SEARCH_DELAY_MS = 1_500;
+/** The same when sources race: only a stored copy, which starts within this, spares the search. */
+const RACED_DIRECT_DELAY_MS = 300;
+/**
+ * The heaviest film picked for a viewer who left the quality to the server, in kbit/s: a 4K disc's.
+ * Above it ("103 GB") a start is slow, and making room for the file costs everyone's stored ones.
+ */
+const HEAVIEST_AUTOMATIC_KBPS = 60_000;
+
+/**
+ * How long to wait for the first sources of a title nobody looked for yet; the wait ends with the
+ * first one this client can play. A start waits longer: giving up tells the viewer the title isn't
+ * available.
+ */
+function lookupTimeoutMs(options: PreparationOptions): number {
+  if (options.workClass !== 'interactive') return 500;
+  return options.selection === 'immediate' && !options.directOnly ? 15_000 : 3_000;
+}
+
+/** How long a title is taken to be when the catalog doesn't say. */
+const DEFAULT_RUNTIME_SECONDS = { movie: 2 * 60 * 60, episode: 45 * 60 };
+
 /** Sources tried for one preparation before reporting the last result. */
 const MAX_SOURCE_ATTEMPTS = 8;
 
@@ -171,13 +237,26 @@ export interface PlayablePreparationServiceOptions {
   storage?: PreparationStorage;
   targets?: Pick<PlaybackTargetService, 'forEpisode' | 'forMovie'>;
   sourceHealth?: Pick<SourceHealthService, 'hasFailed'>;
+  /** How many sources a start tries at once (`SOURCE_RACE_SIZE`); 1, the default here, is one. */
+  raceSize?: () => number;
 }
+
+/** Verified playback time from the resume position that makes a source ready to resume. */
+const RESUME_READY_SECONDS = 30;
 
 /** Stored copies, and whether a playback has room (an engine without the check skips it). */
 type PreparationStorage = Partial<
   Pick<
     MediaLoadClientService,
-    'getWarmupTargetBytes' | 'isFileComplete' | 'isRangeVerified' | 'playbackFits'
+    | 'getPlaybackHealth'
+    | 'getRangeProgress'
+    | 'getTimeCoverage'
+    | 'getWarmupTargetBytes'
+    | 'isFileComplete'
+    | 'isRangeVerified'
+    | 'playbackFits'
+    | 'releaseClaims'
+    | 'warmSource'
   >
 > &
   Pick<MediaLoadClientService, 'getStorageStates'>;
@@ -191,6 +270,7 @@ export class PlayablePreparationService {
   private readonly storage?: PreparationStorage;
   private readonly targets?: Pick<PlaybackTargetService, 'forEpisode' | 'forMovie'>;
   private readonly sourceHealth?: Pick<SourceHealthService, 'hasFailed'>;
+  private readonly raceSize: () => number;
 
   constructor({
     users,
@@ -200,6 +280,7 @@ export class PlayablePreparationService {
     storage,
     targets,
     sourceHealth,
+    raceSize = () => 1,
   }: PlayablePreparationServiceOptions) {
     this.users = users;
     this.mediaService = mediaService;
@@ -208,6 +289,7 @@ export class PlayablePreparationService {
     this.storage = storage;
     this.targets = targets;
     this.sourceHealth = sourceHealth;
+    this.raceSize = raceSize;
   }
 
   // Read only when the client omitted its choice. The catalog request runs concurrently.
@@ -253,6 +335,129 @@ export class PlayablePreparationService {
    * AbortError, or with an in-flight error if cancellation coincides with a failure.
    */
   async prepare(playable: PlayableRef, options: PreparationOptions): Promise<PreparedPlayable> {
+    const starting =
+      options.selection === 'immediate' && options.through === 'warm' && !options.sourceId;
+    if (starting && !options.directOnly) return this.prepareBesideDirect(playable, options);
+    if (starting && options.playFirstLink && this.raceDriver())
+      return this.prepareFirstLink(playable, options);
+    return this.prepareFrom(playable, options);
+  }
+
+  /** The first direct link that works, with nothing raced behind it. */
+  private async prepareFirstLink(
+    playable: PlayableRef,
+    options: PreparationOptions
+  ): Promise<PreparedPlayable> {
+    const early = Promise.withResolvers<PreparedPlayable>();
+    const rest = new AbortController();
+    const race = this.prepareFrom(playable, {
+      ...options,
+      firstLink: { found: early.resolve },
+      signal: options.signal ? AbortSignal.any([options.signal, rest.signal]) : rest.signal,
+    });
+    try {
+      return await Promise.race([early.promise, race]);
+    } finally {
+      rest.abort();
+      race.catch(() => undefined);
+    }
+  }
+
+  /**
+   * Prepare a start and, when that takes a while, look for a direct link beside it: the first to
+   * have a file to play wins, and the other is cancelled.
+   */
+  private async prepareBesideDirect(
+    playable: PlayableRef,
+    options: PreparationOptions
+  ): Promise<PreparedPlayable> {
+    const cancelled = { usual: new AbortController(), direct: new AbortController() };
+    const early = Promise.withResolvers<PreparedPlayable>();
+    const firstLink: FirstLink | undefined =
+      options.playFirstLink && this.raceDriver() ? { found: early.resolve } : undefined;
+    const signalOf = (controller: AbortController) =>
+      options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    const usual = this.prepareFrom(playable, {
+      ...options,
+      ...(firstLink ? { firstLink } : {}),
+      signal: signalOf(cancelled.usual),
+      onSourceAttempt: attempt => {
+        if (!cancelled.usual.signal.aborted && !firstLink?.playing)
+          options.onSourceAttempt?.(attempt);
+      },
+      onSourceSelected: source => {
+        if (!cancelled.usual.signal.aborted && !firstLink?.playing)
+          options.onSourceSelected?.(source);
+      },
+    });
+    /** Play a link; the usual start races on behind it, joined by links found from now on. */
+    const playLink = (link: PreparedPlayable): PreparedPlayable => {
+      cancelled.direct.abort();
+      if (firstLink?.raced) cancelled.usual.abort();
+      const upgrade: SourceUpgrade = { over: false, stop: () => cancelled.usual.abort() };
+      void usual
+        .then(
+          ({ source, target }) => {
+            if (source && target && source.id !== link.source?.id) upgrade.sourceId = source.id;
+          },
+          () => undefined
+        )
+        .finally(() => (upgrade.over = true));
+      if (link.source) options.onSourceSelected?.(link.source);
+      return { ...link, upgrade };
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = await Promise.race([
+      early.promise,
+      usual.then(
+        () => false,
+        () => false
+      ),
+      new Promise<true>(resolve => {
+        timer = setTimeout(
+          () => resolve(true),
+          this.raceDriver() ? RACED_DIRECT_DELAY_MS : DIRECT_SEARCH_DELAY_MS
+        );
+      }),
+    ]);
+    clearTimeout(timer);
+    if (typeof slow === 'object') return playLink(slow);
+    if (!slow) return usual;
+    const direct = this.prepareFrom(playable, {
+      ...options,
+      ...(firstLink ? { firstLink } : {}),
+      directOnly: true,
+      resolveOnly: true,
+      signal: signalOf(cancelled.direct),
+      onSourceAttempt: undefined,
+      onSourceSelected: undefined,
+    }).then(
+      result => (result.target ? result : null),
+      () => null
+    );
+    const first = await Promise.race([
+      early.promise.then(playLink),
+      direct,
+      usual.then(
+        result => (result.target ? null : direct),
+        () => direct
+      ),
+    ]);
+    if (!first) {
+      cancelled.direct.abort();
+      return usual;
+    }
+    if (first.upgrade) return first;
+    cancelled.usual.abort();
+    usual.catch(() => undefined);
+    if (first.source) options.onSourceSelected?.(first.source);
+    return first;
+  }
+
+  private async prepareFrom(
+    playable: PlayableRef,
+    options: PreparationOptions
+  ): Promise<PreparedPlayable> {
     if (playable.kind === 'episode') return this.prepareEpisode(playable, options);
 
     this.throwIfAborted(options.signal);
@@ -270,11 +475,43 @@ export class PlayablePreparationService {
       return { playable, source: null, target: null, state: 'metadata', warmup: emptyWarmup() };
     }
 
+    options = this.withDirectOnly(options);
+    const lookup = {
+      id: media.local.id,
+      mediaId: media.local.mediaId,
+      releaseDate: media.local.releaseDate,
+      imdbId: media.local.imdbId,
+      title: media.local.title,
+      contentDirectoriesSearched: media.local.contentDirectoriesSearched,
+    };
+    if (options.directOnly) {
+      const searched = this.sourceService.searchDirectLinks(
+        { movie: lookup },
+        options.preferences.audioLanguage
+      );
+      // The race can start with the first links: slower providers' ones join it.
+      if (this.raceDriver())
+        await this.firstDirectLink(searched, options, () =>
+          this.sourceService.getSourcesForMovie(media.local.id)
+        );
+      else await searched;
+      this.throwIfAborted(options.signal);
+    }
     /** Sources that cannot fit in storage, found when playback is about to start. */
     let noRoom = new Set<number>();
     // The pinned source is never avoided: a viewer may pick again one that failed before.
     const avoided = (sourceId: number) =>
       sourceId !== options.sourceId && !!options.avoidSourceIds?.includes(sourceId);
+    const heavy = (source: ContentSource) =>
+      source.id !== options.sourceId &&
+      options.preferences.quality === 'auto' &&
+      !fitsBitrate(source, HEAVIEST_AUTOMATIC_KBPS, media.local.runtime * 60);
+    /** Heavy sources worth playing anyway: the ones stored here. */
+    let keptHeavy = new Set<number>();
+    const lighter = (list: ContentSource[]) => {
+      const light = list.filter(source => !heavy(source) || keptHeavy.has(source.id));
+      return light.some(pickable) ? light : list;
+    };
     const avoid = (list: ContentSource[]) =>
       list.filter(
         source =>
@@ -288,25 +525,60 @@ export class PlayablePreparationService {
         ? avoid(await this.sourceService.getSourcesForMovie(media.local.id))
         : await this.sourceService
             .getSourcesForMovieWithOnDemandSearch(
-              {
-                id: media.local.id,
-                mediaId: media.local.mediaId,
-                releaseDate: media.local.releaseDate,
-                imdbId: media.local.imdbId,
-                title: media.local.title,
-                contentDirectoriesSearched: media.local.contentDirectoriesSearched,
-              },
-              options.workClass === 'interactive' ? 3_000 : 500,
+              lookup,
+              lookupTimeoutMs(options),
               options.preferences.audioLanguage,
               // A batch with nothing this client can play waits for the next one
               found => avoid(found).some(pickable)
             )
             .then(avoid);
+    if (options.through !== 'local' && eligible.some(heavy)) {
+      keptHeavy = await this.storedSourceIds(eligible.filter(heavy).map(source => source.id));
+      eligible = lighter(eligible);
+    }
     this.throwIfAborted(options.signal);
     if (!eligible.length) {
       return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
     }
     if (!eligible.some(isUsableSource)) return exhausted(playable);
+    if (options.selection === 'immediate' && !options.sourceId && options.through === 'warm') {
+      const complete = await this.storedSourceIds(eligible.map(source => source.id));
+      const fast = await this.immediate(
+        eligible,
+        options,
+        media.local.runtime * 60,
+        complete,
+        async source => {
+          const file = await this.movieFile(source);
+          if (
+            file &&
+            complete.has(source.id) &&
+            this.storage?.isFileComplete &&
+            !(await this.storage.isFileComplete(source.id, file.path).catch(() => false))
+          )
+            complete.delete(source.id);
+          return file;
+        },
+        source => this.resolveMovieTarget(media.local.id, source)
+      );
+      if (fast && !options.firstLink?.playing) {
+        this.reportAttempt(eligible, fast.source, options, complete);
+        return { ...fast.result, playable };
+      }
+      const raced = await this.race(
+        playable,
+        eligible,
+        options,
+        media.local.runtime * 60,
+        source => this.movieFile(source),
+        (source, link) => this.resolveMovieTarget(media.local.id, source, link),
+        async () => lighter(avoid(await this.sourceService.getSourcesForMovie(media.local.id)))
+      );
+      if (raced) {
+        if (raced.source) this.reportAttempt(eligible, raced.source, options, complete);
+        return raced;
+      }
+    }
     if (options.through === 'warm') {
       // Playback streams only the main video: size by it, once the torrent's files are known
       const usable = eligible.filter(isUsableSource);
@@ -334,6 +606,10 @@ export class PlayablePreparationService {
     );
     const completedSources = candidates.filter(source => complete.has(source.id));
     this.throwIfAborted(options.signal);
+    if (!complete.size)
+      this.readyRace(eligible, options, () =>
+        this.sourceService.searchDirectLinks({ movie: lookup }, options.preferences.audioLanguage)
+      );
     const runtimeSeconds = media.local.runtime > 0 ? media.local.runtime * 60 : undefined;
     const bitrate = runtimeSeconds ? { runtimeSeconds } : undefined;
     // A finished download over the client's bitrate cap would stall it, and one above the viewer's
@@ -358,7 +634,9 @@ export class PlayablePreparationService {
         ? slot.sourceId
         : undefined;
     const usableSource =
-      localSource ??
+      (options.selection === 'quality' && !options.sourceId
+        ? this.qualitySource(sources, options, bitrate, complete)
+        : localSource) ??
       this.select(sources, options.preferences, true, bitrate, complete, warmSourceId);
     if (options.through === 'local') {
       if (usableSource) {
@@ -366,8 +644,7 @@ export class PlayablePreparationService {
         const stored = complete.has(usableSource.id);
         if (
           file?.playable &&
-          (stored ||
-            (!options.resumeFraction && (await this.openingVerified(usableSource.id, file))))
+          (stored || (await this.startVerified(usableSource.id, file, options.resumeFraction)))
         ) {
           return {
             playable,
@@ -594,6 +871,7 @@ export class PlayablePreparationService {
       `${show.local.name} S${String(playable.seasonNumber).padStart(2, '0')}E${String(playable.episodeNumber).padStart(2, '0')}`
     );
 
+    options = this.withDirectOnly(options);
     const activating =
       options.through === 'warm' && options.workClass === 'interactive' && !options.resolveOnly;
     const eligibleMatch = (match: EpisodeSource) =>
@@ -606,13 +884,12 @@ export class PlayablePreparationService {
     let local: Map<number, EpisodeSource> | undefined;
     const verifiedOpenings = new Set<EpisodeSource>();
     const hasOpening = async (match: EpisodeSource, file: PlayedFile) => {
-      if (options.resumeFraction) return false;
       if (verifiedOpenings.has(match)) return true;
-      if (!(await this.openingVerified(match.source.id, file))) return false;
+      if (!(await this.startVerified(match.source.id, file, options.resumeFraction))) return false;
       verifiedOpenings.add(match);
       return true;
     };
-    const matches = await this.sourceService.getSourcesForEpisodeWithOnDemandSearch({
+    const lookup: Parameters<SourceService['getSourcesForEpisodeWithOnDemandSearch']>[0] = {
       ...(options.through === 'local' ? { localOnly: true } : {}),
       locallyPlayable:
         options.through === 'warm' && !options.resolveOnly
@@ -620,6 +897,12 @@ export class PlayablePreparationService {
               const usable = candidates.filter(
                 match => eligibleMatch(match) && isUsableSource(match.source)
               );
+              if (
+                options.selection === 'immediate' &&
+                !options.sourceId &&
+                usable.some(({ source }) => isHttpSource(source) && this.credible(source, options))
+              )
+                return true;
               const stored = await this.storedEpisodeMatches(usable);
               // Selection puts a stored or prefetched copy first only within the viewer's limits
               // (a chosen source plays whatever its bitrate): one over them would not be played.
@@ -677,12 +960,71 @@ export class PlayablePreparationService {
         ? { audioLanguage: options.preferences.audioLanguage }
         : {}),
       ...(options.acceptSource ? { acceptSource: options.acceptSource } : {}),
-    });
+    };
+    if (options.directOnly) {
+      await this.sourceService.searchDirectLinks({ episode: lookup });
+      this.throwIfAborted(options.signal);
+    }
+    const matches = await this.sourceService.getSourcesForEpisodeWithOnDemandSearch(lookup);
     this.throwIfAborted(options.signal);
     /** Every eligible match: the fallbacks when the viewer's choice turns out unplayable. */
     const eligible = matches.filter(eligibleMatch);
     if (eligible.length && !eligible.some(match => isUsableSource(match.source)))
       return exhausted(playable);
+    if (options.selection === 'immediate' && !options.sourceId && options.through === 'warm') {
+      const exact = eligible.filter(match => match.matchKind === 'single');
+      const pool = exact.length ? exact : eligible;
+      const stored = local ?? (await this.storedEpisodeMatches(pool));
+      const complete = new Set(stored.keys());
+      const matchOf = (source: ContentSource) =>
+        stored.get(source.id) ?? pool.find(match => match.source.id === source.id)!;
+      const targetOf = async (
+        source: ContentSource,
+        link?: LinkOptions
+      ): Promise<PlaybackTarget | null> =>
+        this.targets
+          ? this.targets.forEpisode(matchOf(source), link)
+          : {
+              source,
+              filePath: matchOf(source).videoFilePath!,
+              matchKind: matchOf(source).matchKind,
+            };
+      const fast = await this.immediate(
+        pool.map(match => match.source),
+        options,
+        (show.local.episodeRuntime ?? 0) * 60,
+        complete,
+        async source => (await this.episodeFiles([matchOf(source)]))(source),
+        targetOf
+      );
+      if (fast && !options.firstLink?.playing) {
+        this.reportAttempt(
+          pool.map(match => match.source),
+          fast.source,
+          options,
+          complete
+        );
+        return { ...fast.result, playable };
+      }
+      const raced = await this.race(
+        playable,
+        pool.map(match => match.source),
+        options,
+        (show.local.episodeRuntime ?? 0) * 60,
+        async source => (await this.episodeFiles([matchOf(source)]))(source),
+        targetOf
+      );
+      if (raced) {
+        if (raced.source)
+          this.reportAttempt(
+            pool.map(match => match.source),
+            raced.source,
+            options,
+            complete
+          );
+        return raced;
+      }
+    }
     if (options.through === 'warm' && eligible.length) {
       // A season pack streams only the episode's file: its own size, once the torrent is known
       const fileOf = await this.episodeFiles(eligible);
@@ -715,6 +1057,12 @@ export class PlayablePreparationService {
         eligible.filter(match => match.matchKind === 'single' && isUsableSource(match.source))
       ));
     const stored = new Set(storedMatches.keys());
+    if (!stored.size)
+      this.readyRace(
+        eligible.map(match => match.source),
+        options,
+        () => this.sourceService.searchDirectLinks({ episode: lookup })
+      );
     const runtimeMinutes = show.local.episodeRuntime;
     // Each source is measured by the file it would play: its stored one, else its first single
     // match (as the pick below takes it), else its first.
@@ -763,6 +1111,14 @@ export class PlayablePreparationService {
       // The language search's pick may be a fallback that lacks the language: a stored file that
       // has it goes first then (the stored tier below picks it), the fallback otherwise.
       const selected =
+        (options.selection === 'quality' && !options.sourceId
+          ? this.qualitySource(
+              usableCandidates.map(match => match.source),
+              options,
+              bitrate,
+              stored
+            )
+          : undefined) ??
         (languagePrefetch &&
         (confirmed(languagePrefetch) || !usableCandidates.some(storedInLanguage))
           ? languagePrefetch
@@ -868,6 +1224,374 @@ export class PlayablePreparationService {
     }
   }
 
+  private withDirectOnly(options: PreparationOptions): PreparationOptions {
+    if (!options.directOnly) return options;
+    const { acceptSource } = options;
+    return {
+      ...options,
+      acceptSource: source =>
+        isHttpSource(source) && this.credible(source, options) && (acceptSource?.(source) ?? true),
+    };
+  }
+
+  private credible(source: ContentSource, options: PreparationOptions): boolean {
+    const language = options.preferences.audioLanguage;
+    return !language || likelyHasAudio(source, language);
+  }
+
+  private qualitySource(
+    sources: ContentSource[],
+    options: PreparationOptions,
+    bitrate?: BitrateBudget,
+    stored?: ReadonlySet<number>
+  ): ContentSource | undefined {
+    const ranked = this.sortCandidates(sources, options.preferences, false, bitrate, stored);
+    const viable = ranked.filter(
+      source =>
+        this.credible(source, options) &&
+        // A torrent nobody seeds never arrives
+        (isHttpSource(source) || source.broadcasters !== 0 || stored?.has(source.id)) &&
+        withinLimits(source, options.preferences, bitrate?.runtimeSeconds, bitrate?.sizeOf)
+    );
+    return viable.sort((a, b) => qualityRank(b) - qualityRank(a))[0];
+  }
+
+  private async immediate(
+    sources: ContentSource[],
+    options: PreparationOptions,
+    runtimeSeconds: number,
+    complete: ReadonlySet<number>,
+    fileOf: (source: ContentSource) => Promise<PlayedFile | null>,
+    targetOf: (source: ContentSource) => Promise<PlaybackTarget | null>
+  ): Promise<{ source: ContentSource; result: Omit<PreparedPlayable, 'playable'> } | undefined> {
+    const preferences = options.preferences;
+    const ranked = this.sortCandidates(sources, preferences, false, undefined, complete).filter(
+      source => this.credible(source, options) && !this.hasFailed(source.id, complete)
+    );
+    const hints = new Set(options.preferSourceIds);
+    const slot = this.warmup?.getState?.();
+    if (slot?.sourceId !== undefined) hints.add(slot.sourceId);
+    if (this.storage) {
+      const states = await this.storage
+        .getStorageStates(ranked.map(source => source.id))
+        .catch(() => []);
+      for (const state of states) {
+        if (state.verifiedBytes > 0) hints.add(state.sourceId);
+      }
+    }
+    const ready: Array<{ source: ContentSource; file: PlayedFile | null; readiness: number }> = [];
+    // A direct link proves itself in the race: many are dead, or slower than a torrent.
+    const direct = (source: ContentSource) => isHttpSource(source) && !this.raceDriver();
+    for (const source of ranked) {
+      let stored = complete.has(source.id);
+      if (!stored && !hints.has(source.id) && !direct(source)) continue;
+      const file = await fileOf(source);
+      stored = complete.has(source.id);
+      if (this.hasFailed(source.id, complete)) continue;
+      if (
+        !withinLimits(
+          source,
+          preferences,
+          runtimeSeconds || undefined,
+          () => file?.length ?? source.size
+        )
+      )
+        continue;
+      const verified =
+        !stored &&
+        file?.playable &&
+        (await this.startVerified(source.id, file, options.resumeFraction));
+      const readiness = stored && file?.playable ? 0 : verified ? 1 : direct(source) ? 2 : 3;
+      if (readiness < 3) ready.push({ source, file, readiness });
+    }
+    ready.sort(
+      (a, b) => a.readiness - b.readiness || qualityRank(b.source) - qualityRank(a.source)
+    );
+    currentJourney()?.event('selection', {
+      status: 'immediate',
+      data: {
+        complete: ready.filter(item => item.readiness === 0).length,
+        opening: ready.filter(item => item.readiness === 1).length,
+        http: ready.filter(item => item.readiness === 2).length,
+        total: sources.length,
+      },
+    });
+    for (const { source, file, readiness } of ready) {
+      this.throwIfAborted(options.signal);
+      if (
+        (
+          await this.withoutRoom([
+            { sourceId: source.id, bytes: file?.length ?? source.size, path: file?.path },
+          ])
+        ).size
+      )
+        continue;
+      const target = await targetOf(source).catch(() => null);
+      if (!target || (readiness < 2 && target.filePath !== file?.path)) continue;
+      options.onSourceSelected?.(source);
+      currentJourney()?.activated(source.id);
+      return {
+        source,
+        result: {
+          source,
+          target,
+          state: readiness === 2 ? 'cold' : 'ready',
+          ...(readiness === 0
+            ? { localStart: 'complete' }
+            : readiness === 1
+              ? { localStart: 'opening' }
+              : {}),
+          warmup: emptyWarmup(),
+        },
+      };
+    }
+  }
+
+  /** Wait for a search until it ends or stores a direct link this start can use. */
+  private async firstDirectLink(
+    searched: Promise<void>,
+    options: PreparationOptions,
+    stored: () => Promise<ContentSource[]>
+  ): Promise<void> {
+    let over = false;
+    const ended = searched.finally(() => (over = true));
+    const found = async () => {
+      while (!over && !options.signal?.aborted) {
+        const sources = await stored();
+        if (
+          sources.some(
+            source =>
+              (options.acceptSource?.(source) ?? true) &&
+              !options.avoidSourceIds?.includes(source.id)
+          )
+        )
+          return;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    };
+    await Promise.race([ended, found()]);
+    // Left running when a link came first: its failure is no longer this start's
+    ended.catch(() => undefined);
+  }
+
+  /** What a race needs of media-load; null when a start tries one source at a time. */
+  private raceDriver() {
+    const storage = this.storage;
+    if (
+      this.raceSize() < 2 ||
+      !storage?.getPlaybackHealth ||
+      !storage.getRangeProgress ||
+      !storage.releaseClaims ||
+      !storage.warmSource
+    )
+      return null;
+    return storage as Parameters<typeof raceSources>[0]['driver'] & PreparationStorage;
+  }
+
+  /** The sources a race tries, in turn; `warming` is the one already being downloaded. */
+  private raceField(
+    sources: ContentSource[],
+    options: PreparationOptions,
+    warming?: number
+  ): ContentSource[] {
+    const { preferences } = options;
+    const decodesHevc = preferences.decodesHevc ?? preferences.allowHevc;
+    const last = (source: ContentSource) =>
+      namedForConversion(source, decodesHevc) ||
+      madeForOtherLanguage(source, viewerLanguages(preferences));
+    const first = (source: ContentSource) =>
+      last(source)
+        ? -1
+        : source.id === warming || options.preferSourceIds?.includes(source.id)
+          ? 3
+          : preferences.quality !== 'auto' &&
+              source.quality?.toLowerCase() === preferences.quality.toLowerCase()
+            ? 2
+            : isHttpSource(source) || knowsFiles(source)
+              ? 1
+              : 0;
+    const field = this.sortCandidates(sources, preferences, false).filter(
+      source =>
+        isUsableSource(source) &&
+        this.credible(source, options) &&
+        !this.hasFailed(source.id) &&
+        // A torrent nobody seeds never arrives
+        (isHttpSource(source) || source.broadcasters !== 0)
+    );
+    const http = this.sourceService.preferHttp?.() ? field.filter(isHttpSource) : [];
+    // Stable: the ranking decides among those equally quick to open
+    const ordered = (http.length ? http : field).sort((a, b) => first(b) - first(a));
+    return alternate(ordered);
+  }
+
+  /**
+   * While a title's details are open, get what a race needs before Watch: the torrent files of
+   * the sources it would try, and the title's direct links. Nothing waits for it.
+   */
+  private readyRace(
+    sources: ContentSource[],
+    options: PreparationOptions,
+    searchDirectLinks: () => Promise<void>
+  ): void {
+    if (
+      !this.raceDriver() ||
+      options.through !== 'warm' ||
+      options.selection !== 'quality' ||
+      options.workClass !== 'background' ||
+      options.resolveOnly ||
+      options.directOnly ||
+      options.sourceId
+    )
+      return;
+    const torrents = this.raceField(sources, options).filter(source => !isHttpSource(source));
+    const failed = (error: unknown) =>
+      logger.debug('PlayablePreparationService', 'Getting ready for a race failed', error);
+    void this.sourceService.fetchTorrentFiles(torrents.slice(0, this.raceSize())).catch(failed);
+    void searchDirectLinks().catch(failed);
+  }
+
+  /**
+   * Try several sources at once and play the one that fills its file fastest. Undefined when there
+   * is nothing to race or no source delivered: the usual order decides then. A start limited to
+   * direct links ends without a source instead, since none of them works.
+   */
+  private async race(
+    playable: PlayableRef,
+    sources: ContentSource[],
+    options: PreparationOptions,
+    runtimeSeconds: number,
+    fileOf: (source: ContentSource) => Promise<PlayedFile | null>,
+    targetOf: RaceOptions['targetOf'],
+    more?: () => Promise<ContentSource[]>
+  ): Promise<PreparedPlayable | undefined> {
+    const driver = this.raceDriver();
+    if (!driver) return undefined;
+    const { firstLink, preferences } = options;
+    /** Without a winner the usual order decides, unless only links are asked for or one plays. */
+    const noWinner = () => {
+      if (options.directOnly || firstLink?.playing) return coldResult(playable);
+      if (firstLink) firstLink.raced = true;
+      return undefined;
+    };
+    /** Whether the picture beats that of the link playing meanwhile, as far as labels tell. */
+    const worthwhile = (source: ContentSource) => {
+      if (!firstLink?.playing) return true;
+      const playing = qualityRank(firstLink.playing);
+      return source.id !== firstLink.playing.id && (playing < 0 || qualityRank(source) > playing);
+    };
+    const size = this.raceSize();
+    const slot = this.warmup?.getState?.();
+    const warming = slot?.playableKey === playableKey(playable) ? slot.sourceId : undefined;
+    const fieldOf = (list: ContentSource[]) => this.raceField(list, options, warming);
+    let queue = fieldOf(sources);
+    if (!queue.length) return noWinner();
+    const seen = new Set<number>();
+    /** Sources whose link was refused, tried again once the others ran out. */
+    const refused: ContentSource[] = [];
+    const limit = Math.max(size * 3, MAX_SOURCE_ATTEMPTS);
+    let entered = 0;
+    let lookups = 0;
+    const next = async (signal: AbortSignal): Promise<ContentSource | undefined> => {
+      while (!signal.aborted && entered < limit) {
+        const source = queue.shift();
+        if (!source) {
+          if (refused.length) return refused.shift();
+          // The search may still be finding sources: a title nobody looked for starts with few.
+          if (!more || ++lookups > size * 3) return undefined;
+          await new Promise(resolve => setTimeout(resolve, 1_000));
+          if (signal.aborted) return undefined;
+          if (!queue.length) queue = fieldOf(await more()).filter(item => !seen.has(item.id));
+          continue;
+        }
+        if (seen.has(source.id)) continue;
+        seen.add(source.id);
+        if (!worthwhile(source)) continue;
+        const file = await fileOf(source);
+        const bytes = file?.length ?? source.size;
+        if (!withinLimits(source, preferences, runtimeSeconds || undefined, () => bytes)) continue;
+        if ((await this.withoutRoom([{ sourceId: source.id, bytes, path: file?.path }])).size)
+          continue;
+        entered++;
+        return source;
+      }
+      return signal.aborted ? undefined : refused.shift();
+    };
+    // Whatever else was being warmed would take its part of the line. Never waited for: the slot
+    // is held while its torrent opens, which takes a dead one most of a minute.
+    const letGo = (held: NonNullable<typeof slot>) =>
+      void this.warmup
+        ?.pause(held.leaseKey, held.generation)
+        .catch(error =>
+          logger.warn('PlayablePreparationService', 'Pausing the preload failed', error)
+        );
+    if (slot && slot.sourceId !== warming) letGo(slot);
+    const event = currentJourney()?.span('selection', {
+      status: 'race',
+      data: { size, field: queue.length },
+    });
+    const ownerKey = options.ownerKey ?? playableKey(playable);
+    let result: Awaited<ReturnType<typeof raceSources>>;
+    try {
+      result = await raceSources({
+        size,
+        driver,
+        next,
+        targetOf,
+        later: source => refused.push(source),
+        runtimeSeconds: runtimeSeconds || DEFAULT_RUNTIME_SECONDS[playable.kind],
+        targetBytes: driver.getWarmupTargetBytes?.() ?? 64 * 1024 * 1024,
+        ...(options.resumeFraction ? { startFraction: options.resumeFraction } : {}),
+        ownerKey,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(firstLink
+          ? {
+              firstLink: {
+                playing: () => !!firstLink.playing,
+                play: target => {
+                  if (firstLink.playing) return false;
+                  firstLink.playing = target.source;
+                  if (slot && warming !== undefined && warming !== target.source.id) letGo(slot);
+                  const journey = currentJourney();
+                  journey?.event('selection', {
+                    status: 'race',
+                    reason: 'first_link',
+                    sourceId: target.source.id,
+                  });
+                  journey?.activated(target.source.id);
+                  firstLink.found(warmingResult(playable, target));
+                  return true;
+                },
+                // Only a file of its own can be moved to a better one (see BetterVideoService)
+                accepts: target => target.matchKind === 'movie' || target.matchKind === 'single',
+                worthwhile,
+                ownerKey: `${UPGRADE_CLAIM_PREFIX}${crypto.randomUUID()}`,
+              },
+            }
+          : {}),
+      });
+    } catch (error) {
+      event?.end({ status: 'race', reason: options.signal?.aborted ? 'aborted' : 'error' });
+      this.throwIfAborted(options.signal);
+      logger.warn('PlayablePreparationService', 'The race between sources failed', error);
+      return noWinner();
+    }
+    const { target, standings, dropped } = result;
+    event?.end({
+      status: 'race',
+      reason: target ? 'won' : 'no_winner',
+      sourceId: target?.source.id ?? null,
+      data: { size, standings, dropped },
+    });
+    if (!target) return noWinner();
+    // Behind a link: the viewer isn't on it yet
+    if (firstLink?.playing) return warmingResult(playable, target);
+    // The preload's own claim would keep a source that lost downloading beside the winner
+    if (slot && warming !== undefined && warming !== target.source.id) letGo(slot);
+    options.onSourceSelected?.(target.source);
+    currentJourney()?.activated(target.source.id);
+    return warmingResult(playable, target);
+  }
+
   /**
    * The sources whose file cannot fit in storage even once everything evictable is freed. A size
    * still unknown (0), or an engine that cannot tell, rules nothing out: admission still decides.
@@ -912,20 +1636,22 @@ export class PlayablePreparationService {
     matches: EpisodeSource[]
   ): Promise<Map<number, EpisodeSource>> {
     if (!this.storage || !matches.length) return new Map();
+    const states = await this.storage
+      .getStorageStates([...new Set(matches.map(match => match.source.id))])
+      .catch(() => []);
+    const stateOf = new Map(states.map(state => [state.sourceId, state]));
     // Each match's own file: a source linked by two files has one per link.
     const known = (
       await Promise.all(
-        matches.map(async match => {
-          const file = (await this.episodeFiles([match]))(match.source);
-          return file ? [{ match, file }] : [];
-        })
+        matches
+          .filter(match => stateOf.has(match.source.id))
+          .map(async match => {
+            const file = (await this.episodeFiles([match]))(match.source);
+            return file ? [{ match, file }] : [];
+          })
       )
     ).flat();
     if (!known.length) return new Map();
-    const states = await this.storage
-      .getStorageStates([...new Set(known.map(item => item.match.source.id))])
-      .catch(() => []);
-    const stateOf = new Map(states.map(state => [state.sourceId, state]));
     const complete = await Promise.all(
       known.map(async ({ match, file }) => {
         const sourceId = match.source.id;
@@ -1061,10 +1787,11 @@ export class PlayablePreparationService {
   /** Movie targets need the source's file list; a missing resolver or file list leaves it unknown. */
   private async resolveMovieTarget(
     movieId: number,
-    source: ContentSource
+    source: ContentSource,
+    link?: LinkOptions
   ): Promise<PlaybackTarget | null> {
     if (!this.targets) return null;
-    return this.targets.forMovie(movieId, source);
+    return this.targets.forMovie(movieId, source, link);
   }
 
   /**
@@ -1370,6 +2097,29 @@ export class PlayablePreparationService {
     return played;
   }
 
+  /**
+   * Whether playback can start from stored bytes: the opening, or, for a viewer who resumes,
+   * enough time from there on by the file's own index.
+   */
+  private async startVerified(
+    sourceId: number,
+    file: PlayedFile,
+    resumeFraction?: number
+  ): Promise<boolean> {
+    if (!resumeFraction) return this.openingVerified(sourceId, file);
+    try {
+      const coverage = await this.storage?.getTimeCoverage?.(
+        sourceId,
+        file.path,
+        { fraction: resumeFraction },
+        RESUME_READY_SECONDS
+      );
+      return coverage?.covered ?? false;
+    } catch {
+      return false;
+    }
+  }
+
   /** Check the opening buffer and the final piece (container indexes can live at EOF). */
   private async openingVerified(sourceId: number, file: PlayedFile): Promise<boolean> {
     const { offset, pieceLength, length, path } = file;
@@ -1474,6 +2224,35 @@ function exhausted(playable: PlayableRef): PreparedPlayable {
     state: 'cold',
     warmup: emptyWarmup(),
     exhausted: true,
+  };
+}
+
+/**
+ * Direct links and torrents by turns, each in their order, led by the first of all: an addon can
+ * list a dozen links that open nothing, which would keep the torrents out of a race.
+ */
+function alternate(sources: ContentSource[]): ContentSource[] {
+  const lead = sources[0];
+  const groups = [sources.filter(isHttpSource), sources.filter(source => !isHttpSource(source))];
+  if (lead && !isHttpSource(lead)) groups.reverse();
+  return sources.flatMap((_, index) =>
+    groups.flatMap(group => (group[index] ? [group[index]] : []))
+  );
+}
+
+/** Nothing to play for now. */
+function coldResult(playable: PlayableRef): PreparedPlayable {
+  return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
+}
+
+/** A race's pick, already downloading. */
+function warmingResult(playable: PlayableRef, target: PlaybackTarget): PreparedPlayable {
+  return {
+    playable,
+    source: target.source,
+    target,
+    state: 'warming',
+    warmup: emptyWarmup('warming'),
   };
 }
 

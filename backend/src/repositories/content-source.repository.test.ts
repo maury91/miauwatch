@@ -191,6 +191,27 @@ describe('ContentSourceRepository', () => {
     expect(queued.map(source => source.id)).toEqual([shared.id]);
   });
 
+  it('picks due stats checks oldest first, and scans without the main connection', async () => {
+    const { database, repository, factory } = await setupTest();
+    const movie = await factory.createTestMovie();
+    const hash = (digit: string) => digit.repeat(40);
+    const stored = await repository.upsertForMovie(movie.id, [
+      sourceInput({ hash: hash('1') }),
+      sourceInput({ hash: hash('2') }),
+      sourceInput({ hash: hash('3') }),
+    ]);
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+    for (const [index, minutes] of [-5, -10, 10].entries())
+      await database
+        .getRepository(ContentSource)
+        .update(stored[index].id, { nextStatsCheckAt: at(minutes) });
+    const due = await repository.findSourceThatNeedsStatsUpdate(5);
+    expect(due.map(source => source.id)).toEqual([stored[1].id, stored[0].id]);
+    await expect(database.scan('DELETE FROM content_source')).rejects.toThrow(/readonly/i);
+    // A failed scan leaves the connection in use
+    expect(await database.scan('SELECT id FROM content_source')).toHaveLength(3);
+  });
+
   it('never queues an http source for metadata: it has no .torrent to fetch', async () => {
     const { repository, factory } = await setupTest();
     const movie = await factory.createTestMovie();

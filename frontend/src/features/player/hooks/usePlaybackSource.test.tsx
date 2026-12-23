@@ -399,9 +399,28 @@ describe('usePlaybackSource', () => {
     await waitFor(() => expect(result.current.session?.source.id).toBe(1));
     expect(handlers.onSessionCreated).toHaveBeenLastCalledWith(sessionFor(1), undefined);
 
-    act(() => result.current.chooseSource(5, 'it', 3));
+    act(() => result.current.chooseSource(5, 'it', { index: 3 }));
     await waitFor(() => expect(result.current.session?.source.id).toBe(5));
     expect(handlers.onSessionCreated).toHaveBeenLastCalledWith(sessionFor(5), 3);
+  });
+
+  it('goes back to the source it left when the chosen audio is gone', async () => {
+    const other = {
+      ...sessionFor(5),
+      delivery: { mode: 'direct', audioTracks: [{ index: 3, language: 'eng' }] },
+    };
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(other) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+
+    act(() => result.current.chooseSource(5, 'it', { index: 3 }));
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(3));
+    expect(createSession.mock.lastCall?.[0]).toMatchObject({ sourceId: 1 });
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    expect(result.current.rejectedChoice).toBeNull();
   });
 
   it("forgets the chosen track when the server plays another source: it is not that file's", async () => {
@@ -411,7 +430,7 @@ describe('usePlaybackSource', () => {
     const { result } = renderSource(handlers);
     await waitFor(() => expect(result.current.session?.source.id).toBe(1));
 
-    act(() => result.current.chooseSource(5, 'it', 3));
+    act(() => result.current.chooseSource(5, 'it', { index: 3 }));
     await waitFor(() => expect(result.current.session?.source.id).toBe(6));
     act(() => result.current.restartSession());
     await waitFor(() => expect(handlers.onSessionCreated).toHaveBeenCalledTimes(3));

@@ -16,13 +16,14 @@ type Props = {
   ready: boolean;
   found: typeof offer | null;
   blocked: boolean;
+  fits?: boolean;
 };
 
 const setup = (initial: Props) => {
   const play = vi.fn();
   const hook = renderHook(
-    ({ playbackId, ready, found, blocked }: Props) =>
-      useBetterVideoSwitch(playbackId, ready, found, blocked, play),
+    ({ playbackId, ready, found, blocked, fits = true }: Props) =>
+      useBetterVideoSwitch(playbackId, ready, found, blocked, () => fits, play),
     { initialProps: initial }
   );
   return { ...hook, play };
@@ -38,7 +39,7 @@ describe('useBetterVideoSwitch', () => {
     });
     expect(result.current).toBe(false);
     rerender({ playbackId: 'p1', ready: true, found: offer, blocked: false });
-    expect(play).toHaveBeenCalledWith(9, 'it', 2);
+    expect(play).toHaveBeenCalledWith(offer);
     expect(result.current).toBe(true);
     rerender({ playbackId: null, ready: false, found: null, blocked: false });
     expect(result.current).toBe(true);
@@ -52,7 +53,7 @@ describe('useBetterVideoSwitch', () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
-  it('waits while an end-of-title countdown runs', () => {
+  it('declines offers during an end-of-title countdown', () => {
     const { rerender, play } = setup({
       playbackId: 'p1',
       ready: true,
@@ -61,7 +62,24 @@ describe('useBetterVideoSwitch', () => {
     });
     expect(play).not.toHaveBeenCalled();
     rerender({ playbackId: 'p1', ready: true, found: offer, blocked: false });
-    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('lets go of an offer the viewer moved away from, and takes a later one that fits', () => {
+    const { result, rerender, play } = setup({
+      playbackId: 'p1',
+      ready: true,
+      found: offer,
+      blocked: false,
+      fits: false,
+    });
+    expect(result.current).toBe(false);
+    rerender({ playbackId: 'p1', ready: false, found: offer, blocked: false });
+    rerender({ playbackId: 'p1', ready: true, found: offer, blocked: false });
+    expect(play).not.toHaveBeenCalled();
+    const next = { ...offer };
+    rerender({ playbackId: 'p1', ready: true, found: next, blocked: false });
+    expect(play).toHaveBeenCalledExactlyOnceWith(next);
   });
 
   it('switches once per playback', () => {

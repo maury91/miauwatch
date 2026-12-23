@@ -108,7 +108,7 @@ describe('SourceMetadataFileService', () => {
     expect(remote.torrentFile).not.toHaveBeenCalled();
   });
 
-  it('looks up two playback torrents side by side; a third waits for a free slot', async () => {
+  it('looks up five playback torrents side by side; another waits for a free slot', async () => {
     const { service, download } = setupTest(false);
     let release!: () => void;
     const gate = new Promise<void>(resolve => (release = resolve));
@@ -117,17 +117,13 @@ describe('SourceMetadataFileService', () => {
       return Buffer.from('metadata');
     });
 
-    const first = service.getPlaybackTorrentMetadataFile(magnet, 'a'.repeat(40));
-    const second = service.getPlaybackTorrentMetadataFile(magnet, 'b'.repeat(40));
-    const third = service.getPlaybackTorrentMetadataFile(magnet, 'c'.repeat(40));
+    const lookups = ['a', 'b', 'c', 'd', 'e', 'f'].map(digit =>
+      service.getPlaybackTorrentMetadataFile(magnet, digit.repeat(40))
+    );
     await Promise.resolve();
-    expect(download.getSourceMetadataFile).toHaveBeenCalledTimes(2);
+    expect(download.getSourceMetadataFile).toHaveBeenCalledTimes(5);
     release();
-    await expect(Promise.all([first, second, third])).resolves.toEqual([
-      Buffer.from('metadata'),
-      Buffer.from('metadata'),
-      Buffer.from('metadata'),
-    ]);
-    expect(download.getSourceMetadataFile).toHaveBeenCalledTimes(3);
+    await expect(Promise.all(lookups)).resolves.toEqual(lookups.map(() => Buffer.from('metadata')));
+    expect(download.getSourceMetadataFile).toHaveBeenCalledTimes(6);
   });
 });

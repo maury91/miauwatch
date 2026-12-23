@@ -310,4 +310,82 @@ describe('useAudioDelivery', () => {
     rerender({ ...options, session: sessionWith({ mode: 'remux' }), pictureHeld: true });
     expect(stop).toHaveBeenCalledWith({ keepPicture: true });
   });
+
+  describe('when the probe asks for converted audio after the direct stream opened', () => {
+    /** A stream opened before its probe, whose element conversion pauses and empties. */
+    const openThenConvert = ({
+      element = {},
+      saved,
+      delivery = 'audio-transcode',
+    }: {
+      element?: Partial<Record<'autoplay' | 'currentTime' | 'paused' | 'played', unknown>>;
+      saved?: number;
+      delivery?: PlaybackDelivery['mode'];
+    }) => {
+      const video = document.createElement('video');
+      const state = { autoplay: true, currentTime: 0, paused: true, played: { length: 0 } };
+      Object.assign(state, element);
+      for (const key of Object.keys(state) as (keyof typeof state)[])
+        Object.defineProperty(video, key, { configurable: true, get: () => state[key] });
+      startAudioPlayback.mockImplementation(() => {
+        Object.assign(state, { paused: true, currentTime: 0, autoplay: false });
+        return () => undefined;
+      });
+      const pending = { ...sessionWith({}), playbackId: 'a', delivery: undefined } as never;
+      const { rerender, options } = renderAudio(pending, video);
+      if (saved !== undefined)
+        Object.assign(options.resume, {
+          resumeRef: {
+            current: { positionSeconds: saved, durationSeconds: 600, state: 'paused' },
+          },
+          savedPosition: () => saved,
+        });
+      const session = { ...sessionWith({ mode: delivery }), playbackId: 'a' } as never;
+      rerender({
+        ...options,
+        session,
+        deliveryUpdate: {
+          type: 'delivery',
+          delivery: sessionWith({ mode: delivery })!.delivery,
+          streamUrl: '/api/stream/key/audio',
+        } as never,
+      });
+      return { options };
+    };
+
+    it('starts by itself when the direct stream had not started yet', () => {
+      openThenConvert({});
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 0,
+        autoplay: true,
+      });
+    });
+
+    it('plays on from where the direct stream got to', () => {
+      openThenConvert({ element: { paused: false, currentTime: 12, played: { length: 1 } } });
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 12,
+        autoplay: true,
+      });
+    });
+
+    it('stays paused for a viewer who paused the direct stream', () => {
+      openThenConvert({ element: { currentTime: 12, played: { length: 1 } } });
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 12,
+        autoplay: false,
+      });
+    });
+
+    it('resumes at the saved position when the direct stream had not loaded', () => {
+      openThenConvert({ saved: 300 });
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 300,
+        autoplay: true,
+      });
+    });
+  });
 });

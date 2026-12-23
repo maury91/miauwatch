@@ -1,6 +1,7 @@
 import { Language } from '@miauwatch/source-metadata-extractor';
 
 import {
+  expectedAudioLanguage,
   likelyHasAudio,
   madeForOtherLanguage,
   viewerLanguageFirst,
@@ -11,6 +12,22 @@ import {
 const release = (id: number, languages: Language[] | null) => ({ id, languages });
 
 describe('release languages', () => {
+  it.each([
+    [['it'], undefined, 'it'],
+    [['it'], 'en', 'it'],
+    [['it', 'fr'], 'ita', 'it'],
+    [['it', 'fr'], 'en', null],
+    [['hi', 'en'], undefined, null],
+    [['und'], undefined, null],
+    [[], 'it', null],
+    [null, 'it', null],
+  ])(
+    'expects an untagged track of a release in %j, for a viewer who chose %s, to be in %s',
+    (audioLangEstimate, chosen, language) => {
+      expect(expectedAudioLanguage({ audioLangEstimate }, chosen)).toBe(language);
+    }
+  );
+
   it('reads the viewer languages from the browser and subtitle languages', () => {
     expect(viewerLanguages({ audioLanguages: ['it-IT', 'it', 'en-US'] })).toEqual(['it', 'en']);
     expect(viewerLanguages({ subtitleLanguage: 'fr' })).toEqual(['fr']);

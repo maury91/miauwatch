@@ -18,6 +18,8 @@ export class PlaybackState {
   private readonly lastDeliveryAt = new Map<number, number>();
   /** Where viewers last read in the media, as a fraction of the file, by source and file path. */
   private readonly readFraction = new Map<number, Map<string, number>>();
+  /** Pieces a stream of a file keeps ahead of its reader, by source and file path. */
+  private readonly readahead = new Map<number, Map<string, number>>();
   private readonly playbackListeners = new Set<(activeSourceIds: number[]) => void>();
 
   get streamCount(): number {
@@ -124,6 +126,17 @@ export class PlaybackState {
     return this.readFraction.get(sourceId)?.get(path);
   }
 
+  /** How many pieces past the reader count as this file's read-ahead. */
+  setReadahead(sourceId: number, path: string, pieces: number): void {
+    const files = this.readahead.get(sourceId) ?? new Map<string, number>();
+    files.set(path, pieces);
+    this.readahead.set(sourceId, files);
+  }
+
+  readaheadOf(sourceId: number, path: string): number | undefined {
+    return this.readahead.get(sourceId)?.get(path);
+  }
+
   private changeActiveFileCount(sourceId: number, path: string, delta: -1 | 1): void {
     const paths = this.activeSourceFiles.get(sourceId) ?? new Map<string, number>();
     const count = (paths.get(path) ?? 0) + delta;
@@ -133,6 +146,9 @@ export class PlaybackState {
       const fractions = this.readFraction.get(sourceId);
       fractions?.delete(path);
       if (fractions && !fractions.size) this.readFraction.delete(sourceId);
+      const readahead = this.readahead.get(sourceId);
+      readahead?.delete(path);
+      if (readahead && !readahead.size) this.readahead.delete(sourceId);
     }
     if (paths.size) this.activeSourceFiles.set(sourceId, paths);
     else this.activeSourceFiles.delete(sourceId);

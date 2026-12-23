@@ -3,11 +3,7 @@ import { useReportOutOfSyncMutation } from '@features/player/api/playback.api';
 import { useAudioDelivery } from '@features/player/hooks/useAudioDelivery';
 import { useAudioSources } from '@features/player/hooks/useAudioSources';
 import { useBetterVideoSwitch } from '@features/player/hooks/useBetterVideoSwitch';
-import {
-  resumePosition,
-  usePlaybackProgress,
-  useResumePoint,
-} from '@features/player/hooks/usePlaybackProgress';
+import { usePlaybackProgress, useResumePoint } from '@features/player/hooks/usePlaybackProgress';
 import { type NextEpisode, usePlaybackPrompts } from '@features/player/hooks/usePlaybackPrompts';
 import { usePlaybackSource } from '@features/player/hooks/usePlaybackSource';
 import { useSubtitleLanguage } from '@features/player/hooks/useSubtitleLanguage';
@@ -21,6 +17,7 @@ import {
   withTrackLanguages,
 } from '@features/player/lib/language-options';
 import { mediaSubtitleKey } from '@features/player/lib/media-subtitles';
+import { offerCovers } from '@features/player/lib/switch-timeline';
 import { languagePreferencesOf, titleLanguages } from '@features/profiles/lib/language-preferences';
 import { useGetProgressQuery } from '@features/progress/api/progress.api';
 import { reportPlayerEvent } from '@features/realtime/realtime.middleware';
@@ -32,8 +29,8 @@ import { languageName, mediaLanguage } from '@shared/i18n';
 import { useT } from '@shared/i18n';
 import { FocusScope, NavigationProvider, useNavigation } from '@shared/navigation';
 import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
-import { selectPlaybackBetterVideo } from '@store/slices/realtime';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { selectPlaybackBetterVideo, selectPlaybackSkipTimes } from '@store/slices/realtime';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 
 import {
@@ -224,6 +221,25 @@ function PlayerScreen({
       : null;
   const [requestAvailability, availabilityRequest] = useRequestAvailabilityMutation();
   const resume = useResumePoint(playable);
+  const { heldPosition } = resume;
+  // Late skip times reach only what shows them: a changed `session` would restart its stream.
+  const skipTimes = useSelector(selectPlaybackSkipTimes(session?.playbackId));
+  const timedSession = useMemo(
+    () =>
+      session?.delivery && skipTimes
+        ? { ...session, delivery: { ...session.delivery, ...skipTimes } }
+        : session,
+    [session, skipTimes]
+  );
+  // The switch ended on another source than the one offered: positions are its own again.
+  const switching = resume.switching.current;
+  if (
+    switching &&
+    session &&
+    session.playbackId !== switching.from &&
+    session.source.id !== switching.offer.sourceId
+  )
+    resume.switching.current = null;
   const audio = useAudioDelivery({
     session,
     deliveryUpdate: source.deliveryUpdate,
@@ -242,7 +258,7 @@ function PlayerScreen({
     playable,
     videoRef,
     audioPreparing,
-    delivery: session?.delivery,
+    delivery: timedSession?.delivery,
     audioDelivery,
     resume,
     streamingKey: session?.streamingKey,
@@ -327,7 +343,7 @@ function PlayerScreen({
   const prompts = usePlaybackPrompts({
     playable,
     nextEpisode,
-    session,
+    session: timedSession,
     avplay: !!avplay,
     audioLanguage,
     videoRef,
@@ -357,7 +373,28 @@ function PlayerScreen({
     status === 'ready',
     betterVideo,
     prompts.skipCountdown !== null || prompts.nextCountdown !== null,
-    playSource
+    offer => {
+      const media = videoRef.current;
+      const playing = audioTracks.find(
+        track =>
+          track.index === (audio.audioTrackIndex ?? session?.delivery?.defaultAudioTrackIndex)
+      );
+      return (
+        !!media &&
+        !media.paused &&
+        offerCovers(offer, media.currentTime) &&
+        (!playing?.language ||
+          mediaLanguage(playing.language) === mediaLanguage(offer.audio.language))
+      );
+    },
+    offer => {
+      if (session) resume.switching.current = { from: session.playbackId, offer };
+      playSource(offer.sourceId, offer.audio.language, {
+        index: offer.audioTrackIndex,
+        // Synced audio is this source's, laid onto the new one
+        ...(offer.timeline && session ? { syncedFrom: session.source.id } : {}),
+      });
+    }
   );
 
   // A switch from converted audio to AVPlay: the paused <video> keeps its last frame on top while
@@ -392,7 +429,7 @@ function PlayerScreen({
     const held = videoRef.current;
     avplayHandoff.current = {
       playbackId: session.playbackId,
-      start: Number.isFinite(held.currentTime) ? Math.max(0, held.currentTime) : 0,
+      start: Number.isFinite(held.currentTime) ? heldPosition(Math.max(0, held.currentTime)) : 0,
       autoplay: !held.paused,
     };
     // The saved progress lags the viewer: it must not move the new stream.
@@ -421,7 +458,7 @@ function PlayerScreen({
     if (handedOverTo.current !== media) {
       handedOverTo.current = media;
       resume.resumeApplied.current = true;
-      media.currentTime = videoElement.current?.currentTime ?? media.currentTime;
+      if (videoElement.current) media.currentTime = heldPosition(videoElement.current.currentTime);
     }
     media.addEventListener('playing', releasePicture);
     media.addEventListener('error', releasePicture);
@@ -435,6 +472,7 @@ function PlayerScreen({
   }, [
     avplay,
     heldFromVideo,
+    heldPosition,
     holdingPicture,
     mediaElement,
     pictureHeld,
@@ -469,9 +507,9 @@ function PlayerScreen({
     const start = handoff
       ? handoff.start
       : holding && videoElement.current
-        ? videoElement.current.currentTime
+        ? heldPosition(videoElement.current.currentTime)
         : saved && saved.state !== 'completed' && saved.positionSeconds > 5 && duration > 0
-          ? resumePosition(saved, duration)
+          ? resume.savedPosition(saved, duration)
           : 0;
     const src = `${session.streamUrl}?start=${Math.floor(start)}`;
     // A viewer who paused before the handoff finds it paused after.
@@ -486,6 +524,37 @@ function PlayerScreen({
       delete document.body.dataset['miauwatchPlayer'];
     };
   }, []);
+
+  const firstFrame = useRef<string | null>(null);
+  const framePlaybackId = session?.playbackId;
+  useEffect(() => {
+    if (!framePlaybackId || pictureHeld || !(mediaElement instanceof HTMLVideoElement)) return;
+    if (
+      firstFrame.current === framePlaybackId ||
+      typeof mediaElement.requestVideoFrameCallback !== 'function'
+    )
+      return;
+    const id = framePlaybackId;
+    let callback: number;
+    const presented = () => {
+      if (mediaElement.paused || audioPreparing.current || videoRef.current !== mediaElement) {
+        callback = mediaElement.requestVideoFrameCallback(presented);
+        return;
+      }
+      firstFrame.current = id;
+      performance.mark('playback-first-frame', { detail: { playbackId: id } });
+      for (const [name, start] of [
+        ['playback-click-to-frame', 'playback-click'],
+        ['playback-request-to-frame', 'playback-request'],
+        ['playback-session-to-frame', 'playback-session'],
+      ]) {
+        if (performance.getEntriesByName(start).length)
+          performance.measure(name, start, 'playback-first-frame');
+      }
+    };
+    callback = mediaElement.requestVideoFrameCallback(presented);
+    return () => mediaElement.cancelVideoFrameCallback(callback);
+  }, [framePlaybackId, mediaElement, pictureHeld, audioPreparing]);
 
   const mediaEvents: Required<PlayerMediaEvents> = {
     onLoadedMetadata: (event: { currentTarget: PlayerMedia }) => {
@@ -511,6 +580,8 @@ function PlayerScreen({
     onPlaying: () => {
       if (!audioPreparing.current) {
         source.setStatus('ready');
+        if (session && resume.switching.current?.from !== session.playbackId)
+          resume.switching.current = null;
         if (avplay && session) setStarted(session.playbackId);
         progress.handlePlaying();
       }

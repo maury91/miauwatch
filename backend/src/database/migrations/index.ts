@@ -4,6 +4,7 @@ import { backfillProviderLanguageStats } from './backfill-provider-language-stat
 import { backfillSourceVideoVerdicts } from './backfill-source-video-verdicts.migration';
 import { backfillStreamingScores } from './backfill-streaming-scores.migration';
 import { clearBrokenTorrentFiles } from './clear-broken-torrent-files.migration';
+import { dropAssumedDirectAudio } from './drop-assumed-direct-audio.migration';
 import { dropOtherWorkLinks } from './drop-other-work-links.migration';
 import { dropRetiredHomeLists } from './drop-retired-home-lists.migration';
 import { dropSpecialEpisodeFiles } from './drop-special-episode-files.migration';
@@ -11,7 +12,9 @@ import { dropSurplusSourceFiles } from './drop-surplus-source-files.migration';
 import { dropUntitledSpecialLinks } from './drop-untitled-special-links.migration';
 import { encryptSensitiveColumns } from './encrypt-sensitive-columns.migration';
 import { generateMissingAvatars } from './generate-missing-avatars.migration';
+import { lowercaseProbeTags } from './lowercase-probe-tags.migration';
 import type { Migration } from './migration.types';
+import { rejectUnnamedDirectLinks } from './reject-unnamed-direct-links.migration';
 import { rescoreDirectLinks } from './rescore-direct-links.migration';
 import { rescoreUnseededSources } from './rescore-unseeded-sources.migration';
 import { resetSourceServiceSearches } from './reset-source-service-searches.migration';
@@ -41,4 +44,7 @@ export const migrations: readonly Migration[] = [
   dropSurplusSourceFiles,
   dropRetiredHomeLists,
   rescoreDirectLinks,
+  dropAssumedDirectAudio,
+  rejectUnnamedDirectLinks,
+  lowercaseProbeTags,
 ];

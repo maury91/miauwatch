@@ -23,7 +23,7 @@ export const preferences = {
     "While a video plays, show its source's seeders, leechers and download and upload speeds above the seek bar.",
   'preferences.dualSource': 'Search for better video quality',
   'preferences.dualSourceDescription':
-    'When you choose audio other than the original, search in the background for a sharper copy of the film and switch to it with your audio synced.',
+    'Automatically switch to a sharper copy when it is ready, keeping your audio and continuing playback if an upgrade is unavailable.',
   'preferences.playback': 'Playback',
   'preferences.maxVideoQuality': 'Highest picture quality',
   'preferences.maxVideoQualityDescription':

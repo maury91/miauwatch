@@ -131,3 +131,39 @@ it('stores a finished probe and serves later sessions from it without running ff
   await expect(restarted.inspect(target(1))).resolves.toMatchObject({ mode: 'audio-transcode' });
   expect(children).toHaveLength(2);
 });
+
+it('reads audio languages whose tag names the file spells in capitals', async () => {
+  const { children, downloads } = setupTest();
+  const service = new AudioPlaybackService(downloads as never);
+  const pending = service.inspect(
+    target(1),
+    { audioLanguages: ['en'], nativeAudioTracks: true },
+    true
+  );
+  await settle();
+  const answer = async (index: number, result: unknown) => {
+    children[index]!.stdout.end(JSON.stringify(result));
+    await new Promise(resolve => setImmediate(resolve));
+    children[index]!.emit('close', 0);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await answer(0, {
+    format: { duration: '100', format_name: 'matroska,webm' },
+    streams: [
+      { codec_type: 'video', codec_name: 'h264', width: 1280, height: 534 },
+      ...['hin', 'eng'].map((LANGUAGE, index) => ({
+        codec_type: 'audio',
+        codec_name: 'aac',
+        channels: 2,
+        tags: { LANGUAGE },
+        disposition: { default: index === 0 ? 1 : 0 },
+      })),
+    ],
+  });
+  // The video's header is read on its own
+  await answer(1, { streams: [{}] });
+  const delivery = await pending;
+  expect(delivery.audioTracks?.map(track => track.language)).toEqual(['hin', 'eng']);
+  // The viewer's language plays, not the file's default
+  expect(delivery.defaultAudioTrackIndex).toBe(1);
+});

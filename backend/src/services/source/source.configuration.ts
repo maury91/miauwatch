@@ -18,6 +18,9 @@ export const sourceFileCounts = (config?: Pick<ConfigService, 'get'>): SourceFil
   unlikely: config?.get('SOURCE_FILES_UNLIKELY') ?? DEFAULT_SOURCE_FILES.unlikely,
 });
 
+/** How many sources a start tries at once when unset. */
+export const DEFAULT_SOURCE_RACE_SIZE = 5;
+
 const filesVariable = (description: string, defaultValue: number) =>
   variable({
     description: `${description}. Other sources fetch theirs again when playback reaches them`,
@@ -85,6 +88,15 @@ export const sourceConfigurationDefinition = serviceConfiguration({
       defaultValue: 'false',
       required: false,
       transform: transforms.boolean(),
+    }),
+    SOURCE_RACE_SIZE: variable({
+      label: 'Sources tried at once',
+      description:
+        'How many sources download at the same time when someone presses Watch and nothing is ready. Each gets an equal share of the download limit, and the one that fills its file fastest plays; the others stop. More of them start sooner but use more bandwidth and storage. 1 tries them one after another.',
+      required: false,
+      defaultValue: String(DEFAULT_SOURCE_RACE_SIZE),
+      example: String(DEFAULT_SOURCE_RACE_SIZE),
+      transform: transforms.number({ min: 1, max: 10, integer: true }),
     }),
     SOURCE_ALLOWED_TRANSPORTS: variable({
       label: 'Allowed transports',

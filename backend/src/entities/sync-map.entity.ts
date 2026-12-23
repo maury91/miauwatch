@@ -62,6 +62,10 @@ export class SyncMap {
   @Column({ type: 'integer', nullable: true })
   bDub: number | null;
 
+  /** What both files are: the same movie, or each a file of the same single episode. */
+  @Column({ type: 'varchar', length: 8, default: 'movie' })
+  matchKind: 'movie' | 'single';
+
   /** The language B brings (ISO 639-1, as source languages are stored). */
   @Column({ type: 'varchar', length: 8 })
   language: string;

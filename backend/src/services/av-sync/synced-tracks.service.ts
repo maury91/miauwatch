@@ -41,6 +41,16 @@ export interface DualSourceOffer {
   /** What the viewer would see and hear: quality labels (`4K`, `1080p`) and ISO 639-1 languages. */
   video: { quality: string | null; language: string | null };
   audio: { quality: string | null; language: string };
+  /**
+   * The seconds of the playing file the switch holds good for: the source has what follows
+   * downloaded from there. A viewer who moved elsewhere is not switched.
+   */
+  window?: { startSeconds: number; endSeconds: number };
+  /**
+   * With synced audio: where this source's time (A) is in the playing file's (B), so the switch
+   * opens on the same moment.
+   */
+  timeline?: SyncMapPiece[];
 }
 
 /**
@@ -130,13 +140,14 @@ export class SyncedTracksService {
     a?: { sourceId: number; filePath: string }
   ): Promise<DualSourceOffer | null> {
     const code = streamLanguageCode(language);
-    if (code === 'und' || b.matchKind !== 'movie') return null;
+    if (code === 'und' || b.matchKind === 'combined') return null;
     try {
       const rows = (await this.deps.maps.forSource(b.source.id))
         .filter(
           row =>
             row.bSourceId === b.source.id &&
             row.bFilePath === b.filePath &&
+            row.matchKind === b.matchKind &&
             (!a || (row.aSourceId === a.sourceId && row.aFilePath === a.filePath)) &&
             row.state === 'complete' &&
             row.rejected === null &&
@@ -204,12 +215,14 @@ export class SyncedTracksService {
           item => item.codec_type === 'audio'
         )[audioIndex]
       : undefined;
+    const tag = stream?.tags?.language;
     const track: RemuxSyncedTrack = {
-      source: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: 'movie' },
+      source: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: row.matchKind },
       audioIndex,
       pieces: measurement.pieces,
       channels: stream?.channels ?? null,
-      language: stream?.tags?.language ?? row.language,
+      // An untagged dub was measured as the language its release is expected to have
+      language: tag && streamLanguageCode(tag) !== 'und' ? tag : row.language,
       title: stream?.tags?.title ?? null,
     };
     const already = built.find(
