@@ -792,6 +792,36 @@ describe('SourceService', () => {
     expect(service.preferHttp()).toBe(false);
   });
 
+  it('asks only the providers of direct links when asked for them, and none when only torrents are allowed', async () => {
+    const { service, mockMovie, mockConfigService, mockSourcesClient } = setupTest();
+    let ceiling = 'all';
+    mockConfigService.get.mockImplementation(((key: string) =>
+      key === 'SOURCE_ALLOWED_TRANSPORTS' ? ceiling : undefined) as never);
+    mockSourcesClient.search.mockImplementation(async function* () {
+      yield summaryItem;
+    });
+    const movie = { ...mockMovie, contentDirectoriesSearched: ['indexer-a'] };
+    const episode = {
+      episodeId: 77,
+      showTmdbId: 23,
+      showImdbId: 'tt1234567',
+      seasonNumber: 1,
+      episodeNumber: 3,
+      audioLanguage: 'it',
+    };
+    await service.searchDirectLinks({ movie }, 'it');
+    await service.searchDirectLinks({ episode });
+    const direct = { transport: 'http', supplemental: true, audioLanguage: 'it' };
+    expect(mockSourcesClient.search.mock.calls.map(([request]) => request)).toEqual([
+      expect.objectContaining(direct),
+      expect.objectContaining({ ...direct, episode: 3 }),
+    ]);
+
+    ceiling = 'torrent-only';
+    await service.searchDirectLinks({ movie }, 'it');
+    expect(mockSourcesClient.search).toHaveBeenCalledTimes(2);
+  });
+
   describe('admin transport ceiling', () => {
     const withCeiling = (ceiling: string) => {
       const mocks = setupTest();
@@ -1550,9 +1580,66 @@ describe('SourceService', () => {
     expect(await service.pruneSourceFiles()).toBe(5);
     expect(mockContentSourceRepository.dropSurplusFiles).toHaveBeenCalledWith(quota, []);
     await service.seedSourceMetadataJobs();
-    expect(mockContentSourceRepository.getNextSourcesToProcess).toHaveBeenCalledWith(2, quota);
+    expect(mockContentSourceRepository.getNextSourcesToProcess).toHaveBeenCalledWith(200, quota);
     // The levels are read once and reused for a while.
     expect(findTitleLevels).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes through all sources once for many runs of the metadata seed', async () => {
+    const { mockContentSourceRepository, mockDatabase, ...mocks } = setupTest();
+    const { backgroundJobs, notifications, availability } = createSourceServiceDependencies();
+    const service = new SourceService({
+      db: mockDatabase,
+      peers: mocks.mockPeers,
+      sourcesClient: mocks.mockSourcesClient as never,
+      magnetService: mocks.mockSourceMetadataFileService,
+      config: mocks.mockConfigService,
+      backgroundJobs: backgroundJobs as never,
+      notifications: notifications as never,
+      availability: availability as never,
+    });
+    const next = mockContentSourceRepository.getNextSourcesToProcess;
+    next.mockResolvedValue([{ id: 1 }, { id: 2 }, { id: 3 }] as never);
+    const queued = () =>
+      jest
+        .mocked(backgroundJobs.enqueueBulk)
+        .mock.calls.map(([jobs]) =>
+          (jobs as Array<{ payload: { sourceId: number } }>).map(job => job.payload.sourceId)
+        );
+    const startedAt = new Date('2026-01-01T00:00:00Z');
+    jest.useFakeTimers();
+    jest.setSystemTime(startedAt);
+    try {
+      for (let run = 0; run < 4; run++) await service.seedSourceMetadataJobs();
+      expect(queued()).toEqual([[1, 2], [3]]);
+      expect(next).toHaveBeenCalledTimes(1);
+      jest.setSystemTime(new Date(startedAt.getTime() + 60_000));
+      await service.seedSourceMetadataJobs();
+      expect(next).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the torrent files of sources about to be tried, not one of another torrent', async () => {
+    const { service, mockContentSourceRepository, mockSourcesClient, ...mocks } = setupTest();
+    const file = Buffer.from(
+      'd4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee'
+    );
+    const { default: parse } = await import('parse-torrent');
+    const { infoHash } = (await parse(file)) as { infoHash?: string };
+    const source = (id: number, rest = {}) =>
+      createMockContentSource({ id, file: undefined, hash: infoHash ?? '', ...rest });
+    mockSourcesClient.torrentFile.mockResolvedValueOnce(file).mockResolvedValueOnce(null);
+    mocks.mockSourceMetadataFileService.getPlaybackTorrentMetadataFile.mockResolvedValue(file);
+    await service.fetchTorrentFiles([
+      source(1),
+      source(2, { hash: 'f'.repeat(40) }),
+      source(3, { transport: 'http' }),
+      source(4, { file }),
+    ]);
+    expect(mockSourcesClient.torrentFile).toHaveBeenCalledTimes(2);
+    expect(mockContentSourceRepository.updateSourceFile.mock.calls).toEqual([[1, file]]);
   });
 
   it("keeps the files of media-load's downloads when pruning", async () => {

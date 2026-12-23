@@ -325,6 +325,31 @@ describe('watchlist TV acquisition', () => {
     }
   );
 
+  it('acquires the best picture that can arrive, not the best-ranked source', async () => {
+    const { handlers, sourceService, downloadService, episodeSource } = setupTest();
+    const match = (id: number, quality: string, extra: object) => ({
+      ...episodeSource,
+      source: { id, quality, streamingScore: 0, ...extra },
+    });
+    const link = match(1, '480p', { transport: 'http', streamingScore: 100 });
+    const seeded = match(2, 'FHD', { broadcasters: 12 });
+    const dead = match(3, '4K', { broadcasters: 0 });
+    for (const [matches, expected] of [
+      [[link, seeded, dead], 2],
+      [[link, dead], 1],
+      [[dead], 3],
+    ] as const) {
+      downloadService.predownload.mockClear();
+      sourceService.getSourcesForEpisodeWithOnDemandSearch.mockResolvedValue([...matches]);
+      await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+      expect(downloadService.predownload).toHaveBeenCalledTimes(1);
+      expect(downloadService.predownload).toHaveBeenCalledWith(
+        expect.objectContaining({ source: expect.objectContaining({ id: expected }) }),
+        expect.objectContaining({ kind: 'watchlist' })
+      );
+    }
+  });
+
   it('searches an unaired next episode once it is within the leak tolerance window', async () => {
     const { handlers, mediaService, sourceService } = setupTest();
     const episodes = Array.from({ length: 8 }, (_, index) => ({

@@ -69,6 +69,42 @@ describe('providerSourcesToEntities', () => {
     expect(unknown).not.toHaveProperty('audioLangEstimate');
   });
 
+  it('takes a direct link to have the languages it names alone', () => {
+    const metadata = {
+      ...createMockSourceMetadata(),
+      releaseName: 'Dark City 1998 720p ITA',
+    };
+    const context = { anime: false, originalLanguage: 'en' };
+    const estimate = (transport: 'http' | 'torrent', releaseName = metadata.releaseName) =>
+      providerSourcesToEntities([{ ...metadata, transport, releaseName }], 'addon', context)[0]
+        .audioLangEstimate;
+
+    expect(estimate('torrent')).toEqual(['it', 'en']);
+    expect(estimate('http')).toEqual(['it']);
+    expect(estimate('http', 'Dark City 1998 720p ITA ENG')).toEqual(['it', 'en']);
+    expect(estimate('http', 'Dark City 1998 720p')).toEqual(['en']);
+  });
+
+  it('reads the languages a direct link names before the title context is known', () => {
+    const estimate = (releaseName: string, title: string, transport: 'http' | 'torrent' = 'http') =>
+      providerSourcesToEntities(
+        [createMockSourceMetadata({ transport, releaseName })],
+        'addon',
+        null,
+        title
+      )[0].audioLangEstimate;
+
+    expect(estimate('Se7en 1995 1080p [Hindi DDP 2.0 + English DD 5.1].mkv', 'Se7en')).toEqual([
+      'hi',
+      'en',
+    ]);
+    // Left for later: no language named, one in the title alone, or the original implied
+    expect(estimate('Se7en 1995 1080p.mkv', 'Se7en')).toBeUndefined();
+    expect(estimate('The English Patient 1996 1080p', 'The English Patient')).toBeUndefined();
+    expect(estimate('Film 2020 Dual Audio Hindi', 'Film')).toBeUndefined();
+    expect(estimate('Se7en 1995 1080p English', 'Se7en', 'torrent')).toBeUndefined();
+  });
+
   it('treats the epoch as an unknown upload date, so it is not scored as ancient', () => {
     const known = createMockSourceMetadata({ uploadDate: new Date() });
     const unknown = createMockSourceMetadata({ ...known, uploadDate: new Date(0) });

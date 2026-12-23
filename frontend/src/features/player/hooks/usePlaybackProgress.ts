@@ -1,8 +1,14 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
 import type { LanguageChoice } from '@features/player/lib/language-choice';
+import { switchedPosition } from '@features/player/lib/switch-timeline';
 import { progressForPlayable, useGetProgressQuery } from '@features/progress/api/progress.api';
 import { saveProgressWithRealtime } from '@features/realtime/realtime.middleware';
-import type { PlayableRef, PlaybackDelivery, ProgressRequest } from '@miauwatch/backend';
+import type {
+  BetterVideoOffer,
+  PlayableRef,
+  PlaybackDelivery,
+  ProgressRequest,
+} from '@miauwatch/backend';
 import type { AppDispatch } from '@store/store';
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
 import { useDispatch } from 'react-redux';
@@ -17,7 +23,28 @@ export function useResumePoint(playable: PlayableRef) {
   const resumeRef = useRef(resume);
   resumeRef.current = resume;
   const resumeApplied = useRef(false);
+  /**
+   * The switch to a better picture under way, until its source plays: positions are the old
+   * file's, and its timeline says where they are in the new one.
+   */
+  const switching = useRef<{ from: string; offer: BetterVideoOffer } | null>(null);
+  /** Where the source being opened plays what the held playback plays at `seconds`. */
+  const heldPosition = useCallback(
+    (seconds: number) => switchedPosition(switching.current?.offer.timeline, seconds),
+    []
+  );
+  /** Where the source being opened resumes the saved progress. */
+  const savedPosition = useCallback(
+    (saved: { positionSeconds: number; durationSeconds: number }, duration: number) =>
+      switching.current?.offer.timeline?.length
+        ? Math.min(heldPosition(saved.positionSeconds), Math.max(0, duration - 1))
+        : resumePosition(saved, duration),
+    [heldPosition]
+  );
   return {
+    switching,
+    heldPosition,
+    savedPosition,
     resume,
     /** `resume` as of the latest render, for effects that must not rerun when it changes. */
     resumeRef,
@@ -98,7 +125,7 @@ export function usePlaybackProgress({
   audioPreparing,
   delivery,
   audioDelivery,
-  resume: { resume, hasProgress, resumeApplied },
+  resume: { resume, hasProgress, resumeApplied, savedPosition },
   streamingKey,
   languageChoice,
 }: PlaybackProgressOptions) {
@@ -256,7 +283,7 @@ export function usePlaybackProgress({
         if (resumeApplied.current) return true;
         if (!Number.isFinite(media.duration) || media.duration <= 0) return false;
         resumeApplied.current = true;
-        media.currentTime = resumePosition(saved, media.duration);
+        media.currentTime = savedPosition(saved, media.duration);
         return true;
       };
       cancelPendingResume.current?.();
@@ -271,7 +298,7 @@ export function usePlaybackProgress({
       media.addEventListener('durationchange', onDurationChange);
       cancelPendingResume.current = stop;
     },
-    [resumeApplied]
+    [resumeApplied, savedPosition]
   );
 
   // Progress that loads after `loadedmetadata` resumes here.

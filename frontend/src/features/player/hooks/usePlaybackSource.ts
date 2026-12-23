@@ -1,4 +1,5 @@
 import { useCreateSessionMutation } from '@features/player/api/playback.api';
+import { type ChosenTrack, chosenTrackIndex } from '@features/player/lib/chosen-track';
 import {
   describePlaybackFailure,
   isUnavailablePlaybackFailure,
@@ -143,7 +144,7 @@ export function usePlaybackSource({
     sourceId: number | undefined;
     audioLanguage: string;
     /** The track it is chosen for, when not just its audio language (a synced track). */
-    audioTrackIndex?: number;
+    track?: ChosenTrack;
     /** The source playing when it was chosen: played again should the chosen one be refused. */
     previousSourceId?: number;
   } | null>(null);
@@ -238,7 +239,7 @@ export function usePlaybackSource({
         failedSources.current.ids.add(failedId);
         const chosen = chosenSource.current;
         if (chosen?.key === playableKey && chosen.sourceId === failedId)
-          chosenSource.current = { ...chosen, sourceId: undefined, audioTrackIndex: undefined };
+          chosenSource.current = { ...chosen, sourceId: undefined, track: undefined };
         if (reloadSource.current?.sourceId === failedId) reloadSource.current = null;
       }
       if (keepPicture && sessionRef.current) {
@@ -252,19 +253,19 @@ export function usePlaybackSource({
   );
 
   /**
-   * Play another source of this playable, with its audio in `audioLanguage` (on `audioTrackIndex`
-   * when given: a synced track from another release): the current session plays on until the
+   * Play another source of this playable, with its audio in `audioLanguage` (on `track`
+   * when given: a better picture's own track, or one synced from another release): the current session plays on until the
    * new one arrives.
    */
   const chooseSource = useCallback(
-    (sourceId: number, audioLanguage: string, audioTrackIndex?: number) => {
+    (sourceId: number, audioLanguage: string, track?: ChosenTrack) => {
       // Picked on purpose: one that failed here before is tried again, not avoided
       if (failedSources.current.key === playableKey) failedSources.current.ids.delete(sourceId);
       chosenSource.current = {
         key: playableKey,
         sourceId,
         audioLanguage,
-        ...(audioTrackIndex !== undefined ? { audioTrackIndex } : {}),
+        ...(track ? { track } : {}),
         previousSourceId: sessionRef.current?.source.id ?? heldSessionRef.current?.source.id,
       };
       setRejectedChoice(null);
@@ -376,7 +377,17 @@ export function usePlaybackSource({
         return;
       }
       // A chosen source that fails isn't asked for again
-      if (chosenSource.current?.sourceId === sourceId) chosenSource.current = null;
+      if (sourceId !== undefined && chosenSource.current?.sourceId === sourceId) {
+        const { track, previousSourceId } = chosenSource.current;
+        // A better picture that can't play here: back to the source that did
+        if (
+          track &&
+          previousSourceId !== undefined &&
+          !failedSources.current.ids.has(previousSourceId)
+        )
+          reloadSource.current = { key, sourceId: previousSourceId };
+        chosenSource.current = null;
+      }
       if (sourceId !== undefined && !failedSources.current.ids.has(sourceId)) {
         // The backend records a source that cannot play, so a new session picks the next one.
         failedSources.current.ids.add(sourceId);
@@ -458,6 +469,8 @@ export function usePlaybackSource({
     setError(null);
     setStatus('preparing');
     performance.mark?.('playback-request');
+    if (performance.getEntriesByName?.('playback-click')?.length)
+      performance.measure?.('playback-click-to-request', 'playback-click', 'playback-request');
     onRequestStart();
 
     // Sources this player already failed to play: the backend cannot see a browser rejection.
@@ -486,6 +499,23 @@ export function usePlaybackSource({
           ),
         }).unwrap(),
       };
+    /** Drop a chosen source that can't play for the one before it; false when there is none. */
+    const backToPrevious = (choice: typeof chosen): boolean => {
+      const previousId = choice?.previousSourceId;
+      if (
+        !choice ||
+        chosenSource.current !== choice ||
+        previousId === undefined ||
+        previousId === choice.sourceId
+      )
+        return false;
+      chosenSource.current = null;
+      reloadSource.current = { key: JSON.stringify(playable), sourceId: previousId };
+      // A better picture was the player's own idea: nothing the viewer asked for was refused
+      if (!choice.track) setRejectedChoice({ key: choice.key, language: choice.audioLanguage });
+      setAttempt(value => value + 1);
+      return true;
+    };
     void sessionInFlight.current.promise
       .then(result => {
         if (currentRequest !== requestId.current) return;
@@ -498,6 +528,15 @@ export function usePlaybackSource({
           setError(t('player.failure.allSources', { title: titleRef.current }));
           return;
         }
+        const track = chosen?.sourceId === result.source.id ? chosen.track : undefined;
+        const tracks = result.delivery?.audioTracks;
+        const trackIndex =
+          chosen && track && tracks?.length
+            ? chosenTrackIndex(tracks, track, chosen.audioLanguage)
+            : track?.index;
+        // The audio it was chosen for is gone: back to the source that has it, rather than play
+        // another language
+        if (trackIndex === null && backToPrevious(chosen)) return;
         // The server played another source in the chosen language instead (the chosen one
         // can't play here): later sessions ask for that one, rather than the chosen one again,
         // on its own track: the index chosen was the other file's.
@@ -505,14 +544,16 @@ export function usePlaybackSource({
           chosenSource.current = {
             ...chosen,
             sourceId: result.source.id,
-            audioTrackIndex: undefined,
+            track: undefined,
           };
         setStatus(result.preparation.state === 'warm' ? 'ready' : 'preparing');
-        performance.mark?.('playback-session');
-        onSessionCreated(
-          result,
-          chosen && chosen.sourceId === result.source.id ? chosen.audioTrackIndex : undefined
+        performance.mark?.('playback-session', { detail: { playbackId: result.playbackId } });
+        performance.measure?.(
+          'playback-request-to-session',
+          'playback-request',
+          'playback-session'
         );
+        onSessionCreated(result, trackIndex ?? undefined);
         sessionSubtitleKey.current = subtitleKeyRef.current;
         // The session can render before this settles (its store update may flush first): the
         // version lets effects reading the key run again once it is set
@@ -522,19 +563,7 @@ export function usePlaybackSource({
         if (currentRequest !== requestId.current) return;
         // The source the viewer chose can't play here (a conversion the server can't make): go
         // back to the one playing before, rather than stop on an error.
-        const previous = chosen?.previousSourceId;
-        if (
-          chosen &&
-          chosenSource.current === chosen &&
-          previous !== undefined &&
-          previous !== chosen.sourceId
-        ) {
-          chosenSource.current = null;
-          reloadSource.current = { key: JSON.stringify(playable), sourceId: previous };
-          setRejectedChoice({ key: chosen.key, language: chosen.audioLanguage });
-          setAttempt(value => value + 1);
-          return;
-        }
+        if (backToPrevious(chosen)) return;
         if (isUnavailablePlaybackFailure(reason) && avoidSourceIds.length) {
           // Only sources that already failed here are left.
           setStatus('error');

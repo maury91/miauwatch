@@ -64,16 +64,17 @@ export class ReleaseLanguageService {
     }
   }
 
-  estimate(name: string, context: ReleaseLanguageContext): ReleaseLanguages {
-    return estimateReleaseLanguages(name, context);
+  estimate(name: string, context: ReleaseLanguageContext, direct = false): ReleaseLanguages {
+    return estimateReleaseLanguages(name, context, direct);
   }
 
   /** The estimate as the columns store it. */
   estimateColumns(
     name: string,
-    context: ReleaseLanguageContext
+    context: ReleaseLanguageContext,
+    direct = false
   ): Pick<ContentSource, 'audioLangEstimate' | 'subLangEstimate'> {
-    const { audio, subtitles } = this.estimate(name, context);
+    const { audio, subtitles } = this.estimate(name, context, direct);
     return { audioLangEstimate: audio, subLangEstimate: subtitles };
   }
 

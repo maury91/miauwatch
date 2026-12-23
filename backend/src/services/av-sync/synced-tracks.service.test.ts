@@ -33,6 +33,7 @@ const row = (overrides: Partial<SyncMap> = {}, result = measurement()): SyncMap 
     bFilePath: 'film.ita.mkv',
     bAudio: 1,
     bDub: 0,
+    matchKind: 'movie',
     language: 'it',
     state: 'complete',
     confidence: result.confidence,
@@ -73,6 +74,14 @@ describe('SyncedTracksService', () => {
         title: 'Italiano 5.1',
       },
     ]);
+  });
+
+  it('names an untagged dub as the language it was measured in', async () => {
+    const { service, deps } = setup([row()]);
+    deps.probes.find.mockResolvedValue(
+      JSON.stringify({ streams: [{ codec_type: 'audio', tags: { language: 'und' } }] })
+    );
+    expect(await service.forFile(A, english)).toMatchObject([{ language: 'it' }]);
   });
 
   it('takes the most confident map per language', async () => {

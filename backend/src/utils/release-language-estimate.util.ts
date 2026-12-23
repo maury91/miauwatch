@@ -285,9 +285,14 @@ const unique = (codes: Array<string | null | undefined>) => [
   ...new Set(codes.filter((code): code is string => !!code)),
 ];
 
+/**
+ * `direct`: a direct link. A dub's torrent keeps the original audio beside it; a site's stream has
+ * only what its name says.
+ */
 export function estimateReleaseLanguages(
   name: string,
-  context: ReleaseLanguageContext
+  context: ReleaseLanguageContext,
+  direct = false
 ): ReleaseLanguages {
   // TMDB gives Cantonese titles `cn`; their tracks are tagged Chinese.
   const original = context.originalLanguage === 'cn' ? 'zh' : (context.originalLanguage ?? null);
@@ -322,9 +327,9 @@ export function estimateReleaseLanguages(
     // keeps its Japanese there too.
     const local = unique([...(russian ? ['ru'] : []), ...named.audio]);
     const dubOnly = !context.anime && local.some(code => DUB_ONLY_MARKETS.has(code));
-    audio = unique([...local, ...(dubOnly ? [] : [original])]);
+    audio = unique([...local, ...(dubOnly || direct ? [] : [original])]);
   } else if (marketTitle.length) {
-    audio = unique([...marketTitle, original]);
+    audio = unique([...marketTitle, ...(direct ? [] : [original])]);
   } else {
     audio = unique([original]);
   }

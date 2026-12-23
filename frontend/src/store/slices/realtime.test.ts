@@ -76,6 +76,7 @@ describe('realtime state', () => {
       preparationByMediaId: {},
       playbackDeliveries: {},
       playbackBetterVideo: {},
+      playbackSkipTimes: {},
       playbackDelivered: {},
       playbackAudioFound: {},
       playbackPieces: {},

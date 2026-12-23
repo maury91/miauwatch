@@ -80,6 +80,17 @@ const betterVideoOfferSchema = z.object({
   audioTrackIndex: z.number().int(),
   video: z.object({ quality: z.string().nullable(), language: z.string().nullable() }),
   audio: z.object({ quality: z.string().nullable(), language: z.string() }),
+  window: z.object({ startSeconds: z.number(), endSeconds: z.number() }).optional(),
+  timeline: z
+    .array(
+      z.object({
+        aStart: z.number(),
+        aEnd: z.number(),
+        bStart: z.number(),
+        rate: z.number().positive(),
+      })
+    )
+    .optional(),
 }) satisfies z.ZodType<BetterVideoOffer>;
 
 const playbackDeliveryFrameSchema = z.object({
@@ -101,6 +112,15 @@ const playbackDeliveryFrameSchema = z.object({
       type: z.literal('audio-found'),
       sourceId: z.number().int(),
       language: z.string().min(1),
+    }),
+    z.object({
+      type: z.literal('skip-times'),
+      times: playbackDeliveryDetailsSchema.pick({
+        introStartSeconds: true,
+        introEndSeconds: true,
+        creditsStartSeconds: true,
+        creditsEndSeconds: true,
+      }),
     }),
     z.object({ type: z.literal('better-video'), offer: betterVideoOfferSchema }),
   ]),
@@ -245,6 +265,11 @@ export type RealtimeSourceMessage =
       availability: RealtimeSourceAvailability;
     };
 
+export type PlaybackSkipTimes = Pick<
+  NonNullable<CreatePlaybackSessionResponse['delivery']>,
+  'creditsEndSeconds' | 'creditsStartSeconds' | 'introEndSeconds' | 'introStartSeconds'
+>;
+
 /** A playback's background probe result: switch delivery, or start a new session. */
 export interface RealtimePlaybackDelivery {
   type: 'playback-delivery';
@@ -261,6 +286,8 @@ export interface RealtimePlaybackDelivery {
     | { type: 'unprobed' }
     /** Another source has audio in the viewer's language, which this one lacks. */
     | { type: 'audio-found'; sourceId: number; language: string }
+    /** The file's intro and credits, known only after its delivery. */
+    | { type: 'skip-times'; times: PlaybackSkipTimes }
     /** A better picture with this audio synced became playable while the session plays. */
     | { type: 'better-video'; offer: BetterVideoOffer };
 }

@@ -1,4 +1,6 @@
 import { logger } from '@logger';
+import { isContractError } from '@miauwatch/contract';
+import { type SyncMapPiece, UPGRADE_CLAIM_PREFIX } from '@miauwatch/service-contracts';
 
 import type { ContentSource } from '@entities/content-source.entity';
 import type { PlayableRef } from '@mytypes/playable.types';
@@ -42,15 +44,31 @@ export const SPEED_SAMPLE_MS = 2_000;
 const SPEED_SETTLE_MS = 6_000;
 /** How long the found source stays warm at the viewer's position for the switch to start on. */
 export const KEEP_WARM_MS = 2 * 60_000;
-/** How much of the found source must be downloaded past the viewer's position before switching. */
-export const AHEAD_SECONDS = 60;
+/** Seconds of the found source that must be downloaded past the viewer before switching. */
+export const AHEAD_SECONDS = 120;
+/**
+ * Needed beyond that when the switch is offered, for the time it takes to reach the player, which
+ * still wants the whole two minutes. Not where the title ends sooner.
+ */
+export const HANDOFF_SECONDS = 15;
+/** Asked for beyond that, so the viewer moving on doesn't leave it short at every check. */
+const AHEAD_MARGIN_SECONDS = 30;
 /** How often that is checked, and how long it may take before the source counts as too slow. */
 export const AHEAD_CHECK_MS = 5_000;
 export const AHEAD_TIMEOUT_MS = 5 * 60_000;
-/** media-load starts a resume window this far before the position (its `RESUME_LEAD_BYTES`). */
-const RESUME_LEAD_BYTES = 16 * 1024 * 1024;
-/** The viewer moved this far since the window was claimed: claim it again from there. */
-const AHEAD_MOVE_SECONDS = 20;
+/**
+ * How far a source with the viewer's own audio may differ in length: nothing measures where it
+ * is ahead or behind, so a longer difference could land them in another moment.
+ */
+export const NATIVE_LENGTH_TOLERANCE_SECONDS = 5;
+/** media-load keeps this much of a file's start with every warmup (its `RESUME_HEADER_BYTES`). */
+const HEADER_BYTES = 4 * 1024 * 1024;
+/** Ranges claimed at once: more means the file's tracks are too far apart to switch to soon. */
+const MAX_RANGES = 4;
+/** Windows found downloaded already before the rest of the file is taken as good. */
+const MAX_WINDOWS = 8;
+/** How long a candidate may be held back for the playing file before it is given up. */
+export const PAUSED_LIMIT_MS = 5 * 60_000;
 
 export interface BetterVideoRequest {
   /** The playing file and language, as the logs name the search. */
@@ -63,17 +81,21 @@ export interface BetterVideoRequest {
   playable: PlayableRef;
   /** The playing file (B), whose audio is kept. */
   b: PlaybackTarget;
-  /** The playing audio's language. */
+  /** The playing audio's language: for a file's only track, untagged, the one it is expected in. */
   language: string;
   /** The viewer's playback preferences: candidates must play on their client. */
   preferences: PlaybackPreferences;
   /**
    * Where the viewer is (0–1 of the file): their last progress report, which a new session
-   * resumes from. A candidate is timed there, and switched to once it has a minute past it.
+   * resumes from. A candidate is timed there, and switched to once it has two minutes past it.
    */
   position: () => Promise<number>;
   /** False once the viewer left: the search stops before its next step. */
   wanted: () => boolean;
+  /** Sources this viewer's player already failed to play. */
+  avoidSourceIds?: readonly number[];
+  /** Tried before the ranking: it won the race behind the playing file, so it does arrive. */
+  firstSourceId?: number;
 }
 
 export interface BetterVideoDeps {
@@ -84,6 +106,7 @@ export interface BetterVideoDeps {
     | 'getPlaybackHealth'
     | 'getRangeProgress'
     | 'getStorageState'
+    | 'getTimeCoverage'
     | 'getWarmupTargetBytes'
     | 'isFileComplete'
     | 'predownload'
@@ -91,8 +114,8 @@ export interface BetterVideoDeps {
     | 'removeStorageWithResult'
     | 'warmSource'
   >;
-  pairing: Pick<SyncPairingService, 'measure'>;
-  /** The movie's known sources, to be tried best picture first. */
+  pairing: Pick<SyncPairingService, 'measure' | 'pieces'>;
+  /** The title's known sources, to be tried best picture first. */
   sources(playable: PlayableRef): Promise<ContentSource[]>;
   /** Sources whose playback failed here: never switched to again. */
   hasFailed?(sourceId: number): boolean;
@@ -124,16 +147,49 @@ const durationOf = (probe: ProbeResult): number | null => {
 export interface BetterVideoFind {
   target: PlaybackTarget;
   native: boolean;
+  /** Where in the playing file (seconds) the switch was checked, and how far it can play on. */
+  window: { startSeconds: number; endSeconds: number };
+  /** For synced audio: where the found file's time is in the playing file's. */
+  pieces?: SyncMapPiece[];
 }
 
-type CheckOutcome = 'native' | 'rejected' | 'skipped' | 'synced';
+type Taken = Omit<BetterVideoFind, 'target'>;
+
+/** Where the video (A) shows what the playing file (B) plays at `seconds`; null in a cut. */
+export function toVideoTime(pieces: readonly SyncMapPiece[], seconds: number): number | null {
+  for (const { aStart, aEnd, bStart, rate } of pieces) {
+    const at = aStart + (seconds - bStart) / rate;
+    if (rate > 0 && at >= aStart && at < aEnd) return at;
+  }
+  return null;
+}
+
+/** Where the playing file (B) is at the video's (A) `seconds`; its last mapped moment in a cut. */
+function toPlayingTime(pieces: readonly SyncMapPiece[], seconds: number): number {
+  let last = 0;
+  for (const { aStart, aEnd, bStart, rate } of pieces)
+    if (aStart <= seconds)
+      last = Math.max(last, bStart + (Math.min(seconds, aEnd) - aStart) * rate);
+  return last;
+}
+
+/** Owners claiming parts of a file for one check, with the byte ranges they last asked for. */
+type Claims = Array<{
+  sourceId: number;
+  ownerKey: string;
+  ranges: Array<{ start: number; end: number }>;
+}>;
+/** Positions go through a fraction and back: compared to within this. */
+const EPSILON = 1e-6;
+
+type CheckOutcome = Taken | 'rejected' | 'skipped';
 
 /**
- * Looks, while a viewer watches a movie in a language other than its original one, for a source
- * with a better picture they can hear in their language: one that has it itself, or one with the
- * original audio whose sync map onto the playing file is good enough to play. Sources are tried
- * one after the other, best first. One is taken when it streams (its download keeps ahead of
- * playback) and is the same edition (its length matches). Resolves with it, or null.
+ * Looks, while a viewer watches a title, for a source with a better picture they can hear in
+ * their language: one that has it itself, or one with the original audio whose sync map onto the
+ * playing file is good enough to play. Sources are tried one after the other, best first. One is
+ * taken when it is the same edition (its length matches), streams (its download keeps ahead of
+ * playback) and has two minutes past the viewer downloaded. Resolves with it, or null.
  */
 export class BetterVideoService {
   private readonly searches = new Map<
@@ -168,21 +224,23 @@ export class BetterVideoService {
 
   private async run(request: BetterVideoRequest): Promise<BetterVideoFind | null> {
     const { key, playable, b, wanted } = request;
-    if (playable.kind !== 'movie' || b.matchKind !== 'movie') return null;
+    if (b.matchKind !== (playable.kind === 'movie' ? 'movie' : 'single')) return null;
     const language = streamLanguageCode(request.language);
     const original = streamLanguageCode(
       (await this.deps.originalLanguage(playable).catch(() => null)) ?? undefined
     );
-    if (language === 'und' || original === 'und' || language === original) return null;
+    if (language === 'und') return null;
     const bProbe = await this.deps.audio.probeFile(b).catch(() => null);
     const bFile = bProbe && probedFile(bProbe);
+    const only = bFile?.audio.length === 1 ? bFile.audio[0]! : null;
+    if (only?.language === 'und') only.language = language;
     if (!bProbe || !bFile || trackIn(bFile, language) < 0) return null;
     logger.info(
       'BetterVideo',
-      `${key}: looking for a better picture with ${original} audio than source ${b.source.id}`
+      `${key}: looking for a better picture in ${language} than source ${b.source.id}`
     );
-    // B's class: its label, else its probed picture
-    const bRank = qualityRank(b.source) >= 0 ? qualityRank(b.source) : pictureRank(bFile);
+    // B's class: its probed picture, else its label
+    const bRank = pictureRank(bFile) >= 0 ? pictureRank(bFile) : qualityRank(b.source);
     const { maxBitrateKbps, maxVideoQuality } = request.preferences;
     const maxRank = maxVideoQuality ? maxQualityRank(maxVideoQuality) : Infinity;
     if (bRank >= maxRank) {
@@ -194,16 +252,21 @@ export class BetterVideoService {
       .filter(
         source =>
           source.id !== b.source.id &&
+          !request.avoidSourceIds?.includes(source.id) &&
           this.looksBetter(source, bRank) &&
           // Within the viewer's limits, as far as the label and size tell
           qualityRank(source) <= maxRank &&
-          (!maxBitrateKbps || !runtime || fitsBitrate(source, maxBitrateKbps, runtime)) &&
+          (playable.kind === 'episode' ||
+            !maxBitrateKbps ||
+            !runtime ||
+            fitsBitrate(source, maxBitrateKbps, runtime)) &&
           !this.deps.hasFailed?.(source.id) &&
           // A torrent nobody seeds can't keep ahead of playback
           !(source.transport !== 'http' && source.broadcasters === 0)
       )
       .sort(
         (x, y) =>
+          Number(y.id === request.firstSourceId) - Number(x.id === request.firstSourceId) ||
           qualityRank(y) - qualityRank(x) ||
           // Within a class: likely in the viewer's language (nothing to sync), then the original,
           // then the best swarm
@@ -222,11 +285,15 @@ export class BetterVideoService {
           through: 'warm',
           resolveOnly: true,
           sourceId: candidate.id,
-          preferences: { ...request.preferences, audioLanguage: original },
+          preferences: { ...request.preferences, audioLanguage: language },
           workClass: 'background',
         })
         .catch(() => null);
-      if (prepared?.source?.id !== candidate.id || !prepared.target) {
+      if (
+        prepared?.source?.id !== candidate.id ||
+        !prepared.target ||
+        prepared.target.matchKind !== b.matchKind
+      ) {
         logger.info(
           'BetterVideo',
           `${key}: source ${candidate.id} (${candidate.quality ?? 'no label'}) skipped: ${
@@ -243,11 +310,12 @@ export class BetterVideoService {
       if (outcome === 'skipped') continue;
       checked++;
       if (outcome !== 'rejected') {
+        const { native } = outcome;
         logger.info(
           'BetterVideo',
-          `${key}: source ${candidate.id} plays ${outcome === 'native' ? `with its own ${language} audio` : 'with synced audio'}`
+          `${key}: source ${candidate.id} plays ${native ? `with its own ${language} audio` : 'with synced audio'}`
         );
-        return { target: prepared.target, native: outcome === 'native' };
+        return { target: prepared.target, ...outcome };
       }
     }
     logger.info(
@@ -277,7 +345,9 @@ export class BetterVideoService {
   ): Promise<CheckOutcome> {
     const { key, b, wanted } = request;
     const id = target.source.id;
-    const ownerKey = `better-video:${crypto.randomUUID()}`;
+    const ownerKey = `${UPGRADE_CLAIM_PREFIX}${crypto.randomUUID()}`;
+    /** Every claim made for the check, B's audio included. */
+    const claims: Claims = [{ sourceId: id, ownerKey, ranges: [] }];
     const fresh = (await this.deps.mediaLoad.getStorageState(id).catch(() => undefined)) === null;
     let taken = false;
     const reject = (reason: string, outcome: 'rejected' | 'skipped' = 'rejected') => {
@@ -299,26 +369,34 @@ export class BetterVideoService {
         return reject(`plays ${Math.round(kbps)} kbit/s, over ${maxBitrateKbps}`, 'skipped');
       const language = streamLanguageCode(request.language);
       const native = trackIn(aFile, language) >= 0;
-      if (!native && trackIn(aFile, original) < 0)
+      if (!native && (original === 'und' || trackIn(aFile, original) < 0))
         return reject(`has neither ${language} nor ${original} audio`, 'skipped');
       if (!sameLength(durationOf(probe), durationOf(bProbe)))
         return reject(
           `is another edition (${Math.round(durationOf(probe) ?? 0)} s against ${Math.round(durationOf(bProbe) ?? 0)} s)`
         );
+      if (
+        native &&
+        Math.abs((durationOf(probe) ?? 0) - (durationOf(bProbe) ?? 0)) >
+          NATIVE_LENGTH_TOLERANCE_SECONDS
+      )
+        return reject('may not run in step with the playing file (their lengths differ)');
       if (!wanted()) return 'rejected';
       const streams = await this.streams(target, probe, ownerKey, await request.position(), wanted);
       if (!streams) return reject('downloads slower than it plays');
+      const late = `did not get ${AHEAD_SECONDS} s ahead of the viewer in time`;
       // Its own track in the viewer's language: nothing to sync
       if (native) {
-        if (!(await this.ahead(request, target, probe, ownerKey)))
-          return reject(`did not get ${AHEAD_SECONDS} s ahead of the viewer in time`);
+        const window = await this.ahead(request, target, probe, bProbe, claims);
+        if (!window) return reject(late);
         taken = true;
-        return 'native';
+        return { native, window };
       }
       const sync = choosePair(
         { source: b.source, filePath: b.filePath, file: bFile },
         [{ source: target.source, filePath: target.filePath, file: aFile }],
-        request.language
+        request.language,
+        b.matchKind
       );
       if (!sync) return reject("can't be paired");
       if (!wanted()) return 'rejected';
@@ -329,14 +407,22 @@ export class BetterVideoService {
         request.language
       );
       if (outcome !== 'playable') return reject(`can't be synced (${outcome})`);
-      if (!(await this.ahead(request, target, probe, ownerKey)))
-        return reject(`did not get ${AHEAD_SECONDS} s ahead of the viewer in time`);
+      const pieces = await this.deps.pairing.pieces(sync);
+      if (!pieces?.length) return reject("can't be synced (no map)");
+      const window = await this.ahead(request, target, probe, bProbe, claims, pieces);
+      if (!window) return reject(late);
       taken = true;
-      return 'synced';
+      return { native, window, pieces };
     } finally {
       // The one taken stays warm where the viewer is, so the switch starts on its data.
       void this.sleep(taken ? KEEP_WARM_MS : 0)
-        .then(() => this.deps.mediaLoad.releaseClaims(id, ownerKey, 'warmup'))
+        .then(() =>
+          Promise.all(
+            claims.map(claim =>
+              this.deps.mediaLoad.releaseClaims(claim.sourceId, claim.ownerKey, 'warmup')
+            )
+          )
+        )
         .then(async () => {
           if (!fresh || taken) return;
           await this.deps.mediaLoad.removeStorageWithResult(id, { allowClaims: [] });
@@ -369,7 +455,7 @@ export class BetterVideoService {
     const health = await this.deps.mediaLoad
       .getPlaybackHealth(target.source.id, target.filePath)
       .catch(() => null);
-    const length = health?.fileLength ?? target.source.size;
+    const length = health?.fileLength ?? (target.matchKind === 'movie' ? target.source.size : 0);
     return duration && length ? (length * 8) / duration / 1000 : null;
   }
 
@@ -377,7 +463,8 @@ export class BetterVideoService {
    * Whether the source downloads faster than it plays: warmed where the viewer is, its speed is
    * watched for the whole window, and its average after the swarm is found must beat the file's
    * average rate with a margin. One fast moment is not enough: a burst from a few peers is not a
-   * swarm that keeps up.
+   * swarm that keeps up. A source fast enough to finish what was asked is judged by how long that
+   * took. Time it is held back for the playing file doesn't count.
    */
   private async streams(
     target: PlaybackTarget,
@@ -387,66 +474,167 @@ export class BetterVideoService {
     wanted: () => boolean
   ): Promise<boolean> {
     const { mediaLoad } = this.deps;
-    if (await mediaLoad.isFileComplete(target.source.id, target.filePath).catch(() => false))
-      return true;
-    await mediaLoad.warmSource(target, mediaLoad.getWarmupTargetBytes(), ownerKey, position);
-    const started = this.now();
+    const { source, filePath } = target;
+    if (!Number.isFinite(position)) return false;
+    if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return true;
+    const bytes = mediaLoad.getWarmupTargetBytes();
+    let from = position;
+    const claim = async () => {
+      const range = await mediaLoad.warmSource(target, bytes, ownerKey, from);
+      const progress = async () =>
+        range &&
+        (await mediaLoad
+          .getRangeProgress(source.id, filePath, range.firstPiece, range.lastPiece)
+          .catch(() => null));
+      return { progress, before: (await progress())?.verifiedBytes ?? 0 };
+    };
+    let window = await claim();
+    let windows = 1;
+    let watchedMs = 0;
+    let pausedMs = 0;
+    let fetched = 0;
+    const duration = durationOf(probe);
+    let length: number | null = (target.matchKind === 'movie' && source.size) || null;
     const speeds: number[] = [];
-    let length: number | null = null;
-    while (wanted() && this.now() - started < SPEED_WATCH_MS) {
+    while (wanted() && watchedMs < SPEED_WATCH_MS && pausedMs < PAUSED_LIMIT_MS) {
       await this.sleep(SPEED_SAMPLE_MS);
-      const health = await mediaLoad
-        .getPlaybackHealth(target.source.id, target.filePath)
-        .catch(() => null);
+      const health = await mediaLoad.getPlaybackHealth(source.id, filePath).catch(() => null);
+      if (health?.paused) {
+        pausedMs += SPEED_SAMPLE_MS;
+        continue;
+      }
+      watchedMs += SPEED_SAMPLE_MS;
       if (!health) continue;
       length = health.fileLength ?? length;
-      if (this.now() - started >= SPEED_SETTLE_MS) speeds.push(health.downloadSpeed);
+      if (watchedMs >= SPEED_SETTLE_MS) speeds.push(health.downloadSpeed);
+      const progress = await window.progress();
+      if (!progress?.isComplete || !duration || !length) continue;
+      // All here: the speed falls to nothing for want of anything to fetch
+      fetched += progress.verifiedBytes - window.before;
+      const needed = (length / duration) * STREAM_FACTOR;
+      if (fetched >= (needed * SPEED_WATCH_MS) / 1000)
+        return fetched / (watchedMs / 1000) >= needed;
+      from += bytes / length;
+      if (from >= 1 || windows++ >= MAX_WINDOWS) return true;
+      window = await claim();
     }
-    const duration = durationOf(probe);
-    length ??= target.source.size;
-    if (!wanted() || !speeds.length) return false;
-    if (!duration || !length) return true;
+    if (!wanted() || speeds.length < 2) return false;
+    if (!duration || !length) return false;
     const average = speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length;
     return average >= (length / duration) * STREAM_FACTOR;
   }
 
   /**
-   * Whether the source has a minute past the viewer's position downloaded: claimed from their last
-   * progress report (again when they move on), and checked until it is verified or time runs out.
+   * Waits until the source can play on for two minutes from where the viewer is, from verified
+   * bytes alone; with synced audio, the playing file must hold its audio for as long. Its bytes
+   * are claimed as the viewer moves on. Null when time runs out, too little of the title is left,
+   * or the file can't show how much time it holds (no index, or an older media-load): only a
+   * whole file is enough then.
    */
   private async ahead(
     request: BetterVideoRequest,
     target: PlaybackTarget,
     probe: ProbeResult,
-    ownerKey: string
-  ): Promise<boolean> {
-    const { mediaLoad } = this.deps;
-    const { source, filePath } = target;
-    if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return true;
+    bProbe: ProbeResult,
+    claims: Claims,
+    pieces?: SyncMapPiece[]
+  ): Promise<BetterVideoFind['window'] | null> {
     const duration = durationOf(probe);
-    const health = await mediaLoad.getPlaybackHealth(source.id, filePath).catch(() => null);
-    const length = health?.fileLength ?? source.size;
-    if (!duration || !length) return true;
-    // The window: a minute of video at the file's average rate, a little more for its variation
-    const bytes =
-      Math.ceil((length / duration) * AHEAD_SECONDS * STREAM_FACTOR) + RESUME_LEAD_BYTES;
+    const bDuration = durationOf(bProbe);
+    if (!duration || !bDuration) return null;
+    /** The viewer in both files; `end` when too little is left there, `cut` where A has no match. */
+    const place = async (): Promise<'cut' | 'end' | { a: number; b: number }> => {
+      const b = (await request.position()) * bDuration;
+      if (!Number.isFinite(b) || b < 0 || bDuration - b < AHEAD_SECONDS - EPSILON) return 'end';
+      const a = pieces ? toVideoTime(pieces, b) : b;
+      if (a === null) return 'cut';
+      return duration - a < AHEAD_SECONDS - EPSILON ? 'end' : { a, b };
+    };
+    const enough = (through: number, at: number, end: number) =>
+      through - at >= Math.min(AHEAD_SECONDS + HANDOFF_SECONDS, end - at) - EPSILON;
     const started = this.now();
-    let claimedAt: number | null = null;
-    let range: { firstPiece: number; lastPiece: number } | null = null;
     while (request.wanted() && this.now() - started < AHEAD_TIMEOUT_MS) {
-      const position = await request.position();
-      if (claimedAt === null || Math.abs(position - claimedAt) * duration > AHEAD_MOVE_SECONDS) {
-        range = await mediaLoad.warmSource(target, bytes, ownerKey, position).catch(() => null);
-        claimedAt = position;
-      }
-      if (range) {
-        const progress = await mediaLoad
-          .getRangeProgress(source.id, filePath, range.firstPiece, range.lastPiece)
-          .catch(() => null);
-        if (progress?.isComplete) return true;
+      const here = await place();
+      if (here === 'end') return null;
+      if (here !== 'cut') {
+        const through = await this.verifiedThrough(target, here.a, duration, claims);
+        const audioThrough = pieces
+          ? await this.verifiedThrough(request.b, here.b, bDuration, claims)
+          : Infinity;
+        if (through === null || audioThrough === null) return null;
+        // Judged where the viewer is by now, not where they were when the check began
+        const latest = await place();
+        if (latest === 'end' || !request.wanted()) return null;
+        if (
+          latest !== 'cut' &&
+          latest.a >= here.a &&
+          enough(through, latest.a, duration) &&
+          enough(audioThrough, latest.b, bDuration)
+        )
+          return {
+            startSeconds: here.b,
+            endSeconds: pieces
+              ? Math.min(audioThrough, toPlayingTime(pieces, through))
+              : Math.min(through, bDuration),
+          };
       }
       await this.sleep(AHEAD_CHECK_MS);
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * How far (seconds) a file plays from `start` on verified bytes, claiming what the next two
+   * minutes miss. `start` itself when nothing is there yet; null when it can't be known.
+   */
+  private async verifiedThrough(
+    target: PlaybackTarget,
+    start: number,
+    duration: number,
+    claims: Claims
+  ): Promise<number | null> {
+    const { mediaLoad } = this.deps;
+    const { source, filePath } = target;
+    if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return duration;
+    let coverage;
+    try {
+      coverage = await mediaLoad.getTimeCoverage(
+        source.id,
+        filePath,
+        { seconds: start },
+        AHEAD_SECONDS + AHEAD_MARGIN_SECONDS
+      );
+    } catch (error) {
+      // Before 1.7 nothing says how much time the bytes hold; anything else may pass
+      return isContractError(error, 'unsupported') ? null : start;
+    }
+    if (coverage.verifiedThroughSeconds === null && !coverage.ranges.length) return null;
+    if (!coverage.covered) {
+      const wanted = coverage.ranges.filter(range => range.end > HEADER_BYTES).slice(0, MAX_RANGES);
+      const mine = claims.filter(claim => claim.sourceId === source.id);
+      const claimed = mine.flatMap(claim => claim.ranges);
+      const missing = wanted.some(
+        range => !claimed.some(item => item.start <= range.start && item.end >= range.end)
+      );
+      if (missing) {
+        for (const claim of mine) claim.ranges = [];
+        for (const [index, range] of wanted.entries()) {
+          // One claim holds one range: each has an owner of its own
+          const ownerKey = `${claims[0]!.ownerKey}:${index}`;
+          let claim = mine.find(item => item.ownerKey === ownerKey);
+          if (!claim) claims.push((claim = { sourceId: source.id, ownerKey, ranges: [] }));
+          const admitted = await mediaLoad
+            .predownload(target, {
+              kind: 'warmup',
+              ownerKey,
+              rangeStart: range.start,
+              rangeEnd: range.end,
+            })
+            .catch(() => false);
+          if (admitted) claim.ranges = [range];
+        }
+      }
+    }
+    return coverage.verifiedThroughSeconds ?? start;
   }
 }

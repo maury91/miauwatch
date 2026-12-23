@@ -106,7 +106,11 @@ const startMediaLoad = async () => {
     prepareSubtitleFiles: unused,
     playbackHealth: unused,
     releaseClaims: unused,
-    warmSource: unused,
+    warmSource: ({ target }, ctx) => {
+      if (links.get(target.sourceId) === 'https://cdn.invalid/expired')
+        ctx.fail('source_link_expired', 'Refused');
+      return { ...target, targetBytes: 0, firstPiece: 0, lastPiece: 0 };
+    },
     pauseSource: unused,
     promoteSource: unused,
     isRangeVerified: unused,
@@ -339,6 +343,25 @@ describe('MediaLoadClientService', () => {
     ]);
     // The stored link first; once refused, a renewed one (the stored link is the refused one).
     expect(renewals).toEqual([false, true]);
+  });
+
+  it('does not renew a refused link for a caller with other sources to try', async () => {
+    const renewals: boolean[] = [];
+    const { client } = await setupTest(undefined, async (_, renew) => {
+      renewals.push(renew);
+      return { url: 'https://cdn.invalid/expired', headers: {} };
+    });
+    const http = source({
+      id: 8,
+      magnetLink: '',
+      transport: 'http',
+      filename: 'a.mp4',
+      url: 'sealed',
+    });
+    await expect(
+      client.warmSource(target('a.mp4', http), 64, 'race:5:a', 0, { renewLink: false })
+    ).rejects.toMatchObject({ status: 'source_link_expired' });
+    expect(renewals).toEqual([false]);
   });
 
   it.each([true, false])('renews a cold expired link once (renewal works=%s)', async works => {

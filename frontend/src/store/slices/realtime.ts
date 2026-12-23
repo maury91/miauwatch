@@ -1,4 +1,5 @@
 import type {
+  PlaybackSkipTimes,
   RealtimeMediaRef,
   RealtimePlaybackDelivery,
   RealtimePlaybackPieces,
@@ -31,13 +32,18 @@ interface RealtimeState {
   /** Latest background probe result per playback session. */
   playbackDeliveries: Record<
     string,
-    Exclude<RealtimePlaybackDelivery['update'], { type: 'audio-found' | 'better-video' }>
+    Exclude<
+      RealtimePlaybackDelivery['update'],
+      { type: 'audio-found' | 'better-video' | 'skip-times' }
+    >
   >;
   /** Latest delivery per playback session: a later `recreate` does not replace it. */
   playbackDelivered: Record<string, PlaybackDeliveredUpdate>;
   /** A source found with the viewer's audio language, per playback whose source lacks it. */
   playbackAudioFound: Record<string, PlaybackAudioFound>;
   /** A better picture with the playback's audio synced, offered once it became playable. */
+  /** Intro and credits times that came after the delivery. */
+  playbackSkipTimes: Record<string, PlaybackSkipTimes>;
   playbackBetterVideo: Record<string, PlaybackBetterVideo>;
   /** Downloaded stretches of each playback's file (thousandths), for the seek bar. */
   playbackPieces: Record<string, RealtimePlaybackPieces['ranges']>;
@@ -72,6 +78,7 @@ const initialState: RealtimeState = {
   playbackDeliveries: {},
   playbackDelivered: {},
   playbackAudioFound: {},
+  playbackSkipTimes: {},
   playbackBetterVideo: {},
   playbackPieces: {},
   playbackTransfers: {},
@@ -183,6 +190,10 @@ export const realtimeSlice = createSlice({
         };
         return;
       }
+      if (update.type === 'skip-times') {
+        (state.playbackSkipTimes ??= {})[playbackId] = update.times;
+        return;
+      }
       if (update.type === 'better-video') {
         (state.playbackBetterVideo ??= {})[playbackId] = update.offer;
         return;
@@ -240,6 +251,10 @@ export const selectPlaybackDelivered =
 export const selectPlaybackAudioFound =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
     playbackId === undefined ? null : (state.realtime.playbackAudioFound?.[playbackId] ?? null);
+
+export const selectPlaybackSkipTimes =
+  (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
+    playbackId === undefined ? null : (state.realtime.playbackSkipTimes?.[playbackId] ?? null);
 
 export const selectPlaybackBetterVideo =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>

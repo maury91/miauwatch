@@ -174,6 +174,7 @@ describe('SyncPairingService', () => {
       bFilePath: 'film-1.mkv',
       bAudio: 1,
       bDub: 0,
+      matchKind: 'movie',
       attempts: 1,
       requestedAt: new Date(NOW - 1000),
       ...overrides,

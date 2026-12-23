@@ -68,7 +68,7 @@ describe('SourceWarmupController', () => {
     await controller.pause('lease2');
     expect(signals[1].aborted).toBe(true);
     await controller.warm(source(3), 'lease3', 'm:3');
-    await controller.promote(source(3), 'm:3', 'viewer');
+    await controller.promote(source(3), 'viewer');
     controller.close();
     expect(signals[2].aborted).toBe(false);
   });
@@ -92,7 +92,7 @@ describe('SourceWarmupController', () => {
     const { controller, driver } = setupTest();
     await controller.warm(source(1), 'm:1', 'm:1');
 
-    await expect(controller.promote(source(1), 'm:1', 'viewer')).resolves.toBe(true);
+    await expect(controller.promote(source(1), 'viewer')).resolves.toBe(true);
     expect(driver.promoteSource).toHaveBeenCalledWith(source(1), 'viewer');
     expect(driver.pauseSource).not.toHaveBeenCalled();
     expect(controller.getState()).toBeNull();
@@ -104,13 +104,11 @@ describe('SourceWarmupController', () => {
     const slot = controller.getState();
 
     driver.promoteSource.mockResolvedValueOnce(false);
-    await expect(controller.promote(source(1), 'm:1', 'viewer')).resolves.toBe(false);
+    await expect(controller.promote(source(1), 'viewer')).resolves.toBe(false);
     expect(controller.getState()).toEqual(slot);
 
     driver.promoteSource.mockRejectedValueOnce(new Error('promotion failed'));
-    await expect(controller.promote(source(1), 'm:1', 'viewer')).rejects.toThrow(
-      'promotion failed'
-    );
+    await expect(controller.promote(source(1), 'viewer')).rejects.toThrow('promotion failed');
     expect(controller.getState()).toEqual(slot);
   });
 
@@ -119,7 +117,7 @@ describe('SourceWarmupController', () => {
     await controller.warm(source(1), 'm:1', 'm:1');
     const slot = controller.getState();
 
-    await expect(controller.promote(source(2), 'm:2', 'viewer')).resolves.toBe(true);
+    await expect(controller.promote(source(2), 'viewer')).resolves.toBe(true);
 
     expect(controller.getState()).toEqual(slot);
     expect(driver.pauseSource).not.toHaveBeenCalled();
@@ -282,8 +280,30 @@ describe('SourceWarmupController', () => {
 
     expect(driver.warmSource).toHaveBeenCalledTimes(2);
     expect(controller.getState()).toMatchObject({ filePath: 'Show.S01E02.mkv' });
-    await expect(
-      controller.promote(source(1, 'Show.S01E01.mkv'), 'e:1:1:2', 'viewer')
-    ).resolves.toBe(false);
+    await expect(controller.promote(source(1, 'Show.S01E01.mkv'), 'viewer')).resolves.toBe(true);
+    // Another file's promotion leaves the slot alone
+    expect(controller.getState()).toMatchObject({ filePath: 'Show.S01E02.mkv' });
+  });
+
+  it('promotes another source of the title while the slot is still attaching', async () => {
+    const { controller, driver } = setupTest();
+    let attach!: (value: never) => void;
+    driver.warmSource.mockReturnValueOnce(new Promise(resolve => (attach = resolve)) as never);
+    const warming = controller.warm(source(1), 'm:1', 'm:1');
+    await Promise.resolve();
+    try {
+      // The attachment is not done: only the slot's own file would wait for it
+      await expect(controller.promote(source(2), 'viewer')).resolves.toBe(true);
+      expect(driver.promoteSource).toHaveBeenCalledWith(source(2), 'viewer');
+    } finally {
+      attach({
+        filePath: source(1).filePath,
+        firstPiece: 0,
+        lastPiece: 1,
+        targetBytes: 1,
+      } as never);
+      await warming;
+      controller.close();
+    }
   });
 });

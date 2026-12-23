@@ -5,6 +5,7 @@ jest.mock('parse-torrent', () =>
 
 import { Language, Quality, Source, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
+import { ErrorWithStatus } from '@errors/error-with-status.error';
 import type { PlayableRef } from '@mytypes/playable.types';
 import { SourceHealthService } from '@services/source/source-health.service';
 
@@ -744,6 +745,68 @@ describe('PlayablePreparationService', () => {
     expect(forEpisode).toHaveBeenCalledTimes(2);
   });
 
+  it('only lets a verified episode opening outrank an eligible direct link', async () => {
+    const filePath = 'Show/S01E05.mkv';
+    const torrent = {
+      id: 10,
+      hasVideo: true,
+      quality: Quality.FHD,
+      audioLangProbed: ['en'],
+      file: Buffer.from(JSON.stringify([{ path: filePath, offset: 0, length: 1024 ** 3 }])),
+    };
+    const direct = {
+      id: 20,
+      transport: 'http',
+      filename: 'episode.mp4',
+      url: 'sealed',
+      audioLangProbed: ['en'],
+      hasVideo: true,
+      quality: Quality.SD,
+    };
+    const matches = [
+      { source: torrent, videoFilePath: filePath, matchKind: 'single' },
+      { source: direct, videoFilePath: 'episode.mp4', matchKind: 'single' },
+    ];
+    const warm = jest.fn(() => new Promise(() => {}));
+    const isRangeVerified = jest.fn().mockResolvedValue(true);
+    const getTimeCoverage = jest.fn().mockResolvedValue({ covered: false });
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getTVShowByMediaId: async () => ({ local: { id: 3, mediaId: 900, name: 'Show' } }),
+        markShowAsWatching: jest.fn(),
+        getSeason: async () => ({ episodes: [{ id: 85, episodeNumber: 5 }] }),
+      } as never,
+      sourceService: { getSourcesForEpisodeWithOnDemandSearch: async () => matches } as never,
+      storage: { ...storageOf(() => null), isRangeVerified, getTimeCoverage } as never,
+      warmup: { warm } as never,
+    });
+    const prepare = (resumeFraction = 0) =>
+      service.prepare(
+        { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 5 },
+        {
+          through: 'warm',
+          selection: 'immediate',
+          workClass: 'interactive',
+          preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+          preferSourceIds: [10],
+          languagePrefetchSourceId: 10,
+          resumeFraction,
+        }
+      );
+    expect((await prepare()).source).toBe(torrent);
+    isRangeVerified.mockResolvedValue(false);
+    expect((await prepare()).source).toBe(direct);
+    isRangeVerified.mockResolvedValue(true);
+    // Resuming halfway, the opening says nothing: only verified time from there does
+    expect((await prepare(0.5)).source).toBe(direct);
+    getTimeCoverage.mockResolvedValue({ covered: true });
+    expect((await prepare(0.5)).source).toBe(torrent);
+    expect(getTimeCoverage).toHaveBeenLastCalledWith(10, filePath, { fraction: 0.5 }, 30);
+    getTimeCoverage.mockRejectedValue(new Error('unsupported'));
+    expect((await prepare(0.5)).source).toBe(direct);
+    expect(warm).not.toHaveBeenCalled();
+  });
+
   describe("a season pack's stored episode", () => {
     const GB = 1024 ** 3;
     const healthy = {
@@ -1052,6 +1115,495 @@ describe('PlayablePreparationService', () => {
     expect((await prepare()).source).toBe(torrent);
   });
 
+  it('looks for direct links alone in the viewer’s language, after asking their providers', async () => {
+    const torrent = { ...candidate(1, 9000, true), audioLangProbed: ['en'] };
+    const link = (id: number, language: string) => ({
+      ...candidate(id, 100, true),
+      transport: 'http',
+      url: 'sealed',
+      filename: 'movie.mp4',
+      file: null,
+      audioLangProbed: [language],
+    });
+    const found: unknown[] = [torrent, link(2, 'it')];
+    const searchDirectLinks = jest.fn(async () => undefined);
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
+      } as never,
+      sourceService: { ...movieService(found as never), searchDirectLinks } as never,
+      targets: movieTargets as never,
+    });
+    const prepare = () =>
+      service.prepare(
+        { kind: 'movie', mediaId: 42 },
+        {
+          ...warmOptions(),
+          resolveOnly: true,
+          selection: 'immediate',
+          directOnly: true,
+          preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+        }
+      );
+    // An Italian link is no replacement for an English torrent
+    expect((await prepare()).target).toBeNull();
+    searchDirectLinks.mockImplementationOnce(async () => {
+      found.push(link(3, 'en'));
+    });
+    expect((await prepare()).source?.id).toBe(3);
+    expect(searchDirectLinks).toHaveBeenLastCalledWith(
+      { movie: expect.objectContaining({ id: 7 }) },
+      'en'
+    );
+  });
+
+  it('gives the first search of a title longer when it is being started', async () => {
+    const lookup = jest.fn(async () => []);
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
+      } as never,
+      sourceService: {
+        getSourcesForMovieWithOnDemandSearch: lookup,
+        searchDirectLinks: async () => undefined,
+      } as never,
+    });
+    const waited = async (options: object) => {
+      await service.prepare({ kind: 'movie', mediaId: 42 }, { ...warmOptions(), ...options });
+      return (lookup.mock.calls.at(-1) as unknown[])[1];
+    };
+    const interactive = { workClass: 'interactive' as const };
+    expect(await waited({ ...interactive, selection: 'immediate' })).toBe(15_000);
+    expect(await waited(interactive)).toBe(3_000);
+    expect(await waited({ workClass: 'background' })).toBe(500);
+  });
+
+  describe('a start whose torrent takes long to open', () => {
+    const setup = () => {
+      jest.useFakeTimers();
+      const torrent = { ...candidate(1, 9000, true), audioLangProbed: ['en'] };
+      const link = {
+        ...candidate(2, 100, true),
+        transport: 'http',
+        url: 'sealed',
+        filename: 'movie.mp4',
+        file: null,
+        audioLangProbed: ['en'],
+      };
+      const found: unknown[] = [torrent];
+      const searchDirectLinks = jest.fn(async () => {
+        found.push(link);
+      });
+      const opened = Promise.withResolvers<unknown>();
+      const service = new PlayablePreparationService({
+        mediaService: {
+          getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
+        } as never,
+        sourceService: { ...movieService(found as never), searchDirectLinks } as never,
+        targets: {
+          forMovie: async (_id: number, source: { id: number }) => {
+            if (source.id === torrent.id) await opened.promise;
+            return movieTarget(source as never);
+          },
+        } as never,
+      });
+      const onSourceSelected = jest.fn();
+      const started = service.prepare(
+        { kind: 'movie', mediaId: 42 },
+        {
+          ...warmOptions(),
+          onSourceSelected,
+          selection: 'immediate',
+          preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+        }
+      );
+      const pass = async (ms: number) => {
+        for (let i = 0; i < 50; i++) await Promise.resolve();
+        jest.advanceTimersByTime(ms);
+        for (let i = 0; i < 50; i++) await Promise.resolve();
+      };
+      return { found, link, onSourceSelected, opened, pass, searchDirectLinks, started };
+    };
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('plays the direct link found meanwhile', async () => {
+      const { onSourceSelected, pass, searchDirectLinks, started } = setup();
+      await pass(1_000);
+      expect(searchDirectLinks).not.toHaveBeenCalled();
+      await pass(500);
+      expect((await started).source?.id).toBe(2);
+      expect(onSourceSelected.mock.calls.at(-1)?.[0]).toMatchObject({ id: 2 });
+    });
+
+    it('asks for none when the torrent opens at once', async () => {
+      const { opened, pass, searchDirectLinks, started } = setup();
+      opened.resolve(null);
+      await pass(0);
+      expect((await started).source?.id).toBe(1);
+      await pass(5_000);
+      expect(searchDirectLinks).not.toHaveBeenCalled();
+    });
+
+    it('keeps waiting for the torrent when there is no direct link', async () => {
+      const { opened, pass, searchDirectLinks, started } = setup();
+      searchDirectLinks.mockImplementation(async () => undefined);
+      await pass(1_500);
+      expect(searchDirectLinks).toHaveBeenCalledTimes(1);
+      opened.resolve(null);
+      expect((await started).source?.id).toBe(1);
+    });
+  });
+
+  describe('trying several sources at once', () => {
+    const MB = 1024 ** 2;
+    const setup = (
+      sources: Array<Record<string, unknown>>,
+      speeds: Record<number, number>,
+      raceSize = 5,
+      /** Links their host refuses until they are renewed. */
+      refused: number[] = []
+    ) => {
+      const opened: number[] = [];
+      const since = new Map<number, number>();
+      const warmSource = jest.fn(
+        async (target: { source: { id: number }; filePath: string }, targetBytes: number) => {
+          const { id } = target.source;
+          if (!since.has(id)) since.set(id, Date.now());
+          return { sourceId: id, filePath: '', targetBytes, firstPiece: 0, lastPiece: 1 };
+        }
+      );
+      const warm = jest.fn(async () => ({ state: 'warming' }));
+      const pause = jest.fn(async () => true);
+      const searchDirectLinks = jest.fn(async () => undefined);
+      const fetchTorrentFiles = jest.fn(async (_sources: Array<{ id: number }>) => undefined);
+      const service = new PlayablePreparationService({
+        mediaService: {
+          getMovieByMediaId: async () => ({ local: { id: 7, runtime: 100 } }),
+        } as never,
+        sourceService: {
+          ...movieService(sources as never),
+          getSourcesForMovie: async () => sources,
+          searchDirectLinks,
+          fetchTorrentFiles,
+        } as never,
+        targets: {
+          forMovie: async (
+            _id: number,
+            source: { id: number },
+            { renewLink = true }: { renewLink?: boolean } = {}
+          ) => {
+            opened.push(source.id);
+            if (refused.includes(source.id) && !renewLink)
+              throw new ErrorWithStatus('refused', 'source_link_expired');
+            if (!(source.id in speeds)) throw new Error('dead link');
+            return { source, filePath: 'movie.mkv', matchKind: 'movie' };
+          },
+        } as never,
+        storage: {
+          ...storageOf(() => null),
+          warmSource,
+          releaseClaims: jest.fn(async () => undefined),
+          getRangeProgress: jest.fn(async (id: number) => ({
+            verifiedBytes: 0,
+            isComplete:
+              ((Date.now() - since.get(id)!) / 1000) * speeds[id]! >=
+              warmSource.mock.calls.findLast(([target]) => target.source.id === id)![1],
+          })),
+          getPlaybackHealth: jest.fn(async (id: number) => ({
+            fileLength: sources.find(source => source.id === id)!.size,
+            downloadedBytes: ((Date.now() - since.get(id)!) / 1000) * speeds[id]!,
+          })),
+        } as never,
+        warmup: {
+          warm,
+          pause,
+          getState: () => ({
+            sourceId: 1,
+            playableKey: 'm:42',
+            leaseKey: 'm:42',
+            generation: 3,
+            state: 'warming',
+          }),
+        } as never,
+        raceSize: () => raceSize,
+      });
+      const start = (rest: Record<string, unknown> = {}) =>
+        service.prepare(
+          { kind: 'movie', mediaId: 42 },
+          {
+            ...warmOptions(),
+            selection: 'immediate',
+            preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+            ...rest,
+          }
+        );
+      return { fetchTorrentFiles, opened, pause, searchDirectLinks, start, warm, warmSource };
+    };
+    const torrent = (id: number, size: number, rest: Record<string, unknown> = {}) => ({
+      ...candidate(id, 100, true),
+      size,
+      broadcasters: 10,
+      audioLangProbed: ['en'],
+      ...rest,
+    });
+    const link = (id: number) => ({
+      ...torrent(id, 6_000 * MB),
+      transport: 'http',
+      url: 'sealed',
+      filename: 'movie.mp4',
+      file: null,
+    });
+
+    it('gets the torrent files and direct links ready while the details are open', async () => {
+      const torrents = [1, 2, 3, 4].map(id => torrent(id, 6_000 * MB));
+      const { fetchTorrentFiles, searchDirectLinks, start } = setup([link(9), ...torrents], {}, 3);
+      const details = { selection: 'quality', workClass: 'background' };
+      await start({ ...details, resolveOnly: true });
+      expect(searchDirectLinks).not.toHaveBeenCalled();
+      await start(details);
+      expect(searchDirectLinks).toHaveBeenCalledTimes(1);
+      expect(fetchTorrentFiles).toHaveBeenCalledTimes(1);
+      const asked = fetchTorrentFiles.mock.calls[0][0].map(source => source.id);
+      expect(asked).toHaveLength(3);
+      expect(asked).not.toContain(9);
+    });
+
+    it('plays the one that fills its file fastest and stops the preload that lost', async () => {
+      const { pause, start, warm } = setup([torrent(1, 60_000 * MB), torrent(2, 6_000 * MB)], {
+        1: 90 * MB,
+        2: 40 * MB,
+      });
+      expect(await start()).toMatchObject({ source: { id: 2 }, state: 'warming' });
+      expect(pause).toHaveBeenCalledWith('m:42', 3);
+      expect(warm).not.toHaveBeenCalled();
+    });
+
+    it('leaves files too heavy for an automatic pick to viewers who ask for them', async () => {
+      const sources = [torrent(1, 100_000 * MB), torrent(2, 6_000 * MB)];
+      const speeds = { 1: 5_000 * MB, 2: 40 * MB };
+      const { start, warmSource } = setup(sources, speeds);
+      expect((await start()).source?.id).toBe(2);
+      expect(warmSource.mock.calls.every(([target]) => target.source.id === 2)).toBe(true);
+      // Nothing lighter: better than not playing
+      expect((await setup([sources[0]], speeds).start()).source?.id).toBe(1);
+    });
+
+    it('does not wait for a preload whose torrent is still opening', async () => {
+      const { pause, start } = setup([torrent(1, 60_000 * MB), torrent(2, 6_000 * MB)], {
+        1: 1 * MB,
+        2: 40 * MB,
+      });
+      pause.mockImplementation(() => new Promise<boolean>(() => undefined));
+      expect(await start()).toMatchObject({ source: { id: 2 }, state: 'warming' });
+      expect(pause).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves out other languages, torrents nobody seeds and links that are dead', async () => {
+      const { start, warmSource } = setup(
+        [
+          torrent(1, 6_000 * MB, { audioLangProbed: ['it'], languages: ['it'] }),
+          torrent(2, 6_000 * MB, { broadcasters: 0 }),
+          link(3),
+          torrent(4, 6_000 * MB),
+        ],
+        { 1: 90 * MB, 2: 90 * MB, 4: 40 * MB }
+      );
+      expect((await start()).source?.id).toBe(4);
+      expect(new Set(warmSource.mock.calls.map(([target]) => target.source.id))).toEqual(
+        new Set([4])
+      );
+    });
+
+    it('still reaches a torrent behind many dead links', async () => {
+      const dead = Array.from({ length: 20 }, (_, index) => link(10 + index));
+      const { start } = setup([...dead, torrent(4, 6_000 * MB)], { 4: 40 * MB });
+      expect((await start()).source?.id).toBe(4);
+    });
+
+    it('tries every other link before renewing the refused ones', async () => {
+      const links = [3, 4, 5].map(link);
+      const refused = [3, 4, 5];
+      const first = setup(links, { 3: MB, 4: MB, 5: 40 * MB }, 2, [3, 4]);
+      const direct = { directOnly: true, resolveOnly: true };
+      expect((await first.start(direct)).source?.id).toBe(5);
+      expect(new Set(first.opened.slice(0, 4)).size).toBe(3);
+      // All refused: a renewed one plays, rather than nothing
+      const second = setup(links, { 4: 40 * MB }, 2, refused);
+      expect((await second.start(direct)).source?.id).toBe(4);
+      expect(new Set(second.opened.slice(0, 4)).size).toBe(3);
+    });
+
+    describe('playing the first link that works', () => {
+      const labelled = (source: Record<string, unknown>, quality: Quality) => ({
+        ...source,
+        quality,
+      });
+      const hd = labelled(link(3), Quality.HD);
+      const first = { playFirstLink: true };
+      const ended = async (upgrade?: { over: boolean }) => {
+        for (let tries = 0; !upgrade?.over && tries < 60; tries++) await Bun.sleep(100);
+        expect(upgrade?.over).toBe(true);
+      };
+
+      it('starts on it, and races the better sources on behind it', async () => {
+        const selected: number[] = [];
+        const { start, warmSource } = setup(
+          [
+            hd,
+            labelled(torrent(4, 6_000 * MB), Quality.FHD),
+            labelled(torrent(5, 6_000 * MB), Quality.HD),
+          ],
+          { 3: 3 * MB, 4: 2 * MB, 5: 8 * MB }
+        );
+        const { source, state, upgrade } = await start({
+          ...first,
+          onSourceSelected: (item: { id: number }) => void selected.push(item.id),
+        });
+        expect(source?.id).toBe(3);
+        expect(state).toBe('warming');
+        expect(upgrade?.over).toBe(false);
+        await ended(upgrade);
+        // Not 5, as fast as it is: its picture is no better
+        expect(upgrade?.sourceId).toBe(4);
+        expect(selected).toEqual([3]);
+        const [, , owner] = warmSource.mock.calls.findLast(
+          ([target]) => target.source.id === 4
+        ) as unknown[];
+        expect(owner).toMatch(/^better-video:/);
+      });
+
+      it('ends the race when the viewer leaves', async () => {
+        const { start } = setup([hd, labelled(torrent(4, 6_000 * MB), Quality.FHD)], {
+          3: 3 * MB,
+          4: 1 * MB,
+        });
+        const { source, upgrade } = await start(first);
+        expect(source?.id).toBe(3);
+        upgrade?.stop();
+        await Bun.sleep(300);
+        expect(upgrade?.over).toBe(true);
+        expect(upgrade?.sourceId).toBeUndefined();
+      });
+
+      it('does not start on a link slower than the film', async () => {
+        const { start } = setup([hd, labelled(torrent(4, 6_000 * MB), Quality.FHD)], {
+          3: 0.5 * MB,
+          4: 40 * MB,
+        });
+        const { source, upgrade } = await start(first);
+        expect(source?.id).toBe(4);
+        expect(upgrade).toBeUndefined();
+      });
+
+      it('leaves a start alone that cannot be moved to a better source', async () => {
+        const { start } = setup([hd, labelled(torrent(4, 6_000 * MB), Quality.FHD)], {
+          3: 3 * MB,
+          4: 40 * MB,
+        });
+        expect((await start()).source?.id).toBe(4);
+      });
+    });
+
+    it('gives a start limited to direct links nothing when none of them opens', async () => {
+      const { start } = setup([link(3)], {});
+      expect(await start({ directOnly: true, resolveOnly: true })).toMatchObject({
+        source: null,
+        target: null,
+      });
+    });
+
+    it('tries one source at a time when set to 1', async () => {
+      const { start, warm, warmSource } = setup(
+        [torrent(1, 6_000 * MB), torrent(2, 6_000 * MB)],
+        { 1: MB, 2: 40 * MB },
+        1
+      );
+      await start();
+      expect(warm).toHaveBeenCalledTimes(1);
+      expect(warmSource).not.toHaveBeenCalled();
+    });
+  });
+
+  it('starts a credible direct link without waiting for cold torrent warmup', async () => {
+    const cold = { ...candidate(1, 9000, true), quality: Quality.FHD, audioLangProbed: ['en'] };
+    const direct = {
+      ...candidate(2, 100, true),
+      transport: 'http',
+      url: 'sealed',
+      filename: 'movie.mp4',
+      file: null,
+      audioLangProbed: ['en'],
+    };
+    const warm = jest.fn(() => new Promise(() => {}));
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
+      } as never,
+      sourceService: movieService([cold, direct]) as never,
+      targets: movieTargets as never,
+      warmup: { warm } as never,
+    });
+    const result = await service.prepare(
+      { kind: 'movie', mediaId: 42 },
+      {
+        ...warmOptions(),
+        selection: 'immediate',
+        preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+      }
+    );
+    expect(result.source).toBe(direct);
+    expect(result.target).toEqual(movieTarget(direct));
+    expect(warm).not.toHaveBeenCalled();
+  });
+
+  it('prepares the best picture that can arrive ahead of time', async () => {
+    const language = { audioLangProbed: ['en'] };
+    const dead = {
+      ...candidate(1, 9000, true),
+      ...language,
+      quality: Quality['4K'],
+      broadcasters: 0,
+    };
+    const seeded = {
+      ...candidate(2, 100, true),
+      ...language,
+      quality: Quality.FHD,
+      broadcasters: 9,
+    };
+    const link = {
+      ...candidate(3, 9000, true),
+      ...language,
+      quality: Quality.SD,
+      transport: 'http',
+      url: 'sealed',
+      filename: 'movie.mp4',
+      file: null,
+    };
+    const prepare = async (sources: unknown[]) =>
+      (
+        await new PlayablePreparationService({
+          mediaService: {
+            getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
+          } as never,
+          sourceService: movieService(sources as never) as never,
+          targets: movieTargets as never,
+        }).prepare(
+          { kind: 'movie', mediaId: 42 },
+          {
+            ...warmOptions(),
+            selection: 'quality',
+            resolveOnly: true,
+            preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+          }
+        )
+      ).source;
+    expect(await prepare([link, dead, seeded])).toBe(seeded as never);
+    expect(await prepare([link, dead])).toBe(link as never);
+  });
+
   function audioRace(targets: unknown = movieTargets) {
     const warm = { ...candidate(1, 9000, true), audioLangProbed: ['en'] };
     const matches = [2, 3, 4, 5, 6].map(id => ({
@@ -1265,7 +1817,7 @@ describe('PlayablePreparationService', () => {
         { ...warmOptions(), preferences: { quality: 'auto', allowHevc: false }, sourceId: 2 }
       );
       expect(prepared.source).toBe(picked);
-      expect(forMovie).toHaveBeenCalledWith(7, picked);
+      expect(forMovie).toHaveBeenCalledWith(7, picked, undefined);
       expect(sourceService.processSourceMetadata).not.toHaveBeenCalled();
     });
 

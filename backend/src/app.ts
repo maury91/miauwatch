@@ -64,6 +64,7 @@ import { SourceMetadataFileService, SourceService } from '@services/source';
 import { ProviderLanguageStatsService } from '@services/source/provider-language-stats.service';
 import { ReleaseLanguageService } from '@services/source/release-language.service';
 import { SearchTitlesService } from '@services/source/search-titles.service';
+import { DEFAULT_SOURCE_RACE_SIZE } from '@services/source/source.configuration';
 import { SourceAvailabilityService } from '@services/source/source-availability.service';
 import { SourceHealthService } from '@services/source/source-health.service';
 import { SourcesClientService } from '@services/sources-client/sources-client.service';
@@ -248,6 +249,7 @@ try {
     storage: mediaLoadClient,
     targets: playbackTargetService,
     sourceHealth: sourceHealthService,
+    raceSize: () => configurationService.get('SOURCE_RACE_SIZE') ?? DEFAULT_SOURCE_RACE_SIZE,
   });
   /** Whether source journeys are recorded: read at each journey's start, so it applies at once. */
   const collectDiagnostics = () => configurationService.get('COLLECT_DIAGNOSTICS') === true;
@@ -314,7 +316,15 @@ try {
     pairing: syncPairingService,
     hasFailed: sourceId => sourceHealthService.hasFailed(sourceId),
     sources: async playable => {
-      if (playable.kind !== 'movie') return [];
+      if (playable.kind === 'episode') {
+        const season = await mediaService.getSeason(playable.showMediaId, playable.seasonNumber);
+        const episode = season?.episodes.find(
+          item => item.episodeNumber === playable.episodeNumber
+        );
+        if (!episode) return [];
+        const matches = await sourceService.getSourcesForEpisode(episode.id);
+        return matches.filter(match => match.matchKind === 'single').map(match => match.source);
+      }
       const movie = await mediaService.getMovieByMediaId(playable.mediaId);
       return movie ? sourceService.getSourcesForMovie(movie.local.id) : [];
     },
@@ -322,7 +332,8 @@ try {
       playable.kind === 'movie'
         ? ((await mediaService.getMovieByMediaId(playable.mediaId))?.detail.originalLanguage ??
           null)
-        : null,
+        : ((await mediaService.getTVShowByMediaId(playable.showMediaId))?.detail.originalLanguage ??
+          null),
   });
   const playbackSessionService = new PlaybackSessionService({
     journeys: sourceJourneys,
@@ -371,9 +382,10 @@ try {
     downloads: mediaLoadClient,
     prefetch: nextEpisodePrefetchService,
   });
-  progressService.onUpdate(
-    (userId, update) => void nextEpisodeTrigger.noteProgress(userId, update)
-  );
+  progressService.onUpdate((userId, update) => {
+    playbackSessionService.noteProgress(userId, update);
+    void nextEpisodeTrigger.noteProgress(userId, update);
+  });
   const playbackPiecesService = new PlaybackPiecesService(
     playbackSessionService,
     mediaLoadClient,

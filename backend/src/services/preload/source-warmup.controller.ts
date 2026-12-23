@@ -269,19 +269,16 @@ export class SourceWarmupController {
     });
   }
 
-  /** Promote the exact source file currently selected for this playable, for one viewer. */
-  async promote(target: PlaybackTarget, playableKey: string, ownerKey: string): Promise<boolean> {
+  /** Keep the source file a viewer is about to play, taking it out of the slot if it is there. */
+  async promote(target: PlaybackTarget, ownerKey: string): Promise<boolean> {
     const { source, filePath } = target;
+    const inSlot = () => this.slot?.sourceId === source.id && this.slot.filePath === filePath;
+    // Only the slot's own file waits for its attachment. Any other file, one of the same title
+    // included, has nothing to do with what is being warmed.
+    if (!inSlot()) return this.driver.promoteSource(target, ownerKey);
     return this.withTransition(async () => {
-      if (
-        this.slot &&
-        this.slot.playableKey === playableKey &&
-        (this.slot.sourceId !== source.id || this.slot.filePath !== filePath)
-      ) {
-        return false;
-      }
       const promoted = await this.driver.promoteSource(target, ownerKey);
-      if (promoted && this.slot?.sourceId === source.id && this.slot.filePath === filePath) {
+      if (promoted && inSlot()) {
         // Watch adopts the in-flight probe; losing speculative focus must not cancel it.
         this.preparationAbort = null;
         this.cancelReadinessCheck();

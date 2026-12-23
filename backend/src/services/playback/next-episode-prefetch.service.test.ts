@@ -57,6 +57,8 @@ const setupTest = ({
       async (): Promise<{ incomplete: true } | { sourceId: number } | null> => null
     ),
   };
+  // The prepared session's source ranks best, unless `ranking` places it.
+  let offered = ranking;
   const preparation = {
     prepare: jest.fn(
       async (
@@ -64,7 +66,7 @@ const setupTest = ({
         options: { avoidSourceIds?: readonly number[]; sourceId?: number }
       ) => {
         const id =
-          options.sourceId ?? ranking.find(item => !options.avoidSourceIds?.includes(item));
+          options.sourceId ?? offered.find(item => !options.avoidSourceIds?.includes(item));
         if (id === undefined) return { source: null, target: null, state: 'cold', exhausted: true };
         return {
           source: { id },
@@ -133,9 +135,16 @@ const setupTest = ({
   } as unknown as NextEpisodePrefetchDependencies);
   const events: NextEpisodePrefetchEvent[] = [];
   service.onChange(event => events.push(event));
-  /** What the trigger asks for: the prepared session's source first, in the stream's language. */
-  const start = (preparedSourceId?: number, overrides: Partial<NextEpisodePrefetchRequest> = {}) =>
-    service.start({
+  /** What the trigger asks for, in the stream's language. */
+  const start = (
+    preparedSourceId?: number,
+    overrides: Partial<NextEpisodePrefetchRequest> = {}
+  ) => {
+    offered =
+      preparedSourceId === undefined || ranking.includes(preparedSourceId)
+        ? ranking
+        : [preparedSourceId, ...ranking];
+    return service.start({
       userId: 'viewer',
       sessionId: 'tv',
       playable: episode,
@@ -148,6 +157,7 @@ const setupTest = ({
       remux: false,
       ...overrides,
     });
+  };
   return {
     start,
     service,
@@ -169,6 +179,24 @@ const setupTest = ({
 };
 
 describe('NextEpisodePrefetchService', () => {
+  it('downloads the best source, not the one the prepared session was given', async () => {
+    const { start, downloads, preparation, events } = setupTest({
+      playable: [10, 20],
+      ranking: [20, 10],
+    });
+
+    start(10);
+    await settle();
+
+    expect(preparation.prepare).toHaveBeenCalledWith(
+      episode,
+      expect.not.objectContaining({ sourceId: expect.anything() })
+    );
+    expect(downloads.predownload).toHaveBeenCalledTimes(1);
+    expect(downloads.predownload).toHaveBeenCalledWith(target(20), expect.anything());
+    expect(events).toEqual([expect.objectContaining({ state: 'ready', sourceId: 20 })]);
+  });
+
   it('downloads the prepared source when it plays, and tells the player', async () => {
     const { start, downloads, sessions, events } = setupTest({ playable: [10] });
 
@@ -451,7 +479,7 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
 
     expect(audioHunt.huntWithStatus).toHaveBeenCalledWith(
-      expect.objectContaining({ preparedSourceId: 10, discardRejected: true })
+      expect.objectContaining({ selection: 'quality', discardRejected: true })
     );
     expect(events[0]).toMatchObject({ sourceId: 10, audioLanguage: 'en', hasAudioLanguage: true });
   });
@@ -851,7 +879,7 @@ describe('NextEpisodePrefetchService', () => {
     await settle();
     expect(preparation.prepare).toHaveBeenLastCalledWith(
       episode,
-      expect.objectContaining({ sourceId: 10 })
+      expect.objectContaining({ avoidSourceIds: [] })
     );
     expect(events).toEqual([expect.objectContaining({ state: 'ready', sourceId: 10 })]);
   });

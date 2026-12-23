@@ -77,6 +77,36 @@ export interface ProbedStreams {
   }>;
 }
 
+type Tagged = { tags?: Record<string, string | undefined> };
+
+/**
+ * An ffprobe result with its tag names in lowercase. ffprobe matches the asked names in any case
+ * but prints each as the file spells it, and some Matroska muxers write `LANGUAGE`. Changes the
+ * result in place; true when a name was changed.
+ */
+export function lowerCaseTags(probe: unknown): boolean {
+  if (!probe || typeof probe !== 'object') return false;
+  const { streams, chapters, format } = probe as {
+    streams?: Tagged[];
+    chapters?: Tagged[];
+    format?: Tagged;
+  };
+  let changed = false;
+  for (const item of [...(streams ?? []), ...(chapters ?? []), ...(format ? [format] : [])]) {
+    const names = Object.keys(item.tags ?? {});
+    if (names.every(name => name === name.toLowerCase())) continue;
+    const tags: Record<string, string | undefined> = {};
+    for (const name of names) {
+      const key = name.toLowerCase();
+      // Spelled both ways, the lowercase one counts
+      if (name === key || !(key in tags)) tags[key] = item.tags![name];
+    }
+    item.tags = tags;
+    changed = true;
+  }
+  return changed;
+}
+
 /** Commentary tracks speak the title's language but are not a way to watch it. */
 const COMMENTARY = /commentary|commento|kommentar|commentaire|comentario/i;
 

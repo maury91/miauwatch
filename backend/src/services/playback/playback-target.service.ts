@@ -6,7 +6,10 @@ import type { EpisodeSource } from '@entities/episode-source.entity';
 import { ErrorWithStatus } from '@errors/error-with-status.error';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { EpisodeSourceRepository } from '@repositories/episode-source.repository';
-import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
+import type {
+  LinkOptions,
+  MediaLoadClientService,
+} from '@services/media-load/media-load-client.service';
 import type { SourceAvailabilityService } from '@services/source/source-availability.service';
 import type { SourceHealthService } from '@services/source/source-health.service';
 import { containsPlayableVideo, mainVideoPath } from '@services/source/video-files';
@@ -42,10 +45,14 @@ export class PlaybackTargetService {
    * movie link the first time it is made, so every later caller reads the same file. Resolving
    * a source without a known file list attaches its torrent to fetch the metadata.
    */
-  async forMovie(movieId: number, source: ContentSource): Promise<PlaybackTarget> {
+  async forMovie(
+    movieId: number,
+    source: ContentSource,
+    options?: LinkOptions
+  ): Promise<PlaybackTarget> {
     const known = await this.contentSources.findMovieVideoFilePath(movieId, source.id);
     if (known) return { source, filePath: known, matchKind: 'movie' };
-    const layout = await this.downloads.resolveLayout(source);
+    const layout = await this.downloads.resolveLayout(source, options);
     assertFilesKnown(layout.files);
     const videoPath = containsPlayableVideo(layout.files) ? mainVideoPath(layout.files) : null;
     if (!videoPath) {
@@ -60,10 +67,11 @@ export class PlaybackTargetService {
   /** Resolve provider-relative episode paths against the actual torrent layout. */
   async forEpisode(
     match: Partial<Pick<EpisodeSource, 'id'>> &
-      Pick<EpisodeSource, 'matchKind' | 'source' | 'videoFilePath'>
+      Pick<EpisodeSource, 'matchKind' | 'source' | 'videoFilePath'>,
+    options?: LinkOptions
   ): Promise<PlaybackTarget | null> {
     if (!match.videoFilePath) return null;
-    const layout = await this.downloads.resolveLayout(match.source);
+    const layout = await this.downloads.resolveLayout(match.source, options);
     assertFilesKnown(layout.files);
     if (!containsPlayableVideo(layout.files)) {
       await this.rejectFake(match.source, layout.files);

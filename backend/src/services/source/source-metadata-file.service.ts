@@ -19,6 +19,8 @@ const generateRequestId = (): string => {
 };
 
 const webTorrentMetadataTimeoutMs = 15_000;
+/** Playback lookups at once: as many as a start tries sources by default. */
+const PLAYBACK_LOOKUPS = 5;
 
 export interface SourceMetadataFileServiceOptions {
   /** Resolves background metadata from the sources service's cache of metadata files. */
@@ -136,14 +138,14 @@ export class SourceMetadataFileService {
     const normalizedHash = hash.toLowerCase();
     const existing = this.playbackMetadataResolutions.get(normalizedHash);
     if (existing) return existing;
-    // Keep interactive work bounded: at most two lookups at once, side by side, so a slow swarm
+    // Keep interactive work bounded: a few lookups at once, side by side, so a slow swarm
     // costs one timeout rather than one per candidate. A lookup refused because another caller
     // holds the slots waits for one to free and tries once more, instead of resolving nothing.
-    if (this.playbackMetadataResolutions.size >= 2) {
+    if (this.playbackMetadataResolutions.size >= PLAYBACK_LOOKUPS) {
       if (!retry) {
         logger.warn(
           'SourceMetadataFileService',
-          'Metadata lookup skipped: both lookup slots are busy'
+          'Metadata lookup skipped: every lookup slot is busy'
         );
         return Promise.resolve(null);
       }
