@@ -258,7 +258,7 @@ it('keeps two titles apart when their links share a generic path', () => {
       },
       seal
     )!.hash;
-  expect(stream('First Film 2020').files).toEqual(['First Film 2020']);
+  expect(stream('First Film 2020').files).toEqual(['First Film 2020.mkv']);
   expect(keyFor('First Film 2020', 1)).not.toBe(keyFor('Second Film 2021', 2));
   // The same release asked for under two titles is two sources too.
   expect(keyFor('Same Name', 1)).not.toBe(keyFor('Same Name', 2));
@@ -913,6 +913,8 @@ it('takes a data: master playlist whose URIs are all absolute', () => {
     expect(inlineHlsLink(base64Url(bad))).toBeNull();
   // Not a master, not a playlist, a foreign media type or bad base64: refused.
   expect(inlineHlsLink(base64Url('#EXTM3U\n#EXTINF:6,\nhttps://cdn.example/0.ts\n'))).toBeNull();
+  // VixSrc ends its first line with a lone carriage return
+  expect(inlineHlsLink(base64Url(master.replace('\n', '\r')))?.playlist).toBe(master);
   expect(dataPlaylist(`data:text/html;base64,${btoa(master)}`)).toBeNull();
   expect(dataPlaylist('data:application/vnd.apple.mpegurl;base64,%%%')).toBeNull();
   expect(dataPlaylist(`data:,${encodeURIComponent('<html>')}`)).toBeNull();

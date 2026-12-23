@@ -303,6 +303,12 @@ export class FileStreamer {
     );
 
     const { status, headers } = streamHeaders(file, range);
+    const readaheadPieces = readaheadPieceCount(
+      file.length,
+      this.durationOf(target),
+      layout.pieceLength
+    );
+    if (!speculative) this.playback.setReadahead(sourceId, file.path, readaheadPieces);
     const stream: StreamContext = {
       target,
       sourceId,
@@ -317,9 +323,7 @@ export class FileStreamer {
       // Viewers keep the next READAHEAD_SECONDS selected; inspection reads only want headers.
       readahead: new ReadaheadWindow(
         () => this.readyTorrent(stream.storage),
-        speculative
-          ? 0
-          : readaheadPieceCount(file.length, this.durationOf(target), layout.pieceLength),
+        speculative ? 0 : readaheadPieces,
         Math.floor((file.offset + file.length - 1) / layout.pieceLength),
         () => this.torrents.isNetworkAllowed
       ),
@@ -656,7 +660,11 @@ export class FileStreamer {
     const waitStart = Date.now();
     // A viewer waiting on bytes is what source health judges (see getPlaybackHealth).
     const blocked = Symbol('blocked read');
-    if (playback) this.playback.blockedReads(sourceId).set(blocked, waitStart);
+    if (playback) {
+      this.playback.blockedReads(sourceId).set(blocked, waitStart);
+      // A stalled viewer gets the line back at once
+      this.bandwidth.balanceUpgrades();
+    }
     const stopLog = playback
       ? this.logPieceWait(
           () => this.torrents.torrentAt(stream.storage.location),

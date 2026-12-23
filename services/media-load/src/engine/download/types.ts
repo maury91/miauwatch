@@ -71,6 +71,8 @@ export interface Download extends Pick<EventEmitter, 'on' | 'once' | 'removeList
   readonly uploaded: number;
   readonly downloadSpeed: number;
   readonly numPeers: number;
+  /** Segment starts of an HLS source (see `HttpTorrent.timeline`). */
+  readonly timeline?: { points: Array<{ time: number; offset: number }>; duration: number } | null;
   readonly priority?: number;
   setPriority?(priority: number): void;
   throttleDownloadSpeed?(rate: number): void;
