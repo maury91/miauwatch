@@ -286,6 +286,8 @@ const LANGUAGE_WORDS: ReadonlyArray<[word: string, written: RegExp]> = [
 
 // Bracketed facts before a release name on its own line: "[PixelDrain] [💾 2.7GB] The.Departed…".
 const LABELS = /^(?:\s*\[[^\]]*\])*\s*\[[^\]]*(?:👤|💾|⚙️|🔗|🌐)[^\]]*\]\s*/u;
+/** Matches nothing: the naming from before `LABELS`. */
+const NO_LABELS = /(?!)/u;
 
 /**
  * The languages a direct link's other lines name: those below a labelled release name (which
@@ -318,9 +320,9 @@ function withWritten(title: string, text: string): string {
  * The release a stream comes from: its first line of plain text (or what follows the facts
  * bracketed before it), else its file name.
  */
-function releaseName(text: string, filename?: string, name?: string): string {
+function releaseName(text: string, filename?: string, name?: string, labels = LABELS): string {
   for (const whole of text.split('\n')) {
-    const line = whole.replace(LABELS, '');
+    const line = whole.replace(labels, '');
     const clean = line.replace(LEADING_SYMBOLS, '').trim();
     if (clean && !FACTS.test(line)) return clean;
   }
@@ -358,7 +360,15 @@ export function streamToResult(
   const size = /💾\s*([\d.,]+\s*[KMGTP]i?B)/iu.exec(text)?.[1];
   if (!hash)
     return stream.url
-      ? urlStreamToResult(stream, withWritten(title, text), named, imdbid, kind, asked)
+      ? urlStreamToResult(
+          stream,
+          withWritten(title, text),
+          named,
+          releaseName(text, filename, stream.name, NO_LABELS),
+          imdbid,
+          kind,
+          asked
+        )
       : null;
   const trackers = (stream.sources ?? [])
     .filter(source => source.startsWith('tracker:'))
@@ -469,6 +479,8 @@ function urlStreamToResult(
   title: string,
   /** The release name without the flags' languages: the file is named, and so keyed, by it. */
   named: string,
+  /** What `named` was while a line with bracketed facts was passed over. */
+  formerly: string,
   imdbid: string,
   kind: 'movie' | 'tv',
   asked?: StreamEpisode
@@ -493,8 +505,13 @@ function urlStreamToResult(
   // A playlist's own name (`index.m3u8`) says nothing: an HLS file is named for its release.
   // The URL's last segment only when it names a file: `/resolve/<token>` or `/stream` don't.
   const segment = link.format === 'hls' ? '' : lastSegment(link.url);
-  const name = hints.filename?.trim() || (/\.[a-z0-9]{2,4}$/i.test(segment) ? segment : named);
-  const files = [httpFilename(name, link)];
+  const nameWith = (release: string) =>
+    httpFilename(
+      hints.filename?.trim() || (/\.[a-z0-9]{2,4}$/i.test(segment) ? segment : release),
+      link
+    );
+  const files = [nameWith(named)];
+  const formerFile = nameWith(formerly);
   return {
     title,
     link,
@@ -502,6 +519,7 @@ function urlStreamToResult(
     imdbid,
     category: kind === 'movie' ? 'Movies' : 'TV',
     files,
+    ...(formerFile !== files[0] ? { formerFile } : {}),
     // One file, the episode asked for, unless its name says otherwise.
     ...(kind === 'tv' && asked ? numbering(title, undefined, asked, hints.filename) : {}),
   };

@@ -208,6 +208,29 @@ test('a tunnel that stops carrying traffic is unprotected while gluetun still ca
   assert.equal(await guard.isProtected(), true);
 });
 
+test('a failed check of draft settings does not count against the live tunnel', async () => {
+  let carries = true;
+  const { guard, advance } = setup(
+    () => ({ protected: false }),
+    {},
+    async () => 'healthy',
+    async () => carries
+  );
+  assert.equal(await guard.isProtected(), true);
+  carries = false;
+  advance(10_000);
+  const draft = { disabled: false, knownVpnIps: '1.2.3.4' };
+  // Together they fail twice, but the live check only once.
+  assert.deepEqual(await Promise.all([guard.isProtected(undefined, draft), guard.isProtected()]), [
+    true,
+    true,
+  ]);
+  assert.equal(guard.state, 'protected');
+  carries = true;
+  advance(5_000);
+  assert.equal(await guard.isProtected(), true);
+});
+
 test('hosts that never answered do not turn a healthy gluetun down', async () => {
   const { guard, advance } = setup(
     () => ({ protected: false }),

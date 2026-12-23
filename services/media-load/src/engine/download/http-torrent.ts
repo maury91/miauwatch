@@ -20,7 +20,7 @@ import {
   type RequestOptions,
 } from './http-request';
 import { prefixPieces } from './layout';
-import type { Download, DownloadFile } from './types';
+import type { Download, DownloadFile, SegmentTimeline } from './types';
 
 export type { HttpFetch } from './http-request';
 
@@ -334,8 +334,8 @@ export class HttpTorrent extends EventEmitter implements Download {
     return this.samples.reduce((total, [, bytes]) => total + bytes, 0) / (SPEED_WINDOW_MS / 1000);
   }
 
-  /** Where each HLS segment starts, in seconds and bytes; null without every segment's length. */
-  get timeline(): { points: Array<{ time: number; offset: number }>; duration: number } | null {
+  /** Where each HLS segment starts; null without every segment's length. */
+  get timeline(): SegmentTimeline | null {
     const segments = this.hls?.segments;
     if (!segments?.length) return null;
     const points: Array<{ time: number; offset: number }> = [];
@@ -345,7 +345,7 @@ export class HttpTorrent extends EventEmitter implements Download {
       points.push({ time: duration, offset: segment.offset });
       duration += segment.duration;
     }
-    return { points, duration };
+    return { points, duration, independent: this.hls!.independent === true };
   }
 
   get progress(): number {

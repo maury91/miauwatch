@@ -384,6 +384,21 @@ describe('PlaybackBandwidth', () => {
     expect(selection.resumeDownload.mock.calls).toEqual([[2]]);
   });
 
+  it('leaves a race running when a stream opens', async () => {
+    const { bandwidth, storageService, playback, selection } = setup();
+    playback.openStream(9, 'movie.mkv');
+    storageService.getStorageBySource.mockResolvedValue({ location: '/other' });
+    storageService.getSpeculativeSourceIds.mockResolvedValue([2, 3]);
+    storageService.getLiveClaims.mockImplementation((async (id: number) => [
+      { kind: 'warmup', ownerKey: id === 2 ? raceClaimKey(3, 'a') : 'details:x' },
+    ]) as never);
+    selection.pauseDownload.mockResolvedValue(true);
+
+    await bandwidth.pauseSpeculativeDownloads(9);
+    await bandwidth.yieldToBufferingPlayback(2);
+    expect(selection.pauseDownload.mock.calls).toEqual([[3]]);
+  });
+
   describe('a better picture for whoever is watching', () => {
     const upgrading = () => {
       const context = setup();
@@ -406,13 +421,14 @@ describe('PlaybackBandwidth', () => {
         { kind: 'warmup', ownerKey: id === 2 ? 'better-video:x' : 'details:x' },
       ]) as never);
       playback.openStream(9, 'b.mkv');
-      playback.setReadahead(9, 'b.mkv', 10);
-      playback.setReadFraction(9, 'b.mkv', 0.2);
-      return { ...context, verify, isPaused: () => paused };
+      const reader = Symbol('reader');
+      playback.addReader(reader, 9, 'b.mkv', 10);
+      playback.moveReader(reader, 0.2);
+      return { ...context, verify, reader, isPaused: () => paused };
     };
 
     it('downloads beside an unfinished stream only while that has its read-ahead', async () => {
-      const { bandwidth, verify, playback, isPaused, selection } = upgrading();
+      const { bandwidth, verify, playback, reader, isPaused, selection } = upgrading();
       verify(0, 28);
       await bandwidth.yieldToBufferingPlayback(2);
       expect(isPaused()).toBe(true);
@@ -423,7 +439,7 @@ describe('PlaybackBandwidth', () => {
       expect(isPaused()).toBe(false);
 
       // The reader moved past what is stored ahead of it
-      playback.setReadFraction(9, 'b.mkv', 0.25);
+      playback.moveReader(reader, 0.25);
       bandwidth.balanceUpgrades();
       await flush();
       expect(isPaused()).toBe(true);
@@ -449,6 +465,39 @@ describe('PlaybackBandwidth', () => {
       bandwidth.balanceUpgrades();
       await flush();
       expect(isPaused()).toBe(false);
+    });
+
+    it('asks for the read-ahead of every stream of a file', async () => {
+      const { bandwidth, verify, playback, isPaused } = upgrading();
+      verify(0, 60);
+      // Opened, but still in the header: it says nothing about where anyone is
+      playback.openStream(9, 'b.mkv');
+      const other = Symbol('other');
+      playback.addReader(other, 9, 'b.mkv', 10);
+      await bandwidth.yieldToBufferingPlayback(2);
+      expect(isPaused()).toBe(false);
+
+      playback.moveReader(other, 0.7);
+      bandwidth.balanceUpgrades();
+      await flush();
+      expect(isPaused()).toBe(true);
+
+      playback.removeReader(other);
+      playback.closeStream(9, 'b.mkv');
+      bandwidth.balanceUpgrades();
+      await flush();
+      expect(isPaused()).toBe(false);
+    });
+
+    it('stops once a read of a direct link has waited too long, with nothing else happening', async () => {
+      const { bandwidth, playback, isPaused, torrent } = upgrading();
+      Object.setPrototypeOf(torrent, HttpTorrent.prototype);
+      playback.blockedReads(9).set(Symbol('read'), Date.now() - 14_950);
+      bandwidth.balanceUpgrades();
+      await flush();
+      expect(isPaused()).toBe(false);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(isPaused()).toBe(true);
     });
 
     it('stops as soon as a read of the stream waits', async () => {

@@ -12,6 +12,8 @@ import EncryptedChunkStore, {
   paddedLength,
   storedFilePath,
 } from '../../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
+import type { PlaybackBandwidth } from '../../src/engine/download/playback-bandwidth';
+import type { PlaybackState } from '../../src/engine/download/playback-state';
 import { ErrorWithStatus } from '../../src/lib/errors';
 import { logger } from '../../src/lib/logger';
 import type { StorageService } from '../../src/storage/storage.service';
@@ -2043,9 +2045,21 @@ describe('DownloadService', () => {
       });
       expect(waiting?.blockedSince).toEqual(expect.any(Number));
 
+      // What it held back may go on as soon as it stops waiting
+      const blockedAtBalance: Array<number | null> = [];
+      const { bandwidth, playback } = units(service) as unknown as {
+        bandwidth: PlaybackBandwidth;
+        playback: PlaybackState;
+      };
+      jest
+        .spyOn(bandwidth, 'balanceUpgrades')
+        .mockImplementation(
+          () => void blockedAtBalance.push(playback.blockedSince(storage.sourceId))
+        );
       verified = true;
       torrent.emit('verified', 0);
       await body;
+      expect(blockedAtBalance).toContain(null);
       const delivered = await service.getPlaybackHealth(storage.sourceId, 'movie.mkv');
       expect(delivered?.blockedSince).toBeNull();
       expect(delivered?.lastDeliveryAt).toEqual(expect.any(Number));

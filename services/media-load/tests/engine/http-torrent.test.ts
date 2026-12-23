@@ -50,15 +50,20 @@ function host(
       if (options.refuse?.()) return new Response('expired', { status: 403 });
       if (options.slowProbe && request.headers.get('range') === 'bytes=0-0')
         await new Promise(resolve => setTimeout(resolve, options.slowProbe));
-      if (options.stall?.() && request.headers.get('range') !== 'bytes=0-0')
+      const asked = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range') ?? '');
+      // The probe never stalls, nor counts as asked
+      if (asked && asked[0] !== 'bytes=0-0' && options.stall?.()) {
+        const from = Number(asked[1]);
+        const to = Math.min(Number(asked[2]), FILE.length - 1);
         return new Response(
           new ReadableStream({
             start(controller) {
-              controller.enqueue(new Uint8Array(16));
+              controller.enqueue(FILE.slice(from, from + 16));
             },
           }),
-          { status: 206, headers: { 'content-range': `bytes 0-15/${FILE.length}` } }
+          { status: 206, headers: { 'content-range': `bytes ${from}-${to}/${FILE.length}` } }
         );
+      }
       if (options.wholeFileOf && request.headers.get('range') !== 'bytes=0-0') {
         const whole = FILE.slice(0, options.wholeFileOf);
         return new Response(whole, { headers: { 'content-length': String(whole.length) } });
@@ -175,9 +180,9 @@ describe('HttpTorrent', () => {
     const { download } = torrent({ url: `${server.url}/file`, headers: {} });
     await download.attach();
     download.throttleDownloadSpeed(8 * 1024 * 1024);
-    let received = 0;
+    const verified: number[] = [];
     const opening = new Promise<void>(resolve =>
-      download.on('verified', () => ++received === 2 && resolve())
+      download.on('verified', index => verified.push(index as number) === 2 && resolve())
     );
     const startedAt = performance.now();
     download._select(2, 2, 2, undefined, true);
@@ -185,6 +190,8 @@ describe('HttpTorrent', () => {
     download.select(0, 1, 1);
     await opening;
     const took = performance.now() - startedAt;
+    expect(verified.sort()).toEqual([0, 1]);
+    expect(download.bitfield.get(2)).toBe(false);
     // 4 MB at 8 MB/s is 500 ms, less what it may catch up; half the limit would take a second.
     expect(took).toBeGreaterThan(200);
     expect(took).toBeLessThan(900);

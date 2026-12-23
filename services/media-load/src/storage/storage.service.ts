@@ -897,20 +897,61 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     for (const id of await this.storageFiles.findIdleStorageIds(excludeSourceId)) {
       const storage = await this.storageRepository.findById(id);
       if (!storage || this.isBusy(storage.sourceId)) continue;
-      const charge = chargeOf(storage);
-      const { kept, reclaim, rangeOf } = await this.planReclaim(storage, maxClaimRank);
-      const pieces = (paths: string[]) =>
-        paths.reduce((total, path) => {
-          const range = rangeOf(path);
-          return total + (range ? range.last - range.first + 1 : 0);
-        }, 0);
-      // Of a storage that keeps some files, the share of its pieces that goes
-      const going = pieces(reclaim);
-      const share = kept.length ? going / Math.max(1, going + pieces(kept)) : 1;
-      freed += BigInt(Math.ceil(charge * share));
+      const plan = await this.planReclaim(storage, maxClaimRank);
+      const left = plan.kept.length ? this.chargeAfterReclaim(storage, plan) : 0;
+      freed += BigInt(Math.max(0, chargeOf(storage) - left));
       if (freed >= missing) return true;
     }
     return false;
+  }
+
+  /** What a storage will be charged once `plan`'s files are gone and the others stay. */
+  private chargeAfterReclaim(
+    storage: Storage,
+    { kept, reclaim, rangeOf, rows }: Awaited<ReturnType<StorageService['planReclaim']>>
+  ): number {
+    const layout = storage.encryptedLayout;
+    if (!layout || !reclaim.length) return chargeOf(storage);
+    const padded =
+      this.config.getOrThrow('STORAGE_PAD_FILE_SIZES') && layout.encryptionVersion !== 1;
+    const sparse = this.getAllocationMode() === 'sparse';
+    /** Bytes a file holds on disk: all of it once complete, else its verified pieces. */
+    const onDisk = ({ path, offset, length }: EncryptedStorageLayout['files'][number]) => {
+      const range = rangeOf(path);
+      if (!range) return 0;
+      let held = 0;
+      for (let piece = range.first; piece <= range.last; piece++)
+        if (isPieceInBitfield(storage.downloadedPieces, piece))
+          held +=
+            Math.min(offset + length, (piece + 1) * layout.pieceLength) -
+            Math.max(offset, piece * layout.pieceLength);
+      if (rows.get(path)?.completedAt || (held && !sparse)) held = length;
+      return held && padded ? held + paddedLength(length) - length : held;
+    };
+    const remuxBytes = storage.remuxBytes ?? 0;
+    const staying = layout.files
+      .filter(file => !reclaim.includes(file.path))
+      .reduce((total, file) => total + onDisk(file), 0);
+    return chargeOf({
+      ...storage,
+      allocatedBytes: remuxBytes + Math.min((storage.allocatedBytes ?? 0) - remuxBytes, staying),
+      reservedBytes: this.reservationAfterReclaim(storage, kept),
+    });
+  }
+
+  /** The reservation a storage keeps for the files that stay, with their boundary pieces. */
+  private reservationAfterReclaim(storage: Storage, kept: string[]): number {
+    const reserved = storage.reservedBytes ?? 0;
+    const layout = storage.encryptedLayout;
+    if (!layout) return reserved;
+    const bytesOf = (files: EncryptedStorageLayout['files']) =>
+      files.reduce((total, file) => total + file.length, 0);
+    const files = layout.files.filter(file => kept.includes(file.path));
+    return Math.min(
+      reserved,
+      bytesOf(layout.files),
+      bytesOf(files) + layout.pieceLength * 2 * files.length
+    );
   }
 
   /** Split a storage's files into those that stay (stronger claim) and those holding data to free. */
@@ -1005,15 +1046,12 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
 
     const keptFiles = layout?.files.filter(file => plan.kept.includes(file.path)) ?? [];
     const keptBytes = keptFiles.reduce((total, file) => total + file.length, 0);
-    const estimate = layout
-      ? Math.min(packBytes, keptBytes + layout.pieceLength * 2 * keptFiles.length)
-      : storage.reservedBytes;
     await this.storageRepository.update(storage.id, {
       downloadedPieces: bitfield,
       downloaded,
       logicalBytes: layout ? keptBytes : storage.logicalBytes,
       verifiedBytes: Math.min(storage.size, Math.round((downloaded / 10000) * storage.size)),
-      reservedBytes: Math.min(storage.reservedBytes ?? 0, estimate),
+      reservedBytes: this.reservationAfterReclaim(storage, plan.kept),
       ...(reopen ? { videoCompletedAt: null, localOnly: false } : {}),
     });
     await this.reconcileAllocation(storage.sourceId);

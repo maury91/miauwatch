@@ -127,8 +127,12 @@ export class TimeCoverageReader {
     const timeline = this.torrents.torrentAt(storage.location)?.timeline;
     let index: TimeIndex | null;
     if (timeline)
-      // A segment holds its own time, audio included
-      index = keyframeIndex(timeline.points, timeline.duration, file.length, [], 0);
+      // A segment holds its own time, audio included. One not said to start on a keyframe may
+      // open on pictures that need the keyframe inside the segment before it.
+      index = keyframeIndex(timeline.points, timeline.duration, file.length, [], {
+        interleave: 0,
+        lead: timeline.independent ? 0 : 1,
+      });
     else {
       const reader = new EncryptedFileReader(
         storage.location,
@@ -142,6 +146,9 @@ export class TimeCoverageReader {
           {
             length: file.length,
             read: async (start, end) => {
+              // Damaged: no download would ever bring these bytes
+              if (!(start >= 0 && start <= end && end <= file.length))
+                throw new RangeError('The index points outside the file');
               if (!has({ start, end })) throw new MissingBytesError({ start, end });
               const parts: Buffer[] = [];
               for (let at = start; at < end; ) {

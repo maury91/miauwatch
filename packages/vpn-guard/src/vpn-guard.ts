@@ -193,12 +193,12 @@ export class VpnGuard {
     if (this.cached.until > this.now() && this.cached.knownVpnIps === knownVpnIps)
       return this.cached.value;
     // A check made with draft settings (a configuration test) must not decide the live state.
-    if (settings) return (await this.check(knownVpnIps, signal)).value;
+    if (settings) return (await this.check(knownVpnIps, false, signal)).value;
     // Live checks share one request, so status reports and `watch` never stack them up. It runs
     // without the caller's signal: a caller that gives up stops waiting, the check still finishes
     // and is cached, and a cancellation is never taken for a failed check.
     if (!this.inflight || this.inflight.knownVpnIps !== knownVpnIps) {
-      const run = this.check(knownVpnIps).then(({ value, gluetun }) => {
+      const run = this.check(knownVpnIps, true).then(({ value, gluetun }) => {
         this.cached = {
           value,
           until:
@@ -219,10 +219,11 @@ export class VpnGuard {
 
   /**
    * Asks gluetun, then NordVPN when gluetun isn't there; an error counts as unprotected, the
-   * caller's cancellation rejects.
+   * caller's cancellation rejects. Only a `live` check counts towards the tunnel's state.
    */
   private async check(
     knownVpnIps: string,
+    live: boolean,
     signal?: AbortSignal
   ): Promise<{ value: boolean; gluetun: boolean }> {
     let gluetun: GluetunState = 'absent';
@@ -232,17 +233,18 @@ export class VpnGuard {
       signal?.throwIfAborted();
     }
     if (gluetun !== 'absent')
-      return { value: gluetun === 'healthy' && (await this.tunnelUp()), gluetun: true };
+      return { value: gluetun === 'healthy' && (await this.tunnelUp(live)), gluetun: true };
     return { value: await this.checkNordVpn(knownVpnIps, signal), gluetun: false };
   }
 
-  private async tunnelUp(): Promise<boolean> {
+  private async tunnelUp(live: boolean): Promise<boolean> {
     if (this.tunnel.until > this.now()) return true;
     const reached = await this.reachable().catch(() => false);
-    this.tunnel = reached
+    const tunnel = reached
       ? { carried: true, failures: 0, until: this.now() + TUNNEL_TTL_MS }
       : { ...this.tunnel, failures: this.tunnel.failures + 1 };
-    return !this.tunnel.carried || this.tunnel.failures < TUNNEL_FAILURES;
+    if (live) this.tunnel = tunnel;
+    return !tunnel.carried || tunnel.failures < TUNNEL_FAILURES;
   }
 
   private async checkNordVpn(knownVpnIps: string, signal?: AbortSignal): Promise<boolean> {

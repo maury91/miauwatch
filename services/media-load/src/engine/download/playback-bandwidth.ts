@@ -36,6 +36,8 @@ export class PlaybackBandwidth {
   private priorityRefreshAgain = false;
   private balancing: Promise<void> | null = null;
   private balanceAgain = false;
+  /** Looks again when a waiting read of a direct link will have waited too long. */
+  private stallCheck: ReturnType<typeof setTimeout> | undefined;
   /** Whether the last priority pass capped torrents because a stream was buffering. */
   private bufferingCapsApplied = false;
 
@@ -63,14 +65,19 @@ export class PlaybackBandwidth {
       this.playback.streamCount > 0 &&
       !this.playback.sourceStreamCount(sourceId) &&
       (await this.hasIncompleteActivePlayback(sourceId)) &&
-      !(await this.mayUpgrade(sourceId));
+      !(await this.maySharePlayback(sourceId));
     if (await shouldYield()) await this.pauseForPlayback(sourceId, shouldYield);
   }
 
-  /** Pause only speculative torrents while the first active stream is consuming bandwidth. */
+  /**
+   * Pause only speculative torrents while the first active stream is consuming bandwidth. A race
+   * goes on at its share of the line: someone waits for its winner.
+   */
   async pauseSpeculativeDownloads(excludeSourceId: number): Promise<void> {
     if (!(await this.hasIncompleteActivePlayback())) return;
-    const sourceIds = (await this.storageService.getSpeculativeSourceIds()) ?? [];
+    const sourceIds: number[] = [];
+    for (const sourceId of (await this.storageService.getSpeculativeSourceIds()) ?? [])
+      if (!(await this.isRacing(sourceId))) sourceIds.push(sourceId);
     // Every pause settles before a failure is reported, so the caller can resume all that paused.
     const results = await Promise.allSettled(
       sourceIds
@@ -83,7 +90,7 @@ export class PlaybackBandwidth {
             async () =>
               !this.playback.isPlaybackActive(sourceId) &&
               (await this.hasIncompleteActivePlayback()) &&
-              !(await this.mayUpgrade(sourceId))
+              !(await this.maySharePlayback(sourceId))
           )
         )
     );
@@ -177,20 +184,32 @@ export class PlaybackBandwidth {
   }
 
   private async applyUpgradeBalance(): Promise<void> {
+    clearTimeout(this.stallCheck);
     for (const sourceId of (await this.storageService.getSpeculativeSourceIds()) ?? []) {
       if (this.playback.isPlaybackActive(sourceId) || !(await this.isUpgrade(sourceId))) continue;
       const mustWait = async () =>
         !this.playback.isPlaybackActive(sourceId) &&
         (await this.hasIncompleteActivePlayback(sourceId)) &&
-        !(await this.isPlaybackBuffered());
+        !(await this.maySharePlayback(sourceId));
       if (await mustWait()) {
         if (!this.selection.isPaused(sourceId)) await this.pauseForPlayback(sourceId, mustWait);
       } else if (this.pausedForPlayback.delete(sourceId)) await this.resumeOrKeep([sourceId]);
     }
   }
 
-  private async mayUpgrade(sourceId: number): Promise<boolean> {
-    return (await this.isUpgrade(sourceId)) && (await this.isPlaybackBuffered());
+  /** Whether a source may download beside a stream that still misses part of its file. */
+  private async maySharePlayback(sourceId: number): Promise<boolean> {
+    return (
+      (await this.isRacing(sourceId)) ||
+      ((await this.isUpgrade(sourceId)) && (await this.isPlaybackBuffered()))
+    );
+  }
+
+  /** Whether a source races others to start a playback: a viewer waits for it. */
+  private async isRacing(sourceId: number): Promise<boolean> {
+    return ((await this.storageService.getLiveClaims(sourceId)) ?? []).some(
+      claim => claim.kind === 'warmup' && raceSizeOf(claim.ownerKey) !== null
+    );
   }
 
   /** Whether a source is being fetched as a better picture for someone watching another one. */
@@ -198,6 +217,16 @@ export class PlaybackBandwidth {
     return ((await this.storageService.getLiveClaims(sourceId)) ?? []).some(
       claim => claim.kind === 'warmup' && claim.ownerKey.startsWith(UPGRADE_CLAIM_PREFIX)
     );
+  }
+
+  /** Balance the upgrades again once a read waiting since `blockedSince` is held up. */
+  private checkStall(blockedSince: number): void {
+    clearTimeout(this.stallCheck);
+    this.stallCheck = setTimeout(
+      () => this.balanceUpgrades(),
+      Math.max(0, blockedSince + DIRECT_STALL_MS - Date.now())
+    );
+    this.stallCheck.unref?.();
   }
 
   /**
@@ -208,12 +237,15 @@ export class PlaybackBandwidth {
   private async isPlaybackBuffered(): Promise<boolean> {
     const limit = Number(this.config.getOrThrow('CONTENT_DOWNLOAD_LIMIT'));
     const capped = Number.isFinite(limit) && limit > 0;
+    let waitingSince = Infinity;
     for (const sourceId of this.playback.activeSourceIds()) {
       const blockedSince = this.playback.blockedSince(sourceId);
       const storage = await this.storageService.getStorageBySource(sourceId);
       if (!storage) return false;
       if (capped && this.torrents.torrentAt(storage.location) instanceof HttpTorrent) {
-        if (blockedSince !== null && Date.now() - blockedSince >= DIRECT_STALL_MS) return false;
+        if (blockedSince === null) continue;
+        if (Date.now() - blockedSince >= DIRECT_STALL_MS) return false;
+        waitingSince = Math.min(waitingSince, blockedSince);
         continue;
       }
       if (blockedSince !== null) return false;
@@ -226,18 +258,20 @@ export class PlaybackBandwidth {
       for (const path of paths.keys()) {
         if (isFileCompleteInBitfield(layout, path, bitfield)) continue;
         const file = layout.files.find(candidate => candidate.path === path);
-        const fraction = this.playback.readFractionOf(sourceId, path);
-        const pieces = this.playback.readaheadOf(sourceId, path);
-        if (!file || fraction === undefined || !pieces) return false;
-        const first = Math.floor((file.offset + fraction * file.length) / layout.pieceLength);
-        const last = Math.min(
-          first + pieces - 1,
-          Math.floor((file.offset + file.length - 1) / layout.pieceLength)
-        );
-        for (let piece = first; piece <= last; piece++)
-          if (!isPieceInBitfield(bitfield, piece)) return false;
+        const readers = this.playback.mediaReaders(sourceId, path);
+        if (!file || !readers.length) return false;
+        for (const { fraction, readahead } of readers) {
+          const first = Math.floor((file.offset + fraction * file.length) / layout.pieceLength);
+          const last = Math.min(
+            first + readahead - 1,
+            Math.floor((file.offset + file.length - 1) / layout.pieceLength)
+          );
+          for (let piece = first; piece <= last; piece++)
+            if (!isPieceInBitfield(bitfield, piece)) return false;
+        }
       }
     }
+    if (waitingSince !== Infinity) this.checkStall(waitingSince);
     return true;
   }
 

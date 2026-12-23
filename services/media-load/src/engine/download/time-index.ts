@@ -66,13 +66,16 @@ export const mergeRanges = (ranges: ByteRange[], gap = 0): ByteRange[] => {
   return merged;
 };
 
-/** An index of keyframes in file order: everything between two of them is the time between. */
+/**
+ * An index of keyframes in file order: everything between two of them is the time between.
+ * Playback starts `lead` points earlier than the last one before it.
+ */
 export function keyframeIndex(
   points: Array<{ time: number; offset: number }>,
   duration: number,
   length: number,
   header: ByteRange[],
-  interleave = INTERLEAVE_SECONDS
+  { interleave = INTERLEAVE_SECONDS, lead = 0 } = {}
 ): TimeIndex | null {
   const ascending = points.every(
     (point, index) =>
@@ -82,10 +85,7 @@ export function keyframeIndex(
   if (!points.length || !ascending || !(duration > 0)) return null;
   const endOf = (index: number) => points[index + 1]?.offset ?? length;
   const from = (start: number) =>
-    Math.max(
-      0,
-      lastAtMost(points.length, index => points[index]!.time, start)
-    );
+    Math.max(0, lastAtMost(points.length, index => points[index]!.time, start) - lead);
   return {
     duration,
     header,

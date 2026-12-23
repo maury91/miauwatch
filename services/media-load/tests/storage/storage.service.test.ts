@@ -645,6 +645,65 @@ describe('StorageService', () => {
       });
     });
 
+    it('counts what a pack is really left with, its padding included', async () => {
+      const MB = 1024 ** 2;
+      const pieceLength = 16 * 1024;
+      const lengths = [64 * MB, 64 * MB + 1];
+      const totalPieces = Math.ceil((lengths[0]! + lengths[1]!) / pieceLength);
+      // The second file takes 66 MiB on disk once padded
+      const charge = 130 * MB;
+      /** Bytes short that only reclaiming the second file can bring. */
+      const admit = async (short: number) => {
+        const storageService = new StorageService(
+          database,
+          testConfig({ STORAGE_THRESHOLD: BigInt(charge), STORAGE_PAD_FILE_SIZES: true })
+        );
+        const reclaim = jest.fn(async () => undefined);
+        storageService.registerReclaimHandler({ reclaim, reselect: async () => undefined });
+        const pack = await testDataFactory.createTestContentSource(0);
+        const storage = await storageService.createStorage({
+          sourceId: pack.id,
+          location: `/tmp/test/evict-pack-${short}`,
+          size: lengths[0]! + lengths[1]!,
+          pieceLength,
+          totalPieces,
+          downloadedPieces: createBitfield(totalPieces, 100),
+          reservedBytes: lengths[0]! + lengths[1]!,
+        });
+        await storageService.updateEncryptedLayout(pack.id, {
+          storeName: 'pack',
+          filenameSalt: 'salt',
+          pieceLength,
+          files: [
+            { path: 'kept.mkv', length: lengths[0]!, offset: 0 },
+            { path: 'gone.mkv', length: lengths[1]!, offset: lengths[0]! },
+          ],
+        });
+        await claim(storageService, pack.id, 'playback', { path: 'kept.mkv' });
+        await database.getStorageRepository().update(storage.id, { allocatedBytes: charge });
+        const next = await testDataFactory.createTestContentSource(0);
+        const admitted = await storageService
+          .createStorage({
+            sourceId: next.id,
+            location: `/tmp/test/evict-beside-pack-${short}`,
+            size: short,
+            reservedBytes: short,
+          })
+          .then(
+            () => true,
+            () => false
+          );
+        return { admitted, reclaimed: reclaim.mock.calls.length };
+      };
+      // What stays is charged its reservation: 64 MiB and two boundary pieces
+      const freed = charge - (64 * MB + 2 * pieceLength);
+      expect(await admit(freed)).toEqual({ admitted: true, reclaimed: 1 });
+      database.close();
+      database = await testDatabase();
+      testDataFactory = createFactory(database);
+      expect(await admit(freed + 1)).toEqual({ admitted: false, reclaimed: 0 });
+    });
+
     it('makes room without waiting for a source that is starting', async () => {
       await withThreshold(async () => {
         const { storageService } = setupTest();

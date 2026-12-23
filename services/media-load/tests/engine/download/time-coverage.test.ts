@@ -5,6 +5,7 @@ import path from 'node:path';
 import EncryptedChunkStore from '../../../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
 import { TimeCoverageReader } from '../../../src/engine/download/time-coverage';
 import type { TorrentAttacher } from '../../../src/engine/download/torrent-attacher';
+import type { SegmentTimeline } from '../../../src/engine/download/types';
 import type { StorageService } from '../../../src/storage/storage.service';
 import { createMockStorage, testConfig } from '../../helpers/engine';
 
@@ -133,7 +134,12 @@ afterEach(async () => {
 });
 
 /** The file stored encrypted in a pack, `OFFSET` bytes in, with only `ranges` of it verified. */
-const stored = async (data: Buffer, name: string, ranges: Array<[number, number]>) => {
+const stored = async (
+  data: Buffer,
+  name: string,
+  ranges: Array<[number, number]>,
+  timeline?: SegmentTimeline
+) => {
   const location = await mkdtemp(path.join(os.tmpdir(), 'miauwatch-coverage-'));
   directories.push(location);
   const files = [
@@ -176,7 +182,7 @@ const stored = async (data: Buffer, name: string, ranges: Array<[number, number]
       getFiles: async () => [],
     } as unknown as StorageService,
     config,
-    { torrentAt: () => undefined } as unknown as TorrentAttacher
+    { torrentAt: () => (timeline ? { timeline } : undefined) } as unknown as TorrentAttacher
   );
   return {
     verify,
@@ -263,6 +269,35 @@ describe('TimeCoverageReader', () => {
     expect(await read(105)).toMatchObject({ covered: true, verifiedThroughSeconds: 230 });
     // The keyframe before 99 s is at 90 s, which isn't here
     expect((await read(99)).covered).toBe(false);
+  });
+
+  it('starts a segment earlier in an HLS stream that does not say its segments stand alone', async () => {
+    const segment = 4 * PIECE;
+    const data = Buffer.alloc(30 * segment);
+    const points = Array.from({ length: 30 }, (_, index) => ({
+      time: index * 10,
+      offset: index * segment,
+    }));
+    // From 100 s to the end
+    const from100: Array<[number, number]> = [[10 * segment, data.length]];
+    const timeline = { points, duration: 300, independent: true };
+    const independent = await stored(data, 'film.ts', from100, timeline);
+    expect((await independent.read(105)).covered).toBe(true);
+
+    const other = await stored(data, 'film.ts', from100, { ...timeline, independent: false });
+    const coverage = await other.read(105);
+    expect(coverage.covered).toBe(false);
+    expect(coverage.ranges[0]!.start).toBe(9 * segment);
+    expect((await other.read(115)).covered).toBe(true);
+  });
+
+  it('knows nothing of a file whose index is said to be past its end', async () => {
+    const file = matroska(sizes);
+    // The seek head's position of the cues: the last 4 bytes before the info element
+    const at = file.data.indexOf(Buffer.from('1549a966', 'hex')) - 4;
+    file.data.writeUInt32BE(file.data.length * 2, at);
+    const { read } = await stored(file.data, 'film.mkv', [[0, 300]]);
+    expect(await read(0)).toMatchObject({ covered: false, durationSeconds: null, ranges: [] });
   });
 
   it('knows nothing of a file with no usable index', async () => {
