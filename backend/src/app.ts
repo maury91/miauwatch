@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 
 import { logger } from '@logger';
+import { resourceUsage } from '@miauwatch/contract';
 
 import { Database } from '@database/database';
 import { MigrationService } from '@database/migrations/migration.service';
@@ -21,6 +22,10 @@ import { CacheService } from '@services/cache/cache.service';
 import { CatalogClientService } from '@services/catalog/catalog-client.service';
 import { ConfigurationService } from '@services/configuration/configuration.service';
 import { DiagnosticsChartsService } from '@services/diagnostics/diagnostics-charts.service';
+import {
+  RESOURCE_USAGE_RETENTION_DAYS,
+  ResourceUsageRecorder,
+} from '@services/diagnostics/resource-usage.recorder';
 import {
   SOURCE_JOURNEY_RETENTION_DAYS,
   SourceJourneyRecorder,
@@ -255,6 +260,24 @@ try {
     db.getSourceJourneyRepository(),
     collectDiagnostics
   );
+  const storageInventoryService = new StorageInventoryService({
+    contentSources: db.getContentSourceRepository(),
+    mediaLoadClient,
+    dataDir: configurationService.getOrThrow('DATA_DIR'),
+    database: db,
+  });
+  const resourceUsageRecorder = new ResourceUsageRecorder({
+    repository: db.getResourceUsageRepository(),
+    enabled: collectDiagnostics,
+    processes: {
+      server: resourceUsage,
+      catalog: () => catalogClient.resourceUsage(),
+      list: () => listClient.resourceUsage(),
+      sources: () => sourcesClientService.resourceUsage(),
+      'media-load': () => mediaLoadClient.resourceUsage(),
+    },
+    storage: () => storageInventoryService.usage(),
+  });
   const preloadIntentService = new PreloadIntentService(
     playablePreparationService,
     sourceWarmupController,
@@ -469,6 +492,10 @@ try {
             .deleteStartedBefore(
               new Date(Date.now() - SOURCE_JOURNEY_RETENTION_DAYS * 24 * 60 * 60 * 1000)
             ),
+        'resource usage samples': () =>
+          db
+            .getResourceUsageRepository()
+            .deleteBefore(Date.now() - RESOURCE_USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000),
         'QR login requests': () => qrLoginService.cleanup(),
         'expired refresh tokens': () => db.getRefreshTokenRepository().deleteExpired(),
       }),
@@ -525,6 +552,7 @@ try {
       mediaLoadClient.stop();
       await auditLogService.close();
       await sourceJourneys.close();
+      await resourceUsageRecorder.close();
       await db.close();
       process.exit(0);
     })();
@@ -536,12 +564,7 @@ try {
 
   const app = createRoutes({
     mediaRatingService: new MediaRatingService(mediaRatingRepository),
-    storageInventoryService: new StorageInventoryService({
-      contentSources: db.getContentSourceRepository(),
-      mediaLoadClient,
-      dataDir: configurationService.getOrThrow('DATA_DIR'),
-      database: db,
-    }),
+    storageInventoryService,
     authService,
     auditLogService,
     sourceJourneyService: new SourceJourneyService(
@@ -552,6 +575,7 @@ try {
     diagnosticsChartsService: new DiagnosticsChartsService({
       mediaLoadClient,
       sourcesClient: sourcesClientService,
+      resources: db.getResourceUsageRepository(),
     }),
     catalogClient,
     configurationService,
@@ -597,6 +621,7 @@ try {
   logger.info('App', `Server is listening on http://localhost:${port}`);
   serverService._status = { status: 'ready' };
   tvPairingService.start();
+  resourceUsageRecorder.start();
 } catch (error) {
   logger.error('App', `Error during application startup: `, error);
   process.exit(1);

@@ -5,6 +5,7 @@ export * from './local.js';
 export * from './management.js';
 export * from './protocol.js';
 export * from './remote.js';
+export * from './resources.js';
 export * from './serve.js';
 export * from './service.js';
 export * from './tickets.js';

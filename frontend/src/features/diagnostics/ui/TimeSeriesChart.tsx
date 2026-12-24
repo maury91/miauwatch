@@ -1,6 +1,7 @@
 import { Text } from '@shared/design-system';
 import { visuallyHidden } from '@shared/design-system/a11y.css';
 import { color } from '@shared/design-system/tokens';
+import { useT } from '@shared/i18n';
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from 'react';
 
 import {
@@ -325,12 +326,13 @@ function DataTable({
   formatValue,
   formatTime,
 }: Pick<TimeSeriesChartProps, 'title' | 'times' | 'series' | 'formatValue' | 'formatTime'>) {
+  const t = useT();
   return (
     <table className={visuallyHidden}>
       <caption>{title}</caption>
       <thead>
         <tr>
-          <th scope="col" />
+          <th scope="col">{t('diagnostics.chart.time')}</th>
           {series.map(entry => (
             <th key={entry.id} scope="col">
               {entry.label}

@@ -1,6 +1,7 @@
 import { authApi } from '@features/auth/api/auth.api';
 import type {
   ProviderSearchChartDto,
+  ResourceChartDto,
   SourceJourneyDetailDto,
   SourceJourneyKind,
   SourceJourneyStatsDto,
@@ -106,6 +107,16 @@ export const diagnosticsApi = createApi({
             )
           ),
       }),
+      getResourceChart: builder.query<ResourceChartDto, number>({
+        providesTags: ['Charts'],
+        queryFn: (days, api) =>
+          request<ResourceChartDto>(api, t('api.failedToLoadDiagnostics'), headers =>
+            backendClient.api.diagnostics.charts.resources.$get(
+              { query: { days: String(days) } },
+              { headers }
+            )
+          ),
+      }),
       getSearchChart: builder.query<ProviderSearchChartDto, SearchChartArgs>({
         providesTags: ['Charts'],
         queryFn: ({ days, providerId }, api) =>
@@ -148,6 +159,7 @@ export const {
   useGetJourneyStatsQuery,
   useGetTransferChartQuery,
   useGetVpnChartQuery,
+  useGetResourceChartQuery,
   useGetSearchChartQuery,
   useGetSourceTransferChartQuery,
 } = diagnosticsApi;

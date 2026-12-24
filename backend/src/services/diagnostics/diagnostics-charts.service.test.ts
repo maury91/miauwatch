@@ -16,15 +16,47 @@ const setup = () => {
     providers: jest.fn().mockResolvedValue([]),
     searchHistory: jest.fn().mockResolvedValue([]),
   };
+  const resources = {
+    byRuntime: jest.fn().mockResolvedValue([]),
+    byService: jest.fn().mockResolvedValue([]),
+    storageSince: jest.fn().mockResolvedValue([]),
+  };
   const service = new DiagnosticsChartsService({
     mediaLoadClient,
     sourcesClient,
+    resources,
     now: () => NOW,
   });
-  return { service, mediaLoadClient, sourcesClient };
+  return { service, mediaLoadClient, sourcesClient, resources };
 };
 
 describe('DiagnosticsChartsService', () => {
+  it('charts memory, CPU and storage, empty where nothing was recorded', async () => {
+    const { service, resources } = setup();
+    const at = NOW - 6 * HOUR;
+    resources.byService.mockResolvedValue([
+      { at, service: 'server', ramBytes: 300, cpuPercent: 12.5 },
+      { at, service: 'sources', ramBytes: 100, cpuPercent: null },
+    ]);
+    const sizes = { downloadsBytes: 900, databasesBytes: 50, backupsBytes: 0 };
+    resources.storageSince.mockResolvedValue([
+      { at, ...sizes },
+      { at: at + 10 * MINUTE, ...sizes, downloadsBytes: 1000 },
+    ]);
+    const chart = await service.resources(7);
+    expect(chart.bucketMs).toBe(HOUR);
+    expect(resources.byService).toHaveBeenCalledWith(NOW - 7 * DAY, HOUR);
+    expect(chart.points.find(point => point.at === at)).toEqual({
+      at,
+      services: {
+        server: { ramBytes: 300, cpuPercent: 12.5 },
+        sources: { ramBytes: 100, cpuPercent: null },
+      },
+      storage: { ...sizes, downloadsBytes: 1000 },
+    });
+    expect(chart.points.at(-1)).toEqual({ at: NOW, services: {}, storage: null });
+  });
+
   it('splits every source’s transfer by torrent and HTTP on a zero-filled axis', async () => {
     const { service, mediaLoadClient } = setup();
     mediaLoadClient.getTransferBuckets.mockResolvedValue([

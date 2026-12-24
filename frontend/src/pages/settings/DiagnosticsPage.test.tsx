@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   collecting: true,
   saves: [] as unknown[],
   vpnInUse: true,
+  resourcesRecorded: true,
   chartArgs: [] as unknown[],
 }));
 
@@ -148,6 +149,32 @@ vi.mock('@features/diagnostics/api/diagnostics.api', () => ({
     },
     isLoading: false,
   }),
+  useGetResourceChartQuery: () => ({
+    data: {
+      from: AT[0],
+      bucketMs: HOUR,
+      points: AT.map(at => ({
+        at,
+        services: api.resourcesRecorded
+          ? { server: { ramBytes: 400 * 1024 ** 2, cpuPercent: 12.5 } }
+          : {},
+        storage: api.resourcesRecorded
+          ? { downloadsBytes: 5 * 1024 ** 3, databasesBytes: 1024 ** 2, backupsBytes: 0 }
+          : null,
+      })),
+      runtimes: api.resourcesRecorded
+        ? ['Bun 1.4.0', 'Bun 1.5.0'].map((runtime, index) => ({
+            service: 'server',
+            runtime,
+            ramBytes: (600 - index * 350) * 1024 ** 2,
+            peakRamBytes: 900 * 1024 ** 2,
+            cpuPercent: index ? null : 12.5,
+            minutes: 90,
+          }))
+        : [],
+    },
+    isLoading: false,
+  }),
   useGetSearchChartQuery: (args: unknown) => {
     api.chartArgs.push(args);
     return {
@@ -228,6 +255,7 @@ afterEach(() => {
   api.collecting = true;
   api.saves = [];
   api.vpnInUse = true;
+  api.resourcesRecorded = true;
   api.chartArgs = [];
 });
 
@@ -252,6 +280,26 @@ describe('DiagnosticsPage', () => {
       screen.getByRole('figure', { name: 'Connected seeders and leechers' })
     ).toBeInTheDocument();
     expect(api.chartArgs).toContainEqual({ sourceId: 9, hours: 24 });
+  });
+
+  it('charts memory, CPU and storage, and compares runtime versions', () => {
+    render(<DiagnosticsPage onDismiss={() => undefined} />);
+
+    for (const title of ['Memory (RAM)', 'CPU', 'Storage'])
+      expect(screen.getByRole('figure', { name: title })).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Usage by version' });
+    expect(table).toHaveTextContent('ServerBun 1.4.0600 MB900 MB12.5%1 h 30 min');
+    expect(table).toHaveTextContent('ServerBun 1.5.0250 MB');
+  });
+
+  it('leaves resources out while diagnostics are off, unless some were recorded', () => {
+    api.collecting = false;
+    const { rerender } = render(<DiagnosticsPage onDismiss={() => undefined} />);
+    expect(screen.getByRole('heading', { name: 'Server resources' })).toBeInTheDocument();
+
+    api.resourcesRecorded = false;
+    rerender(<DiagnosticsPage onDismiss={() => undefined} />);
+    expect(screen.queryByRole('heading', { name: 'Server resources' })).not.toBeInTheDocument();
   });
 
   it('leaves the VPN out when none is in use', () => {

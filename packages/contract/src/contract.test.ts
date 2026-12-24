@@ -13,6 +13,7 @@ import {
   isContractError,
   localTransport,
   type ManagedConfiguration,
+  management,
   type RemoteConnection,
   type RunningServer,
   serve,
@@ -396,6 +397,21 @@ for (const [mode, create] of Object.entries(harnesses)) {
     });
   });
 }
+
+test('a service reports its memory and CPU before it is configured', async () => {
+  const service = defineService({
+    info: { id: 'idle', name: 'Idle', description: '', version: '0' },
+    configuration: setupConfig(),
+    ready: () => false,
+  });
+  const admin = createClient(management, localTransport(service));
+  const first = await admin.resourceUsage();
+  assert.match(first.runtime, /^(Bun|Node) \d+\./);
+  assert.ok(first.rssBytes > 0);
+  const second = await admin.resourceUsage();
+  assert.equal(second.startedAt, first.startedAt);
+  assert.ok(second.cpuMs >= first.cpuMs);
+});
 
 test('a service implements each major once; since cannot exceed the minor', () => {
   const v1 = contract('dup', '1.0', { a: call<void, void>() });

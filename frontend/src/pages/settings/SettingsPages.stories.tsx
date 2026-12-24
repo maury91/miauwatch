@@ -3,6 +3,7 @@ import {
   useGetJourneyQuery,
   useGetJourneysQuery,
   useGetJourneyStatsQuery,
+  useGetResourceChartQuery,
   useGetSearchChartQuery,
   useGetSourceTransferChartQuery,
   useGetTransferChartQuery,
@@ -162,6 +163,51 @@ function mockCharts() {
     isLoading: false,
   } as never);
   const names = ['Movies API', 'Shows Site', 'My Jackett'];
+  mocked(useGetResourceChartQuery).mockReturnValue({
+    data: {
+      from: day[0],
+      bucketMs: HOUR,
+      // The server was updated to the next Bun halfway, away for a bucket meanwhile
+      points: day.map((at, index) => {
+        const updated = index > day.length / 2;
+        const ram = (mb: number) => Math.round(mb * (updated ? 0.55 : 1) * 1024 ** 2);
+        const usage = (mb: number, cpu: number, phase: number) => ({
+          ramBytes: ram(mb + wave(index, 9, phase) * mb * 0.2),
+          cpuPercent: Math.round(wave(index, 7, phase) * cpu * 10) / 10,
+        });
+        return {
+          at,
+          services:
+            index === Math.floor(day.length / 2)
+              ? {}
+              : {
+                  server: usage(520, 14, 0),
+                  'media-load': usage(680, 45, 1),
+                  sources: usage(310, 9, 2),
+                  catalog: usage(190, 4, 3),
+                  list: usage(90, 1, 4),
+                },
+          storage: {
+            downloadsBytes: (60 + index) * 1024 ** 3,
+            databasesBytes: 2.5 * 1024 ** 3,
+            backupsBytes: 1.2 * 1024 ** 3,
+          },
+        };
+      }),
+      runtimes: (['server', 'media-load', 'sources', 'catalog', 'list'] as const).flatMap(
+        (service, index) =>
+          ['Bun 1.4.0', 'Bun 1.5.0'].map((runtime, version) => ({
+            service,
+            runtime,
+            ramBytes: Math.round((600 - index * 110) * (version ? 0.55 : 1) * 1024 ** 2),
+            peakRamBytes: Math.round((900 - index * 150) * (version ? 0.6 : 1) * 1024 ** 2),
+            cpuPercent: 20 - index * 4,
+            minutes: 700,
+          }))
+      ),
+    },
+    isLoading: false,
+  } as never);
   mocked(useGetSearchChartQuery).mockReturnValue({
     data: {
       from: day[0],
