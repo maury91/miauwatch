@@ -4,10 +4,10 @@ import { SettingsLayout } from '@pages/settings/SettingsLayout';
 import { STREMIO_ADDONS_URL } from '@pages/settings/sources/addons';
 import { describeProvider } from '@pages/settings/sources/descriptions';
 import { errorMessage } from '@pages/settings/sources/errors';
-import { ADD_SOURCE_NAV } from '@pages/settings/sources/navIds';
+import { ADD_SOURCE_NAV, CATALOG_NAV } from '@pages/settings/sources/navIds';
 import { SourceCatalogs } from '@pages/settings/sources/SourceCatalogs';
 import * as sourceStyles from '@pages/settings/sources/sources.css';
-import { IndexerCatalog, StremioAddonForm, TorznabForm } from '@pages/settings/SourcesAddProviders';
+import { StremioAddonForm, TorznabForm } from '@pages/settings/SourcesAddProviders';
 import {
   ActionGroup,
   Button,
@@ -30,16 +30,16 @@ import { type SourceKind, SOURCES_SETUP_NAV } from './sourcesSetupNav';
 
 import ChevronRightIcon from '~icons/mdi/chevron-right';
 import InfoIcon from '~icons/mdi/information-outline';
-import SearchIcon from '~icons/mdi/magnify';
+import CatalogIcon from '~icons/mdi/playlist-plus';
 import AddonIcon from '~icons/mdi/puzzle-outline';
 import ServerIcon from '~icons/mdi/server-outline';
 
-const KINDS: SourceKind[] = ['stremio', 'torznab', 'catalog'];
+const KINDS: SourceKind[] = ['catalog', 'stremio', 'torznab'];
 
 const ICONS: Record<SourceKind, ReactNode> = {
+  catalog: <CatalogIcon />,
   stremio: <AddonIcon />,
   torznab: <ServerIcon />,
-  catalog: <SearchIcon />,
 };
 
 const TEXT: Record<
@@ -106,7 +106,7 @@ function BrowseLink({ kind, navId }: { kind: SourceKind; navId: string }) {
 const FIRST_FIELD: Record<SourceKind, string> = {
   stremio: ADD_SOURCE_NAV.stremioUrl,
   torznab: ADD_SOURCE_NAV.torznabName,
-  catalog: ADD_SOURCE_NAV.search,
+  catalog: CATALOG_NAV.url,
 };
 
 interface SourcesSetupProps {
@@ -231,20 +231,14 @@ export function SourcesSetup({ header, actions, initialNavId, children }: Source
               onAdded={view => void added(view, true, page)}
             />
           )}
-          {/* Several indexers can be added in a row: the page stays open */}
+          {/* Several sources can be added in a row: the page stays open */}
           {kind === 'catalog' && (
-            <>
-              <SourceCatalogs
-                headingLevel={2}
-                onAdded={view => void added(view, false, page)}
-                onNotice={setNotice}
-                onError={setError}
-              />
-              <IndexerCatalog
-                entryHeadingLevel={2}
-                onAdded={view => void added(view, false, page)}
-              />
-            </>
+            <SourceCatalogs
+              headingLevel={2}
+              onAdded={view => void added(view, false, page)}
+              onNotice={setNotice}
+              onError={setError}
+            />
           )}
         </Stack>
       </SettingsLayout>

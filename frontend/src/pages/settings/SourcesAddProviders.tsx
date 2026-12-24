@@ -150,14 +150,7 @@ function ErrorMessage({ error }: { error: string }) {
  * The catalog of public indexer definitions: search and filters, the matching definitions with
  * what each supports, and Add. Mounted when the admin opens it: it loads the list at once.
  */
-export function IndexerCatalog({
-  onAdded,
-  entryHeadingLevel = 4,
-}: {
-  onAdded: OnAdded;
-  /** Each indexer's name: one level under the heading the catalog sits in. */
-  entryHeadingLevel?: 2 | 4;
-}) {
+export function IndexerCatalog({ onAdded }: { onAdded: OnAdded }) {
   const t = useT();
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -360,7 +353,7 @@ export function IndexerCatalog({
                 return (
                   <div key={`${entry.source}|${entry.id}`} role="listitem" className={styles.entry}>
                     <div className={styles.entryText}>
-                      <Heading level={entryHeadingLevel} variant="label">
+                      <Heading level={4} variant="label">
                         {entry.name ?? entry.id}
                         {entry.name && entry.name.toLowerCase() !== entry.id && (
                           <Text as="span" variant="caption" tone="secondary">

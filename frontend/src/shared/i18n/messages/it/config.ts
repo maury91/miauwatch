@@ -74,12 +74,12 @@ export const config: Translation<typeof english> = {
   'config.sources.torznab.step2': 'Copia la chiave API mostrata nell’app.',
   'config.sources.torznab.step3':
     'Dai un nome alla fonte, incolla entrambi qui sotto e aggiungila.',
-  'config.sources.catalog.title': 'Trova un indexer',
-  'config.sources.catalog.summary': 'Cercane uno per nome',
+  'config.sources.catalog.title': 'Catalogo di fonti',
+  'config.sources.catalog.summary': 'Scegli da un elenco di fonti',
   'config.sources.catalog.info':
-    'Un indexer è un sito che elenca download. Miauwatch può cercare direttamente in molti indexer pubblici, grazie a un elenco della community che descrive come funziona ciascuno.',
+    'Un catalogo è un elenco di fonti condiviso con un indirizzo web: indexer, addon di Stremio o entrambi. Aggiungi l’elenco una volta, poi scegli le fonti che vuoi. Aggiungere un catalogo non aggiunge le sue fonti.',
   'config.sources.catalog.intro':
-    'Cerca nell’elenco della community degli indexer pubblici e aggiungi quelli che hai il permesso di usare. Gli indexer che cercano per ID IMDb trovano il titolo esatto.',
+    'Incolla l’indirizzo web di un catalogo e aggiungilo, poi aggiungi le fonti che hai il permesso di usare.',
   'config.sources.addAnother': 'Aggiungi un’altra fonte',
   'config.sources.yours': 'Le tue fonti',
   'config.sources.loadFailed':
