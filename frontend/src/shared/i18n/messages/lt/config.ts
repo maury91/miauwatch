@@ -77,12 +77,12 @@ export const config: Translation<typeof english> = {
     'Jackett arba Prowlarr nukopijuokite indeksuotojo (arba visų) Torznab srauto nuorodą.',
   'config.sources.torznab.step2': 'Nukopijuokite programoje rodomą API raktą.',
   'config.sources.torznab.step3': 'Pavadinkite šaltinį, įklijuokite abu žemiau ir pridėkite.',
-  'config.sources.catalog.title': 'Rasti indeksuotoją',
-  'config.sources.catalog.summary': 'Ieškokite pagal pavadinimą',
+  'config.sources.catalog.title': 'Šaltinių katalogas',
+  'config.sources.catalog.summary': 'Rinkitės iš šaltinių sąrašo',
   'config.sources.catalog.info':
-    'Indeksuotojas yra svetainė, kurioje pateikiami atsisiuntimai. Miauwatch gali tiesiogiai ieškoti daugelyje viešų indeksuotojų pagal bendruomenės sąrašą, kuriame aprašyta, kaip kiekvienas veikia.',
+    'Katalogas yra šaltinių sąrašas, kuriuo dalijamasi žiniatinklio adresu: indeksuotojai, Stremio priedai arba abu. Sąrašą pridedate vieną kartą, tada pasirenkate norimus šaltinius. Pridėjus katalogą, jo šaltiniai nepridedami.',
   'config.sources.catalog.intro':
-    'Ieškokite bendruomenės viešų indeksuotojų sąraše ir pridėkite tuos, kuriuos turite teisę naudoti. Pagal IMDb ID ieškantys indeksuotojai randa tikslų pavadinimą.',
+    'Įklijuokite katalogo žiniatinklio adresą ir pridėkite jį, tada pridėkite šaltinius, kuriuos turite teisę naudoti.',
   'config.sources.addAnother': 'Pridėti kitą šaltinį',
   'config.sources.yours': 'Jūsų šaltiniai',
   'config.sources.loadFailed':

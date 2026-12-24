@@ -378,7 +378,7 @@ describe('ConfigWizardPage', () => {
 
     expect(screen.getByRole('heading', { name: 'Add your sources' })).toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
-    for (const name of ['Stremio addon', 'Jackett or Prowlarr', 'Find an indexer'])
+    for (const name of ['Source catalog', 'Stremio addon', 'Jackett or Prowlarr'])
       expect(screen.getByRole('button', { name })).toBeVisible();
 
     const about = screen.getByRole('button', { name: 'What is Stremio addon?' });
@@ -419,6 +419,55 @@ describe('ConfigWizardPage', () => {
     expect(update).toHaveBeenCalledWith({ id: 'local-addon', enabled: true });
     expect(screen.getByRole('heading', { name: 'Add your sources' })).toBeInTheDocument();
     expect(screen.getByText('Added My addon and turned it on.')).toBeVisible();
+  });
+
+  it('adds sources from a catalog, turning each on and staying on its page', async () => {
+    sourcesMocks.useGetProvidersQuery.mockReturnValue({ data: [], isLoading: false });
+    mocks.useGetConfigQuery.mockReturnValue({ data: [], isLoading: false });
+    const entry = {
+      catalogId: 'cat:1',
+      referenceId: 'ref:1',
+      upstreamId: 'movies',
+      revision: 'r1',
+      name: 'Movies API',
+      type: 'cardigann',
+      instanceCount: 0,
+      available: true,
+      installed: false,
+      updateAvailable: false,
+    };
+    sourcesMocks.useBrowseCatalogMutation.mockReturnValue([
+      vi.fn().mockReturnValue({
+        unwrap: () => Promise.resolve({ entries: [entry], total: 1, counts: { cardigann: 1 } }),
+      }),
+      { isLoading: false },
+    ]);
+    const install = vi.fn().mockReturnValue({
+      unwrap: () => Promise.resolve({ id: 'local-movies', name: 'Movies API' }),
+    });
+    sourcesMocks.useInstallCatalogEntryMutation.mockReturnValue([install, { isLoading: false }]);
+    const update = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    sourcesMocks.useUpdateProviderMutation.mockReturnValue([update]);
+
+    render(<ConfigurationWizardPage onDismiss={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Source catalog' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Source catalog' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Catalog URL')).toBeVisible();
+
+    const add = await screen.findByRole('button', { name: 'Add' });
+    await act(async () => {
+      fireEvent.click(add);
+    });
+
+    expect(install).toHaveBeenCalledWith({
+      catalogId: 'cat:1',
+      referenceId: 'ref:1',
+      upstreamId: 'movies',
+      revision: 'r1',
+    });
+    expect(update).toHaveBeenCalledWith({ id: 'local-movies', enabled: true });
+    expect(screen.getByRole('heading', { level: 1, name: 'Source catalog' })).toBeInTheDocument();
+    expect(screen.getByText('Added Movies API and turned it on.')).toBeVisible();
   });
 
   it('keeps a newer page open when an earlier addition finishes after leaving its page', async () => {

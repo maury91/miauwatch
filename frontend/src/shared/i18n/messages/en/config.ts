@@ -68,12 +68,12 @@ export const config = {
     'In Jackett or Prowlarr, copy the Torznab feed link of an indexer (or of all of them).',
   'config.sources.torznab.step2': 'Copy the API key shown in the app.',
   'config.sources.torznab.step3': 'Give the source a name, paste both below and add it.',
-  'config.sources.catalog.title': 'Find an indexer',
-  'config.sources.catalog.summary': 'Search for one by name',
+  'config.sources.catalog.title': 'Source catalog',
+  'config.sources.catalog.summary': 'Choose from a list of sources',
   'config.sources.catalog.info':
-    'An indexer is a website that lists downloads. Miauwatch can search many public ones directly, from a community list that describes how each one works.',
+    'A catalog is a list of sources someone shares as a web address: indexers, Stremio addons or both. You add the list once, then pick the sources you want. Adding a catalog does not add its sources.',
   'config.sources.catalog.intro':
-    'Search the community list of public indexers and add the ones you have permission to use. Indexers that search by IMDb id find the exact title.',
+    'Paste a catalog’s web address and add it, then add the sources you have permission to use.',
   'config.sources.addAnother': 'Add another source',
   'config.sources.yours': 'Your sources',
   'config.sources.loadFailed':
