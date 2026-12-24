@@ -196,12 +196,14 @@ export function ResourceSection({ days }: { days: number }) {
     pollingInterval: 30_000,
     skipPollingIfUnfocused: true,
   });
-  const { data, error, isLoading } = useGetResourceChartQuery(days, POLL);
+  // `currentData` is this period's: `data` keeps the last one's while it loads
+  const { data, currentData, error, isLoading } = useGetResourceChartQuery(days, POLL);
   const points = data?.points ?? [];
   const at = points.map(point => point.at);
   const times = useTimeFormats(at);
-  const recorded = Boolean(data?.runtimes.length) || points.some(point => point.storage !== null);
-  if (!summary?.collecting && !recorded) return null;
+  const nothingRecorded =
+    currentData?.runtimes.length === 0 && currentData.points.every(point => point.storage === null);
+  if (summary?.collecting === false && nothingRecorded) return null;
 
   const name = (service: ResourceService) => t(serviceLabel(service));
   const bytes = {
@@ -220,7 +222,7 @@ export function ResourceSection({ days }: { days: number }) {
         title={t('diagnostics.resources')}
         description={t('diagnostics.resourcesDescription')}
       >
-        <ChartState isLoading={isLoading} failed={Boolean(error && !data)}>
+        <ChartState isLoading={isLoading} failed={Boolean(error && !currentData)}>
           <div className={styles.charts}>
             <TimeSeriesChart
               title={t('diagnostics.chart.ram')}

@@ -22,10 +22,7 @@ import { CacheService } from '@services/cache/cache.service';
 import { CatalogClientService } from '@services/catalog/catalog-client.service';
 import { ConfigurationService } from '@services/configuration/configuration.service';
 import { DiagnosticsChartsService } from '@services/diagnostics/diagnostics-charts.service';
-import {
-  RESOURCE_USAGE_RETENTION_DAYS,
-  ResourceUsageRecorder,
-} from '@services/diagnostics/resource-usage.recorder';
+import { ResourceUsageRecorder } from '@services/diagnostics/resource-usage.recorder';
 import {
   SOURCE_JOURNEY_RETENTION_DAYS,
   SourceJourneyRecorder,
@@ -278,6 +275,7 @@ try {
     },
     storage: () => storageInventoryService.usage(),
   });
+  configurationService.subscribeChanges(() => resourceUsageRecorder.settingsChanged());
   const preloadIntentService = new PreloadIntentService(
     playablePreparationService,
     sourceWarmupController,
@@ -492,10 +490,6 @@ try {
             .deleteStartedBefore(
               new Date(Date.now() - SOURCE_JOURNEY_RETENTION_DAYS * 24 * 60 * 60 * 1000)
             ),
-        'resource usage samples': () =>
-          db
-            .getResourceUsageRepository()
-            .deleteBefore(Date.now() - RESOURCE_USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000),
         'QR login requests': () => qrLoginService.cleanup(),
         'expired refresh tokens': () => db.getRefreshTokenRepository().deleteExpired(),
       }),

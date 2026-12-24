@@ -175,7 +175,7 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.chart.activityOf': 'Attività di {name}',
   'diagnostics.resources': 'Risorse del server',
   'diagnostics.resourcesDescription':
-    'La memoria, la CPU e lo spazio usati da Miauwatch, misurati ogni minuto mentre la diagnostica è attiva.',
+    'La memoria, la CPU e lo spazio usati da Miauwatch mentre la diagnostica è attiva: memoria e CPU sono misurate ogni minuto, lo spazio ogni 5 minuti.',
   'diagnostics.runtimes': 'Uso per versione',
   'diagnostics.chart.ram': 'Memoria (RAM)',
   'diagnostics.chart.ramDescription':

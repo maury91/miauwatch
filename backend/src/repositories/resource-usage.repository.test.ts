@@ -82,6 +82,18 @@ describe('ResourceUsageRepository', () => {
     await dataSource.destroy();
   });
 
+  it('writes nothing when it is no longer wanted at its turn', async () => {
+    const { dataSource, repository } = await setupTest();
+    await repository.add([sample(NOON, MB)], () => false);
+    await repository.saveStorage(
+      { at: NOON, downloadsBytes: 1, databasesBytes: 1, backupsBytes: 0 },
+      () => false
+    );
+    expect(await repository.byService(0, HOUR)).toEqual([]);
+    expect(await repository.storageSince(0)).toEqual([]);
+    await dataSource.destroy();
+  });
+
   it('keeps one storage measurement per bucket and deletes old history', async () => {
     const { dataSource, repository } = await setupTest();
     const sizes = { downloadsBytes: 90_000 * MB, databasesBytes: 5, backupsBytes: 0 };

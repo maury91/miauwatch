@@ -11,6 +11,7 @@ import {
   linePath,
   nearestIndex,
   spreadIndexes,
+  stackBases,
   stackTops,
   valueTicks,
   visibleTop,
@@ -97,6 +98,7 @@ export function TimeSeriesChart({
   const [active, setActive] = useState<number | null>(null);
   const titleId = useId();
   const tops = stackTops(series, stacked);
+  const bases = stackBases(series);
   const highest = chartMax(tops);
   const ticks = valueTicks(maxValue ?? highest, 4, scale);
   const top = maxValue ?? ticks[ticks.length - 1]!;
@@ -206,7 +208,7 @@ export function TimeSeriesChart({
               series.map((entry, index) => (
                 <path
                   key={`band:${entry.id}`}
-                  d={bandPath(tops[index]!, index ? tops[index - 1]! : null, x, y)}
+                  d={bandPath(tops[index]!, bases[index]!, x, y)}
                   fill={entry.color}
                   fillOpacity={0.1}
                 />

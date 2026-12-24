@@ -184,7 +184,7 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.chart.activityOf': '{name} veikla',
   'diagnostics.resources': 'Serverio ištekliai',
   'diagnostics.resourcesDescription':
-    '„Miauwatch“ naudojama atmintis, procesorius ir vieta diske, matuojami kas minutę, kol renkama diagnostika.',
+    '„Miauwatch“ naudojama atmintis, procesorius ir vieta diske, kol renkama diagnostika: atmintis ir procesorius matuojami kas minutę, vieta diske – kas 5 minutes.',
   'diagnostics.runtimes': 'Naudojimas pagal versiją',
   'diagnostics.chart.ram': 'Atmintis (RAM)',
   'diagnostics.chart.ramDescription':

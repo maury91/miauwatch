@@ -171,7 +171,7 @@ export const diagnostics = {
   'diagnostics.chart.activityOf': 'Activity of {name}',
   'diagnostics.resources': 'Server resources',
   'diagnostics.resourcesDescription':
-    'The memory, CPU and storage Miauwatch uses, sampled each minute while diagnostics are collected.',
+    'The memory, CPU and storage Miauwatch uses while diagnostics are collected: memory and CPU are sampled each minute, storage every 5 minutes.',
   'diagnostics.runtimes': 'Usage by version',
   'diagnostics.chart.ram': 'Memory (RAM)',
   'diagnostics.chart.ramDescription':

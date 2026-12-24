@@ -26,10 +26,11 @@ export class ResourceUsageRepository {
     this.storage = database.getRepository(StorageUsageSample);
   }
 
-  /** Add samples to their buckets. */
-  async add(rows: ResourceUsageBucket[]): Promise<void> {
+  /** Add samples to their buckets, if still `wanted` once it is this write's turn. */
+  async add(rows: ResourceUsageBucket[], wanted: () => boolean = () => true): Promise<void> {
     if (!rows.length) return;
     await this.database.transaction(async manager => {
+      if (!wanted()) return;
       for (const row of rows)
         await manager.query(
           `INSERT INTO "resource_usage_bucket"
@@ -55,8 +56,11 @@ export class ResourceUsageRepository {
     });
   }
 
-  async saveStorage(sample: StorageUsageSample): Promise<void> {
-    await this.storage.upsert(sample, ['at']);
+  /** Save a measurement, if still `wanted` once it is this write's turn. */
+  async saveStorage(sample: StorageUsageSample, wanted: () => boolean = () => true): Promise<void> {
+    await this.database.transaction(async manager => {
+      if (wanted()) await manager.upsert(StorageUsageSample, sample, ['at']);
+    });
   }
 
   /** Each process' usage since, in buckets of `bucketMs`. */

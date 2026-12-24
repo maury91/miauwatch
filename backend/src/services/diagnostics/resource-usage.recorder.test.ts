@@ -9,6 +9,7 @@ const setup = () => {
   const repository = {
     add: jest.fn().mockResolvedValue(undefined),
     saveStorage: jest.fn().mockResolvedValue(undefined),
+    deleteBefore: jest.fn().mockResolvedValue(0),
   };
   const server = jest.fn(() => ({ ...usage }));
   const away = jest.fn().mockRejectedValue(new Error('not connected'));
@@ -87,9 +88,67 @@ describe('ResourceUsageRecorder', () => {
     expect(repository.saveStorage).not.toHaveBeenCalled();
     await later(1, 0);
     await later(1, 0);
-    expect(repository.saveStorage.mock.calls).toEqual([[{ at: NOON, ...sizes }]]);
+    expect(repository.saveStorage.mock.calls.map(([sample]) => sample)).toEqual([
+      { at: NOON, ...sizes },
+    ]);
     await later(3, 0);
-    expect(repository.saveStorage).toHaveBeenLastCalledWith({ at: NOON + 5 * MINUTE, ...sizes });
+    expect(repository.saveStorage).toHaveBeenLastCalledWith(
+      { at: NOON + 5 * MINUTE, ...sizes },
+      expect.any(Function)
+    );
+  });
+
+  it('drops a sample under way when collection is switched off, even if on again by then', async () => {
+    const { state, usage, repository, server, storage, sizes, recorder, later } = setup();
+    let answer = (_: typeof sizes) => {};
+    storage.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    const sampling = recorder.sample();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(server).toHaveBeenCalledTimes(1);
+    state.enabled = false;
+    recorder.settingsChanged();
+    state.enabled = true;
+    recorder.settingsChanged();
+    answer(sizes);
+    await sampling;
+    // What the repository asks once it is the write's turn
+    for (const write of [repository.add, repository.saveStorage])
+      for (const [, wanted] of write.mock.calls) expect(wanted()).toBe(false);
+    // Storage was not saved for this bucket, so it is measured again
+    await later(1, 0);
+    expect(storage).toHaveBeenCalledTimes(2);
+    expect(repository.add.mock.calls.at(-1)?.[1]()).toBe(true);
+    expect(usage.cpuMs).toBe(1_000);
+  });
+
+  it('leaves out the CPU used while off when no sample saw it off', async () => {
+    const { state, recorder, later } = setup();
+    await later(0, 0);
+    state.enabled = false;
+    recorder.settingsChanged();
+    state.enabled = true;
+    recorder.settingsChanged();
+    expect(await later(1, 30_000)).toMatchObject([{ cpuMs: 0, cpuElapsedMs: 0 }]);
+    // Another setting saved while it stays on changes nothing
+    recorder.settingsChanged();
+    expect(await later(1, 6_000)).toMatchObject([{ cpuMs: 6_000, cpuElapsedMs: MINUTE }]);
+  });
+
+  it('deletes history over 30 days old once a day, also while collection is off', async () => {
+    const { state, repository, later } = setup();
+    state.enabled = false;
+    repository.deleteBefore.mockRejectedValueOnce(new Error('busy'));
+    await later(0, 0);
+    await later(1, 0);
+    await later(1, 0);
+    const DAY = 24 * 60 * MINUTE;
+    expect(repository.deleteBefore.mock.calls).toEqual([
+      [NOON - 30 * DAY],
+      [NOON + MINUTE - 30 * DAY],
+    ]);
+    await later(24 * 60, 0);
+    expect(repository.deleteBefore).toHaveBeenCalledTimes(3);
   });
 
   it('keeps going after a failed write', async () => {

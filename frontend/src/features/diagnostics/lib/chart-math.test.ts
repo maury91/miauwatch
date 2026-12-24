@@ -7,6 +7,7 @@ import {
   nearestIndex,
   niceCeiling,
   spreadIndexes,
+  stackBases,
   stackTops,
   valueTicks,
   visibleTop,
@@ -44,6 +45,20 @@ describe('chart math', () => {
     expect(stackTops([series('a', [1])], false)).toEqual([[1]]);
   });
 
+  it('stacks over a series with a gap on the ones before it', () => {
+    const stack = [series('a', [10, 10]), series('b', [5, null]), series('c', [2, 2])];
+    expect(stackBases(stack)).toEqual([
+      [0, 0],
+      [10, 10],
+      [15, 10],
+    ]);
+    expect(stackTops(stack, true)).toEqual([
+      [10, 10],
+      [15, null],
+      [17, 12],
+    ]);
+  });
+
   it("drops a stacked line where its series is 0 around a point, so it doesn't cover the one under it", () => {
     expect(visibleTop([0, 0, 0, 2, 0], [5, 5, 5, 7, 5])).toEqual([null, null, 5, 7, 5]);
   });
@@ -52,7 +67,7 @@ describe('chart math', () => {
     const x = (index: number) => index * 10;
     const y = (value: number) => 100 - value;
     expect(linePath([1, 2, null, 4], x, y)).toBe('M0.0,99.0L10.0,98.0M30.0,96.0');
-    expect(bandPath([2, null, 3], [1, null, 1], x, y)).toBe(
+    expect(bandPath([2, null, 3], [1, 0, 1], x, y)).toBe(
       'M0.0,98.0L0.0,99.0ZM20.0,97.0L20.0,99.0Z'
     );
   });

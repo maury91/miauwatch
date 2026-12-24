@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   saves: [] as unknown[],
   vpnInUse: true,
   resourcesRecorded: true,
+  resourcesState: 'loaded' as 'failed' | 'loaded' | 'loading',
   chartArgs: [] as unknown[],
 }));
 
@@ -149,8 +150,10 @@ vi.mock('@features/diagnostics/api/diagnostics.api', () => ({
     },
     isLoading: false,
   }),
-  useGetResourceChartQuery: () => ({
-    data: {
+  useGetResourceChartQuery: () => {
+    if (api.resourcesState === 'loading') return { isLoading: true };
+    if (api.resourcesState === 'failed') return { error: { status: 500 }, isLoading: false };
+    const data = {
       from: AT[0],
       bucketMs: HOUR,
       points: AT.map(at => ({
@@ -172,9 +175,9 @@ vi.mock('@features/diagnostics/api/diagnostics.api', () => ({
             minutes: 90,
           }))
         : [],
-    },
-    isLoading: false,
-  }),
+    };
+    return { data, currentData: data, isLoading: false };
+  },
   useGetSearchChartQuery: (args: unknown) => {
     api.chartArgs.push(args);
     return {
@@ -256,6 +259,7 @@ afterEach(() => {
   api.saves = [];
   api.vpnInUse = true;
   api.resourcesRecorded = true;
+  api.resourcesState = 'loaded';
   api.chartArgs = [];
 });
 
@@ -300,6 +304,18 @@ describe('DiagnosticsPage', () => {
     api.resourcesRecorded = false;
     rerender(<DiagnosticsPage onDismiss={() => undefined} />);
     expect(screen.queryByRole('heading', { name: 'Server resources' })).not.toBeInTheDocument();
+  });
+
+  it('shows resources loading or failing while diagnostics are off', () => {
+    api.collecting = false;
+    api.resourcesState = 'loading';
+    const { rerender } = render(<DiagnosticsPage onDismiss={() => undefined} />);
+    expect(screen.getByRole('heading', { name: 'Server resources' })).toBeInTheDocument();
+    expect(screen.getByText('Loading the chart…')).toBeInTheDocument();
+
+    api.resourcesState = 'failed';
+    rerender(<DiagnosticsPage onDismiss={() => undefined} />);
+    expect(screen.getByText('The chart could not be loaded.')).toBeInTheDocument();
   });
 
   it('leaves the VPN out when none is in use', () => {
