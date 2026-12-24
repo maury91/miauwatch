@@ -27,6 +27,7 @@ import { ProgressRepository } from '@repositories/progress.repository';
 import { ProviderStatsRepository } from '@repositories/provider-stats.repository';
 import { QrLoginRequestRepository } from '@repositories/qr-login-request.repository';
 import { RefreshTokenRepository } from '@repositories/refresh-token.repository';
+import { ResourceUsageRepository } from '@repositories/resource-usage.repository';
 import { SourceJourneyRepository } from '@repositories/source-journey.repository';
 import { StorageRepository } from '@repositories/storage.repository';
 import { StorageFileRepository } from '@repositories/storage-file.repository';
@@ -136,6 +137,7 @@ export class Database {
   private playbackGrantRepository: PlaybackGrantRepository;
   private mediaProbeRepository: MediaProbeRepository;
   private sourceJourneyRepository: SourceJourneyRepository;
+  private resourceUsageRepository: ResourceUsageRepository;
   private mediaVariantRepository: MediaVariantRepository;
   private providerStatsRepository: ProviderStatsRepository;
   private syncMapRepository: SyncMapRepository;
@@ -195,6 +197,7 @@ export class Database {
     this.playbackGrantRepository = new PlaybackGrantRepository(this);
     this.mediaProbeRepository = new MediaProbeRepository(this);
     this.sourceJourneyRepository = new SourceJourneyRepository(this);
+    this.resourceUsageRepository = new ResourceUsageRepository(this);
     this.mediaVariantRepository = new MediaVariantRepository(this);
     this.providerStatsRepository = new ProviderStatsRepository(this);
     this.syncMapRepository = new SyncMapRepository(this);
@@ -346,6 +349,10 @@ export class Database {
 
   public getSourceJourneyRepository() {
     return this.sourceJourneyRepository;
+  }
+
+  public getResourceUsageRepository() {
+    return this.resourceUsageRepository;
   }
 
   public getMediaVariantRepository() {

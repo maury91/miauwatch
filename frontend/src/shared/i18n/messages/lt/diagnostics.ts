@@ -8,7 +8,7 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.back': 'Atgal į pradžią',
   'diagnostics.collect': 'Rinkti diagnostiką',
   'diagnostics.collectOn':
-    'Fiksuojamas kiekvienas „Žiūrėti“, išankstinis įkėlimas, kita serija ir norimų žiūrėti sąrašo atsisiuntimas.',
+    'Fiksuojamas kiekvienas „Žiūrėti“, išankstinis įkėlimas, kita serija ir norimų žiūrėti sąrašo atsisiuntimas, taip pat serverio naudojama atmintis, procesorius ir vieta diske.',
   'diagnostics.collectOff': 'Nieko naujo nefiksuojama. Kas užfiksuota, saugoma 30 dienų.',
   'diagnostics.collectFailed': 'Nepavyko išsaugoti nustatymo.',
   'diagnostics.overview': 'Apžvalga',
@@ -142,6 +142,7 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.chart.loading': 'Įkeliamas grafikas…',
   'diagnostics.chart.loadFailed': 'Nepavyko įkelti grafiko.',
   'diagnostics.chart.empty': 'Šiuo laikotarpiu nieko neužfiksuota.',
+  'diagnostics.chart.time': 'Laikas',
   'diagnostics.chart.percent': '{percent} %',
   'diagnostics.chart.download': 'Atsisiuntimo greitis',
   'diagnostics.chart.downloadDescription':
@@ -181,4 +182,31 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.chart.sourceActivity': 'Veikla',
   'diagnostics.chart.showActivity': 'Rodyti veiklą',
   'diagnostics.chart.activityOf': '{name} veikla',
+  'diagnostics.resources': 'Serverio ištekliai',
+  'diagnostics.resourcesDescription':
+    '„Miauwatch“ naudojama atmintis, procesorius ir vieta diske, kol renkama diagnostika: atmintis ir procesorius matuojami kas minutę, vieta diske – kas 5 minutes.',
+  'diagnostics.runtimes': 'Naudojimas pagal versiją',
+  'diagnostics.chart.ram': 'Atmintis (RAM)',
+  'diagnostics.chart.ramDescription':
+    'Vidutinė kiekvienos paslaugos užimta fizinė atmintis, be jos paleidžiamų vaizdo keitiklių.',
+  'diagnostics.chart.cpu': 'Procesorius',
+  'diagnostics.chart.cpuDescription':
+    'Kiekvienos paslaugos naudotas procesoriaus laikas: 100 % yra vienas visas branduolys.',
+  'diagnostics.chart.storage': 'Vieta diske',
+  'diagnostics.chart.storageDescription':
+    'Kiek vietos diske užima atsisiuntimai, duomenų bazės ir jų atsarginės kopijos.',
+  'diagnostics.chart.storageDownloads': 'Atsisiuntimai',
+  'diagnostics.chart.storageDatabases': 'Duomenų bazės',
+  'diagnostics.chart.storageBackups': 'Atsarginės kopijos',
+  'diagnostics.resource.server': 'Serveris',
+  'diagnostics.resource.media-load': 'Atsisiuntimo variklis',
+  'diagnostics.resource.sources': 'Šaltinių paieška',
+  'diagnostics.resource.catalog': 'Katalogas',
+  'diagnostics.resource.list': 'Sąrašai',
+  'diagnostics.column.service': 'Paslauga',
+  'diagnostics.column.runtime': 'Versija',
+  'diagnostics.column.averageRam': 'Vidutinė atmintis',
+  'diagnostics.column.peakRam': 'Didžiausia atmintis',
+  'diagnostics.column.averageCpu': 'Vidutinis procesorius',
+  'diagnostics.column.measuredFor': 'Matuota',
 };

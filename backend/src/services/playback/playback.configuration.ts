@@ -32,9 +32,9 @@ export const playbackConfigurationDefinition = serviceConfiguration({
     COLLECT_DIAGNOSTICS: variable({
       label: 'Collect diagnostics',
       description:
-        'Record how each Watch, preload, next episode and watchlist download found and started its source (searches, choices, downloads), for the Diagnostics page. Applies at once; what was recorded is kept for 30 days.',
+        'Record how each Watch, preload, next episode and watchlist download found and started its source (searches, choices, downloads), and the memory, CPU and storage the server uses, for the Diagnostics page. Applies at once; what was recorded is kept for 30 days.',
       booleanStateDescriptions: {
-        true: 'Source journeys recorded',
+        true: 'Source journeys and resource usage recorded',
         false: 'Nothing recorded',
       },
       required: false,

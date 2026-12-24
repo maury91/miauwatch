@@ -21,6 +21,7 @@ import {
   PROTOCOL_VERSION,
   STREAM_WINDOW,
 } from './protocol.js';
+import { resourceUsage } from './resources.js';
 import { verifyTicket } from './tickets.js';
 import type { CallContext, Impl } from './types.js';
 
@@ -119,6 +120,7 @@ export class Service {
       testConfig: ({ values }) => config.test(values),
       applyConfig: ({ values }) => config.applyRemote(values),
       clearConfig: () => config.clearRemote(),
+      resourceUsage: () => resourceUsage(),
     });
     this.removeConfigListener = config.subscribe(() => this.notifyStatus());
   }

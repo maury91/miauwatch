@@ -181,3 +181,33 @@ export interface SourceTransferChartDto extends ChartRange {
   sourceId: number;
   points: SourceTransferPointDto[];
 }
+
+/** The processes whose memory and CPU are recorded: the server and the services it runs on. */
+export type ResourceService = 'catalog' | 'list' | 'media-load' | 'server' | 'sources';
+
+/** One process' usage on one runtime version over the period, to compare versions. */
+export interface ResourceRuntimeDto {
+  service: ResourceService;
+  /** `Bun 1.4.0` */
+  runtime: string;
+  ramBytes: number;
+  peakRamBytes: number;
+  /** Of one CPU core: over 100 when it used several; null when never measured. */
+  cpuPercent: number | null;
+  /** Minutes sampled: how much the figures rest on. */
+  minutes: number;
+}
+
+export interface ResourcePointDto {
+  at: number;
+  /** Average memory and CPU by process; one that did not report is left out. */
+  services: Partial<Record<ResourceService, { ramBytes: number; cpuPercent: number | null }>>;
+  /** Null where it was not measured. */
+  storage: { downloadsBytes: number | null; databasesBytes: number; backupsBytes: number } | null;
+}
+
+/** Memory, CPU and storage, recorded only while COLLECT_DIAGNOSTICS is on. */
+export interface ResourceChartDto extends ChartRange {
+  points: ResourcePointDto[];
+  runtimes: ResourceRuntimeDto[];
+}

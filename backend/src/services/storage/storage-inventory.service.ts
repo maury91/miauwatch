@@ -154,6 +154,25 @@ export class StorageInventoryService {
     return databases;
   }
 
+  /** What the downloads, the databases and the backups take now. */
+  async usage(): Promise<{
+    downloadsBytes: number | null;
+    databasesBytes: number;
+    backupsBytes: number;
+  }> {
+    const inventory = await this.mediaLoadClient.getInventory();
+    const databases = await this.databases(inventory);
+    const bytes = (backups: boolean) =>
+      databases
+        .filter(database => (database.kind === 'backups') === backups)
+        .reduce((sum, database) => sum + database.bytes, 0);
+    return {
+      downloadsBytes: inventory.physicalBytes,
+      databasesBytes: bytes(false),
+      backupsBytes: bytes(true),
+    };
+  }
+
   async getInventory(): Promise<StorageInventoryResponse> {
     const inventory = await this.mediaLoadClient.getInventory();
     const databases = await this.databases(inventory);

@@ -9,6 +9,7 @@ import {
   createClient,
   management,
   type RemoteConnection,
+  type ResourceUsage,
   type ServiceConfigTestResult,
   type ServiceStatus,
   type Transport,
@@ -49,6 +50,7 @@ type ConfigurationResult = { success: boolean; message?: string; invalidKeys?: s
 const DEFAULT_TIMEOUT_MS = 120_000;
 /** Longest boot waits for a service to connect; later connections are picked up in the background. */
 const BOOT_CONNECT_WAIT_MS = 5_000;
+const RESOURCE_USAGE_TIMEOUT_MS = 10_000;
 
 /**
  * A remote service the backend configures and calls: one control-plane connection, the
@@ -138,6 +140,11 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
       .ready(Math.min(this.timeoutMs(), BOOT_CONNECT_WAIT_MS))
       .catch(() => undefined);
     await this.discovery?.catch(() => undefined);
+  }
+
+  /** The service process' memory and CPU (rejects `unsupported` for a service before `$` 1.1). */
+  resourceUsage(): Promise<ResourceUsage> {
+    return this.admin.resourceUsage(undefined, { timeoutMs: RESOURCE_USAGE_TIMEOUT_MS });
   }
 
   stop(): void {

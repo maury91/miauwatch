@@ -26,6 +26,7 @@ import { useT } from '@shared/i18n';
 import { useState } from 'react';
 
 import {
+  ResourceSection,
   SearchCharts,
   TorrentPeers,
   TransferCharts,
@@ -141,6 +142,7 @@ export default function DiagnosticsPage({ onDismiss }: DiagnosticsPageProps) {
               </div>
             </Section>
           </div>
+          <ResourceSection days={period} />
           <div className={styles.section}>
             <Section title={t('diagnostics.searchActivity')}>
               <SearchCharts days={period} />
@@ -208,8 +210,8 @@ export default function DiagnosticsPage({ onDismiss }: DiagnosticsPageProps) {
 }
 
 /**
- * The COLLECT_DIAGNOSTICS server setting, saved as soon as it is switched: journeys are recorded
- * only while it is on. Its state comes with the summary.
+ * The COLLECT_DIAGNOSTICS server setting, saved as soon as it is switched: journeys and resource
+ * usage are recorded only while it is on. Its state comes with the summary.
  */
 function CollectSwitch({ days }: { days: number }) {
   const t = useT();

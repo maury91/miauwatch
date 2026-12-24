@@ -7,10 +7,17 @@ import {
 } from '@features/config/api/config.api';
 import {
   useAddCardigannProviderMutation,
+  useAddCatalogMutation,
   useAddStremioProviderMutation,
   useAddTorznabProviderMutation,
+  useBrowseCatalogMutation,
+  useGetCatalogsQuery,
   useGetProvidersQuery,
+  useInstallCatalogEntryMutation,
   useLoadDefinitionsMutation,
+  usePreviewCatalogMutation,
+  useRefreshCatalogMutation,
+  useRemoveCatalogMutation,
   useSyncDefinitionsMutation,
   useUpdateProviderMutation,
 } from '@features/sources/api/sources.api';
@@ -240,55 +247,72 @@ export const WizardSourcesJackett: Story = {
   },
 };
 
-const indexer = (id: string, name: string, supports: Record<string, boolean>) => ({
-  id,
+const catalogEntry = (upstreamId: string, name: string, type: string, destination: string) => ({
+  catalogId: 'cat:example',
+  referenceId: 'ref:example',
+  upstreamId,
+  revision: 'r1',
   name,
-  source: 'example/definitions',
-  sourceLabel: 'example/definitions',
-  status: 'ready',
-  supported: true,
-  reason: null,
-  type: 'public',
-  language: 'en-US',
-  requiresFlareSolverr: false,
+  type,
+  kind: null,
+  version: null,
+  destination,
+  configureUrl: null,
+  instanceCount: 0,
+  attribution: null,
+  snapshotAt: null,
+  available: true,
+  unavailableReason: null,
   installed: false,
-  supports: {
-    imdb: false,
-    tmdb: false,
-    tvdb: false,
-    movies: false,
-    tv: false,
-    anime: false,
-    ...supports,
-  },
+  updateAvailable: false,
 });
 
-/** The indexer page: the community list of public indexers, searched and filtered. */
+/** The source catalog page: a catalog already added, and its sources to choose from. */
 export const WizardSourcesCatalog: Story = {
   beforeEach: () => {
     mockConfig(ENTRIES.map(item => ({ ...item, hasValue: true })));
-    mocked(useLoadDefinitionsMutation).mockReturnValue([
+    mocked(useBrowseCatalogMutation).mockReturnValue([
       mutationTrigger({
         entries: [
-          indexer('movies-api', 'Movies API', { imdb: true, movies: true }),
-          indexer('shows-site', 'Shows Site', { tv: true }),
+          catalogEntry('movies', 'Movies API', 'cardigann', 'example/definitions'),
+          catalogEntry(
+            'addon',
+            'Shows Addon',
+            'stremio',
+            'https://addon.example.com/manifest.json'
+          ),
         ],
         total: 2,
-        sync: {
-          lastSyncAt: new Date().toISOString(),
-          syncing: false,
-          total: 2,
-          ready: 2,
-          failed: 0,
-          intervalMinutes: 60,
-          sources: [],
-        },
+        counts: { cardigann: 1, stremio: 1 },
       }),
     ] as never);
+    mocked(useGetCatalogsQuery).mockReturnValue({
+      data: [
+        {
+          id: 'cat:example',
+          name: 'Example catalog',
+          sourceUrl: 'https://example.com/catalog.json',
+          totalEntries: 2,
+          references: [],
+        },
+      ],
+      error: undefined,
+    } as never);
+    for (const hook of [
+      usePreviewCatalogMutation,
+      useAddCatalogMutation,
+      useRefreshCatalogMutation,
+      useRemoveCatalogMutation,
+      useInstallCatalogEntryMutation,
+    ])
+      mocked(hook as never as () => unknown).mockReturnValue([
+        mutationTrigger(),
+        { isLoading: false },
+      ]);
   },
   render: args => <ConfigurationWizardPage {...args} />,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Find an indexer' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Source catalog' }));
     await waitFor(() =>
       expect(canvas.getByRole('button', { name: 'Back to sources' })).toBeVisible()
     );

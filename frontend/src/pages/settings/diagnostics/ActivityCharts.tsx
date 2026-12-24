@@ -1,4 +1,6 @@
 import {
+  useGetJourneyStatsQuery,
+  useGetResourceChartQuery,
   useGetSearchChartQuery,
   useGetSourceTransferChartQuery,
   useGetTransferChartQuery,
@@ -8,19 +10,23 @@ import { SERIES_COLORS } from '@features/diagnostics/ui/chartPalette';
 import { type ChartSeries, TimeSeriesChart } from '@features/diagnostics/ui/TimeSeriesChart';
 import { speedAxisText, speedText } from '@features/player/lib/source-stats';
 import { useGetStorageInventoryQuery } from '@features/storage/api/storage.api';
-import { Message, ProgressSpinner, Select, Text } from '@shared/design-system';
+import type { ResourceRuntimeDto, ResourceService } from '@miauwatch/backend';
+import { Message, ProgressSpinner, Section, Select, Text } from '@shared/design-system';
 import { useT } from '@shared/i18n';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import {
   ACTIVITY_NAV,
+  bytesAxisText,
   type Count,
   providerSeries,
+  resourceSeries,
   SOURCE_CHART_HOURS,
   storageItemName,
 } from './activityChartSeries';
 import * as styles from './diagnostics.css';
+import { formatBytes, formatDuration } from './diagnosticsFormat';
 
 const DAY = 24 * 60 * 60 * 1000;
 const POLL = { pollingInterval: 60_000, skipPollingIfUnfocused: true } as const;
@@ -172,6 +178,131 @@ export function VpnUptime({ days }: { days: number }) {
         formatValue={value => t('diagnostics.chart.percent', { percent: value })}
         {...times}
       />
+    </div>
+  );
+}
+
+const serviceLabel = (service: ResourceService) => `diagnostics.resource.${service}` as const;
+
+/**
+ * The memory, CPU and storage Miauwatch uses, then each process' figures by the runtime version it
+ * ran on. Recorded only while diagnostics are collected: left out when they are off and nothing
+ * was recorded in the period.
+ */
+export function ResourceSection({ days }: { days: number }) {
+  const t = useT();
+  const locale = t('meta.locale');
+  const { data: summary } = useGetJourneyStatsQuery(days, {
+    pollingInterval: 30_000,
+    skipPollingIfUnfocused: true,
+  });
+  // `currentData` is this period's: `data` keeps the last one's while it loads
+  const { data, currentData, error, isLoading } = useGetResourceChartQuery(days, POLL);
+  const points = data?.points ?? [];
+  const at = points.map(point => point.at);
+  const times = useTimeFormats(at);
+  const nothingRecorded =
+    currentData?.runtimes.length === 0 && currentData.points.every(point => point.storage === null);
+  if (summary?.collecting === false && nothingRecorded) return null;
+
+  const name = (service: ResourceService) => t(serviceLabel(service));
+  const bytes = {
+    formatValue: (value: number) => (value ? formatBytes(value) : '0 B'),
+    formatAxis: (value: number, top: number) => bytesAxisText(value, top, locale),
+    scale: 'binary',
+  } as const;
+  const percent = (value: number) =>
+    t('diagnostics.chart.percent', {
+      percent: value.toLocaleString(locale, { maximumFractionDigits: 1 }),
+    });
+  const shared = { times: at, stacked: true, emptyText: t('diagnostics.chart.empty'), ...times };
+  return (
+    <div className={styles.section}>
+      <Section
+        title={t('diagnostics.resources')}
+        description={t('diagnostics.resourcesDescription')}
+      >
+        <ChartState isLoading={isLoading} failed={Boolean(error && !currentData)}>
+          <div className={styles.charts}>
+            <TimeSeriesChart
+              title={t('diagnostics.chart.ram')}
+              description={t('diagnostics.chart.ramDescription')}
+              series={resourceSeries(points, 'ramBytes', name)}
+              {...bytes}
+              {...shared}
+            />
+            <TimeSeriesChart
+              title={t('diagnostics.chart.cpu')}
+              description={t('diagnostics.chart.cpuDescription')}
+              series={resourceSeries(points, 'cpuPercent', name)}
+              formatValue={percent}
+              {...shared}
+            />
+            <TimeSeriesChart
+              title={t('diagnostics.chart.storage')}
+              description={t('diagnostics.chart.storageDescription')}
+              series={(
+                [
+                  ['downloadsBytes', 'diagnostics.chart.storageDownloads'],
+                  ['databasesBytes', 'diagnostics.chart.storageDatabases'],
+                  ['backupsBytes', 'diagnostics.chart.storageBackups'],
+                ] as const
+              ).map(([key, label], index) => ({
+                id: key,
+                label: t(label),
+                color: SERIES_COLORS[index]!,
+                values: points.map(point => point.storage?.[key] ?? null),
+              }))}
+              {...bytes}
+              {...shared}
+            />
+          </div>
+          {data && data.runtimes.length > 0 && (
+            <RuntimeTable runtimes={data.runtimes} percent={percent} />
+          )}
+        </ChartState>
+      </Section>
+    </div>
+  );
+}
+
+/** Each process' memory and CPU on each runtime version, to compare one version with the next. */
+function RuntimeTable({
+  runtimes,
+  percent,
+}: {
+  runtimes: ResourceRuntimeDto[];
+  percent: (value: number) => string;
+}) {
+  const t = useT();
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table} aria-label={t('diagnostics.runtimes')}>
+        <thead>
+          <tr>
+            <th scope="col">{t('diagnostics.column.service')}</th>
+            <th scope="col">{t('diagnostics.column.runtime')}</th>
+            <th scope="col">{t('diagnostics.column.averageRam')}</th>
+            <th scope="col">{t('diagnostics.column.peakRam')}</th>
+            <th scope="col">{t('diagnostics.column.averageCpu')}</th>
+            <th scope="col">{t('diagnostics.column.measuredFor')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {runtimes.map(entry => (
+            <tr key={`${entry.service}:${entry.runtime}`}>
+              <td>{t(serviceLabel(entry.service))}</td>
+              <td>{entry.runtime}</td>
+              <td>{formatBytes(entry.ramBytes)}</td>
+              <td>{formatBytes(entry.peakRamBytes)}</td>
+              <td>
+                {entry.cpuPercent === null ? t('diagnostics.stat.none') : percent(entry.cpuPercent)}
+              </td>
+              <td>{formatDuration(entry.minutes * 60_000)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

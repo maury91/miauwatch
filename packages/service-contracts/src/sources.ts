@@ -303,6 +303,105 @@ export interface RepositoryView {
   providerCount: number;
 }
 
+export type CatalogType = 'cardigann' | 'stremio' | 'nuvio' | 'miauwatch';
+
+export interface CatalogAttribution {
+  name: string;
+  url: string;
+}
+
+export interface CatalogReferenceView {
+  /** Stable local id of this reference inside its catalog. */
+  id: string;
+  type: CatalogType;
+  /** Null for an inline (pasted) definition. */
+  url: string | null;
+  attribution: CatalogAttribution | null;
+  lastFetchedAt: string | null;
+  lastError: string | null;
+  entryCount: number;
+}
+
+export interface CatalogView {
+  id: string;
+  name: string;
+  /** The URL the catalog document came from, null when pasted. */
+  sourceUrl: string | null;
+  references: CatalogReferenceView[];
+  totalEntries: number;
+  /** Snapshot entries by catalog type. */
+  entryCounts: Partial<Record<CatalogType, number>>;
+}
+
+export interface AddCatalogRequest {
+  name?: string;
+  /** Remote catalog document URL (exactly one of url/document). */
+  url?: string;
+  /** Pasted catalog document: a single reference or a mixed array (exactly one of url/document). */
+  document?: unknown;
+  /** Hash from `previewCatalog`: adding is refused when the document changed since the preview. */
+  expectedHash?: string;
+}
+
+export interface CatalogPreview {
+  /** Hash of the exact document previewed; pass it back as `expectedHash` when adding. */
+  hash: string;
+  name: string;
+  /** Hosts the catalog would contact (document + API endpoints), for approval display. */
+  origins: string[];
+  references: {
+    type: CatalogType;
+    url: string | null;
+    /** Entries known without fetching (inline static documents); null = counted at refresh. */
+    staticCount: number | null;
+    attribution: CatalogAttribution | null;
+  }[];
+}
+
+export interface CatalogBrowseQuery {
+  catalogId?: string;
+  /** Local (case-insensitive) match over entry id/name. */
+  query?: string;
+  type?: CatalogType;
+  offset: number;
+  /** 0 returns only totals. */
+  limit: number;
+}
+
+export interface CatalogEntryView {
+  catalogId: string;
+  referenceId: string;
+  upstreamId: string;
+  type: CatalogType;
+  name: string;
+  /** Miauwatch provider kind (`cardigann` etc.); null for other types. */
+  kind: string | null;
+  version: string | null;
+  manifestUrl: string | null;
+  configureUrl: string | null;
+  /** Where installing would send this source (endpoint or definition source), for approval. */
+  destination: string | null;
+  instanceCount: number;
+  supportedTypes: string[];
+  attribution: CatalogAttribution | null;
+  installed: boolean;
+  /** An update of an installed entry is waiting in this snapshot. */
+  updateAvailable: boolean;
+  available: boolean;
+  unavailableReason: string | null;
+  snapshotAt: string | null;
+  /** Hash of the entry as listed; pass it back when installing so a changed entry is refused. */
+  revision: string;
+}
+
+export interface CatalogBrowseResult {
+  entries: CatalogEntryView[];
+  /** Matches for the query, before paging. */
+  total: number;
+  /** Counts by type within the selection, before the type filter. */
+  counts: Partial<Record<CatalogType, number>>;
+}
+
 /** An installable Jackett indexer, as last read from the synced definition list. */
 export interface CardigannDefinitionEntry {
   id: string;
@@ -388,7 +487,7 @@ export interface ProviderSearchHour {
   failed: number;
 }
 
-export const sources = contract('sources', '1.10', {
+export const sources = contract('sources', '1.11', {
   search: stream<SourceSearchRequest, SourceSearchItem, 'vpn_required'>(),
   /** Bytes of the .torrent (base64), or null. Tries fileRef → torrage. */
   torrentFile: call<{ hash: string; fileRef?: string }, string | null, 'vpn_required'>(),
@@ -445,5 +544,17 @@ export const sources = contract('sources', '1.10', {
    * is gone, can't be asked now, or no longer lists the file.
    */
   renewHttp: call<{ ref: string }, HttpLink, 'not_found' | 'vpn_required'>({ since: 9 }),
+  /** Unified source catalogs (since 1.11): discovery snapshots, never auto-installed. */
+  catalogs: call<void, CatalogView[]>({ since: 11 }),
+  previewCatalog: call<AddCatalogRequest, CatalogPreview, 'bad_request'>({ since: 11 }),
+  addCatalog: call<AddCatalogRequest, CatalogView, 'bad_request'>({ since: 11 }),
+  refreshCatalog: call<{ id: string }, CatalogView, 'not_found' | 'bad_request'>({ since: 11 }),
+  removeCatalog: call<{ id: string }, void, 'not_found' | 'bad_request'>({ since: 11 }),
+  browseCatalog: call<CatalogBrowseQuery, CatalogBrowseResult, 'bad_request'>({ since: 11 }),
+  installCatalogEntry: call<
+    { catalogId: string; referenceId: string; upstreamId: string; revision: string },
+    ProviderView,
+    'not_found' | 'bad_request'
+  >({ since: 11 }),
 });
 export type Sources = typeof sources;
