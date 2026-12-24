@@ -403,6 +403,41 @@ export function usePlaybackSource({
     [playable, recoverFromNetwork, resetSessionRequest, restartSession, sessionRequest.data, title]
   );
 
+  /** Drop a chosen source that can't play for the one before it; false when there is none. */
+  const backToPrevious = useCallback((choice = chosenSource.current): boolean => {
+    const previousId = choice?.previousSourceId;
+    if (
+      !choice ||
+      chosenSource.current !== choice ||
+      previousId === undefined ||
+      previousId === choice.sourceId
+    )
+      return false;
+    chosenSource.current = null;
+    reloadSource.current = { key: choice.key, sourceId: previousId };
+    // A better picture was the player's own idea: nothing the viewer asked for was refused
+    if (!choice.track) setRejectedChoice({ key: choice.key, language: choice.audioLanguage });
+    setAttempt(value => value + 1);
+    return true;
+  }, []);
+
+  /**
+   * Where the track the playing source was chosen for is in a delivery that arrived after its
+   * session; undefined when it was chosen for none, null when that audio is gone.
+   */
+  const chosenTrackIn = useCallback(
+    (delivery: PlaybackDelivery): number | null | undefined => {
+      const chosen = chosenSource.current;
+      return chosen?.track &&
+        chosen.key === playableKey &&
+        chosen.sourceId === sessionRef.current?.source.id &&
+        delivery.audioTracks?.length
+        ? chosenTrackIndex(delivery.audioTracks, chosen.track, chosen.audioLanguage)
+        : undefined;
+    },
+    [playableKey]
+  );
+
   /** The media element rejected the stream. */
   const handleMediaError = useCallback(() => {
     // The held session's stream failed: its replacement is still coming.
@@ -501,23 +536,6 @@ export function usePlaybackSource({
           ),
         }).unwrap(),
       };
-    /** Drop a chosen source that can't play for the one before it; false when there is none. */
-    const backToPrevious = (choice: typeof chosen): boolean => {
-      const previousId = choice?.previousSourceId;
-      if (
-        !choice ||
-        chosenSource.current !== choice ||
-        previousId === undefined ||
-        previousId === choice.sourceId
-      )
-        return false;
-      chosenSource.current = null;
-      reloadSource.current = { key: JSON.stringify(playable), sourceId: previousId };
-      // A better picture was the player's own idea: nothing the viewer asked for was refused
-      if (!choice.track) setRejectedChoice({ key: choice.key, language: choice.audioLanguage });
-      setAttempt(value => value + 1);
-      return true;
-    };
     void sessionInFlight.current.promise
       .then(result => {
         if (currentRequest !== requestId.current) return;
@@ -599,6 +617,7 @@ export function usePlaybackSource({
   }, [
     attempt,
     avplay,
+    backToPrevious,
     canRequest,
     createSession,
     playable,
@@ -644,6 +663,8 @@ export function usePlaybackSource({
     notePlayhead,
     restartSession,
     chooseSource,
+    chosenTrackIn,
+    backToPrevious,
     retry,
     handleMediaError,
     settlePendingFailure,

@@ -43,6 +43,10 @@ export interface RaceOptions {
 export interface FirstLinkOptions {
   /** A link plays already, from this race or from another of the same start. */
   playing: () => boolean;
+  /** Count this race among those holding a source under `RaceOptions.ownerKey`, which they share. */
+  hold: (source: ContentSource) => void;
+  /** Take it out again; false when another race still holds the source, so its claim must stay. */
+  letGo: (source: ContentSource) => boolean;
   /** Plays a link, held under the race's `ownerKey` by then; false when another one plays. */
   play: (target: PlaybackTarget) => boolean;
   /** Whether a link's file can be played for now and replaced later. */
@@ -253,6 +257,29 @@ export async function raceSources(options: RaceOptions): Promise<RaceResult> {
     void release(racer.source.id);
   };
 
+  /**
+   * Claim a source for the start, before the race's own claim goes; dropped unless `taken` keeps
+   * it. Another race of the same start may hold it too: the last one to let go drops the claim.
+   */
+  const claimFor = async (
+    key: string,
+    { target }: Racer,
+    taken: () => boolean = () => true
+  ): Promise<void> => {
+    const { source } = target;
+    const shared = key === ownerKey ? options.firstLink : undefined;
+    shared?.hold(source);
+    let kept = false;
+    try {
+      await driver.warmSource(target, targetBytes, key, startFraction ?? 0);
+      options.signal?.throwIfAborted();
+      kept = taken();
+    } finally {
+      if (!kept && (shared?.letGo(source) ?? true))
+        void driver.releaseClaims(source.id, key, 'warmup').catch(() => undefined);
+    }
+  };
+
   /** Play a link as soon as it proves to arrive faster than it plays, or go on behind one. */
   const playFirstLink = async (first: FirstLinkOptions, fastest: Racer[]): Promise<void> => {
     if (!first.playing()) {
@@ -264,11 +291,7 @@ export async function raceSources(options: RaceOptions): Promise<RaceResult> {
             ((racer.gained / racer.length) * runtimeSeconds >= 1 && speedOf(racer) >= 1))
       );
       if (link) {
-        // Its own claim before the race's goes, as for a winner
-        await driver.warmSource(link.target, targetBytes, ownerKey, startFraction ?? 0);
-        if (options.signal?.aborted || !first.play(link.target))
-          void driver.releaseClaims(link.source.id, ownerKey, 'warmup').catch(() => undefined);
-        options.signal?.throwIfAborted();
+        await claimFor(ownerKey, link, () => first.play(link.target));
         excuse(link);
       }
     }
@@ -316,12 +339,7 @@ export async function raceSources(options: RaceOptions): Promise<RaceResult> {
     }));
     if (winner) {
       // Its own claim, with no speed limit, before the race's goes: it never stops downloading.
-      const holder = (behind && options.firstLink?.ownerKey) || ownerKey;
-      await driver.warmSource(winner.target, targetBytes, holder, startFraction ?? 0);
-      if (options.signal?.aborted) {
-        void driver.releaseClaims(winner.source.id, holder, 'warmup').catch(() => undefined);
-        options.signal.throwIfAborted();
-      }
+      await claimFor((behind && options.firstLink?.ownerKey) || ownerKey, winner);
     }
     return { ...(winner ? { target: winner.target } : {}), standings, dropped };
   } finally {

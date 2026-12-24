@@ -408,6 +408,24 @@ describe('usePlaybackSource', () => {
     expect(handlers.onSessionCreated).toHaveBeenLastCalledWith(sessionFor(5), 3);
   });
 
+  it('finds the chosen track by its audio in a delivery that comes after the session', async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(5)) });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    const delivery = (...languages: string[]) =>
+      ({ audioTracks: languages.map((language, index) => ({ index, language })) }) as never;
+    expect(result.current.chosenTrackIn(delivery('eng', 'ita'))).toBeUndefined();
+
+    act(() => result.current.chooseSource(5, 'it', { index: 1 }));
+    await waitFor(() => expect(result.current.session?.source.id).toBe(5));
+    expect(result.current.chosenTrackIn(delivery('eng', 'ita'))).toBe(1);
+    // Its tracks changed places since it was offered
+    expect(result.current.chosenTrackIn(delivery('ita', 'eng'))).toBe(0);
+    expect(result.current.chosenTrackIn(delivery('eng'))).toBeNull();
+  });
+
   it('goes back to the source it left when the chosen audio is gone', async () => {
     const other = {
       ...sessionFor(5),

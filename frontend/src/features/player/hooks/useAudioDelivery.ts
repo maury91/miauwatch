@@ -34,6 +34,21 @@ interface AudioDeliveryOptions {
   /** The picture is held for a new session: stopping converted audio must not blank it. */
   pictureHeld: boolean;
   settlePendingFailure: (mode: PlaybackDelivery['mode']) => void;
+  /** The track the source was chosen for, in a delivery that arrives late; null when it is gone. */
+  chosenTrackIn: PlaybackSource['chosenTrackIn'];
+  /** Go back to the source played before the chosen one; false when there is none. */
+  backToPrevious: () => boolean;
+}
+
+/** Whether a track of a file has to be converted, though its default one plays as it is. */
+function convertsTrack(delivery: PlaybackDelivery | undefined, index: number | null | undefined) {
+  const track = delivery?.audioTracks?.find(item => item.index === index);
+  return (
+    !!track &&
+    delivery?.mode !== 'audio-transcode' &&
+    track.canPlayDirect === false &&
+    !!track.mimeType
+  );
 }
 
 /**
@@ -65,6 +80,8 @@ export function useAudioDelivery({
   restartSession,
   pictureHeld,
   settlePendingFailure,
+  chosenTrackIn,
+  backToPrevious,
 }: AudioDeliveryOptions) {
   const pictureHeldRef = useRef(pictureHeld);
   pictureHeldRef.current = pictureHeld;
@@ -97,10 +114,14 @@ export function useAudioDelivery({
   if (deliveryUpdate !== appliedUpdate) {
     setAppliedUpdate(deliveryUpdate);
     if (deliveryUpdate?.type === 'delivery') {
-      setAudioTrackIndex(deliveryUpdate.delivery.defaultAudioTrackIndex);
+      const { delivery } = deliveryUpdate;
+      const chosen = chosenTrackIn(delivery);
+      const converts = convertsTrack(delivery, chosen);
+      setAudioTrackIndex(chosen ?? delivery.defaultAudioTrackIndex);
+      if (converts) setAudioRemux(true);
       const media = videoRef.current;
       if (
-        deliveryUpdate.delivery.mode === 'audio-transcode' &&
+        (delivery.mode === 'audio-transcode' || converts) &&
         media &&
         shownPlayback.current === session?.playbackId
       )
@@ -167,11 +188,7 @@ export function useAudioDelivery({
     (created: CreatePlaybackSessionResponse, chosenTrack?: number) => {
       const delivery = created.delivery;
       const chosen = delivery?.audioTracks?.find(track => track.index === chosenTrack);
-      const converts =
-        !!chosen &&
-        delivery?.mode !== 'audio-transcode' &&
-        chosen.canPlayDirect === false &&
-        !!chosen.mimeType;
+      const converts = convertsTrack(delivery, chosenTrack);
       setAudioSeek({ position: 0, autoplay: true, revision: 0 });
       setPendingPosition(undefined);
       setAudioRemux(converts);
@@ -334,9 +351,14 @@ export function useAudioDelivery({
       return;
     }
     if (deliveryUpdate.type !== 'delivery') return;
-    if (deliveryUpdate.delivery.mode === 'audio-transcode') audioPreparing.current = true;
-    settlePendingFailure(deliveryUpdate.delivery.mode);
-  }, [avplay, deliveryUpdate, restartSession, settlePendingFailure]);
+    const { delivery } = deliveryUpdate;
+    const chosen = chosenTrackIn(delivery);
+    // The audio it was chosen for is gone: rather than play another language
+    if (chosen === null && backToPrevious()) return;
+    const mode = convertsTrack(delivery, chosen) ? 'audio-transcode' : delivery.mode;
+    if (mode === 'audio-transcode') audioPreparing.current = true;
+    settlePendingFailure(mode);
+  }, [avplay, backToPrevious, chosenTrackIn, deliveryUpdate, restartSession, settlePendingFailure]);
 
   /**
    * Whether the player switches to the track in place, the stream playing on (AVPlay's

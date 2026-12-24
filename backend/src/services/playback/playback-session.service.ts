@@ -133,6 +133,8 @@ const RISK_CONFIRM_MS = 10_000;
 const MIN_SUPPLY_SAMPLES = 10;
 /** The viewer moved this far from where they were expected: they seeked. */
 const SEEK_SECONDS = 30;
+/** What was checked for a viewer holds while they are this near to where they were. */
+const CHECK_DRIFT_SECONDS = 5;
 /** A backup's opening follows the viewer this often. */
 const HEDGE_REWARM_MS = 30_000;
 /** A standby is looked for once playback has gone well for this long, and again after a failure. */
@@ -424,6 +426,8 @@ interface LiveSession {
     sourceId?: number;
     target?: PlaybackTarget;
     range?: { firstPiece: number; lastPiece: number };
+    /** Where in the file `range` starts (0–1): it says nothing of the rest. */
+    fraction?: number;
     warmedAt?: number;
   };
   /**
@@ -601,7 +605,7 @@ export class PlaybackSessionService {
     }
   >();
   /** Until when a viewer is not moved again from a source to a direct link. */
-  private readonly movedToDirect = new Map<string, number>();
+  private readonly movedToDirect = new Map<string, { sourceId: number; until: number }>();
   private readonly liveSessions = new Map<string, LiveSession>();
   /**
    * The source each viewer's next episode is downloading on, by `userId` and playable key, so
@@ -946,6 +950,11 @@ export class PlaybackSessionService {
       ? undefined
       : this.prefetchedSource(userId, playable, avoidSourceIds, preferences.audioLanguage);
     const prefetched = prefetchedEntry?.sourceId;
+    // The links found to work for this viewer instead of sources that did not start
+    const provenLinks = avoidSourceIds.flatMap(id => {
+      const moved = this.movedToDirect.get(`${userId}:${id}`);
+      return moved && moved.until > Date.now() ? [moved.sourceId] : [];
+    });
     // `sourceId` pins a source validated as a stand-in, which the plain ranking may not pick.
     // An upgrade needs the viewer's setting, and a watch-once file is verified whole first
     const playFirstLink =
@@ -959,6 +968,9 @@ export class PlaybackSessionService {
     ) => {
       upgrade?.stop();
       upgrade = undefined;
+      const preferred = [...(prefetched !== undefined ? [prefetched] : []), ...provenLinks].filter(
+        id => !avoid.includes(id)
+      );
       const result = await this.preparation.prepare(playable, {
         through: options.deferDownload ? 'sources' : 'warm',
         ...(!sourceId && !options.deferDownload ? { selection: 'immediate' as const } : {}),
@@ -969,11 +981,11 @@ export class PlaybackSessionService {
         ...(resumeFraction ? { resumeFraction } : {}),
         ...(avoid.length ? { avoidSourceIds: avoid } : {}),
         ...(sourceId ? { sourceId } : playFirstLink ? { playFirstLink } : {}),
-        ...(prefetched !== undefined && !avoid.includes(prefetched)
-          ? {
-              preferSourceIds: [prefetched],
-              ...(prefetchedEntry?.audioLanguage ? { languagePrefetchSourceId: prefetched } : {}),
-            }
+        ...(preferred.length ? { preferSourceIds: preferred } : {}),
+        ...(prefetched !== undefined &&
+        !avoid.includes(prefetched) &&
+        prefetchedEntry?.audioLanguage
+          ? { languagePrefetchSourceId: prefetched }
           : {}),
         ...(acceptSource ? { acceptSource } : {}),
         preferences: { ...preferences, allowHevc, decodesHevc },
@@ -2141,19 +2153,35 @@ export class PlaybackSessionService {
             : {}),
         },
       });
-      this.startHedge(playbackId, live, reader.fraction);
+      this.startHedge(playbackId, live, fraction);
     } else if (starvesInSeconds <= LEAVE_WITHIN_SECONDS) void this.leaveEarly(playbackId, live);
-    else this.followWithHedge(live, reader.fraction, now);
+    else this.followWithHedge(live, fraction, now);
     return true;
+  }
+
+  /** Where the viewer is by now, in seconds. */
+  private secondsOf(live: LiveSession): number {
+    return live.playhead ? this.playheadOf(live) * live.playhead.durationSeconds : 0;
+  }
+
+  /** Whether the viewer is no longer where something was checked for them. */
+  private movedFrom(live: LiveSession, seconds: number): boolean {
+    return Math.abs(this.secondsOf(live) - seconds) > CHECK_DRIFT_SECONDS;
   }
 
   /** Move the viewer to their backup while there is still video to play, if it is ready. */
   private async leaveEarly(playbackId: string, live: LiveSession): Promise<void> {
     const { hedge } = live;
-    if (!hedge?.target || live.leaving) return;
+    if (!hedge?.target || live.leaving || !live.playhead) return;
     const { source, filePath } = hedge.target;
+    const from = this.secondsOf(live);
     live.leaving = true;
     try {
+      const warmedFor = (hedge.fraction ?? 0) * live.playhead.durationSeconds;
+      if (source.transport !== 'http' && Math.abs(from - warmedFor) > SEEK_SECONDS) {
+        await this.warmHedge(live, hedge, hedge.target, this.playheadOf(live));
+        hedge.warmedAt = Date.now();
+      }
       const ready =
         // A direct link starts at once
         source.transport === 'http' ||
@@ -2169,7 +2197,11 @@ export class PlaybackSessionService {
               .catch(() => null)
           )?.isComplete);
       if (!ready || this.liveSessions.get(playbackId) !== live || live.retiring) return;
+      // Its next check judges a viewer who paused, or went elsewhere meanwhile, anew
+      if (live.hedge !== hedge || !live.playhead.playing || this.movedFrom(live, from)) return;
       this.moveAway(playbackId, live, RUNNING_OUT, 'running_out');
+    } catch (error) {
+      logger.debug('PlaybackSessionService', 'Backup could not take over', error);
     } finally {
       live.leaving = false;
     }
@@ -2201,6 +2233,7 @@ export class PlaybackSessionService {
     hedge.sourceId = target.source.id;
     hedge.target = target;
     hedge.range = range;
+    hedge.fraction = readFraction;
     // Released while it was starting: drop the claim it just made.
     if (live.hedge !== hedge) this.releaseClaim(hedge);
   }
@@ -2321,12 +2354,20 @@ export class PlaybackSessionService {
     const { standby, playing } = live;
     if (!standby || !playing || standby.offeredAt) return;
     standby.offeredAt = now;
+    const from = this.secondsOf(live);
     void (async () => {
       const offer =
         (await this.standbySeconds(live, standby.target)) >= STANDBY_READY_SECONDS
           ? await this.nativeOffer(standby.target, standby.language, playing.preferences)
           : null;
       if (live.standby !== standby) return;
+      if (this.movedFrom(live, from)) {
+        // It was checked where they no longer are: fetched there first, then checked again
+        standby.offeredAt = undefined;
+        standby.warmedAt = 0;
+        this.followWithStandby(live, Date.now());
+        return;
+      }
       if (!offer || !this.isWatching(playbackId, live, standby.language))
         return this.releaseStandby(live);
       logger.info(
@@ -2436,7 +2477,7 @@ export class PlaybackSessionService {
   private async directInstead(playbackId: string, live: LiveSession): Promise<void> {
     const key = `${live.userId}:${live.sourceId}`;
     const now = Date.now();
-    for (const [moved, until] of this.movedToDirect)
+    for (const [moved, { until }] of this.movedToDirect)
       if (until <= now) this.movedToDirect.delete(moved);
     if (this.movedToDirect.has(key)) return;
     try {
@@ -2461,7 +2502,10 @@ export class PlaybackSessionService {
         live.started
       )
         return;
-      this.movedToDirect.set(key, now + STAND_IN_RETRY_MS);
+      this.movedToDirect.set(key, {
+        sourceId: direct.target.source.id,
+        until: now + STAND_IN_RETRY_MS,
+      });
       live.retiring = true;
       logger.info(
         'PlaybackSessionService',

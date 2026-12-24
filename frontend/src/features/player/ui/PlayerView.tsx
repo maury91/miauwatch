@@ -245,6 +245,8 @@ function PlayerScreen({
     restartSession: source.restartSession,
     pictureHeld: source.pictureHeld,
     settlePendingFailure: source.settlePendingFailure,
+    chosenTrackIn: source.chosenTrackIn,
+    backToPrevious: source.backToPrevious,
   });
   const { audioDelivery, audioPreparing, playsInAvplay } = audio;
   const progress = usePlaybackProgress({

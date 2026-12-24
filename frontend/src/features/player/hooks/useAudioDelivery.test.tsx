@@ -56,6 +56,8 @@ function renderAudio(session: PlaybackSource['session'], video: PlayerMedia, avp
     restartSession: vi.fn(),
     pictureHeld: false,
     settlePendingFailure: vi.fn(),
+    chosenTrackIn: vi.fn((_delivery: PlaybackDelivery): number | null | undefined => undefined),
+    backToPrevious: vi.fn(() => true),
   };
   return { ...renderHook(props => useAudioDelivery(props), { initialProps: options }), options };
 }
@@ -278,6 +280,38 @@ describe('useAudioDelivery', () => {
     act(() => rerender({ ...options, audioLanguage: 'it' }));
     // The server's default (English) is what plays, not the preference's own pick
     expect(enabled).toEqual([true, false]);
+  });
+
+  describe('when the source was chosen for a track its session did not list yet', () => {
+    const late = (chosen: number | null) => {
+      const video = document.createElement('video');
+      const unprobed = { ...sessionWith({}), delivery: undefined } as never;
+      const { result, rerender, options } = renderAudio(unprobed, video);
+      options.chosenTrackIn.mockReturnValue(chosen);
+      const session = sessionWith({});
+      rerender({
+        ...options,
+        session,
+        deliveryUpdate: { type: 'delivery', delivery: session!.delivery, streamUrl: '' } as never,
+      });
+      return { result, options };
+    };
+
+    it('plays that track, converted when it has to be, not the default', () => {
+      const { result, options } = late(2);
+      expect(result.current.audioTrackIndex).toBe(2);
+      expect(startAudioPlayback).toHaveBeenCalledWith(
+        expect.objectContaining({ audioTrackIndex: 2 })
+      );
+      expect(options.settlePendingFailure).toHaveBeenCalledWith('audio-transcode');
+      expect(options.backToPrevious).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the source before it when that audio is gone', () => {
+      const { options } = late(null);
+      expect(options.backToPrevious).toHaveBeenCalledTimes(1);
+      expect(options.settlePendingFailure).not.toHaveBeenCalled();
+    });
   });
 
   it('asks for a new session when the backend says to recreate it', () => {

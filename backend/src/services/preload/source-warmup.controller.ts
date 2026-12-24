@@ -66,13 +66,17 @@ export interface SourceWarmupDriver {
 
 const DEFAULT_TARGET_BYTES = 64 * 1024 * 1024;
 
+const fileKey = ({ source, filePath }: PlaybackTarget) => `${source.id}:${filePath}`;
+
 /**
  * Serializes only slot transitions. The torrent itself downloads outside the
  * mutex, so a slow peer cannot block a Watch request or a later replacement.
  */
 export class SourceWarmupController {
   private slot: WarmSlot | null = null;
-  private preparationAbort: AbortController | null = null;
+  private preparation: { abort: AbortController; key: string } | null = null;
+  /** Files being promoted, by how many viewers: their inspection is no longer the slot's to end. */
+  private readonly promoting = new Map<string, number>();
   private generation = 0;
   /** The latest `warm` call's claim; see `WarmSlot.claim`. */
   private claim = 0;
@@ -200,12 +204,13 @@ export class SourceWarmupController {
           options.startFraction ?? 0
         );
         // Metadata is available now. Share inspection with Watch without holding the slot lock.
-        this.preparationAbort = new AbortController();
+        const abort = new AbortController();
+        this.preparation = { abort, key: fileKey(target) };
         void this.prepareTarget?.(
           target,
           playableKey,
           options.subtitleLanguage,
-          this.preparationAbort.signal
+          abort.signal
         ).catch(error => {
           logger.debug('SourceWarmupController', 'Speculative playback inspection failed', error);
         });
@@ -276,24 +281,36 @@ export class SourceWarmupController {
     const adopt = () => {
       if (!inSlot()) return;
       // Watch adopts the in-flight probe; losing speculative focus must not cancel it.
-      this.preparationAbort = null;
+      this.preparation = null;
       this.cancelReadinessCheck();
       this.setSlot(null);
+    };
+    // From now on, and until the file is out of the slot: a warmup of it can fail meanwhile
+    const key = fileKey(target);
+    this.promoting.set(key, (this.promoting.get(key) ?? 0) + 1);
+    const settled = () => {
+      const others = (this.promoting.get(key) ?? 1) - 1;
+      if (others) this.promoting.set(key, others);
+      else this.promoting.delete(key);
     };
     // Only the slot's own file waits for its attachment. Any other file, one of the same title
     // included, has nothing to do with what is being warmed.
     if (!inSlot()) {
-      const promoted = await this.driver.promoteSource(target, ownerKey);
+      const promoted = await this.driver.promoteSource(target, ownerKey).catch(error => {
+        settled();
+        throw error;
+      });
       // A warmup of it may have been on its way to the slot: taken out once it is there, or the
       // next one would pause what the viewer plays. The viewer doesn't wait for that.
-      if (promoted) void this.withTransition(async () => adopt());
+      if (promoted) void this.withTransition(async () => adopt()).finally(settled);
+      else settled();
       return promoted;
     }
     return this.withTransition(async () => {
       const promoted = await this.driver.promoteSource(target, ownerKey);
       if (promoted) adopt();
       return promoted;
-    });
+    }).finally(settled);
   }
 
   close(): void {
@@ -399,8 +416,11 @@ export class SourceWarmupController {
   }
 
   private cancelPreparation(): void {
-    this.preparationAbort?.abort();
-    this.preparationAbort = null;
+    const { preparation } = this;
+    // Left to the viewer about to play the file, who shares it
+    if (!preparation || this.promoting.has(preparation.key)) return;
+    preparation.abort.abort();
+    this.preparation = null;
   }
 
   private cancelReadinessCheck(): void {

@@ -1,3 +1,5 @@
+import type { WarmupRangeProgress } from '@miauwatch/service-contracts';
+
 import type { ContentSource } from '@entities/content-source.entity';
 import type { PlaybackTarget } from '@services/playback/playback-target';
 
@@ -305,6 +307,39 @@ describe('SourceWarmupController', () => {
       await warming;
       controller.close();
     }
+  });
+
+  it("leaves a promoted file's inspection alone when its warmup fails meanwhile", async () => {
+    const { driver } = setupTest();
+    const progress = Promise.withResolvers<never>();
+    const read = jest.fn((): Promise<WarmupRangeProgress> => progress.promise);
+    driver.getRangeProgress = read;
+    const signals: AbortSignal[] = [];
+    const controller = new SourceWarmupController(
+      driver,
+      async (_target, _key, _language, signal) => {
+        signals.push(signal!);
+      }
+    );
+    read.mockResolvedValueOnce({
+      verifiedBytes: 0,
+      targetBytes: 1,
+      progress: 0,
+      isComplete: true,
+    });
+    await controller.warm(source(1), 'one', 'm:1');
+    let paused!: (value: boolean) => void;
+    driver.pauseSource.mockReturnValueOnce(new Promise(resolve => (paused = resolve)));
+    const warming = controller.warm(source(2), 'two', 'm:2');
+    await expect(controller.promote(source(2), 'viewer')).resolves.toBe(true);
+    paused(true);
+    progress.reject(new Error('engine restarted') as never);
+    await expect(warming).rejects.toThrow('engine restarted');
+    await new Promise(resolve => setImmediate(resolve));
+    // The viewer shares it by now
+    expect(signals[1]!.aborted).toBe(false);
+    expect(controller.getState()).toBeNull();
+    controller.close();
   });
 
   it('takes a source promoted before its warmup reached the slot out of it afterwards', async () => {

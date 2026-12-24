@@ -210,6 +210,45 @@ describe('raceSources', () => {
     expect(await result).toEqual({ standings: [], dropped: [1] });
   });
 
+  it('keeps the claim of the link another race of the start plays', async () => {
+    const swarms = [{ id: 1, length: 6_000 * MB, speed: 30 * MB }];
+    const { driver, claims } = driverOf(swarms);
+    const warm = driver.warmSource.getMockImplementation()!;
+    // Slow enough for both to claim the link before either plays it
+    driver.warmSource.mockImplementation(async (...args) => {
+      if (args[2] === 'm:1') await new Promise(resolve => setTimeout(resolve, 600));
+      return warm(...args);
+    });
+    const held = new Map<number, number>();
+    let playing: number | undefined;
+    const firstLink = {
+      playing: () => playing !== undefined,
+      hold: ({ id }: { id: number }) => void held.set(id, (held.get(id) ?? 0) + 1),
+      letGo: ({ id }: { id: number }) => {
+        held.set(id, held.get(id)! - 1);
+        return held.get(id) === 0;
+      },
+      play: ({ source }: { source: { id: number } }) => {
+        if (playing !== undefined) return false;
+        playing = source.id;
+        return true;
+      },
+      accepts: () => true,
+      worthwhile: () => false,
+      ownerKey: 'better-video:1',
+    };
+    const one = () => {
+      const queue: unknown[] = [{ id: 1, size: 6_000 * MB, transport: 'http' }];
+      return race(swarms, 1, { driver, firstLink, next: async () => queue.shift() }).result;
+    };
+    await Promise.all([one(), one()]);
+    expect(playing).toBe(1);
+    expect(
+      driver.warmSource.mock.calls.filter(([, , key]) => key === 'm:1').length
+    ).toBeGreaterThan(1);
+    expect([...claims]).toEqual(['1|m:1']);
+  });
+
   it('lets every source go when the start is cancelled', async () => {
     const cancel = new AbortController();
     const { result, claims } = race([{ id: 1, length: 6_000 * MB, speed: MB }], 5, {

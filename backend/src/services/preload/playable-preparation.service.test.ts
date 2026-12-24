@@ -1264,7 +1264,8 @@ describe('PlayablePreparationService', () => {
       speeds: Record<number, number>,
       raceSize = 5,
       /** Links their host refuses until they are renewed. */
-      refused: number[] = []
+      refused: number[] = [],
+      preferHttp = false
     ) => {
       const opened: number[] = [];
       const since = new Map<number, number>();
@@ -1288,6 +1289,7 @@ describe('PlayablePreparationService', () => {
           getSourcesForMovie: async () => sources,
           searchDirectLinks,
           fetchTorrentFiles,
+          preferHttp: () => preferHttp,
         } as never,
         targets: {
           forMovie: async (
@@ -1562,6 +1564,36 @@ describe('PlayablePreparationService', () => {
       });
     });
 
+    it('tries direct links first when they are preferred, and torrents when none works', async () => {
+      const sources = [torrent(1, 6_000 * MB), torrent(2, 6_000 * MB), link(3), link(4)];
+      const { opened, start } = setup(sources, { 1: 40 * MB, 2: 40 * MB }, 2, [], true);
+      expect([1, 2]).toContain((await start()).source?.id);
+      expect(opened.slice(0, 2).sort()).toEqual([3, 4]);
+    });
+
+    it.each([['immediate'], ['quality']])(
+      "puts the viewer's languages ahead of the picture (%s)",
+      async selection => {
+        const french = holding(1, 6_000 * MB, {
+          ...uhd,
+          transport: 'http',
+          languages: [Language.FRENCH],
+          audioLangProbed: ['fr'],
+        });
+        const english = holding(2, 6_000 * MB, {
+          quality: Quality.FHD,
+          transport: 'http',
+          languages: [Language.ENGLISH],
+        });
+        const { start } = setup([french, english], { 1: 40 * MB, 2: 40 * MB }, 1);
+        const { source } = await start({
+          selection,
+          preferences: { quality: 'auto', allowHevc: true, audioLanguages: ['en-US'] },
+        });
+        expect(source?.id).toBe(2);
+      }
+    );
+
     it('gives a start limited to direct links nothing when none of them opens', async () => {
       const { start } = setup([link(3)], {});
       expect(await start({ directOnly: true, resolveOnly: true })).toMatchObject({
@@ -1714,13 +1746,14 @@ describe('PlayablePreparationService', () => {
       warmup: warmup as never,
       targets: targets as never,
     });
-    const prepare = (signal?: AbortSignal, sourceId?: number) =>
+    const prepare = (signal?: AbortSignal, sourceId?: number, resolveOnly = false) =>
       service.prepare(
         { kind: 'movie', mediaId: 42 },
         {
           ...warmOptions(),
           signal,
           sourceId,
+          resolveOnly,
           preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'it' },
         }
       );
@@ -1811,6 +1844,8 @@ describe('PlayablePreparationService', () => {
   it('respects a manually selected source even with a different audio preference', async () => {
     const { warm, prepare, lookup } = audioRace();
     expect((await prepare(undefined, warm.id)).source).toBe(warm);
+    // Also when only its file is asked for, to play another release's audio with its picture
+    expect((await prepare(undefined, warm.id, true)).source).toBe(warm);
     expect(lookup).not.toHaveBeenCalled();
   });
 

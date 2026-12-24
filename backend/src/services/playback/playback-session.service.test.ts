@@ -1251,6 +1251,32 @@ describe('PlaybackSessionService', () => {
         expect(sourceHealth.markFailed).not.toHaveBeenCalled();
       });
 
+      it('has the session that follows try the link it found first', async () => {
+        const { service, start, tick, find, preparation } = setupDirect();
+        await start();
+        await tick(2_000);
+        find();
+        await tick(0);
+        const again = (avoidSourceIds: number[]) =>
+          service.create(
+            'user',
+            { kind: 'movie', mediaId: 1 },
+            { quality: 'auto', allowHevc: false },
+            { avoidSourceIds }
+          );
+        await again([1]);
+        expect(preparation.prepare).toHaveBeenLastCalledWith(
+          { kind: 'movie', mediaId: 1 },
+          expect.objectContaining({ preferSourceIds: [9] })
+        );
+        // Not once it failed too
+        await again([1, 9]);
+        expect(preparation.prepare).toHaveBeenLastCalledWith(
+          { kind: 'movie', mediaId: 1 },
+          expect.not.objectContaining({ preferSourceIds: expect.anything() })
+        );
+      });
+
       it('moves them even when the torrent has just sped up without delivering', async () => {
         const { start, tick, find, updates, health } = setupDirect();
         await start();
@@ -1586,6 +1612,38 @@ describe('PlaybackSessionService', () => {
         expect(updates).toHaveBeenCalledWith(expect.objectContaining({ type: 'recreate' }));
       });
 
+      it('does not move a viewer who seeked while their backup was checked', async () => {
+        const { state, downloads, updates, watch, report } = await setupSupply({
+          backup: { transport: 'torrent' },
+        });
+        await watch(30);
+        state.speed = 0;
+        state.buffered = 100;
+        await watch(70);
+        const checked = Promise.withResolvers<{ isComplete: boolean }>();
+        downloads.getRangeProgress.mockReturnValueOnce(checked.promise);
+        await watch(1);
+        state.position += 900;
+        report();
+        checked.resolve({ isComplete: true });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(updates).not.toHaveBeenCalled();
+      });
+
+      it("checks a backup's opening where the viewer is, not where it was fetched", async () => {
+        const { state, downloads, updates, watch } = await setupSupply({
+          backup: { transport: 'torrent' },
+        });
+        await watch(30);
+        state.speed = 0;
+        state.buffered = 100;
+        // Up to the last seconds, long after the viewer should have moved to it
+        await watch(97);
+        const fetched = () => downloads.warmSource.mock.calls.at(-1)![3] as number;
+        expect(Math.abs(fetched() * 3_600 - state.position)).toBeLessThanOrEqual(32);
+        expect(updates).not.toHaveBeenCalled();
+      });
+
       it.each([
         ['everything asked for is stored', { speed: 0, fetching: false }],
         ['the rest of the file is stored', { speed: 0, toEnd: true, buffered: 100 }],
@@ -1665,6 +1723,37 @@ describe('PlaybackSessionService', () => {
             },
           ],
         ]);
+      });
+
+      it('checks a standby again where the viewer went while it was checked', async () => {
+        const standby = movie({ id: 7, size: 3_600 * RATE });
+        const search = jest.fn(async (request: { standby?: boolean }) =>
+          request.standby
+            ? { target: standby, native: true, window: { startSeconds: 0, endSeconds: 900 } }
+            : null
+        );
+        const { state, downloads, updates, watch, report } = await setupSupply({ search });
+        await watch(90);
+        state.speed = 0;
+        state.buffered = 130;
+        const coverage = downloads.getTimeCoverage.getMockImplementation()!;
+        const held = Promise.withResolvers<void>();
+        downloads.getTimeCoverage.mockImplementation(async (...args) => {
+          const answer = await coverage(...args);
+          await held.promise;
+          return answer;
+        });
+        await watch(30);
+        expect(updates).not.toHaveBeenCalled();
+        state.position += 600;
+        report();
+        downloads.warmSource.mockClear();
+        held.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(updates).not.toHaveBeenCalled();
+        const [target, , , fraction] = downloads.warmSource.mock.calls[0]!;
+        expect(target).toEqual(standby);
+        expect(fraction).toBeCloseTo(state.position / 3_600, 2);
       });
 
       it('goes for the backup when the standby has nothing stored', async () => {

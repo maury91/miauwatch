@@ -119,6 +119,8 @@ export interface SourceUpgrade {
 /** What the races of one start share, to play the first link that works. */
 interface FirstLink {
   playing?: ContentSource;
+  /** How many of the races hold a source for the start: they do so under the same claim. */
+  held: Map<number, number>;
   /** The start went past its race without a winner: nothing is left to race behind a link. */
   raced?: boolean;
   found(result: PreparedPlayable): void;
@@ -355,7 +357,7 @@ export class PlayablePreparationService {
     const rest = new AbortController();
     const race = this.prepareFrom(playable, {
       ...options,
-      firstLink: { found: early.resolve },
+      firstLink: { found: early.resolve, held: new Map() },
       signal: options.signal ? AbortSignal.any([options.signal, rest.signal]) : rest.signal,
     });
     try {
@@ -377,7 +379,9 @@ export class PlayablePreparationService {
     const cancelled = { usual: new AbortController(), direct: new AbortController() };
     const early = Promise.withResolvers<PreparedPlayable>();
     const firstLink: FirstLink | undefined =
-      options.playFirstLink && this.raceDriver() ? { found: early.resolve } : undefined;
+      options.playFirstLink && this.raceDriver()
+        ? { found: early.resolve, held: new Map() }
+        : undefined;
     const signalOf = (controller: AbortController) =>
       options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
     const usual = this.prepareFrom(playable, {
@@ -1269,8 +1273,11 @@ export class PlayablePreparationService {
         bitrate?.runtimeSeconds,
         (bitrate?.fileLengthOf ?? bitrate?.sizeOf)?.(source)
       );
+    const language = byLanguage(options.preferences);
     const picture = byPicture(options.preferences);
-    return viable.sort((a, b) => Number(starved(a)) - Number(starved(b)) || picture(a, b))[0];
+    return viable.sort(
+      (a, b) => language(a, b) || Number(starved(a)) - Number(starved(b)) || picture(a, b)
+    )[0];
   }
 
   private async immediate(
@@ -1321,11 +1328,13 @@ export class PlayablePreparationService {
       const readiness = stored && file?.playable ? 0 : verified ? 1 : direct(source) ? 2 : 3;
       if (readiness < 3) ready.push({ source, file, readiness });
     }
+    const language = byLanguage(preferences);
     const picture = byPicture(preferences);
     const starved = ({ source, file }: (typeof ready)[number]) =>
       isStarved(source, runtimeSeconds, file?.length);
     ready.sort(
       (a, b) =>
+        language(a.source, b.source) ||
         a.readiness - b.readiness ||
         Number(starved(a)) - Number(starved(b)) ||
         picture(a.source, b.source)
@@ -1440,10 +1449,12 @@ export class PlayablePreparationService {
         // A torrent nobody seeds never arrives
         (isHttpSource(source) || source.broadcasters !== 0)
     );
-    const http = this.sourceService.preferHttp?.() ? field.filter(isHttpSource) : [];
     // Stable: the ranking decides among those equally quick to open
-    const ordered = (http.length ? http : field).sort((a, b) => first(b) - first(a));
-    return alternate(ordered);
+    field.sort((a, b) => first(b) - first(a));
+    if (!this.sourceService.preferHttp?.()) return alternate(field);
+    // Torrents stay in for when no link works
+    const leads = (source: ContentSource) => Number(isHttpSource(source) && !last(source));
+    return field.sort((a, b) => leads(b) - leads(a));
   }
 
   /**
@@ -1584,6 +1595,14 @@ export class PlayablePreparationService {
           ? {
               firstLink: {
                 playing: () => !!firstLink.playing,
+                hold: ({ id }) => {
+                  firstLink.held.set(id, (firstLink.held.get(id) ?? 0) + 1);
+                },
+                letGo: ({ id }) => {
+                  const others = (firstLink.held.get(id) ?? 1) - 1;
+                  firstLink.held.set(id, others);
+                  return others === 0;
+                },
                 play: target => {
                   if (firstLink.playing) return false;
                   firstLink.playing = target.source;
@@ -2265,6 +2284,13 @@ const asksFor = ({ quality }: PlaybackPreferences, source: ContentSource): boole
 const byPicture = (preferences: PlaybackPreferences) => (a: ContentSource, b: ContentSource) =>
   Number(asksFor(preferences, b)) - Number(asksFor(preferences, a)) ||
   qualityRank(b) - qualityRank(a);
+
+/** Orders sources by language: those made for another one's market than the viewer's last. */
+const byLanguage = (preferences: PlaybackPreferences) => {
+  const other = (source: ContentSource) =>
+    Number(madeForOtherLanguage(source, viewerLanguages(preferences)));
+  return (a: ContentSource, b: ContentSource) => other(a) - other(b);
+};
 
 const playedFile = (file?: { path: string; length: number }): PlayedFile | null =>
   file ? { path: file.path, length: file.length } : null;
