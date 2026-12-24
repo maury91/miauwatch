@@ -26,6 +26,7 @@ import {
   decodeStatic,
   isApiDefinition,
   parseCatalogDocument,
+  repositoryType,
 } from './catalog';
 import { manifestEntrySchema } from './manifest';
 import { definitionOf } from './repository.service';
@@ -411,14 +412,17 @@ export class CatalogService {
   }
 
   /** One reference's refresh, serialized per reference. Failures keep the last snapshot. */
-  private refreshReference(reference: ReferenceRow, signal: AbortSignal): Promise<void> {
-    const key = `${reference.catalog_id}|${reference.id}`;
+  private refreshReference(queued: ReferenceRow, signal: AbortSignal): Promise<void> {
+    const key = `${queued.catalog_id}|${queued.id}`;
     const previous = this.chains.get(key) ?? Promise.resolve();
     const run = previous
       .catch(() => undefined)
       .then(async () => {
+        // The refresh before this one may have changed its type
+        const reference = this.referenceRows(queued.catalog_id).find(row => row.id === queued.id);
+        if (!reference) return;
         try {
-          const entries = await this.resolveEntries(reference, signal);
+          const { type, entries } = await this.resolveEntries(reference, signal);
           const fetchedAt = this.now();
           this.store.db.transaction(() => {
             // The catalog may have been removed, or this reference replaced, while it was fetched.
@@ -442,16 +446,16 @@ export class CatalogService {
                 reference.catalog_id,
                 reference.id,
                 entry.upstreamId,
-                reference.type,
+                type,
                 entry.name,
                 JSON.stringify(entry.payload),
                 fetchedAt
               );
             this.store.db
               .query(
-                'UPDATE catalog_references SET last_fetched_at=?,last_error=? WHERE catalog_id=? AND id=?'
+                'UPDATE catalog_references SET type=?,last_fetched_at=?,last_error=? WHERE catalog_id=? AND id=?'
               )
-              .run(fetchedAt, null, reference.catalog_id, reference.id);
+              .run(type, fetchedAt, null, reference.catalog_id, reference.id);
           })();
         } catch (error) {
           signal.throwIfAborted();
@@ -478,7 +482,10 @@ export class CatalogService {
   private async resolveEntries(
     reference: ReferenceRow,
     signal: AbortSignal
-  ): Promise<{ upstreamId: string; name: string; payload: unknown }[]> {
+  ): Promise<{
+    type: CatalogType;
+    entries: { upstreamId: string; name: string; payload: unknown }[];
+  }> {
     // A Cardigann folder (GitHub tree or index folder) lists definitions through the definition
     // store, which owns YAML caching and Git change detection; its URL is not a JSON document.
     if (reference.type === 'cardigann' && reference.url) {
@@ -488,32 +495,40 @@ export class CatalogService {
         (source.kind === 'github' || !/\.(json|yml|yaml)$/i.test(new URL(reference.url).pathname));
       if (source && folderish) {
         const listing = await this.deps.definitions.list(source, signal, { blockInternal: true });
-        return listing.entries.map(entry => ({
-          upstreamId: entry.id,
-          name: entry.id,
-          payload: {
-            id: entry.id,
-            source: source.key,
-            slug: source.slug,
-            folderUrl: reference.url,
-            sha: entry.sha,
-          },
-        }));
+        return {
+          type: reference.type,
+          entries: listing.entries.map(entry => ({
+            upstreamId: entry.id,
+            name: entry.id,
+            payload: {
+              id: entry.id,
+              source: source.key,
+              slug: source.slug,
+              folderUrl: reference.url,
+              sha: entry.sha,
+            },
+          })),
+        };
       }
     }
     const definition = reference.definition === null ? undefined : JSON.parse(reference.definition);
     const document =
       reference.url !== null ? await this.fetchJson(signal)(reference.url) : definition;
+    const fromRepository = !!this.catalogRow(reference.catalog_id)?.repository_url;
+    const type = fromRepository ? repositoryType(document) : reference.type;
     const decoded: CatalogEntry[] = isApiDefinition(document)
-      ? await decodeApi(reference.type, document, this.fetchJson(signal))
-      : decodeStatic(reference.type, document, undefined, {
+      ? await decodeApi(type, document, this.fetchJson(signal))
+      : decodeStatic(type, document, undefined, {
           documentUrl: reference.url ?? undefined,
-          legacySource: !!this.catalogRow(reference.catalog_id)?.repository_url,
+          legacySource: fromRepository,
         });
-    return decoded.map(entry => {
-      const identified = identity(entry);
-      return { upstreamId: identified.id, name: identified.name, payload: entry };
-    });
+    return {
+      type,
+      entries: decoded.map(entry => {
+        const identified = identity(entry);
+        return { upstreamId: identified.id, name: identified.name, payload: entry };
+      }),
+    };
   }
 
   async refresh(id: string, signal: AbortSignal): Promise<CatalogView> {
@@ -661,9 +676,12 @@ export class CatalogService {
       )
         continue;
       try {
+        const idOf = (type: CatalogType) =>
+          `cat:${this.documentHash({ type, url: repository.url }).slice(0, 12)}`;
+        // The same catalog was added manually
+        if (this.catalogRow(idOf('miauwatch')) || this.catalogRow(idOf('nuvio'))) continue;
+        // Only the document tells a Nuvio repository apart: reading it sets the reference's type
         const document = { type: 'miauwatch', url: repository.url };
-        const id = `cat:${this.documentHash(document).slice(0, 12)}`;
-        if (this.catalogRow(id)) continue; // the same catalog was added manually
         const references = this.parseReferences(document);
         await this.createCatalog(
           repository.name ?? repository.url,
@@ -757,7 +775,7 @@ export class CatalogService {
     // Providers installed another way show as installed by their well-known id; whatever
     // installed them also updates them.
     const candidateId =
-      row.type === 'miauwatch'
+      row.type === 'miauwatch' || row.type === 'nuvio'
         ? row.upstream_id
         : row.type === 'cardigann'
           ? `${typeof payload.slug === 'string' && payload.slug ? payload.slug : 'catalog'}-${row.upstream_id}`
@@ -926,7 +944,7 @@ export class CatalogService {
     signal: AbortSignal
   ): Promise<void> {
     if (!isRemote(reference)) return; // inline entries are the source of truth
-    const fresh = (await this.resolveEntries(reference, signal)).find(
+    const fresh = (await this.resolveEntries(reference, signal)).entries.find(
       entry => entry.upstreamId === row.upstream_id
     );
     if (!fresh || this.canonical(fresh.payload) !== this.canonical(JSON.parse(row.payload)))

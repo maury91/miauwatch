@@ -1,7 +1,7 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
 import type { PlaybackDelivery } from '@miauwatch/backend';
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { startAudioPlayback } = vi.hoisted(() => ({ startAudioPlayback: vi.fn() }));
 vi.mock('@features/player/lib/audio-playback', () => ({ startAudioPlayback }));
@@ -311,6 +311,48 @@ describe('useAudioDelivery', () => {
       const { options } = late(null);
       expect(options.backToPrevious).toHaveBeenCalledTimes(1);
       expect(options.settlePendingFailure).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a late delivery names a chosen track that could play as it is', () => {
+    const playable = tracks.map(track => ({ ...track, canPlayDirect: true }));
+    // The test DOM's elements list audio tracks, as Safari's do; Chrome's have no such property
+    const list = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'audioTracks')!;
+    afterEach(() => {
+      Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', list);
+    });
+    const lateAt60 = (listsTracks: boolean) => {
+      if (!listsTracks) Reflect.deleteProperty(HTMLMediaElement.prototype, 'audioTracks');
+      const video = document.createElement('video');
+      expect('audioTracks' in video).toBe(listsTracks);
+      for (const [key, value] of Object.entries({ currentTime: 60, paused: false }))
+        Object.defineProperty(video, key, { configurable: true, value });
+      const pending = { ...sessionWith({}), playbackId: 'a', delivery: undefined } as never;
+      const { result, rerender, options } = renderAudio(pending, video);
+      options.chosenTrackIn.mockReturnValue(2);
+      const { delivery } = sessionWith({ audioTracks: playable })!;
+      rerender({
+        ...options,
+        session: { ...sessionWith({}), playbackId: 'a', delivery } as never,
+        deliveryUpdate: { type: 'delivery', delivery, streamUrl: '' } as never,
+      });
+      return { result, options };
+    };
+
+    it('converts it from where playback got to when the player cannot switch tracks', () => {
+      const { options } = lateAt60(false);
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback).toHaveBeenCalledWith(
+        expect.objectContaining({ audioTrackIndex: 2, startSeconds: 60, autoplay: true })
+      );
+      expect(options.settlePendingFailure).toHaveBeenCalledWith('audio-transcode');
+    });
+
+    it('stays on the direct stream when the player switches tracks itself', () => {
+      const { result, options } = lateAt60(true);
+      expect(result.current.audioDelivery).toBeUndefined();
+      expect(startAudioPlayback).not.toHaveBeenCalled();
+      expect(options.settlePendingFailure).toHaveBeenCalledWith('direct');
     });
   });
 

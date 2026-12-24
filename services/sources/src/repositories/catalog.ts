@@ -174,10 +174,17 @@ const nuvioItemSchema = z.strictObject({
   filename: z.string().trim().min(1).max(500),
   supportedTypes: z.array(z.string()),
 });
-const nuvioStaticSchema = z.strictObject({
+/** Published manifests describe their scrapers with more fields than are read: those are dropped. */
+const nuvioStaticSchema = z.object({
   version: z.string().min(1).max(50).optional(),
-  scrapers: z.array(nuvioItemSchema.partial({ version: true })),
+  scrapers: z.array(nuvioItemSchema.partial({ version: true }).strip()),
 });
+
+/** The format of a repository's document, which a repository added before catalogs never named. */
+export const repositoryType = (document: unknown): CatalogType =>
+  document !== null && typeof document === 'object' && 'scrapers' in document
+    ? 'nuvio'
+    : 'miauwatch';
 
 const ALLOWED_FIELDS: Record<CatalogType, readonly string[]> = {
   cardigann: ['id', 'yaml'],

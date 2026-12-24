@@ -335,6 +335,75 @@ it('keeps a migrated repository refreshable, with legacy indexers that name no s
   expect((await entry('example-http')).version).toBe('2');
 });
 
+const NUVIO_URL = 'https://repo.example/manifest.json';
+const NUVIO_MANIFEST = {
+  name: 'Example',
+  version: '2',
+  description: 'Example scrapers',
+  scrapers: [
+    { id: 'scraper-a', name: 'A', filename: 'a.js', supportedTypes: ['movie'], enabled: true },
+    { id: 'scraper-b', name: 'B', filename: 'b.js', supportedTypes: ['tv'] },
+  ],
+};
+
+it('migrates a Nuvio repository as one, showing what it already installed', async () => {
+  const { store, catalogs, signal, entry } = setup(() => NUVIO_MANIFEST);
+  store.insertRepository('repo:abc', NUVIO_URL, 'repo.example');
+  store.insertProvider({
+    id: 'scraper-a',
+    kind: 'script',
+    repositoryId: 'repo:abc',
+    name: 'A',
+    version: '2',
+    definition: { script: { url: 'https://repo.example/a.js', types: ['movie'] } },
+    enabled: true,
+    priority: 100,
+  });
+  const before = store.providers();
+  expect(await catalogs.migrateRepositories(signal)).toBe(1);
+  const [migrated] = catalogs.list();
+  expect(migrated.entryCounts).toEqual({ nuvio: 2 });
+  expect(migrated.references[0]).toMatchObject({ type: 'nuvio', lastError: null });
+  expect((await entry('scraper-a')).installed).toBe(true);
+  expect((await entry('scraper-b')).installed).toBe(false);
+  expect(store.providers()).toEqual(before);
+});
+
+it('repairs a Nuvio repository that was migrated as another format', async () => {
+  let online = false;
+  const { store, catalogs, signal } = setup(() =>
+    online ? NUVIO_MANIFEST : new Error('unreachable')
+  );
+  store.insertRepository('repo:abc', NUVIO_URL, 'repo.example');
+  await catalogs.migrateRepositories(signal);
+  expect(catalogs.list()[0].references[0]).toMatchObject({ type: 'miauwatch', entryCount: 0 });
+  online = true;
+  await catalogs.refreshStale(signal);
+  const [repaired] = catalogs.list();
+  expect(repaired.references[0]).toMatchObject({ type: 'nuvio', lastError: null, entryCount: 2 });
+});
+
+it('keeps the newer entries of a refresh queued behind the one that finds the format', async () => {
+  let version = 0;
+  const { store, catalogs, signal, entry } = setup(() =>
+    version ? { ...NUVIO_MANIFEST, version: String(version++) } : new Error('unreachable')
+  );
+  store.insertRepository('repo:abc', NUVIO_URL, 'repo.example');
+  await catalogs.migrateRepositories(signal);
+  const [{ id }] = catalogs.list();
+  version = 1;
+  await Promise.all([catalogs.refresh(id, signal), catalogs.refresh(id, signal)]);
+  expect((await entry('scraper-a')).version).toBe('2');
+});
+
+it('does not migrate a Nuvio repository already added as a catalog', async () => {
+  const { store, catalogs, signal } = setup(() => NUVIO_MANIFEST);
+  store.insertRepository('repo:abc', NUVIO_URL, 'repo.example');
+  await catalogs.add({ document: { type: 'nuvio', url: NUVIO_URL } }, signal);
+  expect(await catalogs.migrateRepositories(signal)).toBe(0);
+  expect(catalogs.list()).toHaveLength(1);
+});
+
 it('lists HTTP providers as unavailable and refuses to install them', async () => {
   const { catalogs, signal, entry, install } = setup(() => ({}));
   await catalogs.add(

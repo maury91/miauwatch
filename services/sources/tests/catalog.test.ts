@@ -222,6 +222,40 @@ it('keeps the Nuvio version fallback for static manifests but requires it from t
   ).rejects.toThrow('page 1: item 0: version');
 });
 
+it('reads a published Nuvio manifest, leaving out the fields it has no use for', () => {
+  const entries = decodeStatic('nuvio', {
+    name: 'Example',
+    version: '1.5.21',
+    description: 'Example scrapers',
+    author: 'Example',
+    scrapers: [
+      {
+        id: 'example-one',
+        name: 'One',
+        description: 'The first',
+        version: '1.4.7',
+        author: 'Example',
+        resources: ['stream'],
+        supportedTypes: ['movie', 'tv'],
+        filename: 'providers/one.js',
+        enabled: true,
+        contentLanguage: ['it'],
+        formats: ['m3u8'],
+      },
+    ],
+  });
+  expect(entries).toEqual([
+    {
+      catalogType: 'nuvio',
+      id: 'example-one',
+      name: 'One',
+      version: '1.4.7',
+      filename: 'providers/one.js',
+      supportedTypes: ['movie', 'tv'],
+    },
+  ]);
+});
+
 it('fails a refresh on missing fields, nulls, duplicate ids, repeated cursors and disallowed mapping destinations', async () => {
   const stremioDefinition = (mapping: Record<string, string>) => ({
     version: 1,

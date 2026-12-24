@@ -40,16 +40,33 @@ interface AudioDeliveryOptions {
   backToPrevious: () => boolean;
 }
 
-/** Whether a track of a file has to be converted, though its default one plays as it is. */
-function convertsTrack(delivery: PlaybackDelivery | undefined, index: number | null | undefined) {
+/**
+ * Whether a track of a file has to be converted, though its default one plays as it is: one the
+ * player can't decode, or can't switch to because it has no track list (`nativeTracks`).
+ */
+function convertsTrack(
+  delivery: PlaybackDelivery | undefined,
+  index: number | null | undefined,
+  nativeTracks: boolean
+) {
   const track = delivery?.audioTracks?.find(item => item.index === index);
   return (
     !!track &&
     delivery?.mode !== 'audio-transcode' &&
-    track.canPlayDirect === false &&
+    (track.canPlayDirect === false ||
+      (!nativeTracks &&
+        delivery?.mode === 'direct' &&
+        track.index !== delivery.defaultAudioTrackIndex)) &&
     !!track.mimeType
   );
 }
+
+/**
+ * Whether the player switches the file's tracks itself: AVPlay, or a browser with AudioTrackList.
+ * On a TV the element may be the converted audio's <video> meanwhile, which AVPlay takes over from.
+ */
+const hasNativeTracks = (avplay: boolean, media: PlayerMedia | null) =>
+  avplay || (!!media && 'audioTracks' in media);
 
 /**
  * Whether the player plays, or will by itself once it has data: one that hasn't started yet
@@ -116,10 +133,11 @@ export function useAudioDelivery({
     if (deliveryUpdate?.type === 'delivery') {
       const { delivery } = deliveryUpdate;
       const chosen = chosenTrackIn(delivery);
-      const converts = convertsTrack(delivery, chosen);
-      setAudioTrackIndex(chosen ?? delivery.defaultAudioTrackIndex);
-      if (converts) setAudioRemux(true);
       const media = videoRef.current;
+      const converts = convertsTrack(delivery, chosen, hasNativeTracks(avplay, media));
+      setAudioTrackIndex(chosen ?? delivery.defaultAudioTrackIndex);
+      // One only out of the player's reach is converted by `needsSelectedTrack`, for as long as it is
+      if (convertsTrack(delivery, chosen, true)) setAudioRemux(true);
       if (
         (delivery.mode === 'audio-transcode' || converts) &&
         media &&
@@ -136,9 +154,7 @@ export function useAudioDelivery({
   const selectedAudio = session?.delivery?.audioTracks?.find(
     track => track.index === audioTrackIndex
   );
-  // AVPlay switches the file's tracks itself, as does a browser with AudioTrackList; on a TV the
-  // element may be the converted audio's <video> meanwhile, which AVPlay takes over from.
-  const nativeTracks = avplay || (!!videoRef.current && 'audioTracks' in videoRef.current);
+  const nativeTracks = hasNativeTracks(avplay, videoRef.current);
   const needsSelectedTrack =
     session?.delivery?.mode === 'direct' &&
     audioTrackIndex !== session.delivery.defaultAudioTrackIndex &&
@@ -188,7 +204,7 @@ export function useAudioDelivery({
     (created: CreatePlaybackSessionResponse, chosenTrack?: number) => {
       const delivery = created.delivery;
       const chosen = delivery?.audioTracks?.find(track => track.index === chosenTrack);
-      const converts = convertsTrack(delivery, chosenTrack);
+      const converts = convertsTrack(delivery, chosenTrack, true);
       setAudioSeek({ position: 0, autoplay: true, revision: 0 });
       setPendingPosition(undefined);
       setAudioRemux(converts);
@@ -355,10 +371,19 @@ export function useAudioDelivery({
     const chosen = chosenTrackIn(delivery);
     // The audio it was chosen for is gone: rather than play another language
     if (chosen === null && backToPrevious()) return;
-    const mode = convertsTrack(delivery, chosen) ? 'audio-transcode' : delivery.mode;
+    const nativeTracks = hasNativeTracks(avplay, videoRef.current);
+    const mode = convertsTrack(delivery, chosen, nativeTracks) ? 'audio-transcode' : delivery.mode;
     if (mode === 'audio-transcode') audioPreparing.current = true;
     settlePendingFailure(mode);
-  }, [avplay, backToPrevious, chosenTrackIn, deliveryUpdate, restartSession, settlePendingFailure]);
+  }, [
+    avplay,
+    backToPrevious,
+    chosenTrackIn,
+    deliveryUpdate,
+    restartSession,
+    settlePendingFailure,
+    videoRef,
+  ]);
 
   /**
    * Whether the player switches to the track in place, the stream playing on (AVPlay's
