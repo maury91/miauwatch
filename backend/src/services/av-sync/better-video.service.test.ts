@@ -196,6 +196,28 @@ describe('BetterVideoService', () => {
     expect(held).toBeLessThan(needed + HANDOFF_SECONDS + 40);
   });
 
+  it.each([
+    ['one peer sends all of it', FAST, FRAGILE_AHEAD_SECONDS],
+    ['it has other peers', FAST / 4, AHEAD_SECONDS],
+  ])('judges a source done before its speed is sampled when %s', async (_when, peer, needed) => {
+    let held = 0;
+    const { service, request, mediaLoad } = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: FAST },
+      fastest: { 2: peer },
+      coverage: (_id, start, seconds) => covers(start, (held += 40), seconds),
+    });
+    // All that was asked for is there at the first look
+    mediaLoad.getRangeProgress
+      .mockResolvedValueOnce({ isComplete: false, verifiedBytes: 0 })
+      .mockResolvedValueOnce({ isComplete: true, verifiedBytes: 64_000_000 });
+    expect((await service.search(request()))?.target.source.id).toBe(2);
+    expect(mediaLoad.getRangeProgress).toHaveBeenCalledTimes(2);
+    expect(held).toBeGreaterThanOrEqual(needed + HANDOFF_SECONDS);
+    expect(held).toBeLessThan(needed + HANDOFF_SECONDS + 40);
+  });
+
   it('checks a recovered source alone, though it was avoided', async () => {
     const { service, request, prepare } = setup({
       candidates: [source(2, '4K'), source(3, '4K')],

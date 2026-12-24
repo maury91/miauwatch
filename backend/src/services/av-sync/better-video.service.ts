@@ -581,10 +581,16 @@ export class BetterVideoService {
     };
     /** Its speed at each sample without the fastest peer, while it had something to fetch. */
     const withoutFastest: number[] = [];
-    const fastEnough = (): StreamVerdict =>
-      withoutFastest.length && duration && length && average(withoutFastest) < length / duration
-        ? 'fragile'
-        : 'steady';
+    /** Its fastest peer's part (0–1) of the speed at every sample that tells, early ones included. */
+    const fastestShares: number[] = [];
+    /** `speed`: what it downloaded at, for a source that finished before it could be sampled. */
+    const fastEnough = (speed: number): StreamVerdict => {
+      if (!duration || !length || !fastestShares.length) return 'steady';
+      const rest = withoutFastest.length
+        ? average(withoutFastest)
+        : speed * (1 - average(fastestShares));
+      return rest < length / duration ? 'fragile' : 'steady';
+    };
     let window = await claimMissing();
     if (!window) return 'steady';
     let watchedMs = 0;
@@ -607,6 +613,11 @@ export class BetterVideoService {
       watchedMs += elapsed;
       if (!health) continue;
       length = health.fileLength ?? length;
+      // At no speed at all nothing shows that it has other peers
+      if (health.fastestPeerSpeed !== undefined && (health.downloadSpeed || progress?.isComplete))
+        fastestShares.push(
+          health.downloadSpeed ? Math.min(1, health.fastestPeerSpeed / health.downloadSpeed) : 1
+        );
       if (watchedMs >= SPEED_SETTLE_MS) {
         speeds.push(health.downloadSpeed);
         if (health.fastestPeerSpeed !== undefined && !progress?.isComplete)
@@ -617,16 +628,20 @@ export class BetterVideoService {
       fetched += progress.verifiedBytes - window.before;
       const needed = (length / duration) * STREAM_FACTOR;
       if (fetched >= (needed * SPEED_WATCH_MS) / 1000)
-        return fetched / (watchedMs / 1000) >= needed ? fastEnough() : 'slow';
+        return fetched / (watchedMs / 1000) >= needed
+          ? fastEnough(fetched / (watchedMs / 1000))
+          : 'slow';
       from += bytes / length;
-      if (from >= 1) return fastEnough();
+      // The rest of the file is here: it needs no peer any more
+      if (from >= 1) return 'steady';
       window = await claimMissing();
-      if (!window) return fastEnough();
+      if (!window) return 'steady';
     }
     // Held back all along: what little it downloaded in between is no proof
     if (!wanted() || pausedMs >= PAUSED_LIMIT_MS || speeds.length < 2) return 'slow';
     if (!duration || !length) return 'slow';
-    return average(speeds) >= (length / duration) * STREAM_FACTOR ? fastEnough() : 'slow';
+    const speed = average(speeds);
+    return speed >= (length / duration) * STREAM_FACTOR ? fastEnough(speed) : 'slow';
   }
 
   /**

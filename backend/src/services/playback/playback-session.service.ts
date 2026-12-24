@@ -2300,16 +2300,20 @@ export class PlaybackSessionService {
       .catch(error => logger.warn('PlaybackSessionService', 'No standby could be found', error));
   }
 
-  /** Seconds of the standby stored past the viewer. */
-  private async standbySeconds(live: LiveSession, target: PlaybackTarget): Promise<number> {
-    const { playhead } = live;
-    if (!playhead) return 0;
-    const seconds = this.playheadOf(live) * playhead.durationSeconds;
+  /** What the standby has stored from the viewer on; null when too little to take over. */
+  private async standbyWindow(
+    live: LiveSession,
+    target: PlaybackTarget
+  ): Promise<{ startSeconds: number; endSeconds: number } | null> {
+    if (!live.playhead) return null;
+    const seconds = this.secondsOf(live);
     const coverage = await this.downloads
       ?.getTimeCoverage?.(target.source.id, target.filePath, { seconds }, STANDBY_READY_SECONDS)
       .catch(() => null);
-    if (coverage?.covered) return STANDBY_READY_SECONDS;
-    return Math.max(0, (coverage?.verifiedThroughSeconds ?? 0) - seconds);
+    if (!coverage) return null;
+    const through = coverage.verifiedThroughSeconds ?? 0;
+    if (!coverage.covered && through - seconds < STANDBY_READY_SECONDS) return null;
+    return { startSeconds: seconds, endSeconds: through };
   }
 
   /** Claim the standby's next stretch; with `judge`, let go of one that can't keep it filled. */
@@ -2321,7 +2325,7 @@ export class PlaybackSessionService {
     const { source, filePath } = standby.target;
     void (async () => {
       if (judge && !first) {
-        const enough = (await this.standbySeconds(live, standby.target)) >= STANDBY_READY_SECONDS;
+        const enough = await this.standbyWindow(live, standby.target);
         standby.misses = enough ? 0 : standby.misses + 1;
         if (standby.misses >= STANDBY_MISSES) {
           logger.info(
@@ -2356,10 +2360,9 @@ export class PlaybackSessionService {
     standby.offeredAt = now;
     const from = this.secondsOf(live);
     void (async () => {
+      const window = await this.standbyWindow(live, standby.target);
       const offer =
-        (await this.standbySeconds(live, standby.target)) >= STANDBY_READY_SECONDS
-          ? await this.nativeOffer(standby.target, standby.language, playing.preferences)
-          : null;
+        window && (await this.nativeOffer(standby.target, standby.language, playing.preferences));
       if (live.standby !== standby) return;
       if (this.movedFrom(live, from)) {
         // It was checked where they no longer are: fetched there first, then checked again
@@ -2380,7 +2383,7 @@ export class PlaybackSessionService {
         sourceId: live.sourceId,
         data: { to: offer.sourceId },
       });
-      this.offerSource(playbackId, live, { ...offer, standby: true });
+      this.offerSource(playbackId, live, { ...offer, window, standby: true });
     })().catch(error => {
       logger.warn('PlaybackSessionService', 'Standby could not take over', error);
       if (live.standby === standby) this.releaseStandby(live);
@@ -2480,6 +2483,8 @@ export class PlaybackSessionService {
     for (const [moved, { until }] of this.movedToDirect)
       if (until <= now) this.movedToDirect.delete(moved);
     if (this.movedToDirect.has(key)) return;
+    // Its own: others prepare the title too, under a claim they share
+    const ownerKey = `direct:${playbackId}`;
     try {
       const direct = await withJourney(live.journey, () =>
         this.preparation.prepare(live.playable, {
@@ -2491,17 +2496,21 @@ export class PlaybackSessionService {
           avoidSourceIds: [live.sourceId],
           preferences: live.preferences,
           workClass: 'interactive',
+          ownerKey,
         })
       );
+      if (!direct.target) return;
       if (
-        !direct.target ||
         this.liveSessions.get(playbackId) !== live ||
         live.retiring ||
         live.networkDown ||
         // A torrent that has just sped up still has a piece to finish; the link plays at once
         live.started
-      )
+      ) {
+        this.releaseClaim({ ownerKey, sourceId: direct.target.source.id });
         return;
+      }
+      // Kept as a backup's is: the new session most likely starts on it
       this.movedToDirect.set(key, {
         sourceId: direct.target.source.id,
         until: now + STAND_IN_RETRY_MS,

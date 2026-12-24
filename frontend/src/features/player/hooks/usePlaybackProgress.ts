@@ -45,6 +45,14 @@ export function useResumePoint(playable: PlayableRef) {
    * positions are saved in its own time, which the timeline read backwards turns into the other's.
    */
   const wayBack = useRef<(SourceSwitch & { fromDuration: number }) | null>(null);
+  /** The title both are about: another one can come in the same source (a season pack). */
+  const switchesOf = useRef('');
+  const playableKey = JSON.stringify(playable);
+  if (switchesOf.current !== playableKey) {
+    switchesOf.current = playableKey;
+    switching.current = null;
+    wayBack.current = null;
+  }
   /** Where the source being opened plays what the held playback plays at `seconds`. */
   const heldPosition = useCallback(
     (seconds: number) => switchedPosition(switching.current?.timeline, seconds),

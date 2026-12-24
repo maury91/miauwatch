@@ -15,6 +15,8 @@ export const RECOVERY_TOTAL_MS = 20 * 60_000;
 /** A viewer without a playback for this long is gone. */
 const VIEWER_GONE_MS = 2 * 60_000;
 const CHECK_MS = 5_000;
+/** media-load starts a warmup this much before the point asked for (its `RESUME_LEAD_BYTES`). */
+export const WARMUP_LEAD_BYTES = 16 * 1024 * 1024;
 /** Claims expire on their own; this renews them well before. */
 const RENEW_MS = 5 * 60_000;
 /** A recovered source is kept this long, for the search that checks it to claim what it needs. */
@@ -161,12 +163,16 @@ export class SourceRecovery {
       .catch(() => null);
     const length = health?.fileLength ?? target.source.size;
     if (!length) return this.drop(item, null);
+    const rate = length / durationSeconds;
+    // Asked for that much later, so the claim is the stretch itself; what doesn't fit before the
+    // end of the file makes it longer instead
+    const from = startSeconds * rate + WARMUP_LEAD_BYTES;
     const range = await this.mediaLoad
       .warmSource(
         target,
-        Math.ceil((length / durationSeconds) * RECOVERY_WINDOW_SECONDS),
+        Math.ceil(rate * RECOVERY_WINDOW_SECONDS + Math.max(0, from - length)),
         ownerKey,
-        startSeconds / durationSeconds
+        Math.min(1, from / length)
       )
       .catch(error => {
         logger.debug('SourceRecovery', `Source ${target.source.id} could not go on`, error);

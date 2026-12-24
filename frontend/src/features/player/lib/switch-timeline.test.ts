@@ -46,4 +46,11 @@ describe('offerCovers', () => {
     expect(offerCovers(offer, 600)).toBe(false);
     expect(offerCovers({ ...offer, window: undefined }, 600)).toBe(true);
   });
+
+  it('asks less of a standby, but still where the viewer is', () => {
+    const standby = { ...offer, standby: true, window: { startSeconds: 1000, endSeconds: 1045 } };
+    expect(offerCovers(standby, 1005)).toBe(true);
+    expect(offerCovers(standby, 1020)).toBe(false);
+    expect(offerCovers(standby, 600)).toBe(false);
+  });
 });

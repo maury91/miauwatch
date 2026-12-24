@@ -4,11 +4,17 @@ import {
   RECOVERY_LIMIT_MS,
   RECOVERY_WINDOW_SECONDS,
   SourceRecovery,
+  WARMUP_LEAD_BYTES,
 } from './source-recovery';
+
+/** Of a film of an hour: 1 MB a second. */
+const LENGTH = 3_600_000_000;
+/** Where media-load starts a warmup asked for at `fraction`. */
+const startOf = (fraction: unknown) => Number(fraction) * LENGTH - WARMUP_LEAD_BYTES;
 
 const target = (id: number, transport = 'torrent') =>
   ({
-    source: { id, size: 3_600_000, transport },
+    source: { id, size: LENGTH, transport },
     filePath: 'film.mkv',
     matchKind: 'movie',
   }) as unknown as PlaybackTarget;
@@ -17,7 +23,7 @@ describe('SourceRecovery', () => {
   const setup = () => {
     const state = { complete: false, paused: false };
     const mediaLoad = {
-      getPlaybackHealth: jest.fn(async () => ({ fileLength: 3_600_000, paused: state.paused })),
+      getPlaybackHealth: jest.fn(async () => ({ fileLength: LENGTH, paused: state.paused })),
       getRangeProgress: jest.fn(async () => ({ isComplete: state.complete })),
       releaseClaims: jest.fn(async (..._args: unknown[]) => undefined),
       warmSource: jest.fn(async (..._args: unknown[]) => ({ firstPiece: 0, lastPiece: 3 })),
@@ -39,9 +45,14 @@ describe('SourceRecovery', () => {
     await recovery.begin('viewer', target(1), 600, 3_600, 0);
     expect(mediaLoad.warmSource).toHaveBeenCalledWith(
       target(1),
-      RECOVERY_WINDOW_SECONDS * 1_000,
+      RECOVERY_WINDOW_SECONDS * 1_000_000,
       expect.stringMatching(/^better-video:/),
-      (600 + RECOVERY_LEAD_SECONDS) / 3_600
+      expect.any(Number)
+    );
+    // The stretch itself, not one begun before it that ends too soon
+    expect(startOf(mediaLoad.warmSource.mock.calls[0]![3])).toBeCloseTo(
+      (600 + RECOVERY_LEAD_SECONDS) * 1_000_000,
+      0
     );
     await pass(60_000);
     expect(recovered).not.toHaveBeenCalled();
@@ -74,11 +85,21 @@ describe('SourceRecovery', () => {
     const { mediaLoad, recovery, pass } = setup();
     await recovery.begin('viewer', target(1), 600, 3_600, 0);
     await pass(5_000, 900);
-    expect(mediaLoad.warmSource).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      (900 + RECOVERY_LEAD_SECONDS) / 3_600
+    expect(startOf(mediaLoad.warmSource.mock.calls.at(-1)![3])).toBeCloseTo(
+      (900 + RECOVERY_LEAD_SECONDS) * 1_000_000,
+      0
+    );
+  });
+
+  it('still covers its stretch where the file ends too soon to ask for it later', async () => {
+    const { mediaLoad, recovery } = setup();
+    // 125 s are left past the start of the stretch, at 0.1 MB/s: less than media-load's lead
+    mediaLoad.getPlaybackHealth.mockResolvedValue({ fileLength: LENGTH / 10, paused: false });
+    await recovery.begin('viewer', target(1), 3_475 - RECOVERY_LEAD_SECONDS, 3_600, 0);
+    const [, bytes, , fraction] = mediaLoad.warmSource.mock.calls[0]!;
+    expect(fraction).toBe(1);
+    expect(LENGTH / 10 - WARMUP_LEAD_BYTES + Number(bytes)).toBeGreaterThanOrEqual(
+      (3_475 + RECOVERY_WINDOW_SECONDS) * 100_000
     );
   });
 

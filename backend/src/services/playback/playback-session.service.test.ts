@@ -1236,12 +1236,13 @@ describe('PlaybackSessionService', () => {
       };
 
       it('moves the viewer to it while they still wait, without calling the source failed', async () => {
-        const { start, tick, find, updates, sourceHealth, preparation } = setupDirect();
+        const { start, tick, find, updates, sourceHealth, preparation, downloads } = setupDirect();
         const session = await start();
+        const ownerKey = `direct:${session?.playbackId}`;
         await tick(2_000);
         expect(preparation.prepare).toHaveBeenCalledWith(
           { kind: 'movie', mediaId: 1 },
-          expect.objectContaining({ directOnly: true, avoidSourceIds: [1] })
+          expect.objectContaining({ directOnly: true, avoidSourceIds: [1], ownerKey })
         );
         find();
         await tick(0);
@@ -1249,6 +1250,8 @@ describe('PlaybackSessionService', () => {
           [session?.playbackId, expect.objectContaining({ type: 'recreate', sourceFailed: true })],
         ]);
         expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+        // The session that follows opens on what it downloaded
+        expect(downloads.releaseClaims).not.toHaveBeenCalledWith(9, ownerKey, 'warmup');
       });
 
       it('has the session that follows try the link it found first', async () => {
@@ -1300,13 +1303,17 @@ describe('PlaybackSessionService', () => {
       });
 
       it('leaves it alone from its first byte, before the next health check', async () => {
-        const { service, start, tick, find, updates } = setupDirect();
+        const { service, start, tick, find, updates, downloads } = setupDirect();
         const session = await start();
         await tick(2_000);
         service.noteStreamRequested(session!.streamingKey)!();
         find();
         await tick(0);
         expect(updates).not.toHaveBeenCalled();
+        // Only the claim made for it goes, not the title's that other starts share
+        expect(downloads.releaseClaims.mock.calls.filter(([id]) => id === 9)).toEqual([
+          [9, `direct:${session!.playbackId}`, 'warmup'],
+        ]);
       });
 
       it('waits out a connection that is down', async () => {
@@ -1719,10 +1726,18 @@ describe('PlaybackSessionService', () => {
           [
             {
               type: 'better-video',
-              offer: expect.objectContaining({ sourceId: 7, standby: true, ownAudio: true }),
+              offer: expect.objectContaining({
+                sourceId: 7,
+                standby: true,
+                ownAudio: true,
+                window: { startSeconds: expect.any(Number), endSeconds: expect.any(Number) },
+              }),
             },
           ],
         ]);
+        const { window } = updates.mock.calls[0]![0].offer;
+        expect(window.endSeconds - window.startSeconds).toBeCloseTo(100);
+        expect(Math.abs(window.startSeconds - state.position)).toBeLessThan(40);
       });
 
       it('checks a standby again where the viewer went while it was checked', async () => {

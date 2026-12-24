@@ -242,6 +242,45 @@ describe('usePlaybackProgress', () => {
     });
   });
 
+  it('forgets a switch between sources once another episode plays, from the same pack too', () => {
+    const store = configureStore({ reducer: { noop: () => null } });
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <Provider store={store}>{children}</Provider>
+    );
+    const episode = (episodeNumber: number) => ({
+      kind: 'episode' as const,
+      showMediaId: 1,
+      seasonNumber: 1,
+      episodeNumber,
+    });
+    const { result, rerender } = renderHook(({ target }) => useResumePoint(target), {
+      wrapper,
+      initialProps: { target: episode(7) },
+    });
+    const move = () => {
+      result.current.switching.current = {
+        from: 'one',
+        fromSourceId: 1,
+        sourceId: 2,
+        timeline: [{ aStart: 10, aEnd: 1_000, bStart: 0, rate: 1 }],
+      };
+    };
+    move();
+    result.current.noteSwitchOpened('two', 1_000);
+    // Back to the source left, for the same episode: its positions are read back
+    result.current.switching.current = null;
+    rerender({ target: episode(7) });
+    result.current.noteSession({ playbackId: 'three', source: { id: 1 } });
+    expect(result.current.heldPosition(60)).toBe(50);
+
+    move();
+    result.current.noteSwitchOpened('two', 1_000);
+    rerender({ target: episode(8) });
+    expect(result.current.heldPosition(60)).toBe(60);
+    result.current.noteSession({ playbackId: 'four', source: { id: 1 } });
+    expect(result.current.heldPosition(60)).toBe(60);
+  });
+
   it('keeps a target restarted on another source resumable, even in its credits', () => {
     const { result } = renderProgress(media(1336, 1420), undefined, 'key');
     result.current.captureLeave(playable)?.();
