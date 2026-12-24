@@ -140,6 +140,26 @@ export function choosePair(
   };
 }
 
+/**
+ * The pair to measure for a better picture (A) that has the playing file's (B) audio language
+ * itself: its track against the same language's, to know where the viewer is in it.
+ */
+export function sameAudioPair(
+  a: Candidate,
+  b: Candidate,
+  language: string,
+  matchKind: TargetRef['matchKind']
+): SyncRequest | null {
+  const aIndex = trackIn(a.file, language);
+  const bIndex = trackIn(b.file, language);
+  if (aIndex < 0 || bIndex < 0) return null;
+  const track = ({ source, filePath }: Candidate, audioIndex: number) => ({
+    target: { sourceId: source.id, filePath, matchKind },
+    audioIndex,
+  });
+  return { a: track(a, aIndex), b: track(b, bIndex), video: true };
+}
+
 export interface SyncPairingDeps {
   maps: Pick<
     SyncMapRepository,

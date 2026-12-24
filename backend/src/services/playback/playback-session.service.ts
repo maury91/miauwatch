@@ -1589,7 +1589,8 @@ export class PlaybackSessionService {
 
   /**
    * A better picture that has this session's audio language itself: its own track in that
-   * language, as this client's delivery of the file lists it. Never throws.
+   * language, as this client's delivery of the file lists it, or its only one, untagged, when its
+   * release is in that language (as the search takes it). Never throws.
    */
   private async nativeOffer(
     target: PlaybackTarget,
@@ -1599,9 +1600,12 @@ export class PlaybackSessionService {
     try {
       const code = streamLanguageCode(language);
       const delivery = await this.audioPlaybackService?.knownDelivery(target, preferences);
-      const tracks = (delivery?.audioTracks ?? []).filter(
-        track => !track.synced && streamLanguageCode(track.language ?? undefined) === code
-      );
+      const own = (delivery?.audioTracks ?? []).filter(track => !track.synced);
+      const expected = own.length === 1 ? expectedAudioLanguage(target.source) : null;
+      const tracks = own.filter(track => {
+        const tagged = streamLanguageCode(track.language ?? undefined);
+        return (tagged === 'und' ? expected : tagged) === code;
+      });
       const track = tracks.find(item => item.isDefault) ?? tracks[0];
       if (!track) return null;
       const probe = (await this.audioPlaybackService?.knownProbe(target)) ?? null;
@@ -1610,6 +1614,7 @@ export class PlaybackSessionService {
         sourceId: target.source.id,
         filePath: target.filePath,
         audioTrackIndex: track.index,
+        ownAudio: true,
         video: { quality, language: code },
         audio: { quality, language: code },
       };

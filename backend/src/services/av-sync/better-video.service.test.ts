@@ -275,6 +275,30 @@ describe('BetterVideoService', () => {
     expect(await two.service.search(two.request())).toBeNull();
   });
 
+  it('takes a copy’s only track, untagged, for the one language its release is in', async () => {
+    const find = async (estimate: string[] | null, ...languages: string[]) => {
+      const { service, request, measure } = setup({
+        candidates: [source(2, '4K', undefined, { audioLangEstimate: estimate })],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, ...languages) },
+        speeds: { 2: FAST },
+        outcomes: { 2: 'playable' },
+      });
+      const found = await service.search(request());
+      return { native: found?.native, measured: measure.mock.calls.length };
+    };
+    expect(await find(['it'], 'und')).toEqual({ native: true, measured: 0 });
+    // In the original language: the viewer's audio is synced onto it
+    expect(await find(['en'], 'und')).toEqual({ native: false, measured: 1 });
+    // Another language, or one that can't be told
+    for (const args of [
+      [['fr'], 'und'],
+      [['it', 'fr'], 'und'],
+      [null, 'und'],
+    ] as const)
+      expect((await find(args[0] && [...args[0]], args[1])).native).toBeUndefined();
+    expect((await find(['it'], 'und', 'und')).native).toBeUndefined();
+  });
+
   it('does not count candidates it could not inspect, or with neither language', async () => {
     const lost = Array.from({ length: MAX_CANDIDATES }, (_, index) => source(10 + index, '4K'));
     const deaf = Array.from({ length: 2 }, (_, index) => source(30 + index, '4K'));
@@ -550,13 +574,44 @@ describe('BetterVideoService', () => {
     expect(await tiny.service.search(tiny.request())).toBeNull();
   });
 
-  it('leaves out a native source of another length, and sources the player failed to play', async () => {
-    const { service, request, prepare } = setup({
+  it('lines up a native source of another length by its audio', async () => {
+    // 20 s of logos the playing file lacks
+    const pieces = [{ aStart: 20, aEnd: RUNTIME + 20, bStart: 0, rate: 1 }];
+    const starts = new Map<number, number>();
+    const run = (outcome: 'playable' | 'rejected') =>
+      setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'eng', 'ita'), 2: probe(2160, RUNTIME + 20, 'ita') },
+        speeds: { 2: FAST },
+        outcomes: { 2: outcome },
+        position: async () => 0.5,
+        pieces,
+        coverage: (id, start, seconds) => {
+          starts.set(id, start);
+          return covers(start, seconds, seconds);
+        },
+      });
+    const { service, request, measure } = run('playable');
+    expect(await service.search(request())).toMatchObject({ native: true, pieces });
+    expect(measure.mock.calls[0]![2]).toMatchObject({
+      a: { target: { sourceId: 2 }, audioIndex: 0 },
+      b: { target: { sourceId: 1 }, audioIndex: 1 },
+    });
+    expect(starts.get(2)).toBeCloseTo(RUNTIME / 2 + 20);
+    // It has its own audio: nothing is asked of the playing file
+    expect(starts.has(1)).toBe(false);
+    const unlike = run('rejected');
+    expect(await unlike.service.search(unlike.request())).toBeNull();
+  });
+
+  it('leaves out sources of another edition, and those the player failed to play', async () => {
+    const { service, request, prepare, measure } = setup({
       candidates: [source(2, '4K'), source(3, '4K')],
-      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME + 20, 'ita') },
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME + 900, 'ita') },
       speeds: { 2: FAST },
     });
     expect(await service.search(request({ avoidSourceIds: [3] }))).toBeNull();
+    expect(measure).not.toHaveBeenCalled();
     expect(prepare.mock.calls.map(([, options]) => options.sourceId)).toEqual([2]);
   });
 

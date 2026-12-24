@@ -394,7 +394,7 @@ function PlayerScreen({
       playSource(offer.sourceId, offer.audio.language, {
         index: offer.audioTrackIndex,
         // Synced audio is this source's, laid onto the new one
-        ...(offer.timeline && session ? { syncedFrom: session.source.id } : {}),
+        ...(offer.timeline && !offer.ownAudio && session ? { syncedFrom: session.source.id } : {}),
       });
     }
   );

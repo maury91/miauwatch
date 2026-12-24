@@ -24,6 +24,18 @@ describe('chosenTrackIndex', () => {
     expect(chosenTrackIndex(tracks, { index: 1 }, 'it')).toBeNull();
   });
 
+  it('plays a file’s only track, untagged, but does not guess between several', () => {
+    expect(chosenTrackIndex([track(0, 'und')] as never, { index: 0 }, 'en')).toBe(0);
+    const synced = [track(0, 'und'), track(1, 'ita', 4)] as never;
+    expect(chosenTrackIndex(synced, { index: 0 }, 'en')).toBe(0);
+    expect(chosenTrackIndex([track(0, 'und')] as never, { index: 0, syncedFrom: 4 }, 'en')).toBe(
+      null
+    );
+    expect(
+      chosenTrackIndex([track(0, 'und'), track(1, 'und')] as never, { index: 0 }, 'en')
+    ).toBeNull();
+  });
+
   it('has no answer when the audio is gone', () => {
     expect(chosenTrackIndex([track(0, 'eng')] as never, { index: 0 }, 'it')).toBeNull();
   });

@@ -84,6 +84,16 @@ describe('SyncedTracksService', () => {
     expect(await service.forFile(A, english)).toMatchObject([{ language: 'it' }]);
   });
 
+  it('adds no track in the language a file’s only, untagged one is in', async () => {
+    const { deps } = setup([row({ language: 'en' }), row()]);
+    const untagged: ProbeResult = { streams: [{ codec_type: 'audio' }] };
+    const service = new SyncedTracksService({
+      ...deps,
+      sources: { findById: async () => ({ id: 1, audioLangEstimate: ['en'] }) as never },
+    });
+    expect((await service.forFile(A, untagged)).map(track => track.language)).toEqual(['ita']);
+  });
+
   it('takes the most confident map per language', async () => {
     const { service } = setup([
       row({ bSourceId: 3 }, measurement({ confidence: 0.7 })),

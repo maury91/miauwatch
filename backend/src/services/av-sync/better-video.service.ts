@@ -13,7 +13,7 @@ import type {
   PlayablePreparationService,
   PlaybackPreferences,
 } from '@services/preload/playable-preparation.service';
-import { likelyHasAudio } from '@utils/release-language.util';
+import { expectedAudioLanguage, likelyHasAudio } from '@utils/release-language.util';
 import { streamLanguageCode } from '@utils/stream-language.util';
 
 import { pictureRank } from './picture';
@@ -23,6 +23,7 @@ import {
   type ProbedFile,
   probedFile,
   qualityRank,
+  sameAudioPair,
   type SyncPairingService,
   trackIn,
 } from './sync-pairing.service';
@@ -57,8 +58,9 @@ const AHEAD_MARGIN_SECONDS = 30;
 export const AHEAD_CHECK_MS = 5_000;
 export const AHEAD_TIMEOUT_MS = 5 * 60_000;
 /**
- * How far a source with the viewer's own audio may differ in length: nothing measures where it
- * is ahead or behind, so a longer difference could land them in another moment.
+ * How far a source with the viewer's own audio may differ in length and be taken to run in step:
+ * past it, its audio is measured against the playing one, or the switch could land them in
+ * another moment.
  */
 export const NATIVE_LENGTH_TOLERANCE_SECONDS = 5;
 /** media-load keeps this much of a file's start with every warmup (its `RESUME_HEADER_BYTES`). */
@@ -147,7 +149,10 @@ export interface BetterVideoFind {
   native: boolean;
   /** Where in the playing file (seconds) the switch was checked, and how far it can play on. */
   window: { startSeconds: number; endSeconds: number };
-  /** For synced audio: where the found file's time is in the playing file's. */
+  /**
+   * Where the found file's time is in the playing file's: for synced audio, and for a native one
+   * of another length.
+   */
   pieces?: SyncMapPiece[];
 }
 
@@ -357,6 +362,10 @@ export class BetterVideoService {
       if (!probe) return reject('could not be inspected', 'skipped');
       const aFile = probedFile(probe);
       if (!aFile) return reject('could not be inspected', 'skipped');
+      // Files often leave the language off their only track: its release tells it, when it names one
+      const only = aFile.audio.length === 1 ? aFile.audio[0]! : null;
+      if (only?.language === 'und')
+        only.language = expectedAudioLanguage(target.source) ?? only.language;
       if (!betterPicture({ source: target.source, file: aFile }, { source: b.source, file: bFile }))
         return reject(`looks no better (${aFile.width}×${aFile.height})`, 'skipped');
       const { maxBitrateKbps, maxVideoQuality } = request.preferences;
@@ -378,34 +387,34 @@ export class BetterVideoService {
       const language = streamLanguageCode(request.language);
       const native = trackIn(aFile, language) >= 0;
       if (!native && (original === 'und' || trackIn(aFile, original) < 0))
-        return reject(`has neither ${language} nor ${original} audio`, 'skipped');
+        return reject(
+          `has no ${[...new Set([language, original])].join(' or ')} audio (${aFile.audio.map(track => track.language).join(', ') || 'none'})`,
+          'skipped'
+        );
       if (!sameLength(durationOf(probe), durationOf(bProbe)))
         return reject(
           `is another edition (${Math.round(durationOf(probe) ?? 0)} s against ${Math.round(durationOf(bProbe) ?? 0)} s)`
         );
-      if (
-        native &&
-        Math.abs((durationOf(probe) ?? 0) - (durationOf(bProbe) ?? 0)) >
-          NATIVE_LENGTH_TOLERANCE_SECONDS
-      )
-        return reject('may not run in step with the playing file (their lengths differ)');
       if (!wanted()) return 'rejected';
       const streams = await this.streams(target, probe, ownerKey, await request.position(), wanted);
       if (!streams) return reject('downloads slower than it plays');
       const late = `did not get ${AHEAD_SECONDS} s ahead of the viewer in time`;
-      // Its own track in the viewer's language: nothing to sync
-      if (native) {
-        const window = await this.ahead(request, target, probe, bProbe, claims);
+      // Its own track in the viewer's language, in step with the playing file: nothing to measure
+      if (
+        native &&
+        Math.abs((durationOf(probe) ?? 0) - (durationOf(bProbe) ?? 0)) <=
+          NATIVE_LENGTH_TOLERANCE_SECONDS
+      ) {
+        const window = await this.ahead(request, target, probe, bProbe, claims, { native });
         if (!window) return reject(late);
         taken = true;
         return { native, window };
       }
-      const sync = choosePair(
-        { source: b.source, filePath: b.filePath, file: bFile },
-        [{ source: target.source, filePath: target.filePath, file: aFile }],
-        request.language,
-        b.matchKind
-      );
+      const playing = { source: b.source, filePath: b.filePath, file: bFile };
+      const better = { source: target.source, filePath: target.filePath, file: aFile };
+      const sync = native
+        ? sameAudioPair(better, playing, language, b.matchKind)
+        : choosePair(playing, [better], request.language, b.matchKind);
       if (!sync) return reject("can't be paired");
       if (!wanted()) return 'rejected';
       const outcome = await this.deps.pairing.measure(
@@ -417,7 +426,10 @@ export class BetterVideoService {
       if (outcome !== 'playable') return reject(`can't be synced (${outcome})`);
       const pieces = await this.deps.pairing.pieces(sync);
       if (!pieces?.length) return reject("can't be synced (no map)");
-      const window = await this.ahead(request, target, probe, bProbe, claims, pieces);
+      const window = await this.ahead(request, target, probe, bProbe, claims, {
+        native,
+        pieces,
+      });
       if (!window) return reject(late);
       taken = true;
       return { native, window, pieces };
@@ -572,7 +584,7 @@ export class BetterVideoService {
     probe: ProbeResult,
     bProbe: ProbeResult,
     claims: Claims,
-    pieces?: SyncMapPiece[]
+    { native, pieces }: Pick<BetterVideoFind, 'native' | 'pieces'>
   ): Promise<BetterVideoFind['window'] | null> {
     const duration = durationOf(probe);
     const bDuration = durationOf(bProbe);
@@ -604,7 +616,8 @@ export class BetterVideoService {
           claims,
           wantedThrough ? wantedThrough - here.a : undefined
         );
-        const audioThrough = pieces
+        // With its own audio, nothing more is needed from the playing file
+        const audioThrough = !native
           ? await this.verifiedThrough(request.b, here.b, bDuration, claims)
           : Infinity;
         if (through === null || audioThrough === null) return null;

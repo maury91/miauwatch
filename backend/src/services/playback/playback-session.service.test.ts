@@ -241,12 +241,42 @@ describe('PlaybackSessionService', () => {
               sourceId: 9,
               filePath: 'movie.mkv',
               audioTrackIndex: 1,
+              ownAudio: true,
               video: { quality: '4K', language: 'it' },
               audio: { quality: '4K', language: 'it' },
               window,
             },
           },
         })
+      );
+    });
+
+    it.each([
+      [['it'], [{ index: 0, language: 'und' }], 0],
+      [['it'], [{ index: 0 }, { index: 1, language: 'it', synced: true }], 0],
+      [['it', 'fr'], [{ index: 0, language: 'und' }], null],
+      [['fr'], [{ index: 0, language: 'und' }], null],
+      [['it'], [{ index: 0 }, { index: 1 }], null],
+    ])('offers a copy in %j with the tracks %j on track %p', async (estimate, tracks, index) => {
+      const { create, listener } = setup(
+        { target: movie({ id: 9, audioLangEstimate: estimate }), native: true, window },
+        true,
+        'it',
+        tracks
+      );
+      await create({ dualSourceOffer: true });
+      await new Promise(resolve => setImmediate(resolve));
+      const offers = listener.mock.calls.map(([event]) => event.update.offer);
+      expect(offers).toEqual(
+        index === null
+          ? []
+          : [
+              expect.objectContaining({
+                sourceId: 9,
+                audioTrackIndex: index,
+                audio: { quality: '4K', language: 'it' },
+              }),
+            ]
       );
     });
 
