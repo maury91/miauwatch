@@ -16,6 +16,10 @@ export interface ProviderRow {
   last_error: string | null;
   last_success_at: number | null;
   last_used_at: number | null;
+  /** Catalog provenance (null for providers installed directly or before catalogs existed). */
+  catalog_id?: string | null;
+  catalog_reference_id?: string | null;
+  catalog_upstream_id?: string | null;
 }
 export interface RepositoryRow {
   id: string;
@@ -41,6 +45,12 @@ export interface ProviderSearchHourRow {
   succeeded: number;
   failed: number;
 }
+export interface CatalogProvenance {
+  catalogId: string;
+  referenceId: string;
+  upstreamId: string;
+}
+
 export class Store {
   constructor(
     readonly db: Database,
@@ -128,10 +138,12 @@ export class Store {
     definition: unknown;
     enabled: boolean;
     priority: number;
+    /** The catalog entry it is installed from; written with the row so neither exists alone. */
+    catalog?: CatalogProvenance;
   }): void {
     this.db
       .query(
-        'INSERT INTO providers (id,kind,repository_id,name,version,definition,enabled,priority) VALUES (?,?,?,?,?,?,?,?)'
+        'INSERT INTO providers (id,kind,repository_id,name,version,definition,enabled,priority,catalog_id,catalog_reference_id,catalog_upstream_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
       )
       .run(
         row.id,
@@ -141,7 +153,10 @@ export class Store {
         row.version,
         JSON.stringify(row.definition),
         row.enabled ? 1 : 0,
-        row.priority
+        row.priority,
+        row.catalog?.catalogId ?? null,
+        row.catalog?.referenceId ?? null,
+        row.catalog?.upstreamId ?? null
       );
   }
   updateProviderDefinition(
@@ -154,6 +169,28 @@ export class Store {
   }
   deleteProvider(id: string): void {
     this.db.query('DELETE FROM providers WHERE id=?').run(id);
+  }
+  /** `catalog|reference|upstream` keys of installed catalog entries, with the installed version. */
+  catalogInstalled(): Map<string, string | null> {
+    const rows = this.db
+      .query<
+        {
+          catalog_id: string;
+          catalog_reference_id: string;
+          catalog_upstream_id: string;
+          version: string | null;
+        },
+        []
+      >(
+        'SELECT catalog_id,catalog_reference_id,catalog_upstream_id,version FROM providers WHERE catalog_id IS NOT NULL'
+      )
+      .all();
+    return new Map(
+      rows.map(r => [
+        `${r.catalog_id}|${r.catalog_reference_id}|${r.catalog_upstream_id}`,
+        r.version,
+      ])
+    );
   }
   setEnabled(id: string, enabled: boolean): void {
     this.db.query('UPDATE providers SET enabled=? WHERE id=?').run(enabled ? 1 : 0, id);

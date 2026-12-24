@@ -61,4 +61,18 @@ export const migrations = [
   // Addons' direct links were stored under the wrong names and languages: ask those addons again.
   `DELETE FROM query_cache WHERE provider_id IN (SELECT id FROM providers WHERE kind='stremio' AND id<>'${TORRENTIO_ID}');
    DELETE FROM search_memory WHERE provider_id IN (SELECT id FROM providers WHERE kind='stremio' AND id<>'${TORRENTIO_ID}');`,
+  // Unified source catalogs: discovery snapshots kept apart from installed providers, so a
+  // refresh never installs anything and removing a catalog never removes a source. Installed
+  // providers remember where they came from (provenance columns, all nullable for legacy rows).
+  // `source_url` serves the catalog document; `repository_url` is the repository a catalog was
+  // migrated from, which serves providers instead.
+  `CREATE TABLE catalogs (id TEXT PRIMARY KEY, name TEXT NOT NULL, source_url TEXT, repository_url TEXT, document TEXT NOT NULL, created_at INTEGER NOT NULL);
+   CREATE TABLE catalog_references (id TEXT NOT NULL, catalog_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, url TEXT, definition TEXT, attribution TEXT, last_fetched_at INTEGER, last_error TEXT, PRIMARY KEY(catalog_id, id));
+   CREATE TABLE catalog_entries (catalog_id TEXT NOT NULL, reference_id TEXT NOT NULL, upstream_id TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, payload TEXT NOT NULL, fetched_at INTEGER NOT NULL, PRIMARY KEY(catalog_id, reference_id, upstream_id));
+   CREATE INDEX catalog_entries_by_catalog ON catalog_entries(catalog_id, type);
+   ALTER TABLE providers ADD COLUMN catalog_id TEXT;
+   ALTER TABLE providers ADD COLUMN catalog_reference_id TEXT;
+   ALTER TABLE providers ADD COLUMN catalog_upstream_id TEXT;`,
+  // Repository URLs the admin removed as catalogs: startup migration must not resurrect them.
+  `CREATE TABLE catalog_migration_dismissals (source_url TEXT PRIMARY KEY);`,
 ];
