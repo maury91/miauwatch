@@ -1,4 +1,5 @@
 import { call, contract, event, methodName } from './define.js';
+import type { ResourceUsage } from './resources.js';
 
 /** Every service implements this contract; the runtime does it from the service definition. */
 
@@ -71,13 +72,15 @@ export interface ServiceHello {
   contracts: Record<string, string[]>;
 }
 
-export const management = contract('$', '1.0', {
+export const management = contract('$', '1.1', {
   status: call<void, ServiceStatus>(),
   statusChanged: event<ServiceStatus>(),
   configSchema: call<void, ServiceConfigSchema>(),
   testConfig: call<{ values: Record<string, string> }, ServiceConfigTestResult>(),
   applyConfig: call<{ values: Record<string, string> }, ServiceConfigApplyResult>(),
   clearConfig: call<void, ServiceConfigApplyResult>(),
+  /** The service process' memory and CPU, in every lifecycle state. */
+  resourceUsage: call<void, ResourceUsage>({ since: 1 }),
 });
 
 export type Management = typeof management;

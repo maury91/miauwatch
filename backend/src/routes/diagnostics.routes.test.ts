@@ -14,6 +14,7 @@ const setupTest = (role: UserRole | null = UserRole.ADMIN) => {
     transfers: jest.fn().mockResolvedValue({ from: 0, bucketMs: 1, points: [] }),
     vpn: jest.fn().mockResolvedValue({ inUse: false, uptimePercent: null, points: [] }),
     providerSearches: jest.fn().mockResolvedValue({ providers: [], points: [] }),
+    resources: jest.fn().mockResolvedValue({ points: [], runtimes: [] }),
     sourceTransfer: jest.fn().mockResolvedValue({ sourceId: 7, points: [] }),
   };
   const app = new Hono();
@@ -43,6 +44,7 @@ describe('diagnostics chart routes', () => {
       '/diagnostics/charts/transfers',
       '/diagnostics/charts/vpn',
       '/diagnostics/charts/searches',
+      '/diagnostics/charts/resources',
       '/diagnostics/charts/sources/7',
     ]) {
       expect((await setupTest(null).app.request(path)).status).toBe(401);
@@ -56,6 +58,8 @@ describe('diagnostics chart routes', () => {
     expect(charts.transfers).toHaveBeenCalledWith(1);
     expect((await app.request('/diagnostics/charts/vpn?days=7')).status).toBe(200);
     expect(charts.vpn).toHaveBeenCalledWith(7);
+    expect((await app.request('/diagnostics/charts/resources?days=30')).status).toBe(200);
+    expect(charts.resources).toHaveBeenCalledWith(30);
     expect((await app.request('/diagnostics/charts/transfers?days=31')).status).toBe(400);
   });
 

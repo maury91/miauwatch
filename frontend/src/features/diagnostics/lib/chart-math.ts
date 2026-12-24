@@ -40,22 +40,28 @@ export function valueTicks(
 }
 
 /**
+ * What each series stands on when stacked: the sum of the ones before it. One with nothing
+ * recorded at a point adds nothing there, and the others still stack.
+ */
+export function stackBases(series: ChartSeries[]): number[][] {
+  let base: number[] = series[0]?.values.map(() => 0) ?? [];
+  return series.map(entry => {
+    const own = base;
+    base = own.map((below, point) => below + (entry.values[point] ?? 0));
+    return own;
+  });
+}
+
+/**
  * Each series' top when stacked on the ones before it (null stays null: nothing recorded there).
  * Unstacked, the values as they are.
  */
 export function stackTops(series: ChartSeries[], stacked: boolean): Array<Array<number | null>> {
   if (!stacked) return series.map(entry => entry.values);
-  const tops: Array<Array<number | null>> = [];
-  series.forEach((entry, index) => {
-    tops.push(
-      entry.values.map((value, point) => {
-        if (value === null) return null;
-        const below = index ? (tops[index - 1]![point] ?? 0) : 0;
-        return below + value;
-      })
-    );
-  });
-  return tops;
+  const bases = stackBases(series);
+  return series.map((entry, index) =>
+    entry.values.map((value, point) => (value === null ? null : bases[index]![point]! + value))
+  );
 }
 
 /**
@@ -109,12 +115,11 @@ export function linePath(
 }
 
 /**
- * The band between a series' top and the one under it (the baseline for the first), as closed
- * SVG paths, one per stretch without nulls.
+ * The band between a series' top and what it stands on (its `stackBases`), as closed SVG paths, one per stretch without nulls.
  */
 export function bandPath(
   top: Array<number | null>,
-  bottom: Array<number | null> | null,
+  bottom: number[],
   x: (index: number) => number,
   y: (value: number) => number
 ): string {
@@ -125,7 +130,7 @@ export function bandPath(
     const upper = run.map(index => `${x(index).toFixed(1)},${y(top[index]!).toFixed(1)}`);
     const lower = [...run]
       .reverse()
-      .map(index => `${x(index).toFixed(1)},${y(bottom?.[index] ?? 0).toFixed(1)}`);
+      .map(index => `${x(index).toFixed(1)},${y(bottom[index]!).toFixed(1)}`);
     path += `M${upper.join('L')}L${lower.join('L')}Z`;
     run = [];
   };

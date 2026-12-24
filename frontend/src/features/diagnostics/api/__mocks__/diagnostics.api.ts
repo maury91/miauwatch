@@ -12,5 +12,6 @@ export const useGetJourneyQuery = fn().mockReturnValue(loading());
 export const useGetJourneyStatsQuery = fn().mockReturnValue(loading());
 export const useGetTransferChartQuery = fn().mockReturnValue(loading());
 export const useGetVpnChartQuery = fn().mockReturnValue(loading());
+export const useGetResourceChartQuery = fn().mockReturnValue(loading());
 export const useGetSearchChartQuery = fn().mockReturnValue(loading());
 export const useGetSourceTransferChartQuery = fn().mockReturnValue(loading());

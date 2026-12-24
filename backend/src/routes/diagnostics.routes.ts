@@ -93,6 +93,13 @@ export const createDiagnosticsRoutes = (
       }
     )
     .get(
+      '/charts/resources',
+      rateLimitGuard(30),
+      authGuard(UserRole.ADMIN),
+      zValidator('query', chartQuerySchema),
+      async c => c.json(await charts.resources(c.req.valid('query').days))
+    )
+    .get(
       '/charts/sources/:sourceId',
       rateLimitGuard(30),
       authGuard(UserRole.ADMIN),

@@ -8,7 +8,7 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.back': 'Torna alla Home',
   'diagnostics.collect': 'Raccogli diagnostica',
   'diagnostics.collectOn':
-    'Ogni Guarda, precaricamento, episodio successivo e download della watchlist viene registrato.',
+    'Si registrano ogni Guarda, precaricamento, episodio successivo e download della watchlist, e la memoria, la CPU e lo spazio usati dal server.',
   'diagnostics.collectOff':
     'Non si registra nulla di nuovo. Quanto già registrato resta per 30 giorni.',
   'diagnostics.collectFailed': 'Impossibile salvare l’impostazione.',
@@ -133,6 +133,7 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.chart.loading': 'Caricamento del grafico…',
   'diagnostics.chart.loadFailed': 'Impossibile caricare il grafico.',
   'diagnostics.chart.empty': 'Niente di registrato in questo periodo.',
+  'diagnostics.chart.time': 'Ora',
   'diagnostics.chart.percent': '{percent}%',
   'diagnostics.chart.download': 'Velocità di download',
   'diagnostics.chart.downloadDescription':
@@ -172,4 +173,31 @@ export const diagnostics: Translation<typeof english> = {
   'diagnostics.chart.sourceActivity': 'Attività',
   'diagnostics.chart.showActivity': 'Mostra attività',
   'diagnostics.chart.activityOf': 'Attività di {name}',
+  'diagnostics.resources': 'Risorse del server',
+  'diagnostics.resourcesDescription':
+    'La memoria, la CPU e lo spazio usati da Miauwatch mentre la diagnostica è attiva: memoria e CPU sono misurate ogni minuto, lo spazio ogni 5 minuti.',
+  'diagnostics.runtimes': 'Uso per versione',
+  'diagnostics.chart.ram': 'Memoria (RAM)',
+  'diagnostics.chart.ramDescription':
+    'La memoria fisica occupata in media da ogni servizio, senza i convertitori video che avvia.',
+  'diagnostics.chart.cpu': 'CPU',
+  'diagnostics.chart.cpuDescription':
+    'Il tempo di CPU usato da ogni servizio: 100% è un core intero.',
+  'diagnostics.chart.storage': 'Spazio su disco',
+  'diagnostics.chart.storageDescription':
+    'Quanto occupano su disco i download, i database e i loro backup.',
+  'diagnostics.chart.storageDownloads': 'Download',
+  'diagnostics.chart.storageDatabases': 'Database',
+  'diagnostics.chart.storageBackups': 'Backup',
+  'diagnostics.resource.server': 'Server',
+  'diagnostics.resource.media-load': 'Motore di download',
+  'diagnostics.resource.sources': 'Ricerca fonti',
+  'diagnostics.resource.catalog': 'Catalogo',
+  'diagnostics.resource.list': 'Liste',
+  'diagnostics.column.service': 'Servizio',
+  'diagnostics.column.runtime': 'Versione',
+  'diagnostics.column.averageRam': 'Memoria media',
+  'diagnostics.column.peakRam': 'Memoria massima',
+  'diagnostics.column.averageCpu': 'CPU media',
+  'diagnostics.column.measuredFor': 'Misurato per',
 };

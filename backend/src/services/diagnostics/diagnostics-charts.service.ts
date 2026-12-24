@@ -3,10 +3,13 @@ import type { ProviderView } from '@miauwatch/service-contracts';
 import type {
   ProviderSearchChartDto,
   ProviderSearchCounts,
+  ResourceChartDto,
+  ResourcePointDto,
   SourceTransferChartDto,
   TransferChartDto,
   VpnChartDto,
 } from '@mytypes/diagnostics.types';
+import type { ResourceUsageRepository } from '@repositories/resource-usage.repository';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import type { SourcesClientService } from '@services/sources-client/sources-client.service';
 
@@ -39,12 +42,14 @@ type Clients = {
     'getTransferBuckets' | 'getTransferHistory' | 'getVpnHistory'
   >;
   sourcesClient: Pick<SourcesClientService, 'providers' | 'searchHistory'>;
+  resources: Pick<ResourceUsageRepository, 'byRuntime' | 'byService' | 'storageSince'>;
   now?: () => number;
 };
 
 /**
  * The diagnostics charts, from the history the services record: every source's transfer and the
- * VPN's uptime (media-load), each provider's searches (sources), and one source's transfer.
+ * VPN's uptime (media-load), each provider's searches (sources), one source's transfer, and the
+ * memory, CPU and storage the server records.
  * Points come zero-filled (or null, where nothing says what happened) on a regular axis.
  */
 export class DiagnosticsChartsService {
@@ -154,6 +159,34 @@ export class DiagnosticsChartsService {
         providers: buckets.get(at) ?? {},
       })),
     };
+  }
+
+  /** Memory, CPU and storage; empty points where nothing was recorded (collection off, or down). */
+  async resources(days: number): Promise<ResourceChartDto> {
+    const now = this.now();
+    const from = now - days * 24 * HOUR;
+    const bucketMs = bucketFor(days, TRANSFER_BUCKET_MS);
+    // From the start of the axis' first bucket, so it is a whole one
+    const starts = bucketStarts(from, now, bucketMs);
+    const since = starts[0]!;
+    const [usage, runtimes, storage] = await Promise.all([
+      this.clients.resources.byService(since, bucketMs),
+      this.clients.resources.byRuntime(since),
+      this.clients.resources.storageSince(since),
+    ]);
+    const points = new Map(
+      starts.map((at): [number, ResourcePointDto] => [at, { at, services: {}, storage: null }])
+    );
+    for (const { at, service, ramBytes, cpuPercent } of usage) {
+      const point = points.get(at);
+      if (point) point.services[service] = { ramBytes, cpuPercent };
+    }
+    // What is stored is a level: a bucket shows its last measurement
+    for (const { at, ...bytes } of storage) {
+      const point = points.get(Math.floor(at / bucketMs) * bucketMs);
+      if (point) point.storage = bytes;
+    }
+    return { from, bucketMs, points: [...points.values()], runtimes };
   }
 
   /** One source's transfer over the last `hours` (media-load keeps a day of samples). */

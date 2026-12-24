@@ -7,7 +7,8 @@ export const diagnostics = {
     'How each Watch found and started its source, and how preloads, next episodes and watchlist downloads got titles ready ahead of it: the searches, the choices and the downloads they took. Kept for 30 days.',
   'diagnostics.back': 'Back to Home',
   'diagnostics.collect': 'Collect diagnostics',
-  'diagnostics.collectOn': 'Each Watch, preload, next episode and watchlist download is recorded.',
+  'diagnostics.collectOn':
+    'Each Watch, preload, next episode and watchlist download is recorded, with the memory, CPU and storage the server uses.',
   'diagnostics.collectOff': 'Nothing new is recorded. What was recorded stays for 30 days.',
   'diagnostics.collectFailed': 'The setting could not be saved.',
   'diagnostics.overview': 'Overview',
@@ -131,6 +132,7 @@ export const diagnostics = {
   'diagnostics.chart.loading': 'Loading the chart…',
   'diagnostics.chart.loadFailed': 'The chart could not be loaded.',
   'diagnostics.chart.empty': 'Nothing recorded in this period.',
+  'diagnostics.chart.time': 'Time',
   'diagnostics.chart.percent': '{percent}%',
   'diagnostics.chart.download': 'Download speed',
   'diagnostics.chart.downloadDescription':
@@ -167,4 +169,30 @@ export const diagnostics = {
   'diagnostics.chart.sourceActivity': 'Activity',
   'diagnostics.chart.showActivity': 'Show activity',
   'diagnostics.chart.activityOf': 'Activity of {name}',
+  'diagnostics.resources': 'Server resources',
+  'diagnostics.resourcesDescription':
+    'The memory, CPU and storage Miauwatch uses while diagnostics are collected: memory and CPU are sampled each minute, storage every 5 minutes.',
+  'diagnostics.runtimes': 'Usage by version',
+  'diagnostics.chart.ram': 'Memory (RAM)',
+  'diagnostics.chart.ramDescription':
+    'Physical memory each service held on average, without the video converters it starts.',
+  'diagnostics.chart.cpu': 'CPU',
+  'diagnostics.chart.cpuDescription': 'CPU time each service used: 100% is one full core.',
+  'diagnostics.chart.storage': 'Storage',
+  'diagnostics.chart.storageDescription':
+    'What downloads, databases and database backups take on disk.',
+  'diagnostics.chart.storageDownloads': 'Downloads',
+  'diagnostics.chart.storageDatabases': 'Databases',
+  'diagnostics.chart.storageBackups': 'Backups',
+  'diagnostics.resource.server': 'Server',
+  'diagnostics.resource.media-load': 'Download engine',
+  'diagnostics.resource.sources': 'Source search',
+  'diagnostics.resource.catalog': 'Catalog',
+  'diagnostics.resource.list': 'Lists',
+  'diagnostics.column.service': 'Service',
+  'diagnostics.column.runtime': 'Version',
+  'diagnostics.column.averageRam': 'Average memory',
+  'diagnostics.column.peakRam': 'Peak memory',
+  'diagnostics.column.averageCpu': 'Average CPU',
+  'diagnostics.column.measuredFor': 'Measured for',
 } satisfies MessageSection;

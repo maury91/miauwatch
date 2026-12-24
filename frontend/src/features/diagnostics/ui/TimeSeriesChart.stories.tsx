@@ -72,7 +72,7 @@ type Story = StoryObj<typeof TimeSeriesChart>;
 export const StackedSpeeds: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const plot = canvas.getByLabelText('Download speed');
+    const plot = canvas.getByLabelText('Download speed', { selector: 'div' });
     plot.focus();
     await fireEvent.keyDown(plot, { key: 'ArrowRight' });
     // The tooltip lists both series at the last point
