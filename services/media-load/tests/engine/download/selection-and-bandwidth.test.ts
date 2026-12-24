@@ -9,7 +9,7 @@ import { PlaybackBandwidth } from '../../../src/engine/download/playback-bandwid
 import { PlaybackState } from '../../../src/engine/download/playback-state';
 import type { TorrentAttacher } from '../../../src/engine/download/torrent-attacher';
 import type { StorageService } from '../../../src/storage/storage.service';
-import { type AnyMock, testConfig } from '../../helpers/engine';
+import { advanceTimersByTimeAsync, type AnyMock, testConfig } from '../../helpers/engine';
 
 const deferred = () => {
   let resolve!: () => void;
@@ -490,14 +490,22 @@ describe('PlaybackBandwidth', () => {
     });
 
     it('stops once a read of a direct link has waited too long, with nothing else happening', async () => {
-      const { bandwidth, playback, isPaused, torrent } = upgrading();
-      Object.setPrototypeOf(torrent, HttpTorrent.prototype);
-      playback.blockedReads(9).set(Symbol('read'), Date.now() - 14_950);
-      bandwidth.balanceUpgrades();
-      await flush();
-      expect(isPaused()).toBe(false);
-      await new Promise(resolve => setTimeout(resolve, 100));
-      expect(isPaused()).toBe(true);
+      jest.useFakeTimers();
+      try {
+        const { bandwidth, playback, isPaused, torrent } = upgrading();
+        Object.setPrototypeOf(torrent, HttpTorrent.prototype);
+        playback.blockedReads(9).set(Symbol('read'), Date.now());
+        bandwidth.balanceUpgrades();
+        await flush();
+        await advanceTimersByTimeAsync(14_900);
+        await flush();
+        expect(isPaused()).toBe(false);
+        await advanceTimersByTimeAsync(200);
+        await flush();
+        expect(isPaused()).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('stops as soon as a read of the stream waits', async () => {

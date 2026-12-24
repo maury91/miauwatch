@@ -2,7 +2,12 @@ import type { ProviderSetting } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
 import type { HttpClient } from '../../http/http-client';
-import { httpFilename, httpLink, isUsableSubtitle } from '../../normalize/http-link';
+import {
+  formerHttpFilename,
+  httpFilename,
+  httpLink,
+  isUsableSubtitle,
+} from '../../normalize/http-link';
 import { magnetFromParams, normalizeHash } from '../../normalize/magnet';
 import { parseSize } from '../cardigann/filters';
 import type {
@@ -505,13 +510,10 @@ function urlStreamToResult(
   // A playlist's own name (`index.m3u8`) says nothing: an HLS file is named for its release.
   // The URL's last segment only when it names a file: `/resolve/<token>` or `/stream` don't.
   const segment = link.format === 'hls' ? '' : lastSegment(link.url);
-  const nameWith = (release: string) =>
-    httpFilename(
-      hints.filename?.trim() || (/\.[a-z0-9]{2,4}$/i.test(segment) ? segment : release),
-      link
-    );
-  const files = [nameWith(named)];
-  const formerFile = nameWith(formerly);
+  const nameOr = (release: string) =>
+    hints.filename?.trim() || (/\.[a-z0-9]{2,4}$/i.test(segment) ? segment : release);
+  const files = [httpFilename(nameOr(named), link)];
+  const formerFile = formerHttpFilename(nameOr(formerly), link);
   return {
     title,
     link,

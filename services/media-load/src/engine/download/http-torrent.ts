@@ -255,10 +255,14 @@ export class HttpTorrent extends EventEmitter implements Download {
     if (!videoLength)
       throw new ErrorWithStatus('The http source did not report its size', 'add_error');
     // Sidecars appended below are not part of the video's size. Pieces already stored are of a
-    // file of one exact size, and so is the one an earlier start() found (`length` holds the summed total
-    // since then). A provider's figure is often rounded ("48.1 GB"), so it only tells another
-    // file (a sample, an error) from the video.
-    const known = this.options.storedFiles?.[0]?.length ?? this.files[0]?.length;
+    // file of one exact size, and so is the one an earlier start() found (`length` holds the
+    // summed total since then). A provider's figure is often rounded ("48.1 GB"), so it only
+    // tells another file (a sample, an error) from the video, unless there are pieces of a file
+    // whose size nobody recorded.
+    const known =
+      this.options.storedFiles?.[0]?.length ??
+      this.files[0]?.length ??
+      (this.options.bitfield?.some(Boolean) ? this.providerSize : undefined);
     if (
       known
         ? videoLength !== known

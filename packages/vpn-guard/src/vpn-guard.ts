@@ -233,13 +233,17 @@ export class VpnGuard {
       signal?.throwIfAborted();
     }
     if (gluetun !== 'absent')
-      return { value: gluetun === 'healthy' && (await this.tunnelUp(live)), gluetun: true };
+      return { value: gluetun === 'healthy' && (await this.tunnelUp(live, signal)), gluetun: true };
     return { value: await this.checkNordVpn(knownVpnIps, signal), gluetun: false };
   }
 
-  private async tunnelUp(live: boolean): Promise<boolean> {
+  private async tunnelUp(live: boolean, signal?: AbortSignal): Promise<boolean> {
     if (this.tunnel.until > this.now()) return true;
-    const reached = await this.reachable().catch(() => false);
+    const probe = this.reachable();
+    const reached = await (signal ? abortable(probe, signal) : probe).catch(() => {
+      signal?.throwIfAborted();
+      return false;
+    });
     const tunnel = reached
       ? { carried: true, failures: 0, until: this.now() + TUNNEL_TTL_MS }
       : { ...this.tunnel, failures: this.tunnel.failures + 1 };

@@ -8,6 +8,7 @@ import type { TorrentAttacher } from '../../../src/engine/download/torrent-attac
 import type { SegmentTimeline } from '../../../src/engine/download/types';
 import type { StorageService } from '../../../src/storage/storage.service';
 import { createMockStorage, testConfig } from '../../helpers/engine';
+import { pictureSegment } from '../../helpers/ts';
 
 // ---- A Matroska file: a cluster every 10 s, sized as given, cues at the end ----
 
@@ -23,7 +24,8 @@ const element = (id: string, content: Buffer) => {
 };
 const uint = (id: string, value: number, length = 4) => element(id, bytes(value, length));
 
-const matroska = (clusters: number[], step = 10) => {
+/** `shared` puts a second cue, half a step later, in each cluster. */
+const matroska = (clusters: number[], step = 10, shared = false) => {
   const duration = Buffer.alloc(8);
   duration.writeDoubleBE(clusters.length * step * 1000);
   const info = element(
@@ -58,6 +60,7 @@ const matroska = (clusters: number[], step = 10) => {
     Buffer.concat(
       offsets.flatMap((at, index) => [
         cue(index * step * 1000, 1, at),
+        ...(shared ? [cue((index + 0.5) * step * 1000, 1, at)] : []),
         // A subtitle's cue is no keyframe
         cue(index * step * 1000 + 500, 3, at),
       ])
@@ -82,47 +85,102 @@ const box = (type: string, ...content: Buffer[]) => {
 };
 const words = (...values: number[]) => Buffer.concat(values.map(value => bytes(value, 4)));
 
-const mp4 = (seconds: number, videoSize: number, audioSize: number) => {
+interface Track {
+  size: number;
+  /** One chunk each, `count` samples together. */
+  offsets: number[];
+  /** Samples, a second each. */
+  count: number;
+  keyframes?: number[];
+  /** Seconds from a sample's decoding to its presentation. */
+  shifts?: number[];
+  /** Entries of an edit list, in seconds: how long, and from where in the track (-1: nothing). */
+  edits?: Array<[number, number]>;
+}
+/** The movie's own timescale, unlike the tracks' 1000. */
+const MOVIE_SCALE = 600;
+
+const trak = (handler: string, track: Track) => {
+  const { size, offsets, count, keyframes, shifts, edits } = track;
+  const signed = (value: number) => value >>> 0;
+  return box(
+    'trak',
+    ...(edits
+      ? [
+          box(
+            'edts',
+            box(
+              'elst',
+              words(
+                0,
+                edits.length,
+                ...edits.flatMap(([length, from]) => [
+                  length * MOVIE_SCALE,
+                  signed(from < 0 ? -1 : from * 1000),
+                  0x10000,
+                ])
+              )
+            )
+          ),
+        ]
+      : []),
+    box(
+      'mdia',
+      box('mdhd', words(0, 0, 0, 1000, count * 1000, 0)),
+      box('hdlr', words(0, 0), Buffer.from(handler, 'latin1'), Buffer.alloc(12)),
+      box(
+        'minf',
+        box(
+          'stbl',
+          box('stts', words(0, 1, count, 1000)),
+          ...(shifts
+            ? [
+                box(
+                  'ctts',
+                  words(0, shifts.length, ...shifts.flatMap(shift => [1, signed(shift * 1000)]))
+                ),
+              ]
+            : []),
+          box('stsz', words(0, size, count)),
+          box('stsc', words(0, 1, 1, count / offsets.length, 1)),
+          box('stco', words(0, offsets.length, ...offsets)),
+          ...(keyframes ? [box('stss', words(0, keyframes.length, ...keyframes))] : [])
+        )
+      )
+    )
+  );
+};
+const moovOf = (...tracks: Buffer[]) =>
+  box('moov', box('mvhd', words(0, 0, 0, MOVIE_SCALE, 0)), ...tracks);
+
+const mp4 = (
+  seconds: number,
+  videoSize: number,
+  audioSize: number,
+  video: Partial<Track> = {},
+  audio: Partial<Track> = {}
+) => {
   const ftyp = box('ftyp', Buffer.alloc(8));
   const mediaStart = ftyp.length + 8;
   const stride = videoSize + audioSize;
   const at = Array.from({ length: seconds }, (_, index) => mediaStart + index * stride);
-  const trak = (handler: string, size: number, offsets: number[], keyframes?: number[]) =>
-    box(
-      'trak',
-      box(
-        'mdia',
-        box('mdhd', words(0, 0, 0, 1000, seconds * 1000, 0)),
-        box('hdlr', words(0, 0), Buffer.from(handler, 'latin1'), Buffer.alloc(12)),
-        box(
-          'minf',
-          box(
-            'stbl',
-            box('stts', words(0, 1, seconds, 1000)),
-            box('stsz', words(0, size, seconds)),
-            box('stsc', words(0, 1, 1, 1, 1)),
-            box('stco', words(0, offsets.length, ...offsets)),
-            ...(keyframes ? [box('stss', words(0, keyframes.length, ...keyframes))] : [])
-          )
-        )
-      )
-    );
   const keyframes = Array.from({ length: Math.ceil(seconds / 10) }, (_, index) => index * 10 + 1);
   return {
     data: Buffer.concat([
       ftyp,
       box('mdat', Buffer.alloc(seconds * stride)),
-      box(
-        'moov',
-        trak('vide', videoSize, at, keyframes),
-        trak(
-          'soun',
-          audioSize,
-          at.map(offset => offset + videoSize)
-        )
+      moovOf(
+        trak('vide', { size: videoSize, offsets: at, count: seconds, keyframes, ...video }),
+        trak('soun', {
+          size: audioSize,
+          offsets: at.map(offset => offset + videoSize),
+          count: seconds,
+          ...audio,
+        })
       ),
     ]),
     at,
+    moov: mediaStart + seconds * stride,
   };
 };
 
@@ -176,8 +234,15 @@ const stored = async (
     }
   };
   for (const range of ranges) await verify(range);
+  let unlocked: Promise<unknown> = Promise.resolve();
+  const withAdmissionLock = <T>(_sourceId: number, operation: () => Promise<T>) => {
+    const done = unlocked.then(operation);
+    unlocked = done;
+    return done;
+  };
   const reader = new TimeCoverageReader(
     {
+      withAdmissionLock,
       getStorageBySource: async () => storage,
       getFiles: async () => [],
     } as unknown as StorageService,
@@ -186,6 +251,8 @@ const stored = async (
   );
   return {
     verify,
+    pieces,
+    withAdmissionLock,
     read: (seconds: number, length = 120) => reader.read(1, name, { seconds }, length),
     readFraction: (fraction: number, length = 120) => reader.read(1, name, { fraction }, length),
   };
@@ -271,24 +338,183 @@ describe('TimeCoverageReader', () => {
     expect((await read(99)).covered).toBe(false);
   });
 
-  it('starts a segment earlier in an HLS stream that does not say its segments stand alone', async () => {
-    const segment = 4 * PIECE;
-    const data = Buffer.alloc(30 * segment);
-    const points = Array.from({ length: 30 }, (_, index) => ({
-      time: index * 10,
-      offset: index * segment,
-    }));
-    // From 100 s to the end
-    const from100: Array<[number, number]> = [[10 * segment, data.length]];
-    const timeline = { points, duration: 300, independent: true };
-    const independent = await stored(data, 'film.ts', from100, timeline);
-    expect((await independent.read(105)).covered).toBe(true);
+  it('counts a cluster that several cues share for each of them', async () => {
+    const file = matroska(sizes, 10, true);
+    const { read, verify } = await stored(file.data, 'film.mkv', [
+      [0, file.offsets[30]! - PIECE],
+      [file.offsets[31]! + PIECE, file.data.length],
+    ]);
+    // Cues at 300 s and 305 s, both in the cluster that is missing
+    for (const second of [301, 306]) {
+      const coverage = await read(second, 60);
+      expect(coverage).toMatchObject({ covered: false, verifiedThroughSeconds: null });
+      expect(
+        coverage.ranges.some(
+          ({ start, end }) => start <= file.offsets[30]! && end >= file.offsets[31]!
+        )
+      ).toBe(true);
+    }
+    await verify([file.offsets[30]! - PIECE, file.offsets[31]! + PIECE]);
+    expect((await read(306, 60)).covered).toBe(true);
+  });
 
-    const other = await stored(data, 'film.ts', from100, { ...timeline, independent: false });
-    const coverage = await other.read(105);
-    expect(coverage.covered).toBe(false);
-    expect(coverage.ranges[0]!.start).toBe(9 * segment);
-    expect((await other.read(115)).covered).toBe(true);
+  it('goes by when pictures are shown, not by the order they are decoded in', async () => {
+    // A P-frame is decoded two pictures before it is shown, and the two B-frames before it after
+    const shifts = Array.from({ length: 300 }, (_, index) =>
+      index % 10 === 0 ? 0 : (index % 10) % 3 === 1 ? 2 : -1
+    );
+    const file = mp4(300, 3 * PIECE, 3 * PIECE, { shifts });
+    // All but the P-frame decoded at 151 s, which is shown at 153 s
+    const { read } = await stored(file.data, 'film.mp4', [
+      [0, file.at[151]!],
+      [file.at[151]! + 3 * PIECE, file.data.length],
+    ]);
+    expect(await read(145)).toMatchObject({ covered: false, verifiedThroughSeconds: 151 });
+  });
+
+  it('measures an MP4 on the timeline its edit lists give', async () => {
+    // As ffmpeg writes one with B-frames: shown 2 s after decoding, and the edit takes that back.
+    // The audio begins 5 s into the film
+    const shifted = mp4(
+      300,
+      3 * PIECE,
+      3 * PIECE,
+      { shifts: Array(300).fill(2), edits: [[300, 2]] },
+      {
+        edits: [
+          [5, -1],
+          [295, 0],
+        ],
+      }
+    );
+    const late = await stored(shifted.data, 'film.mp4', [
+      [0, shifted.at[150]!],
+      [shifted.moov, shifted.data.length],
+    ]);
+    expect(await late.read(60)).toMatchObject({
+      durationSeconds: 300,
+      covered: false,
+      verifiedThroughSeconds: 150,
+    });
+
+    // Only the second minute of the two is the film
+    const edits: Array<[number, number]> = [[60, 60]];
+    const cut = mp4(120, 3 * PIECE, 3 * PIECE, { edits }, { edits });
+    const trimmed = await stored(cut.data, 'film.mp4', [
+      [0, 64],
+      [cut.moov, cut.data.length],
+      [cut.at[60]!, cut.at[95]!],
+    ]);
+    expect(await trimmed.read(5, 20)).toMatchObject({
+      durationSeconds: 60,
+      covered: true,
+      verifiedThroughSeconds: 35,
+    });
+    expect((await trimmed.read(40, 20)).covered).toBe(false);
+
+    // And here only its first half
+    const half: Array<[number, number]> = [[30, 60]];
+    const short = mp4(120, 3 * PIECE, 3 * PIECE, { edits: half }, { edits: half });
+    const { read } = await stored(short.data, 'film.mp4', [[0, short.data.length]]);
+    expect((await read(0)).durationSeconds).toBe(30);
+  });
+
+  it('knows nothing of an MP4 whose edit list rearranges it', async () => {
+    const edits: Array<[number, number]> = [
+      [30, 60],
+      [30, 0],
+    ];
+    const file = mp4(120, 3 * PIECE, 3 * PIECE, { edits });
+    const { read } = await stored(file.data, 'film.mp4', [[0, file.data.length]]);
+    expect(await read(0)).toMatchObject({ covered: false, durationSeconds: null, ranges: [] });
+  });
+
+  it('limits the samples of all tracks together', async () => {
+    const track: Track = { size: 1, offsets: [24], count: 2_000_000 };
+    const file = (tracks: number) =>
+      Buffer.concat([
+        box('ftyp', Buffer.alloc(8)),
+        box('mdat', Buffer.alloc(PIECE)),
+        moovOf(trak('vide', track), ...Array(tracks - 1).fill(trak('soun', track))),
+      ]);
+    const durationOf = async (data: Buffer) => {
+      const { read } = await stored(data, 'film.mp4', [[0, data.length]]);
+      return (await read(0)).durationSeconds;
+    };
+    expect(await durationOf(file(2))).toBe(2_000_000);
+    expect(await durationOf(file(3))).toBeNull();
+  }, 20_000);
+
+  it('waits for a reclaim to finish before it looks', async () => {
+    const file = matroska(sizes);
+    const { read, pieces, withAdmissionLock } = await stored(file.data, 'film.mkv', [
+      [0, file.data.length],
+    ]);
+    expect((await read(300)).covered).toBe(true);
+    let reclaim!: () => void;
+    const reclaimed = withAdmissionLock(1, async () => {
+      await new Promise<void>(resolve => (reclaim = resolve));
+      pieces.fill(0);
+    });
+    const coverage = read(300);
+    await new Promise(resolve => setImmediate(resolve));
+    reclaim();
+    await reclaimed;
+    expect((await coverage).covered).toBe(false);
+  });
+
+  describe('an HLS stream', () => {
+    const KEYFRAME = pictureSegment([0x67, 0x68, 0x65]);
+    const OTHER = pictureSegment([0x41]);
+    const LENGTH = 40 * 188;
+    /** Thirty segments of 10 s; `keyframes` are the ones that open on one. */
+    const hls = (keyframes: number[], ranges: Array<[number, number]>, independent = false) => {
+      const data = Buffer.concat(
+        Array.from({ length: 30 }, (_, index) => {
+          const segment = Buffer.alloc(LENGTH);
+          for (let at = 0; at < LENGTH; at += 188) segment.set([0x47, 0x1f, 0xff, 0x10], at);
+          segment.set(keyframes.includes(index) ? KEYFRAME : OTHER);
+          return segment;
+        })
+      );
+      const points = Array.from({ length: 30 }, (_, index) => ({
+        time: index * 10,
+        offset: index * LENGTH,
+      }));
+      return stored(
+        data,
+        'film.ts',
+        ranges.map(([from, to]) => [from * LENGTH, to * LENGTH]),
+        { points, duration: 300, independent }
+      );
+    };
+
+    it('starts at the segment itself when the playlist says each stands alone', async () => {
+      const { read } = await hls([], [[10, 30]], true);
+      expect((await read(105)).covered).toBe(true);
+    });
+
+    it('starts at the last segment seen to open on a keyframe', async () => {
+      const { read, verify } = await hls([8, 11], [[9, 30]]);
+      // The one at 80 s is still to come: it is what this needs next
+      const coverage = await read(105);
+      expect(coverage).toMatchObject({ covered: false, verifiedThroughSeconds: null });
+      expect(coverage.ranges[0]!.start).toBe(8 * LENGTH);
+      expect((await read(115)).covered).toBe(true);
+      await verify([8 * LENGTH, 9 * LENGTH]);
+      expect((await read(105)).covered).toBe(true);
+    });
+
+    it('starts at the first segment whatever it opens on, and gives up on one far back', async () => {
+      const { read } = await hls([], [[0, 30]]);
+      expect((await read(25)).covered).toBe(true);
+      expect(await read(105)).toEqual({
+        verifiedThroughSeconds: null,
+        covered: false,
+        durationSeconds: 300,
+        ranges: [],
+      });
+    });
   });
 
   it('knows nothing of a file whose index is said to be past its end', async () => {

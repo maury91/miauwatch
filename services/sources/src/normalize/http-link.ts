@@ -312,13 +312,19 @@ const OTHER_EXTENSION =
 /** What is left of an extension when an addon cuts a long name short: ".mk", ".m", ".". */
 const CUT_EXTENSION = /\.(?:m|mk|mp)?$/i;
 
+const safeFilename = (name: string) => name.replace(/[\\/\0]+/g, ' ').trim() || 'video';
+
+/** The name `httpFilename` gave before it added a video's extension: links saved then have it. */
+export const formerHttpFilename = (name: string, link: HttpLink): string =>
+  link.format === 'hls' ? httpFilename(name, link) : safeFilename(name);
+
 /**
  * The file an http source is stored as: an HLS stream's segments make one MPEG-TS file. Any other
  * is named as the video it is offered as, since a file without a video's extension is taken for a
  * fake: many addons give a release's name without one, or cut it short.
  */
 export function httpFilename(name: string, link: HttpLink): string {
-  const clean = name.replace(/[\\/\0]+/g, ' ').trim() || 'video';
+  const clean = safeFilename(name);
   if (link.format !== 'hls')
     return VIDEO_EXTENSION.test(clean) || OTHER_EXTENSION.test(clean)
       ? clean

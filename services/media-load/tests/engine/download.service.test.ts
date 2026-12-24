@@ -12,6 +12,7 @@ import EncryptedChunkStore, {
   paddedLength,
   storedFilePath,
 } from '../../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
+import { RESUME_HEADER_BYTES } from '../../src/engine/download/constants';
 import type { PlaybackBandwidth } from '../../src/engine/download/playback-bandwidth';
 import type { PlaybackState } from '../../src/engine/download/playback-state';
 import { ErrorWithStatus } from '../../src/lib/errors';
@@ -2710,6 +2711,13 @@ describe('DownloadService', () => {
         const both = await reserved({ kind: 'warmup', rangeEnd: 64 * MB });
         expect(both).toBeGreaterThanOrEqual(84 * MB);
         expect(both).toBeLessThan(128 * MB);
+        // One that resumes keeps the file's header as well as its window
+        const resumed = await reserved({
+          kind: 'warmup',
+          rangeStart: 8 * GB,
+          rangeEnd: 8 * GB + 64 * MB,
+        });
+        expect(resumed - both).toBe(RESUME_HEADER_BYTES + 2 * MB);
         // A viewer's claim still reserves all of it
         expect(await reserved({ kind: 'watched', rangeEnd: null })).toBeGreaterThanOrEqual(16 * GB);
       });

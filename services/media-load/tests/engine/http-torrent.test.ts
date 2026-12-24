@@ -452,6 +452,17 @@ describe('HttpTorrent', () => {
     expect(error.status).toBe('source_changed');
   });
 
+  it('goes by the provider’s size when it has pieces of a file whose size is not known', async () => {
+    const server = host({ size: FILE.length - 1 });
+    stops.push(server.stop);
+    const attach = (bitfield: Uint8Array) =>
+      torrent({ url: `${server.url}/file`, headers: {} }, { bitfield }).download.attach();
+    const error = await attach(Uint8Array.of(0x80)).catch(error => error);
+    expect(error.status).toBe('source_changed');
+    // No piece yet: the figure may be rounded
+    await attach(new Uint8Array(1));
+  });
+
   it('refuses a web page served in place of the video', async () => {
     const server = Bun.serve({
       port: 0,

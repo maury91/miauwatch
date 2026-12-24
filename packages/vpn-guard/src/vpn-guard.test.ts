@@ -231,6 +231,19 @@ test('a failed check of draft settings does not count against the live tunnel', 
   assert.equal(await guard.isProtected(), true);
 });
 
+test('a cancelled check of draft settings rejects while the tunnel is being tried', async () => {
+  const { guard } = setup(
+    () => ({ protected: false }),
+    {},
+    async () => 'healthy',
+    () => new Promise(() => undefined)
+  );
+  const controller = new AbortController();
+  const check = guard.isProtected(controller.signal, { disabled: false, knownVpnIps: '' });
+  setTimeout(() => controller.abort(new Error('cancelled')), 5);
+  await assert.rejects(check, /cancelled/);
+});
+
 test('hosts that never answered do not turn a healthy gluetun down', async () => {
   const { guard, advance } = setup(
     () => ({ protected: false }),

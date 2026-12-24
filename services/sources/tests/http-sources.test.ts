@@ -459,6 +459,56 @@ it('renews a link saved while its file was named by the line below its release',
   expect(await renew(former)).toBeNull();
 }, 20_000);
 
+it('renews a link saved before its file was given an extension', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'sources-http-'));
+  dirs.push(dataDir);
+  const created = createSourcesService({
+    animeListsUrl: '',
+    dataDir,
+    resolveHost: fixtureResolver,
+    keyFile: join(dataDir, '.key'),
+    encryptionKey: 'test',
+    fetch: fixtureFetch(url =>
+      url.pathname.endsWith('/manifest.json')
+        ? json(ADDON)
+        : json({
+            streams: ['1080p', '720p'].map(quality => ({
+              name: 'Example',
+              title: `Example.Movie.2020.${quality}`,
+              url: `https://files.example/${quality}/stream?token=new`,
+              behaviorHints: { videoSize: 6_000_000_000 },
+            })),
+          })
+    ),
+  });
+  stops.push(created.stop);
+  const transport = localTransport(created.service);
+  const client = createClient(sources, transport);
+  await createClient(management, transport).applyConfig({
+    values: { SOURCES_DISABLE_VPN_CHECK: 'true', SOURCES_HEDGE_MS: '10' },
+  });
+  const view = await client.addStremioProvider({ url: 'https://files.example/manifest.json' });
+  await client.updateProvider({ id: view.id, enabled: true });
+  let candidate: SourceCandidate | undefined;
+  for await (const item of client.search({ ...movie, acceptHttp: true }))
+    if (item.type === 'candidate' && item.candidate.filename?.includes('1080p'))
+      candidate = item.candidate;
+  expect(candidate!.filename).toBe('Example.Movie.2020.1080p.mkv');
+
+  const { seal, open } = createSeal(join(dataDir, '.key'), 'test');
+  const sealed = JSON.parse(open(candidate!.httpRef!));
+  const ref = seal(
+    JSON.stringify({
+      ...sealed,
+      url: 'https://files.example/expired?token=old',
+      renew: { ...sealed.renew, file: 'Example.Movie.2020.1080p' },
+    })
+  );
+  expect((await client.renewHttp({ ref })).url).toBe(
+    'https://files.example/1080p/stream?token=new'
+  );
+}, 20_000);
+
 it('renews in step with the provider: health, an emptied answer, cooldown and shared paths', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'sources-http-'));
   dirs.push(dataDir);

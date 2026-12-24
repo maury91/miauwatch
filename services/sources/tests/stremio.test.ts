@@ -238,6 +238,8 @@ it('turns torrent and http streams into results and skips the rest', () => {
     title: 'Example.Movie.2020.2160p',
     link: { url: 'https://debrid.example/x', headers: {} },
     size: undefined,
+    // Links saved before the extension was added are renewed by this name
+    formerFile: 'Example.Movie.2020.2160p',
     imdbid: 'tt0000001',
     category: 'Movies',
     // `/x` names no file: the release names it.
