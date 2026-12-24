@@ -66,7 +66,10 @@ describe('useAudioDelivery', () => {
   });
 
   it('seeks a direct stream on the element and plays it through AVPlay when available', () => {
-    const video = { currentTime: 0, paused: false } as PlayerMedia;
+    const video = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      paused: false,
+    }) as unknown as PlayerMedia;
     const { result } = renderAudio(sessionWith({}), video, true);
     expect(result.current.audioDelivery).toBeUndefined();
     expect(result.current.playsInAvplay).toBe(true);
@@ -278,7 +281,7 @@ describe('useAudioDelivery', () => {
   });
 
   it('asks for a new session when the backend says to recreate it', () => {
-    const video = { currentTime: 0, paused: false } as PlayerMedia;
+    const video = document.createElement('video');
     const { rerender, options } = renderAudio(sessionWith({}), video);
     rerender({ ...options, deliveryUpdate: { type: 'recreate' } as never });
     expect(options.restartSession).toHaveBeenCalledTimes(1);
@@ -286,7 +289,7 @@ describe('useAudioDelivery', () => {
   });
 
   it('says when the source stopped delivering, so the new session avoids it', () => {
-    const video = { currentTime: 0, paused: false } as PlayerMedia;
+    const video = document.createElement('video');
     const { rerender, options } = renderAudio(sessionWith({}), video);
     rerender({
       ...options,
@@ -317,10 +320,13 @@ describe('useAudioDelivery', () => {
       element = {},
       saved,
       delivery = 'audio-transcode',
+      pressed = [],
     }: {
       element?: Partial<Record<'autoplay' | 'currentTime' | 'paused' | 'played', unknown>>;
       saved?: number;
       delivery?: PlaybackDelivery['mode'];
+      /** What the viewer did meanwhile, as the element tells it. */
+      pressed?: Array<'pause' | 'play'>;
     }) => {
       const video = document.createElement('video');
       const state = { autoplay: true, currentTime: 0, paused: true, played: { length: 0 } };
@@ -333,6 +339,7 @@ describe('useAudioDelivery', () => {
       });
       const pending = { ...sessionWith({}), playbackId: 'a', delivery: undefined } as never;
       const { rerender, options } = renderAudio(pending, video);
+      for (const event of pressed) video.dispatchEvent(new Event(event));
       if (saved !== undefined)
         Object.assign(options.resume, {
           resumeRef: {
@@ -360,6 +367,13 @@ describe('useAudioDelivery', () => {
         startSeconds: 0,
         autoplay: true,
       });
+    });
+
+    it('stays paused for a viewer who paused before the direct stream started', () => {
+      openThenConvert({ pressed: ['play', 'pause'] });
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({ autoplay: false });
+      openThenConvert({ pressed: ['pause', 'play'] });
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({ autoplay: true });
     });
 
     it('plays on from where the direct stream got to', () => {

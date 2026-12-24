@@ -388,7 +388,11 @@ describe('usePlaybackSource', () => {
 
     act(() => result.current.handleMediaError());
     await waitFor(() => expect(result.current.session?.source.id).toBe(2));
-    expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('sourceId');
+    const next = createSession.mock.lastCall?.[0];
+    expect(next).not.toHaveProperty('sourceId');
+    // The language it was chosen for is still the one asked for
+    expect(next.preferences.audioLanguages[0]).toBe('lt');
+    expect(result.current.sessionAudioLanguage).toBe('lt');
   });
 
   it("hands the chosen audio track to the chosen source's session only", async () => {

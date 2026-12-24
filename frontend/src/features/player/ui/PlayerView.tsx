@@ -14,6 +14,7 @@ import {
   isForeignAudio,
   languageOptions,
   preferredAudioLanguage,
+  untagged,
   withTrackLanguages,
 } from '@features/player/lib/language-options';
 import { mediaSubtitleKey } from '@features/player/lib/media-subtitles';
@@ -231,15 +232,7 @@ function PlayerScreen({
         : session,
     [session, skipTimes]
   );
-  // The switch ended on another source than the one offered: positions are its own again.
-  const switching = resume.switching.current;
-  if (
-    switching &&
-    session &&
-    session.playbackId !== switching.from &&
-    session.source.id !== switching.offer.sourceId
-  )
-    resume.switching.current = null;
+  if (session) resume.noteSession(session);
   const audio = useAudioDelivery({
     session,
     deliveryUpdate: source.deliveryUpdate,
@@ -375,7 +368,9 @@ function PlayerScreen({
     prompts.skipCountdown !== null || prompts.nextCountdown !== null,
     offer => {
       const media = videoRef.current;
-      const playing = audioTracks.find(
+      // As the file tags it: an untagged track, shown as the title's original language, is one the
+      // server knows the language of from its release
+      const playing = audio.audioTracks?.find(
         track =>
           track.index === (audio.audioTrackIndex ?? session?.delivery?.defaultAudioTrackIndex)
       );
@@ -383,12 +378,19 @@ function PlayerScreen({
         !!media &&
         !media.paused &&
         offerCovers(offer, media.currentTime) &&
-        (!playing?.language ||
+        (!playing ||
+          untagged(playing.language) ||
           mediaLanguage(playing.language) === mediaLanguage(offer.audio.language))
       );
     },
     offer => {
-      if (session) resume.switching.current = { from: session.playbackId, offer };
+      if (session)
+        resume.switching.current = {
+          from: session.playbackId,
+          fromSourceId: session.source.id,
+          sourceId: offer.sourceId,
+          timeline: offer.timeline,
+        };
       playSource(offer.sourceId, offer.audio.language, {
         index: offer.audioTrackIndex,
         // Synced audio is this source's, laid onto the new one
@@ -559,6 +561,12 @@ function PlayerScreen({
   const mediaEvents: Required<PlayerMediaEvents> = {
     onLoadedMetadata: (event: { currentTarget: PlayerMedia }) => {
       progress.handleLoadedMetadata(event.currentTarget);
+      const { duration } = event.currentTarget;
+      if (session)
+        resume.noteSwitchOpened(
+          session.playbackId,
+          Number.isFinite(duration) ? duration : (session.delivery?.durationSeconds ?? 0)
+        );
     },
     onSeeked: (event: { currentTarget: PlayerMedia }) => {
       if (audioPreparing.current) return;

@@ -1,6 +1,6 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
 import type { LanguageChoice } from '@features/player/lib/language-choice';
-import { switchedPosition } from '@features/player/lib/switch-timeline';
+import { reversedTimeline, switchedPosition } from '@features/player/lib/switch-timeline';
 import { progressForPlayable, useGetProgressQuery } from '@features/progress/api/progress.api';
 import { saveProgressWithRealtime } from '@features/realtime/realtime.middleware';
 import type {
@@ -12,6 +12,18 @@ import type {
 import type { AppDispatch } from '@store/store';
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
 import { useDispatch } from 'react-redux';
+
+/** A move from one source to another under way: positions are still those of the one left. */
+interface SourceSwitch {
+  /** The playback left. */
+  from: string;
+  /** The source left, and the one moved to. */
+  fromSourceId: number;
+  sourceId: number;
+  timeline?: BetterVideoOffer['timeline'];
+  /** Set once positions may have been saved in the source left while it was the new one. */
+  fromDuration?: number;
+}
 
 /**
  * The saved progress of a target, and whether playback already moved to it (or chose not to).
@@ -27,22 +39,62 @@ export function useResumePoint(playable: PlayableRef) {
    * The switch to a better picture under way, until its source plays: positions are the old
    * file's, and its timeline says where they are in the new one.
    */
-  const switching = useRef<{ from: string; offer: BetterVideoOffer } | null>(null);
+  const switching = useRef<SourceSwitch | null>(null);
+  /**
+   * The way back from a better picture that opened to the source it replaced: should it fail,
+   * positions are saved in its own time, which the timeline read backwards turns into the other's.
+   */
+  const wayBack = useRef<(SourceSwitch & { fromDuration: number }) | null>(null);
   /** Where the source being opened plays what the held playback plays at `seconds`. */
   const heldPosition = useCallback(
-    (seconds: number) => switchedPosition(switching.current?.offer.timeline, seconds),
+    (seconds: number) => switchedPosition(switching.current?.timeline, seconds),
     []
   );
   /** Where the source being opened resumes the saved progress. */
   const savedPosition = useCallback(
-    (saved: { positionSeconds: number; durationSeconds: number }, duration: number) =>
-      switching.current?.offer.timeline?.length
+    (saved: { positionSeconds: number; durationSeconds: number }, duration: number) => {
+      const { timeline, fromDuration } = switching.current ?? {};
+      const off = (length: number) => Math.abs(saved.durationSeconds - length);
+      // Going back, the last save may still be from before the move
+      const inOldTime = fromDuration === undefined || off(fromDuration) <= off(duration);
+      return timeline?.length && inOldTime
         ? Math.min(heldPosition(saved.positionSeconds), Math.max(0, duration - 1))
-        : resumePosition(saved, duration),
+        : resumePosition(saved, duration);
+    },
     [heldPosition]
   );
+  /** The source moved to opened (`playbackId`), `duration` seconds long: note the way back. */
+  const noteSwitchOpened = useCallback((playbackId: string, duration: number) => {
+    const moved = switching.current;
+    if (!moved?.timeline?.length || moved.from === playbackId) return;
+    wayBack.current = {
+      from: playbackId,
+      fromSourceId: moved.sourceId,
+      sourceId: moved.fromSourceId,
+      timeline: reversedTimeline(moved.timeline),
+      fromDuration: duration,
+    };
+  }, []);
+  /** A session plays or is about to: whether it ends the switch under way, or goes back. */
+  const noteSession = (session: { playbackId: string; source: { id: number } }) => {
+    const moving = switching.current;
+    if (moving && session.playbackId !== moving.from && session.source.id !== moving.sourceId)
+      // It ended on another source than the one offered: positions are its own again
+      switching.current = null;
+    const back = wayBack.current;
+    if (!back || session.playbackId === back.from) return;
+    if (session.source.id === back.fromSourceId) {
+      // The better picture opened again
+      back.from = session.playbackId;
+      return;
+    }
+    if (session.source.id === back.sourceId && !switching.current) switching.current = back;
+    wayBack.current = null;
+  };
   return {
     switching,
+    noteSwitchOpened,
+    noteSession,
     heldPosition,
     savedPosition,
     resume,

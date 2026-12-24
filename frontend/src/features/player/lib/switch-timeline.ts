@@ -17,6 +17,18 @@ export function switchedPosition(timeline: BetterVideoOffer['timeline'], seconds
   return next ?? timeline[timeline.length - 1].aEnd;
 }
 
+/** The timeline back from the new source to the old one. */
+export function reversedTimeline(
+  timeline: NonNullable<BetterVideoOffer['timeline']>
+): NonNullable<BetterVideoOffer['timeline']> {
+  return timeline.map(({ aStart, aEnd, bStart, rate }) => ({
+    aStart: bStart,
+    aEnd: bStart + (aEnd - aStart) * rate,
+    bStart: aStart,
+    rate: 1 / rate,
+  }));
+}
+
 /** Whether the offer was checked for where the viewer is now. */
 export function offerCovers({ window }: BetterVideoOffer, seconds: number): boolean {
   return (

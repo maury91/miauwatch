@@ -273,17 +273,25 @@ export class SourceWarmupController {
   async promote(target: PlaybackTarget, ownerKey: string): Promise<boolean> {
     const { source, filePath } = target;
     const inSlot = () => this.slot?.sourceId === source.id && this.slot.filePath === filePath;
+    const adopt = () => {
+      if (!inSlot()) return;
+      // Watch adopts the in-flight probe; losing speculative focus must not cancel it.
+      this.preparationAbort = null;
+      this.cancelReadinessCheck();
+      this.setSlot(null);
+    };
     // Only the slot's own file waits for its attachment. Any other file, one of the same title
     // included, has nothing to do with what is being warmed.
-    if (!inSlot()) return this.driver.promoteSource(target, ownerKey);
+    if (!inSlot()) {
+      const promoted = await this.driver.promoteSource(target, ownerKey);
+      // A warmup of it may have been on its way to the slot: taken out once it is there, or the
+      // next one would pause what the viewer plays. The viewer doesn't wait for that.
+      if (promoted) void this.withTransition(async () => adopt());
+      return promoted;
+    }
     return this.withTransition(async () => {
       const promoted = await this.driver.promoteSource(target, ownerKey);
-      if (promoted && inSlot()) {
-        // Watch adopts the in-flight probe; losing speculative focus must not cancel it.
-        this.preparationAbort = null;
-        this.cancelReadinessCheck();
-        this.setSlot(null);
-      }
+      if (promoted) adopt();
       return promoted;
     });
   }

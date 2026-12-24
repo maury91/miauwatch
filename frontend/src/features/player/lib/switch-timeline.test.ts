@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { offerCovers, switchedPosition } from './switch-timeline';
+import { offerCovers, reversedTimeline, switchedPosition } from './switch-timeline';
 
 describe('switchedPosition', () => {
   const timeline = [
@@ -17,6 +17,14 @@ describe('switchedPosition', () => {
   it('opens past a moment the new source lacks', () => {
     expect(switchedPosition(timeline, 102)).toBe(140);
     expect(switchedPosition(timeline, 9_000)).toBe(340);
+  });
+
+  it('finds the way back to the old source', () => {
+    const back = reversedTimeline(timeline);
+    expect(switchedPosition(back, 60)).toBe(50);
+    expect(switchedPosition(back, 160)).toBe(115);
+    // A scene the old source lacks: what follows it
+    expect(switchedPosition(back, 120)).toBe(105);
   });
 });
 

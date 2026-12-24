@@ -1284,21 +1284,45 @@ describe('PlayerView', () => {
     );
   });
 
-  it('opens a better picture on the same moment, and goes back to the source that played', async () => {
+  it.each([
+    ['before it played', false],
+    ['after it played a while', true],
+  ])('opens a better picture on the same moment, and goes back %s', async (_when, played) => {
     let created = 0;
     const at = (id: number) => ({
       ...session,
       playbackId: `playback-${++created}`,
       streamUrl: `/api/stream/${id}`,
       source: { ...session.source, id },
+      // Its only track names no language: the server knows it from the release
+      ...(id === session.source.id
+        ? {
+            delivery: {
+              mode: 'direct',
+              audioCodec: 'aac',
+              durationSeconds: 100,
+              mimeType: 'video/mp4',
+              defaultAudioTrackIndex: 1,
+              audioTracks: [
+                { index: 1, codec: 'aac', language: null, isDefault: true, canPlayDirect: true },
+              ],
+            },
+          }
+        : {}),
     });
     createSession.mockImplementation(({ sourceId }: { sourceId?: number }) => ({
       unwrap: () => Promise.resolve(at(sourceId ?? session.source.id)),
     }));
     resumeEntry.current = { playable, positionSeconds: 50, durationSeconds: 100, state: 'playing' };
-    const { store } = render(
-      <PlayerView playable={playable} title="Upgrade fixture" onBack={vi.fn()} />
+    const player = () => (
+      <PlayerView
+        playable={playable}
+        title="Upgrade fixture"
+        titleLanguage={{ originalLanguage: 'en', anime: false }}
+        onBack={vi.fn()}
+      />
     );
+    const { store, rerender } = render(player());
     const opened = async (src: string, duration: number) => {
       const video = (await screen.findByLabelText('Upgrade fixture')) as HTMLVideoElement;
       await waitFor(() => expect(video.getAttribute('src')).toBe(src));
@@ -1339,10 +1363,22 @@ describe('PlayerView', () => {
     const better = await opened('/api/stream/7', 130);
     expect(better.currentTime).toBe(62);
 
+    if (played) {
+      fireEvent.playing(better);
+      better.currentTime = 72;
+      fireEvent.timeUpdate(better);
+      resumeEntry.current = {
+        playable,
+        positionSeconds: 72,
+        durationSeconds: 130,
+        state: 'paused',
+      };
+      rerender(player());
+    }
     fireEvent.error(better);
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(3));
     expect(createSession.mock.lastCall?.[0]).toMatchObject({ sourceId: 9, avoidSourceIds: [7] });
-    expect((await opened('/api/stream/9', 100)).currentTime).toBe(50);
+    expect((await opened('/api/stream/9', 100)).currentTime).toBe(played ? 60 : 50);
   });
 
   it('puts away the audio offer when the viewer keeps the audio', async () => {

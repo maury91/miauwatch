@@ -126,4 +126,22 @@ describe('SourceMetadataFileService', () => {
     await expect(Promise.all(lookups)).resolves.toEqual(lookups.map(() => Buffer.from('metadata')));
     expect(download.getSourceMetadataFile).toHaveBeenCalledTimes(6);
   });
+
+  it('keeps every waiting lookup until it had its slot, when they free one at a time', async () => {
+    const { service, download } = setupTest(false);
+    const pending: Array<() => void> = [];
+    download.getSourceMetadataFile.mockImplementation(
+      () => new Promise<Buffer>(resolve => pending.push(() => resolve(Buffer.from('metadata'))))
+    );
+    const lookups = [...'0123456789'].map(digit =>
+      service.getPlaybackTorrentMetadataFile(magnet, digit.repeat(40))
+    );
+    for (let turn = 0; turn < 10; turn++) {
+      expect(pending).toHaveLength(1 + Math.min(4, 9 - turn));
+      pending.shift()!();
+      for (let tick = 0; tick < 20; tick++) await Promise.resolve();
+    }
+    await expect(Promise.all(lookups)).resolves.toEqual(lookups.map(() => Buffer.from('metadata')));
+    expect(download.getSourceMetadataFile).toHaveBeenCalledTimes(10);
+  });
 });

@@ -65,8 +65,6 @@ export const NATIVE_LENGTH_TOLERANCE_SECONDS = 5;
 const HEADER_BYTES = 4 * 1024 * 1024;
 /** Ranges claimed at once: more means the file's tracks are too far apart to switch to soon. */
 const MAX_RANGES = 4;
-/** Windows found downloaded already before the rest of the file is taken as good. */
-const MAX_WINDOWS = 8;
 /** How long a candidate may be held back for the playing file before it is given up. */
 export const PAUSED_LIMIT_MS = 5 * 60_000;
 
@@ -464,7 +462,8 @@ export class BetterVideoService {
    * watched for the whole window, and its average after the swarm is found must beat the file's
    * average rate with a margin. One fast moment is not enough: a burst from a few peers is not a
    * swarm that keeps up. A source fast enough to finish what was asked is judged by how long that
-   * took. Time it is held back for the playing file doesn't count.
+   * took. What was downloaded before says nothing of that, so it is passed over. Time it is held
+   * back for the playing file doesn't count.
    */
   private async streams(
     target: PlaybackTarget,
@@ -479,6 +478,8 @@ export class BetterVideoService {
     if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return true;
     const bytes = mediaLoad.getWarmupTargetBytes();
     let from = position;
+    const duration = durationOf(probe);
+    let length: number | null = (target.matchKind === 'movie' && source.size) || null;
     const claim = async () => {
       const range = await mediaLoad.warmSource(target, bytes, ownerKey, from);
       const progress = async () =>
@@ -486,28 +487,41 @@ export class BetterVideoService {
         (await mediaLoad
           .getRangeProgress(source.id, filePath, range.firstPiece, range.lastPiece)
           .catch(() => null));
-      return { progress, before: (await progress())?.verifiedBytes ?? 0 };
+      const held = await progress();
+      return { progress, before: held?.verifiedBytes ?? 0, whole: held?.isComplete ?? false };
     };
-    let window = await claim();
-    let windows = 1;
+    /** The next stretch with something left to download; null when the rest of the file is here. */
+    const claimMissing = async () => {
+      for (;;) {
+        const claimed = await claim();
+        if (!claimed.whole || !length || !wanted()) return claimed;
+        from += bytes / length;
+        if (from >= 1) return null;
+      }
+    };
+    let window = await claimMissing();
+    if (!window) return true;
     let watchedMs = 0;
     let pausedMs = 0;
     let fetched = 0;
-    const duration = durationOf(probe);
-    let length: number | null = (target.matchKind === 'movie' && source.size) || null;
     const speeds: number[] = [];
+    // By the clock: the lookups between two samples take time the source downloads in too
+    let sampledAt = this.now();
     while (wanted() && watchedMs < SPEED_WATCH_MS && pausedMs < PAUSED_LIMIT_MS) {
       await this.sleep(SPEED_SAMPLE_MS);
       const health = await mediaLoad.getPlaybackHealth(source.id, filePath).catch(() => null);
+      const progress = health && !health.paused ? await window.progress() : null;
+      const now = this.now();
+      const elapsed = now - sampledAt;
+      sampledAt = now;
       if (health?.paused) {
-        pausedMs += SPEED_SAMPLE_MS;
+        pausedMs += elapsed;
         continue;
       }
-      watchedMs += SPEED_SAMPLE_MS;
+      watchedMs += elapsed;
       if (!health) continue;
       length = health.fileLength ?? length;
       if (watchedMs >= SPEED_SETTLE_MS) speeds.push(health.downloadSpeed);
-      const progress = await window.progress();
       if (!progress?.isComplete || !duration || !length) continue;
       // All here: the speed falls to nothing for want of anything to fetch
       fetched += progress.verifiedBytes - window.before;
@@ -515,10 +529,12 @@ export class BetterVideoService {
       if (fetched >= (needed * SPEED_WATCH_MS) / 1000)
         return fetched / (watchedMs / 1000) >= needed;
       from += bytes / length;
-      if (from >= 1 || windows++ >= MAX_WINDOWS) return true;
-      window = await claim();
+      if (from >= 1) return true;
+      window = await claimMissing();
+      if (!window) return true;
     }
-    if (!wanted() || speeds.length < 2) return false;
+    // Held back all along: what little it downloaded in between is no proof
+    if (!wanted() || pausedMs >= PAUSED_LIMIT_MS || speeds.length < 2) return false;
     if (!duration || !length) return false;
     const average = speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length;
     return average >= (length / duration) * STREAM_FACTOR;
@@ -550,6 +566,9 @@ export class BetterVideoService {
       if (a === null) return 'cut';
       return duration - a < AHEAD_SECONDS - EPSILON ? 'end' : { a, b };
     };
+    /** Both files are measured in the playing one's time, which a synced map stretches or cuts. */
+    const playing = (a: number) => (pieces ? toPlayingTime(pieces, a) : a);
+    const videoEnd = pieces ? Math.min(bDuration, playing(duration)) : duration;
     const enough = (through: number, at: number, end: number) =>
       through - at >= Math.min(AHEAD_SECONDS + HANDOFF_SECONDS, end - at) - EPSILON;
     const started = this.now();
@@ -557,7 +576,15 @@ export class BetterVideoService {
       const here = await place();
       if (here === 'end') return null;
       if (here !== 'cut') {
-        const through = await this.verifiedThrough(target, here.a, duration, claims);
+        const wantedThrough =
+          pieces && toVideoTime(pieces, here.b + AHEAD_SECONDS + AHEAD_MARGIN_SECONDS);
+        const through = await this.verifiedThrough(
+          target,
+          here.a,
+          duration,
+          claims,
+          wantedThrough ? wantedThrough - here.a : undefined
+        );
         const audioThrough = pieces
           ? await this.verifiedThrough(request.b, here.b, bDuration, claims)
           : Infinity;
@@ -568,13 +595,13 @@ export class BetterVideoService {
         if (
           latest !== 'cut' &&
           latest.a >= here.a &&
-          enough(through, latest.a, duration) &&
+          enough(playing(through), pieces ? latest.b : latest.a, videoEnd) &&
           enough(audioThrough, latest.b, bDuration)
         )
           return {
             startSeconds: here.b,
             endSeconds: pieces
-              ? Math.min(audioThrough, toPlayingTime(pieces, through))
+              ? Math.min(audioThrough, playing(through))
               : Math.min(through, bDuration),
           };
       }
@@ -584,26 +611,22 @@ export class BetterVideoService {
   }
 
   /**
-   * How far (seconds) a file plays from `start` on verified bytes, claiming what the next two
-   * minutes miss. `start` itself when nothing is there yet; null when it can't be known.
+   * How far (seconds) a file plays from `start` on verified bytes, claiming what the next
+   * `ahead` seconds miss. `start` itself when nothing is there yet; null when it can't be known.
    */
   private async verifiedThrough(
     target: PlaybackTarget,
     start: number,
     duration: number,
-    claims: Claims
+    claims: Claims,
+    ahead = AHEAD_SECONDS + AHEAD_MARGIN_SECONDS
   ): Promise<number | null> {
     const { mediaLoad } = this.deps;
     const { source, filePath } = target;
     if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return duration;
     let coverage;
     try {
-      coverage = await mediaLoad.getTimeCoverage(
-        source.id,
-        filePath,
-        { seconds: start },
-        AHEAD_SECONDS + AHEAD_MARGIN_SECONDS
-      );
+      coverage = await mediaLoad.getTimeCoverage(source.id, filePath, { seconds: start }, ahead);
     } catch (error) {
       // Before 1.7 nothing says how much time the bytes hold; anything else may pass
       return isContractError(error, 'unsupported') ? null : start;

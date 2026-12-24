@@ -57,6 +57,15 @@ describe('lowerCaseTags', () => {
     expect(lowerCaseTags(probe)).toBe(false);
   });
 
+  it('keeps a tag named as something every object has', () => {
+    const tags = JSON.parse('{"CONSTRUCTOR":"x","__PROTO__":"y","LANGUAGE":"ita"}') as object;
+    const probe = { streams: [{ codec_type: 'audio', tags }] };
+    expect(lowerCaseTags(probe)).toBe(true);
+    expect(JSON.parse(JSON.stringify(probe.streams[0]!.tags)) as unknown).toEqual(
+      JSON.parse('{"constructor":"x","__proto__":"y","language":"ita"}')
+    );
+  });
+
   it('leaves alone what is no probe', () => {
     expect(lowerCaseTags(null)).toBe(false);
     expect(lowerCaseTags({})).toBe(false);

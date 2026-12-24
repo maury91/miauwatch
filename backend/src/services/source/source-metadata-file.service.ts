@@ -130,28 +130,17 @@ export class SourceMetadataFileService {
   }
 
   /** Resolve one explicitly requested playback torrent without enabling background resolution. */
-  public getPlaybackTorrentMetadataFile(
-    sourceLink: string,
-    hash: string,
-    retry = true
-  ): Promise<Buffer | null> {
+  public getPlaybackTorrentMetadataFile(sourceLink: string, hash: string): Promise<Buffer | null> {
     const normalizedHash = hash.toLowerCase();
     const existing = this.playbackMetadataResolutions.get(normalizedHash);
     if (existing) return existing;
     // Keep interactive work bounded: a few lookups at once, side by side, so a slow swarm
-    // costs one timeout rather than one per candidate. A lookup refused because another caller
-    // holds the slots waits for one to free and tries once more, instead of resolving nothing.
+    // costs one timeout rather than one per candidate. Others wait for a slot, again if another
+    // caller takes it first: a source without its file is given up. Every lookup ends in time.
     if (this.playbackMetadataResolutions.size >= PLAYBACK_LOOKUPS) {
-      if (!retry) {
-        logger.warn(
-          'SourceMetadataFileService',
-          'Metadata lookup skipped: every lookup slot is busy'
-        );
-        return Promise.resolve(null);
-      }
       return Promise.race(
         [...this.playbackMetadataResolutions.values()].map(lookup => lookup.catch(() => null))
-      ).then(() => this.getPlaybackTorrentMetadataFile(sourceLink, hash, false));
+      ).then(() => this.getPlaybackTorrentMetadataFile(sourceLink, hash));
     }
 
     const resolution = this.mediaLoad.getSourceMetadataFile(

@@ -181,6 +181,28 @@ describe('PlaybackSessionService', () => {
       );
     });
 
+    it('goes on while the viewer reports the language they chose for an untagged track', async () => {
+      const { service, create, search } = setup(null, true, 'und', undefined, {
+        estimate: ['it'],
+      });
+      const session = await create({ dualSourceOffer: true }, 'it');
+      await new Promise(resolve => setImmediate(resolve));
+      const { wanted } = search.mock.calls[0]![0] as { wanted: () => boolean };
+      const report = (audioLanguage: string) =>
+        service.noteProgress('user', {
+          playable: { kind: 'movie', mediaId: 1 },
+          positionSeconds: 3,
+          durationSeconds: 100,
+          state: 'playing',
+          streamingKey: session!.streamingKey,
+          audioLanguage,
+        });
+      report('it');
+      expect(wanted()).toBe(true);
+      report('en');
+      expect(wanted()).toBe(false);
+    });
+
     it('takes it for the viewer’s chosen language when the release may be in several', async () => {
       const { create, search } = setup(null, true, 'und', undefined, { estimate: ['it', 'fr'] });
       await create({ dualSourceOffer: true }, 'it');
@@ -1216,6 +1238,16 @@ describe('PlaybackSessionService', () => {
         await tick(2_000);
         deliver();
         await tick(2_000);
+        find();
+        await tick(0);
+        expect(updates).not.toHaveBeenCalled();
+      });
+
+      it('leaves it alone from its first byte, before the next health check', async () => {
+        const { service, start, tick, find, updates } = setupDirect();
+        const session = await start();
+        await tick(2_000);
+        service.noteStreamRequested(session!.streamingKey)!();
         find();
         await tick(0);
         expect(updates).not.toHaveBeenCalled();
@@ -2309,12 +2341,17 @@ describe('PlaybackSessionService', () => {
         audioPlaybackService: audio as never,
         downloads: downloads as never,
       });
-      const create = () =>
+      const create = (preferences: { quality?: string } = {}, avoidSourceIds?: number[]) =>
         service.create(
           'user',
           { kind: 'movie', mediaId: 7 },
-          { quality: 'auto', allowHevc: true, avoidAudioConversion: true },
-          { sessionId: 'session' }
+          {
+            quality: 'auto',
+            allowHevc: true,
+            avoidAudioConversion: true,
+            ...(preferences as object),
+          },
+          { sessionId: 'session', ...(avoidSourceIds ? { avoidSourceIds } : {}) }
         );
       return { service, create, grants, audio, deliveries, downloads, preparation };
     };
@@ -2373,19 +2410,27 @@ describe('PlaybackSessionService', () => {
       const lookup = preparation.prepare.getMockImplementation()!;
       const settle = () => new Promise(resolve => setTimeout(resolve, 5));
       // The search before playback fails each time; the one behind it works.
-      const startUnfinished = async () => {
+      const startUnfinished = async (...how: Parameters<typeof create>) => {
         let lookups = 0;
         preparation.prepare.mockImplementation(async (playable, options) => {
           if (++lookups === 2) throw new Error('lookup failed');
           return lookup(playable, options);
         });
-        const session = await create();
+        const session = await create(...how);
         await settle();
         return session;
       };
 
       expect((await startUnfinished())?.source.id).toBe(1);
-      expect((await startUnfinished())?.source.id).toBe(1);
+      preparation.prepare.mockClear();
+      preparation.prepare.mockImplementation(lookup);
+      // The session the viewer is moved to plays what was found, without searching for it again
+      expect((await create())?.source.id).toBe(2);
+      expect(preparation.prepare).toHaveBeenCalledTimes(2);
+      // Another client may not play it
+      expect((await startUnfinished({ quality: '4K' }))?.source.id).toBe(1);
+      // Nor does it come back once it failed the viewer
+      expect((await startUnfinished({}, [2]))?.source.id).toBe(1);
       expect(
         listener.mock.calls.filter(([event]) => event.update.type === 'recreate')
       ).toHaveLength(1);

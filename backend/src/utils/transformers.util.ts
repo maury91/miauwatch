@@ -3,6 +3,7 @@ import type { SourceMetadata } from '@services/sources-client/source-candidate';
 import {
   estimateReleaseLanguages,
   type ReleaseLanguageContext,
+  titleSpans,
 } from '@utils/release-language-estimate.util';
 import { calculateStreamingScore } from '@utils/streaming-score.util';
 
@@ -28,10 +29,16 @@ export const normalizeInfoHash = (hash: string): string => hash.trim().toLowerCa
  * "Dual" and "Multi" stand for the original language too, which isn't known here.
  */
 const namedByLink = (releaseName: string, title?: string) => {
-  if (/\b(?:dual|multi)/i.test(releaseName)) return null;
+  const titles = title ? [{ language: 'en', title }] : [];
+  // Not in the title itself ("Multiverse")
+  const spans = titleSpans(releaseName, titles);
+  const several = [...releaseName.matchAll(/\b(?:dual|multi)/gi)].some(
+    ({ index }) => !spans.some(([from, to]) => index >= from && index < to)
+  );
+  if (several) return null;
   const named = estimateReleaseLanguages(
     releaseName,
-    { anime: false, originalLanguage: null, titles: title ? [{ language: 'en', title }] : [] },
+    { anime: false, originalLanguage: null, titles },
     true
   );
   return named.audio.length ? named : null;

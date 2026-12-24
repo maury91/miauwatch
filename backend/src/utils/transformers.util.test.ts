@@ -102,6 +102,11 @@ describe('providerSourcesToEntities', () => {
     expect(estimate('Se7en 1995 1080p.mkv', 'Se7en')).toBeUndefined();
     expect(estimate('The English Patient 1996 1080p', 'The English Patient')).toBeUndefined();
     expect(estimate('Film 2020 Dual Audio Hindi', 'Film')).toBeUndefined();
+    // Only the title says "Multi"
+    const multiverse = 'Doctor Strange in the Multiverse of Madness';
+    const release = 'Doctor.Strange.in.the.Multiverse.of.Madness.2022.1080p';
+    expect(estimate(`${release}.Hindi.mkv`, multiverse)).toEqual(['hi']);
+    expect(estimate(`${release}.MULTi.Hindi.mkv`, multiverse)).toBeUndefined();
     expect(estimate('Se7en 1995 1080p English', 'Se7en', 'torrent')).toBeUndefined();
   });
 

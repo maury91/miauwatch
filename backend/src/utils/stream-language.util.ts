@@ -95,7 +95,8 @@ export function lowerCaseTags(probe: unknown): boolean {
   for (const item of [...(streams ?? []), ...(chapters ?? []), ...(format ? [format] : [])]) {
     const names = Object.keys(item.tags ?? {});
     if (names.every(name => name === name.toLowerCase())) continue;
-    const tags: Record<string, string | undefined> = {};
+    // No prototype: a tag named `constructor` or `__proto__` is a tag like any other
+    const tags: Record<string, string | undefined> = Object.create(null);
     for (const name of names) {
       const key = name.toLowerCase();
       // Spelled both ways, the lowercase one counts

@@ -77,6 +77,22 @@ describe('raceSources', () => {
     expect([...claims]).toEqual(['2|m:1']);
   });
 
+  it('times a source from when its bytes were first counted', async () => {
+    const swarms = [{ id: 1, length: 6_000 * MB, speed: 30 * MB }];
+    const { driver } = driverOf(swarms);
+    const warm = driver.warmSource.getMockImplementation()!;
+    let warmed = 0;
+    // Asking for its whole opening takes a while, in which it downloads on
+    driver.warmSource.mockImplementation(async (...args) => {
+      if (++warmed === 2) await new Promise(resolve => setTimeout(resolve, 1_500));
+      return warm(...args);
+    });
+    const { standings } = await race(swarms, 1, { driver }).result;
+    // 30 MB/s of a file of 1 MB per second of film
+    expect(standings[0]!.speed).toBeGreaterThan(24);
+    expect(standings[0]!.speed).toBeLessThan(33);
+  });
+
   it('waits for a stored opening, not for bytes scattered over the file', async () => {
     const { result } = race([
       { id: 1, length: 6_000 * MB, speed: 90 * MB, scattered: true },

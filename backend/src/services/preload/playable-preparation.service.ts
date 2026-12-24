@@ -1253,7 +1253,7 @@ export class PlayablePreparationService {
         (isHttpSource(source) || source.broadcasters !== 0 || stored?.has(source.id)) &&
         withinLimits(source, options.preferences, bitrate?.runtimeSeconds, bitrate?.sizeOf)
     );
-    return viable.sort((a, b) => qualityRank(b) - qualityRank(a))[0];
+    return viable.sort(byPicture(options.preferences))[0];
   }
 
   private async immediate(
@@ -1304,9 +1304,8 @@ export class PlayablePreparationService {
       const readiness = stored && file?.playable ? 0 : verified ? 1 : direct(source) ? 2 : 3;
       if (readiness < 3) ready.push({ source, file, readiness });
     }
-    ready.sort(
-      (a, b) => a.readiness - b.readiness || qualityRank(b.source) - qualityRank(a.source)
-    );
+    const picture = byPicture(preferences);
+    ready.sort((a, b) => a.readiness - b.readiness || picture(a.source, b.source));
     currentJourney()?.event('selection', {
       status: 'immediate',
       data: {
@@ -1404,8 +1403,7 @@ export class PlayablePreparationService {
         ? -1
         : source.id === warming || options.preferSourceIds?.includes(source.id)
           ? 3
-          : preferences.quality !== 'auto' &&
-              source.quality?.toLowerCase() === preferences.quality.toLowerCase()
+          : asksFor(preferences, source)
             ? 2
             : isHttpSource(source) || knowsFiles(source)
               ? 1
@@ -2006,9 +2004,7 @@ export class PlayablePreparationService {
       source => !madeForOtherLanguage(source, viewerLanguages(preferences))
     );
     const pool = understood.length ? understood : capped;
-    const matchesQuality = (source: ContentSource) =>
-      source.quality?.toLowerCase() === preferences.quality.toLowerCase();
-    return pool.find(matchesQuality) ?? pool[0]!;
+    return pool.find(source => asksFor(preferences, source)) ?? pool[0]!;
   }
 
   private sortCandidates(
@@ -2211,6 +2207,15 @@ interface PlayedFile {
   offset?: number;
   pieceLength?: number;
 }
+
+/** Whether a source has the picture quality the viewer asked for; none is asked for with 'auto'. */
+const asksFor = ({ quality }: PlaybackPreferences, source: ContentSource): boolean =>
+  quality !== 'auto' && source.quality?.toLowerCase() === quality.toLowerCase();
+
+/** Orders sources by picture: the quality the viewer asked for first, then the best. */
+const byPicture = (preferences: PlaybackPreferences) => (a: ContentSource, b: ContentSource) =>
+  Number(asksFor(preferences, b)) - Number(asksFor(preferences, a)) ||
+  qualityRank(b) - qualityRank(a);
 
 const playedFile = (file?: { path: string; length: number }): PlayedFile | null =>
   file ? { path: file.path, length: file.length } : null;

@@ -132,7 +132,7 @@ interface Mention {
 }
 
 /** Where in the name each of the title's names first appears, as [start, end) spans. */
-function titleSpans(
+export function titleSpans(
   name: string,
   titles: ReleaseLanguageContext['titles']
 ): Array<[number, number]> {

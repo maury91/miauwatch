@@ -1559,6 +1559,37 @@ describe('PlayablePreparationService', () => {
     expect(warm).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['auto', 1],
+    ['FHD', 2],
+  ])('starts at once in the quality asked for (%s)', async (quality, expected) => {
+    const direct = (id: number, picture: Quality) => ({
+      ...candidate(id, 100, true),
+      transport: 'http',
+      url: 'sealed',
+      filename: 'movie.mp4',
+      file: null,
+      audioLangProbed: ['en'],
+      quality: picture,
+    });
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
+      } as never,
+      sourceService: movieService([direct(1, Quality['4K']), direct(2, Quality.FHD)]) as never,
+      targets: movieTargets as never,
+    });
+    const { source } = await service.prepare(
+      { kind: 'movie', mediaId: 42 },
+      {
+        ...warmOptions(),
+        selection: 'immediate',
+        preferences: { quality: quality as 'auto', allowHevc: true, audioLanguage: 'en' },
+      }
+    );
+    expect(source?.id).toBe(expected);
+  });
+
   it('prepares the best picture that can arrive ahead of time', async () => {
     const language = { audioLangProbed: ['en'] };
     const dead = {
@@ -1582,7 +1613,7 @@ describe('PlayablePreparationService', () => {
       filename: 'movie.mp4',
       file: null,
     };
-    const prepare = async (sources: unknown[]) =>
+    const prepare = async (sources: unknown[], quality: Quality | 'auto' = 'auto') =>
       (
         await new PlayablePreparationService({
           mediaService: {
@@ -1596,11 +1627,15 @@ describe('PlayablePreparationService', () => {
             ...warmOptions(),
             selection: 'quality',
             resolveOnly: true,
-            preferences: { quality: 'auto', allowHevc: true, audioLanguage: 'en' },
+            preferences: { quality, allowHevc: true, audioLanguage: 'en' },
           }
         )
       ).source;
     expect(await prepare([link, dead, seeded])).toBe(seeded as never);
+    // The quality the viewer asked for comes before a better one
+    const sharper = { ...seeded, id: 4, quality: Quality['4K'] };
+    expect(await prepare([sharper, seeded])).toBe(sharper as never);
+    expect(await prepare([sharper, seeded], Quality.FHD)).toBe(seeded as never);
     expect(await prepare([link, dead])).toBe(link as never);
   });
 

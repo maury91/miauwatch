@@ -38,10 +38,12 @@ interface AudioDeliveryOptions {
 
 /**
  * Whether the player plays, or will by itself once it has data: one that hasn't started yet
- * reports itself paused. One the viewer paused stays paused.
+ * reports itself paused. One the viewer paused stays paused, before it started too
+ * (`pausedByViewer`).
  */
-function willPlay(media: PlayerMedia): boolean {
+function willPlay(media: PlayerMedia, pausedByViewer: boolean): boolean {
   if (!media.paused) return true;
+  if (pausedByViewer) return false;
   const started = media instanceof HTMLVideoElement ? !!media.played?.length : media.readyState > 0;
   return !started && media.autoplay;
 }
@@ -80,6 +82,12 @@ export function useAudioDelivery({
   /** Converted audio is (re)starting: the element's time is not the playback position yet. */
   const audioPreparing = useRef(false);
 
+  /**
+   * The player was paused since this playback was opened, and not played again: an element that
+   * hasn't started looks the same as one still to start by itself. Opening a file pauses nothing.
+   */
+  const paused = useRef(false);
+
   /** The playback the player was last rendered for: until then it still shows the one before. */
   const shownPlayback = useRef<string | null | undefined>(null);
   const [appliedUpdate, setAppliedUpdate] = useState<PlaybackSource['deliveryUpdate']>();
@@ -98,7 +106,7 @@ export function useAudioDelivery({
       )
         setAudioSeek(previous => ({
           position: media.currentTime,
-          autoplay: willPlay(media),
+          autoplay: willPlay(media, paused.current),
           revision: previous.revision + 1,
         }));
     }
@@ -294,7 +302,22 @@ export function useAudioDelivery({
 
   useEffect(() => {
     shownPlayback.current = session?.playbackId;
-  }, [session?.playbackId]);
+    paused.current = false;
+    const media = videoRef.current;
+    if (!media) return;
+    const onPause = () => {
+      paused.current = true;
+    };
+    const onPlay = () => {
+      paused.current = false;
+    };
+    media.addEventListener('pause', onPause);
+    media.addEventListener('play', onPlay);
+    return () => {
+      media.removeEventListener('pause', onPause);
+      media.removeEventListener('play', onPlay);
+    };
+  }, [playsInAvplay, session?.playbackId, videoRef]);
 
   useEffect(() => {
     if (!deliveryUpdate) return;

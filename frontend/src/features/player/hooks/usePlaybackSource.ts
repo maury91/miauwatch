@@ -378,7 +378,8 @@ export function usePlaybackSource({
       }
       // A chosen source that fails isn't asked for again
       if (sourceId !== undefined && chosenSource.current?.sourceId === sourceId) {
-        const { track, previousSourceId } = chosenSource.current;
+        const chosen = chosenSource.current;
+        const { track, previousSourceId } = chosen;
         // A better picture that can't play here: back to the source that did
         if (
           track &&
@@ -386,7 +387,8 @@ export function usePlaybackSource({
           !failedSources.current.ids.has(previousSourceId)
         )
           reloadSource.current = { key, sourceId: previousSourceId };
-        chosenSource.current = null;
+        // One chosen for its language alone gives way to another in that language
+        chosenSource.current = track ? null : { ...chosen, sourceId: undefined };
       }
       if (sourceId !== undefined && !failedSources.current.ids.has(sourceId)) {
         // The backend records a source that cannot play, so a new session picks the next one.

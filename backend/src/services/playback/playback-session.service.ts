@@ -502,8 +502,17 @@ export class PlaybackSessionService {
   private readonly attemptListeners = new Set<(event: PlaybackSourceAttempt) => void>();
   private readonly stageListeners = new Set<(event: PlaybackStreamStage) => void>();
   /** Sessions that may still be streaming, so a failed source can move them elsewhere. */
-  /** When a viewer's title may be searched for a stand-in behind playback again (ms). */
-  private readonly searchedBehind = new Map<string, number>();
+  /**
+   * When a viewer's title may be searched for a stand-in behind playback again (ms), and what the
+   * search found for the source that was converted: the session it moves them to plays that.
+   */
+  private readonly searchedBehind = new Map<
+    string,
+    {
+      until: number;
+      found?: { sourceId: number; avoided: number[]; from: number; preferences: object };
+    }
+  >();
   /** Until when a viewer is not moved again from a source to a direct link. */
   private readonly movedToDirect = new Map<string, number>();
   private readonly liveSessions = new Map<string, LiveSession>();
@@ -1234,14 +1243,22 @@ export class PlaybackSessionService {
           decodesHevc,
           target: prepared.target ?? undefined,
         };
-        const found = await this.conversionFreeSearch(
-          playable,
-          { ...preferences, allowHevc },
-          [...avoidSourceIds, converting],
-          'interactive',
-          reference,
-          STARTING_STAND_IN_SEARCH_MS
-        );
+        const found =
+          this.foundBehind(
+            userId,
+            playable,
+            converting,
+            { ...preferences, allowHevc, decodesHevc },
+            avoidSourceIds
+          ) ??
+          (await this.conversionFreeSearch(
+            playable,
+            { ...preferences, allowHevc },
+            [...avoidSourceIds, converting],
+            'interactive',
+            reference,
+            STARTING_STAND_IN_SEARCH_MS
+          ));
         const alternative = found && 'sourceId' in found ? found : null;
         if (found && !alternative) searchBehind = reference;
         // Candidate lookup does not warm the file. Release our old claim before the replacement
@@ -1503,7 +1520,8 @@ export class PlaybackSessionService {
       !!live.playhead &&
       Date.now() - live.playhead.at <=
         (live.playhead.playing ? PLAYING_REPORT_MS : PAUSED_REPORT_MS) &&
-      (!live.playhead.language || streamLanguageCode(live.playhead.language) === tagged);
+      (!live.playhead.language ||
+        streamLanguageCode(live.playhead.language) === streamLanguageCode(language));
     const again = () => {
       if (wanted.searches + 1 < MAX_BETTER_VIDEO_SEARCHES)
         live.betterVideo = {
@@ -2146,11 +2164,13 @@ export class PlaybackSessionService {
           data: { sinceSessionMs: Date.now() - live.createdAt },
         });
       }
-      if (!observed || observed.proven) return;
+      if (observed ? observed.proven : live.started) return;
       // Only bytes from this grant count, including local files and remux segments.
       return () => {
+        // Known at once, not at the next health check: a link found meanwhile must not move them
+        live.started = true;
         const journey = live.journey;
-        if (!journey || observed.proven) return;
+        if (!journey || !observed || observed.proven) return;
         const now = Date.now();
         if (observed.firstByteAt === undefined) {
           observed.firstByteAt = now;
@@ -2536,11 +2556,12 @@ export class PlaybackSessionService {
     const live = this.liveSessions.get(playbackId);
     if (!live) return;
     const now = Date.now();
-    for (const [key, until] of this.searchedBehind)
+    for (const [key, { until }] of this.searchedBehind)
       if (until <= now) this.searchedBehind.delete(key);
     const key = `${live.userId}:${this.playableKey(live.playable)}`;
     if (this.searchedBehind.has(key)) return;
-    this.searchedBehind.set(key, now + STAND_IN_RETRY_MS);
+    const until = now + STAND_IN_RETRY_MS;
+    this.searchedBehind.set(key, { until });
     const found = await this.conversionFreeCandidate(
       live.playable,
       live.preferences,
@@ -2549,6 +2570,10 @@ export class PlaybackSessionService {
       reference
     );
     if (!found || this.liveSessions.get(playbackId) !== live || live.retiring) return;
+    this.searchedBehind.set(key, {
+      until,
+      found: { ...found, from: live.sourceId, preferences: live.preferences },
+    });
     live.retiring = true;
     for (const listener of this.deliveryListeners)
       listener({
@@ -2557,6 +2582,27 @@ export class PlaybackSessionService {
         playbackId,
         update: { type: 'recreate', reason: 'Another source plays without conversion.' },
       });
+  }
+
+  /** The stand-in a search behind playback found for a source, unless it failed the viewer since. */
+  private foundBehind(
+    userId: string,
+    playable: PlayableRef,
+    from: number,
+    preferences: object,
+    avoid: readonly number[]
+  ): { sourceId: number; avoided: number[] } | null {
+    const searched = this.searchedBehind.get(`${userId}:${this.playableKey(playable)}`);
+    const found = searched?.found;
+    if (
+      !found ||
+      searched.until <= Date.now() ||
+      found.from !== from ||
+      avoid.includes(found.sourceId) ||
+      !samePreferences(found.preferences, preferences)
+    )
+      return null;
+    return { sourceId: found.sourceId, avoided: [...new Set([...avoid, ...found.avoided])] };
   }
 
   private deliverWhenProbed(

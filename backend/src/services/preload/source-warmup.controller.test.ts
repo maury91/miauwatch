@@ -306,4 +306,31 @@ describe('SourceWarmupController', () => {
       controller.close();
     }
   });
+
+  it('takes a source promoted before its warmup reached the slot out of it afterwards', async () => {
+    const { driver } = setupTest();
+    const signals: AbortSignal[] = [];
+    const controller = new SourceWarmupController(
+      driver,
+      async (_target, _key, _language, signal) => {
+        signals.push(signal!);
+      }
+    );
+    await controller.warm(source(1), 'one', 'm:1');
+    let paused!: (value: boolean) => void;
+    driver.pauseSource.mockReturnValueOnce(new Promise(resolve => (paused = resolve)));
+    const warming = controller.warm(source(2), 'two', 'm:2');
+    // The source before it is still being paused: the slot doesn't name the new one yet
+    await expect(controller.promote(source(2), 'viewer')).resolves.toBe(true);
+    paused(true);
+    await warming;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(controller.getState()).toBeNull();
+
+    driver.pauseSource.mockClear();
+    await controller.warm(source(3), 'three', 'm:3');
+    expect(driver.pauseSource).not.toHaveBeenCalled();
+    expect(signals[1]!.aborted).toBe(false);
+    controller.close();
+  });
 });

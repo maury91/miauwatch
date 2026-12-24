@@ -164,7 +164,9 @@ describe('BetterVideoService', () => {
       wanted: () => true,
       ...overrides,
     });
-    return { service, request, prepare, mediaLoad, measure };
+    /** Time passing in something other than the search's own waits. */
+    const pass = (ms: number) => (clock += ms);
+    return { service, request, prepare, mediaLoad, measure, pass };
   };
 
   // 4 GB over 7 980 s needs ~0.5 MB/s, 0.6 MB/s with the margin
@@ -440,6 +442,30 @@ describe('BetterVideoService', () => {
     expect(await silent.service.search(silent.request())).toBeNull();
   });
 
+  it('judges a synced source by the playing time its bytes cover', async () => {
+    const run = (pieces: SyncMapPiece[]) => {
+      const { service, request } = setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'eng') },
+        speeds: { 2: FAST },
+        outcomes: { 2: 'playable' },
+        position: async () => 0.5,
+        pieces,
+        coverage: (id, start, seconds) => covers(start, id === 1 ? seconds : 150, seconds),
+      });
+      return service.search(request());
+    };
+    const at = RUNTIME / 2;
+    expect(await run([{ aStart: 0, aEnd: RUNTIME, bStart: 0, rate: 1 }])).not.toBeNull();
+    // A minute of the 150 seconds is a scene the playing file doesn't have: 90 are left
+    expect(
+      await run([
+        { aStart: 0, aEnd: at + 20, bStart: 0, rate: 1 },
+        { aStart: at + 80, aEnd: RUNTIME, bStart: at + 20, rate: 1 },
+      ])
+    ).toBeNull();
+  });
+
   it('does not count time held back for the viewer against the source', async () => {
     const run = (paused: (clock: number) => boolean) =>
       setup({
@@ -455,6 +481,51 @@ describe('BetterVideoService', () => {
     expect(always.mediaLoad.getPlaybackHealth.mock.calls.length).toBeLessThanOrEqual(
       PAUSED_LIMIT_MS / 2_000 + 1 // and one for its bitrate
     );
+    // Fast in the few moments it was let go: it was held back for as long as it may be
+    const mostly = run(clock => clock > 12_000);
+    expect(await mostly.service.search(mostly.request())).toBeNull();
+  });
+
+  it('counts the time its lookups take against the source', async () => {
+    const context = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: 0 },
+    });
+    let call = 0;
+    context.mediaLoad.getRangeProgress.mockImplementation(async () => {
+      const done = call++ % 2 === 1;
+      // 20 MB in forty seconds is slower than the file plays
+      if (done) context.pass(38_000);
+      return { isComplete: done, verifiedBytes: done ? 20_000_000 : 0 };
+    });
+    expect(await context.service.search(context.request())).toBeNull();
+  });
+
+  it('passes over what was downloaded before, and measures what is missing', async () => {
+    const run = (missingFrom: number, speed: number) => {
+      const context = setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+        speeds: { 2: speed },
+      });
+      let from = 0;
+      context.mediaLoad.warmSource.mockImplementation(async (_target, _bytes, _owner, fraction) => {
+        from = fraction ?? 0;
+        return { firstPiece: 0, lastPiece: 10 };
+      });
+      context.mediaLoad.getRangeProgress.mockImplementation(async () =>
+        from < missingFrom
+          ? { isComplete: true, verifiedBytes: 64_000_000 }
+          : { isComplete: false, verifiedBytes: 0 }
+      );
+      return context.service.search(context.request());
+    };
+    // Many stretches are here, and the next one doesn't arrive
+    expect(await run(0.8, 0)).toBeNull();
+    expect(await run(0.8, FAST)).not.toBeNull();
+    // Everything to the end is here
+    expect(await run(2, 0)).not.toBeNull();
   });
 
   it('judges windows that finish early by what they brought, not by the idle speed after', async () => {

@@ -74,7 +74,8 @@ interface Racer {
   target: PlaybackTarget;
   range: WarmupResult;
   length: number;
-  enteredAt: number;
+  /** When `before` was read: its speed is timed from there. */
+  timedFrom: number;
   /** Bytes its download had when it entered: only what comes after counts as speed. */
   before: number;
   /** What it held of the opening when it entered. */
@@ -151,6 +152,7 @@ export async function raceSources(options: RaceOptions): Promise<RaceResult> {
           .getRangeProgress(source.id, range.filePath, range.firstPiece, range.lastPiece)
           .catch(() => null),
       ]);
+      const timedFrom = Date.now();
       signal.throwIfAborted();
       const length = health?.fileLength || source.size;
       if (!(length > 0)) throw new Error('Unknown file length');
@@ -167,7 +169,7 @@ export async function raceSources(options: RaceOptions): Promise<RaceResult> {
         target,
         range,
         length,
-        enteredAt: now,
+        timedFrom,
         before: health?.downloadedBytes ?? 0,
         headStart: progress?.verifiedBytes ?? 0,
         gained: 0,
@@ -210,7 +212,7 @@ export async function raceSources(options: RaceOptions): Promise<RaceResult> {
     ((racer.headStart + racer.gained) / racer.length) * runtimeSeconds;
   const speedOf = (racer: Racer) =>
     ((racer.gained / racer.length) * runtimeSeconds) /
-    (Math.max(Date.now() - racer.enteredAt, MIN_TIMED_MS) / 1000);
+    (Math.max(Date.now() - racer.timedFrom, MIN_TIMED_MS) / 1000);
 
   /** One place in the race: a source that drops out is replaced by the next one. */
   const place = async (): Promise<void> => {
