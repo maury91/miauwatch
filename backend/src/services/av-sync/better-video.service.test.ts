@@ -726,6 +726,29 @@ describe('BetterVideoService', () => {
     expect(prepare.mock.calls.map(([, options]) => options.sourceId)).toEqual([3, 4]);
   });
 
+  it('leaves out a copy whose file has too little data for its picture, whatever its listed size', async () => {
+    const setupWith = (fileLengths: Record<number, number>) =>
+      setup({
+        // Listed at 296 MB, ~0.3 Mbit/s over 7 980 s
+        candidates: [source(2, '4K', 296_000_000), source(3, 'FHD')],
+        probes: {
+          1: probe(720, RUNTIME, 'ita'),
+          2: probe(2160, RUNTIME, 'ita'),
+          3: probe(1080, RUNTIME, 'ita'),
+        },
+        speeds: { 2: 10 * FAST, 3: FAST },
+        fileLengths,
+      });
+    const find = async (fileLengths: Record<number, number>) => {
+      const { service, request } = setupWith(fileLengths);
+      return (await service.search(request()))?.target.source.id;
+    };
+    expect(await find({ 2: 296_000_000 })).toBe(3);
+    // The listing was wrong, or the length is unknown
+    expect(await find({ 2: 27_000_000_000 })).toBe(2);
+    expect(await find({})).toBe(2);
+  });
+
   it('counts only taller pictures toward its budget, and caps the probes', async () => {
     const tall = Array.from({ length: MAX_CANDIDATES + 2 }, (_, index) => source(10 + index, '4K'));
     const short = Array.from({ length: MAX_PROBES + 2 }, (_, index) => source(40 + index, '4K'));

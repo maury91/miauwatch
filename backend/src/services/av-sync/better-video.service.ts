@@ -8,7 +8,7 @@ import type { MediaLoadClientService } from '@services/media-load/media-load-cli
 import { HEAD_BYTES, SOURCE_TIMEOUT_MS } from '@services/playback/audio-hunt.service';
 import type { AudioPlaybackService, ProbeResult } from '@services/playback/audio-playback.service';
 import type { PlaybackTarget } from '@services/playback/playback-target';
-import { fitsBitrate, maxQualityRank } from '@services/playback/source-filters';
+import { fitsBitrate, isStarvedPicture, maxQualityRank } from '@services/playback/source-filters';
 import type {
   PlayablePreparationService,
   PlaybackPreferences,
@@ -362,9 +362,19 @@ export class BetterVideoService {
       const { maxBitrateKbps, maxVideoQuality } = request.preferences;
       if (maxVideoQuality && pictureRank(aFile) > maxQualityRank(maxVideoQuality))
         return reject(`is above ${maxVideoQuality} (${aFile.width}×${aFile.height})`, 'skipped');
-      const kbps = await this.bitrateKbps(target, probe);
+      const { kbps, measured } = await this.bitrateKbps(target, probe);
       if (maxBitrateKbps && kbps !== null && kbps > maxBitrateKbps)
         return reject(`plays ${Math.round(kbps)} kbit/s, over ${maxBitrateKbps}`, 'skipped');
+      const rank = pictureRank(aFile) >= 0 ? pictureRank(aFile) : qualityRank(target.source);
+      const codec = probe.streams?.find(
+        stream => stream.codec_type === 'video' && stream.height
+      )?.codec_name;
+      // Only by its real length: a listed size can be far too small
+      if (measured && isStarvedPicture(rank, kbps, codec))
+        return reject(
+          `has too little data for its picture (${Math.round(kbps ?? 0)} kbit/s)`,
+          'skipped'
+        );
       const language = streamLanguageCode(request.language);
       const native = trackIn(aFile, language) >= 0;
       if (!native && (original === 'und' || trackIn(aFile, original) < 0))
@@ -447,14 +457,23 @@ export class BetterVideoService {
     }
   }
 
-  /** The file's average bitrate in kbit/s, from its length and runtime; null when either is unknown. */
-  private async bitrateKbps(target: PlaybackTarget, probe: ProbeResult): Promise<number | null> {
+  /**
+   * The file's average bitrate in kbit/s, from its length and runtime; null when either is unknown.
+   * `measured` by the file's own length, not the size its provider listed.
+   */
+  private async bitrateKbps(
+    target: PlaybackTarget,
+    probe: ProbeResult
+  ): Promise<{ kbps: number | null; measured: boolean }> {
     const duration = durationOf(probe);
     const health = await this.deps.mediaLoad
       .getPlaybackHealth(target.source.id, target.filePath)
       .catch(() => null);
     const length = health?.fileLength ?? (target.matchKind === 'movie' ? target.source.size : 0);
-    return duration && length ? (length * 8) / duration / 1000 : null;
+    return {
+      kbps: duration && length ? (length * 8) / duration / 1000 : null,
+      measured: !!health?.fileLength,
+    };
   }
 
   /**

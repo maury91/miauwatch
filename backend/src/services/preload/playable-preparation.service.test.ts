@@ -1391,6 +1391,45 @@ describe('PlayablePreparationService', () => {
       expect((await setup([sources[0]], speeds).start()).source?.id).toBe(1);
     });
 
+    /** A torrent whose video is `length` long, whatever size is listed for it. */
+    const holding = (id: number, length: number, rest: Record<string, unknown> = {}) =>
+      torrent(id, 6_000 * MB, {
+        file: Buffer.from(JSON.stringify([{ path: 'movie.mkv', length, offset: 0 }])),
+        ...rest,
+      });
+    const uhd = { quality: Quality['4K'] };
+    const hd = { quality: Quality.HD };
+
+    it('leaves out copies with too little data for their picture', async () => {
+      const starved = holding(1, 300 * MB, uhd);
+      const speeds = { 1: 90 * MB, 2: 40 * MB };
+      const { start, warmSource } = setup([starved, holding(2, 2_000 * MB, hd)], speeds);
+      expect((await start()).source?.id).toBe(2);
+      expect(warmSource.mock.calls.every(([target]) => target.source.id === 2)).toBe(true);
+      // Nothing else: it plays, without the long wait for the search to find more
+      const asked = Date.now();
+      expect((await setup([starved], speeds).start()).source?.id).toBe(1);
+      expect(Date.now() - asked).toBeLessThan(3_000);
+    });
+
+    it('keeps a full copy listed at a fraction of its size', async () => {
+      const full = holding(1, 6_000 * MB, { ...uhd, size: 300 * MB });
+      const { start } = setup([full, holding(2, 2_000 * MB, hd)], { 1: 90 * MB, 2: 1 * MB });
+      expect((await start()).source?.id).toBe(1);
+    });
+
+    it('prepares a copy with enough data for its picture ahead of a starved one', async () => {
+      const prepared = async (length: number) =>
+        (
+          await setup([holding(1, length, uhd), holding(2, 2_000 * MB, hd)], {
+            1: 90 * MB,
+            2: 40 * MB,
+          }).start({ selection: 'quality' })
+        ).source?.id;
+      expect(await prepared(300 * MB)).toBe(2);
+      expect(await prepared(6_000 * MB)).toBe(1);
+    });
+
     it('does not wait for a preload whose torrent is still opening', async () => {
       const { pause, start } = setup([torrent(1, 60_000 * MB), torrent(2, 6_000 * MB)], {
         1: 1 * MB,
@@ -1473,6 +1512,22 @@ describe('PlayablePreparationService', () => {
           ([target]) => target.source.id === 4
         ) as unknown[];
         expect(owner).toMatch(/^better-video:/);
+      });
+
+      it('never moves to a copy with too little data for its picture', async () => {
+        const { start, warmSource } = setup(
+          [
+            labelled(link(3), Quality.HD),
+            holding(4, 300 * MB, uhd),
+            labelled(torrent(5, 6_000 * MB), Quality.FHD),
+          ],
+          { 3: 3 * MB, 4: 8 * MB, 5: 2 * MB }
+        );
+        const { source, upgrade } = await start(first);
+        expect(source?.id).toBe(3);
+        await ended(upgrade);
+        expect(upgrade?.sourceId).toBe(5);
+        expect(warmSource.mock.calls.some(([target]) => target.source.id === 4)).toBe(false);
       });
 
       it('ends the race when the viewer leaves', async () => {

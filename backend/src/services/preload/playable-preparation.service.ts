@@ -23,6 +23,7 @@ import {
   filterSources,
   filterVideoCodecSources,
   fitsBitrate,
+  isStarved,
   type MaxVideoQuality,
   type PlayedSize,
   preferWithinBitrate,
@@ -79,6 +80,8 @@ interface BitrateBudget {
   runtimeSeconds: number;
   /** The bytes a candidate plays; the whole source by default. */
   sizeOf?: PlayedSize;
+  /** The length of a candidate's file, null when unknown (its listed size may be wrong). */
+  fileLengthOf?: PlayedSize;
 }
 
 /** Torrent files parsed for their episode file sizes, by source and file. */
@@ -635,7 +638,14 @@ export class PlayablePreparationService {
         : undefined;
     const usableSource =
       (options.selection === 'quality' && !options.sourceId
-        ? this.qualitySource(sources, options, bitrate, complete)
+        ? this.qualitySource(
+            sources,
+            options,
+            runtimeSeconds
+              ? { runtimeSeconds, fileLengthOf: await this.movieFileLengths(sources) }
+              : undefined,
+            complete
+          )
         : localSource) ??
       this.select(sources, options.preferences, true, bitrate, complete, warmSourceId);
     if (options.through === 'local') {
@@ -1067,7 +1077,7 @@ export class PlayablePreparationService {
     // Each source is measured by the file it would play: its stored one, else its first single
     // match (as the pick below takes it), else its first.
     const bitrate: BitrateBudget | undefined =
-      options.preferences.maxBitrateKbps && runtimeMinutes
+      (options.preferences.maxBitrateKbps || options.selection === 'quality') && runtimeMinutes
         ? {
             runtimeSeconds: runtimeMinutes * 60,
             sizeOf: await this.episodeFileSizes([
@@ -1253,7 +1263,14 @@ export class PlayablePreparationService {
         (isHttpSource(source) || source.broadcasters !== 0 || stored?.has(source.id)) &&
         withinLimits(source, options.preferences, bitrate?.runtimeSeconds, bitrate?.sizeOf)
     );
-    return viable.sort(byPicture(options.preferences))[0];
+    const starved = (source: ContentSource) =>
+      isStarved(
+        source,
+        bitrate?.runtimeSeconds,
+        (bitrate?.fileLengthOf ?? bitrate?.sizeOf)?.(source)
+      );
+    const picture = byPicture(options.preferences);
+    return viable.sort((a, b) => Number(starved(a)) - Number(starved(b)) || picture(a, b))[0];
   }
 
   private async immediate(
@@ -1305,7 +1322,14 @@ export class PlayablePreparationService {
       if (readiness < 3) ready.push({ source, file, readiness });
     }
     const picture = byPicture(preferences);
-    ready.sort((a, b) => a.readiness - b.readiness || picture(a.source, b.source));
+    const starved = ({ source, file }: (typeof ready)[number]) =>
+      isStarved(source, runtimeSeconds, file?.length);
+    ready.sort(
+      (a, b) =>
+        a.readiness - b.readiness ||
+        Number(starved(a)) - Number(starved(b)) ||
+        picture(a.source, b.source)
+    );
     currentJourney()?.event('selection', {
       status: 'immediate',
       data: {
@@ -1488,12 +1512,16 @@ export class PlayablePreparationService {
     const refused: ContentSource[] = [];
     const limit = Math.max(size * 3, MAX_SOURCE_ATTEMPTS);
     let entered = 0;
+    let checking = 0;
+    let starved = false;
     let lookups = 0;
     const next = async (signal: AbortSignal): Promise<ContentSource | undefined> => {
       while (!signal.aborted && entered < limit) {
         const source = queue.shift();
         if (!source) {
           if (refused.length) return refused.shift();
+          // Only starved ones were found: the usual order picks one, rather than after the whole wait
+          if (starved && !entered && !checking) return undefined;
           // The search may still be finding sources: a title nobody looked for starts with few.
           if (!more || ++lookups > size * 3) return undefined;
           await new Promise(resolve => setTimeout(resolve, 1_000));
@@ -1504,13 +1532,24 @@ export class PlayablePreparationService {
         if (seen.has(source.id)) continue;
         seen.add(source.id);
         if (!worthwhile(source)) continue;
-        const file = await fileOf(source);
-        const bytes = file?.length ?? source.size;
-        if (!withinLimits(source, preferences, runtimeSeconds || undefined, () => bytes)) continue;
-        if ((await this.withoutRoom([{ sourceId: source.id, bytes, path: file?.path }])).size)
-          continue;
-        entered++;
-        return source;
+        checking++;
+        try {
+          const file = await fileOf(source);
+          const bytes = file?.length ?? source.size;
+          if (!withinLimits(source, preferences, runtimeSeconds || undefined, () => bytes))
+            continue;
+          // Too little data for its picture: a small file, so it would win on speed
+          if (isStarved(source, runtimeSeconds, file?.length)) {
+            starved = true;
+            continue;
+          }
+          if ((await this.withoutRoom([{ sourceId: source.id, bytes, path: file?.path }])).size)
+            continue;
+          entered++;
+          return source;
+        } finally {
+          checking--;
+        }
       }
       return signal.aborted ? undefined : refused.shift();
     };
@@ -2091,6 +2130,16 @@ export class PlayablePreparationService {
       this.episodeFileSizeCache.set(key, played);
     }
     return played;
+  }
+
+  /** Each movie source's main video length, null while its torrent's files are unknown. */
+  private async movieFileLengths(sources: ContentSource[]): Promise<PlayedSize> {
+    const lengths = new Map<number, number>();
+    for (const source of sources) {
+      const file = await this.movieFile(source);
+      if (file) lengths.set(source.id, file.length);
+    }
+    return source => lengths.get(source.id) ?? null;
   }
 
   /**
