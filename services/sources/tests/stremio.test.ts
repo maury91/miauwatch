@@ -945,6 +945,22 @@ it('names a direct link by the release its facts are written before', () => {
   });
 });
 
+it('reads past the facts bracketed before a name for direct links only', () => {
+  const text = '[Host] [💾 6 GB] [Group] Movie.2020.1080p\nMovie 2020';
+  // Brackets after the last fact belong to the name
+  expect(direct(text, 'https://files.example/abc')!.title).toBe('[Group] Movie.2020.1080p');
+  expect(streamToResult({ title: text, infoHash: HASH_A }, 'tt1', 'movie')!.title).toBe(
+    'Movie 2020'
+  );
+});
+
+it('takes no long time over brackets that never close', () => {
+  const started = performance.now();
+  direct(`[${'💾'.repeat(200_000)}\nMovie 2020`, 'https://files.example/abc');
+  direct(`${'[a]'.repeat(100_000)}[💾\nMovie 2020`, 'https://files.example/abc');
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
 it('completes a direct link name the addon cut short', () => {
   const cutExtension = direct(
     '[PixelDrain] [💾 3.35 GB] Prisoners (2013) 1080p BluRay [Hindi DDP 2.0 + English DDP 5.1] x265 (H4XO-4kHdHub.com).m\nHindi DDP 2.0 + English DDP 5.1\npixeldrain | 4KHDHub',

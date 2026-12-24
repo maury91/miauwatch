@@ -331,6 +331,8 @@ interface SampleTable {
   times: Float64Array;
   /** When the track ends, in seconds of the film. */
   end: number;
+  /** Samples up to the last one shown: an edit list can end the track before the rest. */
+  shown: number;
   offsets: Float64Array;
   sizes: Uint32Array;
   /** Samples decoding can start on; null when it can on any. */
@@ -403,37 +405,36 @@ function sampleTable(
   if (fixed) sizes.fill(fixed);
   else for (let i = 0; i < count; i++) sizes[i] = data.readUInt32BE(stsz.start + 12 + i * 4);
 
+  // First from each sample's decoding to its presentation, then when it is presented
   const times = new Float64Array(count);
   let sample = 0;
-  let ticks = 0;
-  const runs = data.readUInt32BE(stts.start + 4);
-  for (let run = 0; run < runs; run++) {
-    const length = data.readUInt32BE(stts.start + 8 + run * 8);
-    const delta = data.readUInt32BE(stts.start + 12 + run * 8);
-    for (let i = 0; i < length && sample < count; i++) {
-      times[sample++] = ticks;
-      ticks += delta;
-    }
-  }
-  if (sample !== count) return null;
-  const lastTicks = ticks - times[count - 1]!;
   const ctts = boxIn(data, stbl, 'ctts');
   if (ctts) {
-    sample = 0;
     const shifts = data.readUInt32BE(ctts.start + 4);
     for (let run = 0; run < shifts && sample < count; run++) {
       const length = data.readUInt32BE(ctts.start + 8 + run * 8);
       // Unsigned in version 0 by the standard, but written signed there too
       const shift = data.readInt32BE(ctts.start + 12 + run * 8);
-      for (let i = 0; i < length && sample < count; i++) times[sample++]! += shift;
+      for (let i = 0; i < length && sample < count; i++) times[sample++] = shift;
     }
   }
+  sample = 0;
+  let ticks = 0;
   let end = 0;
-  for (let i = 0; i < count; i++) {
-    times[i] = times[i]! / scale + edit.shift;
-    end = Math.max(end, times[i]!);
+  const runs = data.readUInt32BE(stts.start + 4);
+  for (let run = 0; run < runs; run++) {
+    const length = data.readUInt32BE(stts.start + 8 + run * 8);
+    const delta = data.readUInt32BE(stts.start + 12 + run * 8);
+    for (let i = 0; i < length && sample < count; i++) {
+      const time = (times[sample]! + ticks) / scale + edit.shift;
+      times[sample++] = time;
+      // The last one decoded need not be the last one shown
+      end = Math.max(end, time + delta / scale);
+      ticks += delta;
+    }
   }
-  end = Math.min(end + lastTicks / scale, edit.end);
+  if (sample !== count) return null;
+  end = Math.min(end, edit.end);
 
   const offsets = new Float64Array(count);
   const chunkCount = data.readUInt32BE(chunks.start + 4);
@@ -471,7 +472,10 @@ function sampleTable(
     }
   }
   for (let i = count - 2; i >= 0; i--) times[i] = Math.min(times[i]!, times[i + 1]!);
-  return { count, times, end, offsets, sizes, keyframes, keyframeTimes };
+  // `times` ascends now: from the first at the cut on, nothing is shown before it
+  let shown = count;
+  while (shown > 0 && times[shown - 1]! >= edit.end) shown--;
+  return { count, times, end, shown, offsets, sizes, keyframes, keyframeTimes };
 }
 
 const handlerOf = (data: Buffer, track: Box): string => {
@@ -527,7 +531,7 @@ async function mp4Index(reader: VerifiedReader): Promise<TimeIndex | null> {
   const sampleAt = (table: SampleTable, time: number) =>
     Math.max(
       0,
-      lastAtMost(table.count, index => table.times[index]!, time)
+      lastAtMost(table.shown, index => table.times[index]!, time)
     );
   /** The sample playback at `start` decodes from, and when it is shown. */
   const keyframeAt = (start: number): { sample: number; time: number } => {
@@ -542,8 +546,11 @@ async function mp4Index(reader: VerifiedReader): Promise<TimeIndex | null> {
     );
     return { sample: keyframes[index]!, time: keyframeTimes[index]! };
   };
-  const firstOf = (table: SampleTable, keyframe: { sample: number; time: number }) =>
-    table === picture ? keyframe.sample : sampleAt(table, keyframe.time);
+  /** The first sample a track needs; `shown`, so none, once it has ended. */
+  const firstOf = (table: SampleTable, keyframe: { sample: number; time: number }) => {
+    if (table === picture) return keyframe.sample;
+    return keyframe.time < table.end ? sampleAt(table, keyframe.time) : table.shown;
+  };
   const rangeOf = (table: SampleTable, sample: number): ByteRange => ({
     start: table.offsets[sample]!,
     end: table.offsets[sample]! + table.sizes[sample]!,
@@ -568,10 +575,10 @@ async function mp4Index(reader: VerifiedReader): Promise<TimeIndex | null> {
       for (const table of tables) {
         const first = firstOf(table, keyframe);
         let sample = first;
-        while (sample < table.count && has(rangeOf(table, sample))) sample++;
+        while (sample < table.shown && has(rangeOf(table, sample))) sample++;
         if (table === picture && sample === first) return null;
-        // An audio track that ends before the picture has nothing more to wait for
-        if (sample < table.count) through = Math.min(through, table.times[sample]!);
+        // A track that ends before the picture has nothing more to wait for
+        if (sample < table.shown) through = Math.min(through, table.times[sample]!);
       }
       return Math.max(0, Math.min(through, picture.end));
     },

@@ -92,6 +92,8 @@ interface Track {
   /** Samples, a second each. */
   count: number;
   keyframes?: number[];
+  /** Seconds each sample lasts, when not one. */
+  lengths?: number[];
   /** Seconds from a sample's decoding to its presentation. */
   shifts?: number[];
   /** Entries of an edit list, in seconds: how long, and from where in the track (-1: nothing). */
@@ -101,7 +103,7 @@ interface Track {
 const MOVIE_SCALE = 600;
 
 const trak = (handler: string, track: Track) => {
-  const { size, offsets, count, keyframes, shifts, edits } = track;
+  const { size, offsets, count, keyframes, lengths, shifts, edits } = track;
   const signed = (value: number) => value >>> 0;
   return box(
     'trak',
@@ -132,7 +134,12 @@ const trak = (handler: string, track: Track) => {
         'minf',
         box(
           'stbl',
-          box('stts', words(0, 1, count, 1000)),
+          box(
+            'stts',
+            lengths
+              ? words(0, lengths.length, ...lengths.flatMap(length => [1, length * 1000]))
+              : words(0, 1, count, 1000)
+          ),
           ...(shifts
             ? [
                 box(
@@ -417,6 +424,42 @@ describe('TimeCoverageReader', () => {
     const short = mp4(120, 3 * PIECE, 3 * PIECE, { edits: half }, { edits: half });
     const { read } = await stored(short.data, 'film.mp4', [[0, short.data.length]]);
     expect((await read(0)).durationSeconds).toBe(30);
+  });
+
+  it('ends an MP4 with the last picture shown, not the last one decoded', async () => {
+    // The last but one is shown last, at 304 s for 5 s; the last one at 303 s for one
+    const lengths = Array.from({ length: 300 }, (_, index) => (index === 298 ? 5 : 1));
+    const shifts = Array.from({ length: 300 }, (_, index) => (index === 298 ? 6 : 0));
+    const file = mp4(300, 3 * PIECE, 3 * PIECE, { lengths, shifts });
+    const { read } = await stored(file.data, 'film.mp4', [[0, file.data.length]]);
+    expect((await read(0)).durationSeconds).toBe(309);
+  });
+
+  it('needs no audio past where its edit list ends it', async () => {
+    const file = mp4(120, 3 * PIECE, 3 * PIECE, {}, { edits: [[60, 0]] });
+    // All of the picture, but only the first minute of audio
+    const { read } = await stored(file.data, 'film.mp4', [
+      [0, file.at[60]!],
+      ...file.at.slice(60).map((at): [number, number] => [at, at + 3 * PIECE]),
+      [file.moov, file.data.length],
+    ]);
+    for (const [from, seconds] of [
+      [50, 5],
+      [50, 40],
+      [80, 20],
+    ])
+      expect(await read(from!, seconds)).toMatchObject({
+        covered: true,
+        verifiedThroughSeconds: 120,
+      });
+
+    // From 80 s on, not even the last of it
+    const late = await stored(file.data, 'film.mp4', [
+      [0, 64],
+      ...file.at.slice(80).map((at): [number, number] => [at, at + 3 * PIECE]),
+      [file.moov, file.data.length],
+    ]);
+    expect((await late.read(85, 20)).covered).toBe(true);
   });
 
   it('knows nothing of an MP4 whose edit list rearranges it', async () => {

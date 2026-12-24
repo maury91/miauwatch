@@ -289,10 +289,20 @@ const LANGUAGE_WORDS: ReadonlyArray<[word: string, written: RegExp]> = [
   ['TELUGU', /\b(?:tel|telugu)\b/i],
 ];
 
-// Bracketed facts before a release name on its own line: "[PixelDrain] [💾 2.7GB] The.Departed…".
-const LABELS = /^(?:\s*\[[^\]]*\])*\s*\[[^\]]*(?:👤|💾|⚙️|🔗|🌐)[^\]]*\]\s*/u;
-/** Matches nothing: the naming from before `LABELS`. */
-const NO_LABELS = /(?!)/u;
+const LABEL_FACTS = /👤|💾|⚙️|🔗|🌐/u;
+
+/**
+ * A line without the bracketed facts before its release name: "[PixelDrain] [💾 2.7GB]
+ * The.Departed…". Brackets after the last fact are the name's own. Each group is matched whole
+ * before it is looked into: one pattern for all of it takes quadratic time on an unclosed one.
+ */
+function withoutLabels(line: string): string {
+  const group = /\s*\[([^\]]*)\]/uy;
+  let end = 0;
+  for (let match = group.exec(line); match; match = group.exec(line))
+    if (LABEL_FACTS.test(match[1]!)) end = group.lastIndex;
+  return end ? line.slice(end).trimStart() : line;
+}
 
 /**
  * The languages a direct link's other lines name: those below a labelled release name (which
@@ -300,7 +310,7 @@ const NO_LABELS = /(?!)/u;
  */
 function writtenLanguages(text: string): string[] {
   const lines = text.split('\n');
-  const labelled = lines.findIndex(line => LABELS.test(line));
+  const labelled = lines.findIndex(line => withoutLabels(line) !== line);
   const said = lines
     .map((line, index) =>
       SUBTITLES_LINE.test(line)
@@ -322,12 +332,12 @@ function withWritten(title: string, text: string): string {
 }
 
 /**
- * The release a stream comes from: its first line of plain text (or what follows the facts
- * bracketed before it), else its file name.
+ * The release a stream comes from: its first line of plain text, else its file name. `labelled` also
+ * takes what follows the facts bracketed before a name.
  */
-function releaseName(text: string, filename?: string, name?: string, labels = LABELS): string {
+function releaseName(text: string, labelled: boolean, filename?: string, name?: string): string {
   for (const whole of text.split('\n')) {
-    const line = whole.replace(labels, '');
+    const line = labelled ? withoutLabels(whole) : whole;
     const clean = line.replace(LEADING_SYMBOLS, '').trim();
     if (clean && !FACTS.test(line)) return clean;
   }
@@ -358,7 +368,8 @@ export function streamToResult(
   const hash = normalizeHash(stream.infoHash ?? '');
   const text = stream.description ?? stream.title ?? '';
   const filename = stream.behaviorHints?.filename;
-  const named = releaseName(text, filename, stream.name);
+  // Only direct links are read past their labels: torrents keep the names they always had
+  const named = releaseName(text, !hash, filename, stream.name);
   if (!named) return null;
   const title = withLanguages(named, flaggedLanguages(`${stream.name ?? ''}\n${text}`));
   const seeders = /👤\s*(\d+)/u.exec(text)?.[1];
@@ -369,7 +380,7 @@ export function streamToResult(
           stream,
           withWritten(title, text),
           named,
-          releaseName(text, filename, stream.name, NO_LABELS),
+          releaseName(text, false, filename, stream.name),
           imdbid,
           kind,
           asked
