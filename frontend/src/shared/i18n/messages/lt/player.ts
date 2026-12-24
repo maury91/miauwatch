@@ -66,6 +66,7 @@ export const player: Translation<typeof english> = {
   'player.switchAudio': 'Perjungti į {language} garsą',
   'player.keepAudio': 'Palikti šį garsą',
   'player.switchingToBetterVideo': 'Perjungiama į aukštesnės kokybės vaizdą',
+  'player.switchingToStandby': 'Perjungiama į patikimesnį šaltinį',
   'player.peers': 'Platintojų: {seeders}, siuntėjų: {leechers}',
   'player.transfer': 'Atsisiunčiama {download} greičiu, išsiunčiama {upload} greičiu',
   'player.audioUnavailable': '{language} garso šiame įrenginyje paleisti negalima',

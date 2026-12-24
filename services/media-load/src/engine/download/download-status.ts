@@ -1,5 +1,6 @@
 import type {
   PlaybackHealth,
+  PlaybackReader,
   StorageActivity,
   WarmupRangeProgress,
 } from '@miauwatch/service-contracts';
@@ -19,7 +20,7 @@ import {
 import type { PlaybackState } from './playback-state';
 import type { SeedScheduler } from './seed-scheduler';
 import type { TorrentAttacher } from './torrent-attacher';
-import type { DownloadProgress, StorageActivitySnapshot } from './types';
+import type { Download, DownloadProgress, StorageActivitySnapshot } from './types';
 
 const NO_RANGE_PROGRESS: WarmupRangeProgress = {
   verifiedBytes: 0,
@@ -48,6 +49,7 @@ export class DownloadStatus {
     const torrent = storage ? this.torrents.torrentAt(storage.location) : undefined;
     if (!storage && !torrent) return null;
     const layout = storage?.encryptedLayout;
+    const wires = torrent?.wires;
     return {
       streaming: this.playback.isPlaybackActive(sourceId),
       local: Boolean(storage?.localOnly),
@@ -61,7 +63,56 @@ export class DownloadStatus {
       fileLength: (filePath && layout?.files.find(file => file.path === filePath)?.length) || null,
       readFraction:
         (filePath ? this.playback.readFractionOf(sourceId, filePath) : undefined) ?? null,
+      ...(storage && layout && filePath
+        ? { readers: await this.readersOf(storage, layout, filePath, torrent) }
+        : {}),
+      ...(wires
+        ? { fastestPeerSpeed: Math.max(0, ...wires.map(wire => wire.downloadSpeed?.() ?? 0)) }
+        : {}),
     };
+  }
+
+  /** What each stream reading a file's media has stored ahead, and whether the rest is coming. */
+  private async readersOf(
+    storage: Storage,
+    layout: EncryptedStorageLayout,
+    filePath: string,
+    torrent: Download | undefined
+  ): Promise<PlaybackReader[]> {
+    const file = layout.files.find(candidate => candidate.path === filePath);
+    const readers = this.playback.mediaReaders(storage.sourceId, filePath);
+    if (!file?.length || !readers.length) return [];
+    const { pieceLength } = layout;
+    const has = (piece: number) =>
+      torrent?.bitfield
+        ? torrent.bitfield.get(piece)
+        : isPieceInBitfield(storage.downloadedPieces, piece);
+    const fileEnd = file.offset + file.length;
+    const lastPiece = Math.floor((fileEnd - 1) / pieceLength);
+    const claims = await this.storageService.getLiveClaims(storage.sourceId);
+    return readers.map(({ fraction, readahead }) => {
+      const at = Math.min(fileEnd - 1, file.offset + Math.floor(fraction * file.length));
+      const first = Math.floor(at / pieceLength);
+      let missing = first;
+      while (missing <= lastPiece && has(missing)) missing++;
+      const toEnd = missing > lastPiece;
+      const gap = Math.max(at, missing * pieceLength) - file.offset;
+      return {
+        fraction,
+        bufferedBytes: (toEnd ? file.length : gap) - (at - file.offset),
+        toEnd,
+        fetching:
+          !toEnd &&
+          Boolean(torrent) &&
+          (missing < first + readahead ||
+            claims.some(
+              claim =>
+                claim.path === filePath &&
+                claim.rangeStart <= gap &&
+                (claim.rangeEnd === null || claim.rangeEnd > gap)
+            )),
+      };
+    });
   }
 
   getStorageActivity(

@@ -54,6 +54,8 @@ export interface DualSourceOffer {
   timeline?: SyncMapPiece[];
   /** The audio is the source's own track, even with a timeline; else it is synced from B. */
   ownAudio?: boolean;
+  /** As good as the playing source, not better: it takes over because that one is running out. */
+  standby?: boolean;
 }
 
 /**

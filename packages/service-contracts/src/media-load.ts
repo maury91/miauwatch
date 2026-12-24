@@ -133,6 +133,28 @@ export interface PlaybackHealth {
   paused?: boolean;
   /** Bytes its torrent or direct link has so far, unfinished pieces included. */
   downloadedBytes?: number;
+  /** What each open stream of the file has ahead of it. Absent before 1.8. */
+  readers?: PlaybackReader[];
+  /**
+   * How much of `downloadSpeed` comes from the fastest peer: what is left without it is what the
+   * swarm can be relied on for. Absent for direct links, and before 1.8.
+   */
+  fastestPeerSpeed?: number;
+}
+
+/** One stream of a file, and what is stored past it. */
+export interface PlaybackReader {
+  /** Where it reads the media, as a fraction of the file. */
+  fraction: number;
+  /** Verified bytes past it without a hole. */
+  bufferedBytes: number;
+  /** Nothing is missing from there to the end of the file. */
+  toEnd: boolean;
+  /**
+   * The first missing piece is being fetched. When it isn't (everything asked for is here), a low
+   * speed says nothing of the source.
+   */
+  fetching: boolean;
 }
 
 export interface WarmupResult {
@@ -590,7 +612,7 @@ export function syncKey(request: SyncRequest): string {
 /** A remux file name that is not part of the remux. */
 export type RemuxReadError = MediaLoadError | 'remux_not_found';
 
-export const mediaLoad = contract('media-load', '1.7', {
+export const mediaLoad = contract('media-load', '1.8', {
   /**
    * The key that encrypts media and the service's records (the backend's `SOURCE_SECURITY_KEY`).
    * The host sends it on every connection, before the configuration; engine calls wait for it.

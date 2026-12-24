@@ -92,6 +92,7 @@ const betterVideoOfferSchema = z.object({
     )
     .optional(),
   ownAudio: z.boolean().optional(),
+  standby: z.boolean().optional(),
 }) satisfies z.ZodType<BetterVideoOffer>;
 
 const playbackDeliveryFrameSchema = z.object({

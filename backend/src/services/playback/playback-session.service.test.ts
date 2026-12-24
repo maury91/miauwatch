@@ -1437,6 +1437,256 @@ describe('PlaybackSessionService', () => {
       expect(sourceHealth.markFailed).toHaveBeenCalledWith(1);
     });
 
+    describe('before the stored video runs out', () => {
+      const RATE = 500 * 1024;
+      /** A torrent playing well with `buffered` seconds stored, whose viewer reports each second. */
+      const setupSupply = async ({
+        backup = {},
+        search,
+      }: { backup?: object; search?: jest.Mock } = {}) => {
+        jest.useFakeTimers();
+        jest.setSystemTime(100_000);
+        const state = {
+          position: 600,
+          buffered: 300,
+          speed: 2 * RATE,
+          toEnd: false,
+          fetching: true,
+        };
+        const covered = { seconds: 100 };
+        const downloads = {
+          getPlaybackHealth: jest.fn(async () => ({
+            streaming: true,
+            local: false,
+            hasMetadata: true,
+            peers: 2,
+            downloadSpeed: state.speed,
+            fastestPeerSpeed: state.speed,
+            blockedSince: null,
+            lastDeliveryAt: Date.now() + 1_000,
+            fileLength: 3_600 * RATE,
+            readFraction: state.position / 3_600,
+            networkProtected: true,
+            readers: [
+              {
+                fraction: state.position / 3_600,
+                bufferedBytes: state.buffered * RATE,
+                toEnd: state.toEnd,
+                fetching: state.fetching,
+              },
+            ],
+          })),
+          warmSource: jest.fn(async (..._args: unknown[]) => ({ firstPiece: 0, lastPiece: 9 })),
+          getRangeProgress: jest.fn(async () => ({ isComplete: false })),
+          getTimeCoverage: jest.fn(
+            async (_id: number, _path: string, { seconds }: { seconds: number }) => ({
+              verifiedThroughSeconds: seconds + covered.seconds,
+              covered: covered.seconds >= 45,
+              durationSeconds: 3_600,
+              ranges: [],
+            })
+          ),
+          releaseClaims: jest.fn(async (..._args: unknown[]) => undefined),
+          getWarmupTargetBytes: () => 1024,
+        };
+        const second = { id: 2, transport: 'http', ...backup };
+        const service = new PlaybackSessionService({
+          db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+          preparation: {
+            prepare: async (_playable: unknown, options: { resolveOnly?: boolean }) =>
+              options.resolveOnly
+                ? { source: second, target: movie(second), state: 'cold' }
+                : {
+                    source: { id: 1 },
+                    target: movie({ id: 1, size: 3_600 * RATE, transport: 'torrent' }),
+                    state: 'ready',
+                  },
+          } as never,
+          config: { getOrThrow: () => 3_600_000 } as never,
+          audioPlaybackService: {
+            knownDelivery: jest.fn().mockResolvedValue({
+              mode: 'direct',
+              durationSeconds: 3_600,
+              defaultAudioTrackIndex: 0,
+              audioTracks: [{ index: 0, language: 'it' }],
+            }),
+            knownProbe: async () => null,
+          } as never,
+          downloads: downloads as never,
+          ...(search ? { betterVideo: { search } as never } : {}),
+        });
+        const updates = jest.fn();
+        service.onDeliveryUpdate(event => updates(event.update));
+        const session = await service.create(
+          'user',
+          { kind: 'movie', mediaId: 1 },
+          { quality: 'auto', allowHevc: false },
+          { dualSourceOffer: true }
+        );
+        const report = (streamingKey = session!.streamingKey, state_ = 'playing') =>
+          service.noteProgress('user', {
+            playable: { kind: 'movie', mediaId: 1 },
+            positionSeconds: state.position,
+            durationSeconds: 3_600,
+            state: state_ as never,
+            streamingKey,
+          });
+        /** Watch for `seconds`: the store loses what plays and gains what downloads. */
+        const watch = async (seconds: number) => {
+          for (let second_ = 0; second_ < seconds; second_++) {
+            state.position++;
+            state.buffered = Math.max(
+              0,
+              state.buffered + (state.fetching ? state.speed / RATE : 0) - 1
+            );
+            jest.setSystemTime(Date.now() + 1_000);
+            report();
+            await service.checkHealth();
+            await jest.advanceTimersByTimeAsync(0);
+          }
+        };
+        return { service, state, covered, downloads, updates, watch, session, report };
+      };
+
+      it('moves the viewer to a direct link while there is video left', async () => {
+        const { state, downloads, updates, watch } = await setupSupply();
+        await watch(30);
+        expect(downloads.warmSource).not.toHaveBeenCalled();
+        // The one good peer leaves: 15 KB/s of the 500 needed, five minutes stored
+        state.speed = 15 * 1024;
+        state.buffered = 300;
+        await watch(60);
+        // The backup is ready long before it is needed, and nobody is moved yet
+        expect(downloads.warmSource).toHaveBeenCalledWith(
+          movie({ id: 2, transport: 'http' }),
+          1024,
+          expect.stringMatching(/^hedge:/),
+          expect.any(Number)
+        );
+        expect(updates).not.toHaveBeenCalled();
+        await watch(220);
+        expect(updates).toHaveBeenCalledTimes(1);
+        expect(updates).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'recreate', sourceFailed: true })
+        );
+        expect(state.buffered).toBeGreaterThan(20);
+      });
+
+      it('stays while a torrent backup has no opening yet', async () => {
+        const { state, downloads, updates, watch } = await setupSupply({
+          backup: { transport: 'torrent' },
+        });
+        await watch(30);
+        state.speed = 0;
+        state.buffered = 100;
+        await watch(80);
+        expect(updates).not.toHaveBeenCalled();
+        downloads.getRangeProgress.mockResolvedValue({ isComplete: true });
+        await watch(2);
+        expect(updates).toHaveBeenCalledWith(expect.objectContaining({ type: 'recreate' }));
+      });
+
+      it.each([
+        ['everything asked for is stored', { speed: 0, fetching: false }],
+        ['the rest of the file is stored', { speed: 0, toEnd: true, buffered: 100 }],
+        ['the source keeps up with a small store', { speed: 500 * 1024, buffered: 20 }],
+      ])('does nothing when %s', async (_when, change) => {
+        const { state, downloads, updates, watch } = await setupSupply();
+        await watch(20);
+        Object.assign(state, change);
+        await watch(60);
+        expect(downloads.warmSource).not.toHaveBeenCalled();
+        expect(updates).not.toHaveBeenCalled();
+      });
+
+      it('leaves a start or a seek with little stored to the stall check', async () => {
+        const { state, downloads, updates, watch } = await setupSupply();
+        state.buffered = 30;
+        state.speed = 400 * 1024;
+        await watch(60);
+        expect(downloads.warmSource).not.toHaveBeenCalled();
+        expect(updates).not.toHaveBeenCalled();
+      });
+
+      it('keeps the source downloading ahead of the viewer, and lets it go when it stays slow', async () => {
+        const { service, state, downloads, updates, watch, report } = await setupSupply();
+        await watch(30);
+        state.speed = 0;
+        state.buffered = 60;
+        await watch(40);
+        expect(updates).toHaveBeenCalledTimes(1);
+        const [, , owner, fraction] = downloads.warmSource.mock.calls.find(([, , key]) =>
+          String(key).startsWith('better-video:recovery:')
+        )!;
+        expect(fraction).toBeCloseTo((state.position + 240) / 3_600, 1);
+        // Only then may what it was played with go, or its torrent would close in between
+        expect(downloads.releaseClaims).toHaveBeenCalledWith(1, 'user:user:m:1', 'watched');
+        const next = await service.create(
+          'user',
+          { kind: 'movie', mediaId: 1 },
+          { quality: 'auto', allowHevc: false }
+        );
+        (
+          service as unknown as { liveSessions: Map<string, { sourceId: number }> }
+        ).liveSessions.get(next!.playbackId)!.sourceId = 2;
+        for (let i = 0; i < 70; i++) {
+          jest.setSystemTime(Date.now() + 5_000);
+          report(next!.streamingKey);
+          await service.checkHealth();
+          await jest.advanceTimersByTimeAsync(0);
+        }
+        expect(downloads.releaseClaims).toHaveBeenCalledWith(1, owner, 'warmup');
+      });
+
+      it('has a standby take over before anything lesser', async () => {
+        const standby = movie({ id: 7, size: 3_600 * RATE });
+        const search = jest.fn(async (request: { standby?: boolean }) =>
+          request.standby
+            ? { target: standby, native: true, window: { startSeconds: 0, endSeconds: 900 } }
+            : null
+        );
+        const { state, downloads, updates, watch } = await setupSupply({ search });
+        await watch(90);
+        expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ standby: true }));
+        expect(downloads.warmSource).toHaveBeenCalledWith(
+          standby,
+          expect.any(Number),
+          expect.stringMatching(/^better-video:standby:/),
+          expect.any(Number)
+        );
+        state.speed = 0;
+        state.buffered = 130;
+        await watch(30);
+        expect(updates.mock.calls).toEqual([
+          [
+            {
+              type: 'better-video',
+              offer: expect.objectContaining({ sourceId: 7, standby: true, ownAudio: true }),
+            },
+          ],
+        ]);
+      });
+
+      it('goes for the backup when the standby has nothing stored', async () => {
+        const search = jest.fn(async (request: { standby?: boolean }) =>
+          request.standby
+            ? {
+                target: movie({ id: 7 }),
+                native: true,
+                window: { startSeconds: 0, endSeconds: 900 },
+              }
+            : null
+        );
+        const { state, covered, updates, watch } = await setupSupply({ search });
+        await watch(90);
+        covered.seconds = 5;
+        state.speed = 0;
+        state.buffered = 100;
+        await watch(80);
+        expect(updates.mock.calls).toEqual([[expect.objectContaining({ type: 'recreate' })]]);
+      });
+    });
+
     it('stops keeping a failed source for its viewers', async () => {
       const { downloads, sourceHealth, start } = setupMonitor();
       await start();

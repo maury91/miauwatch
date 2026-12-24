@@ -361,6 +361,8 @@ function PlayerScreen({
   );
   /** A better picture from another source, with this source's audio synced onto it. */
   const betterVideo = useSelector(selectPlaybackBetterVideo(session?.playbackId));
+  /** The switch under way is to a source as good, as the playing one runs out. */
+  const [switchingToStandby, setSwitchingToStandby] = useState(false);
   const switchingToBetterVideo = useBetterVideoSwitch(
     session?.playbackId ?? null,
     status === 'ready',
@@ -384,6 +386,7 @@ function PlayerScreen({
       );
     },
     offer => {
+      setSwitchingToStandby(offer.standby === true);
       if (session)
         resume.switching.current = {
           from: session.playbackId,
@@ -636,7 +639,7 @@ function PlayerScreen({
   // Sources are tried only while a session is being created: once one plays, a wait (a seek, a
   // track switch) is its stream restarting, and the backend says where that stands.
   const statusMessage = switchingToBetterVideo
-    ? t('player.switchingToBetterVideo')
+    ? t(switchingToStandby ? 'player.switchingToStandby' : 'player.switchingToBetterVideo')
     : !session && sourceAttempt && (status === 'checking' || status === 'preparing')
       ? getSourceAttemptMessage(sourceAttempt, title)
       : session && status === 'preparing' && streamStage && streamStage !== 'ready'

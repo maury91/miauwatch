@@ -54,6 +54,16 @@ export const AHEAD_SECONDS = 120;
 export const HANDOFF_SECONDS = 15;
 /** Asked for beyond that, so the viewer moving on doesn't leave it short at every check. */
 const AHEAD_MARGIN_SECONDS = 30;
+/**
+ * Needed instead when the source would be too slow without its fastest peer, or let the viewer
+ * down before: enough to find another source should it fail (again).
+ */
+export const FRAGILE_AHEAD_SECONDS = 300;
+/** How long that much may take: it grows only by what the download gains on the viewer. */
+export const FRAGILE_AHEAD_TIMEOUT_MS = 10 * 60_000;
+/** Candidates checked and probed for a standby: they download beside a playback that is fine. */
+export const MAX_STANDBY_CANDIDATES = 3;
+export const MAX_STANDBY_PROBES = 5;
 /** How often that is checked, and how long it may take before the source counts as too slow. */
 export const AHEAD_CHECK_MS = 5_000;
 export const AHEAD_TIMEOUT_MS = 5 * 60_000;
@@ -96,6 +106,16 @@ export interface BetterVideoRequest {
   avoidSourceIds?: readonly number[];
   /** Tried before the ranking: it won the race behind the playing file, so it does arrive. */
   firstSourceId?: number;
+  /**
+   * Check this source alone: it failed the viewer earlier and downloads well again, so it must be
+   * further ahead than another.
+   */
+  recoveredSourceId?: number;
+  /**
+   * Look for a source as good as the playing one instead of a better one, to take over should it
+   * fail: with the viewer's audio on its own track, and in step.
+   */
+  standby?: boolean;
 }
 
 export interface BetterVideoDeps {
@@ -187,6 +207,12 @@ const EPSILON = 1e-6;
 
 type CheckOutcome = Taken | 'rejected' | 'skipped';
 
+/** `fragile`: fast enough, but not without its fastest peer. */
+type StreamVerdict = 'fragile' | 'slow' | 'steady';
+
+const average = (values: readonly number[]): number =>
+  values.reduce((sum, value) => sum + value, 0) / values.length;
+
 /**
  * Looks, while a viewer watches a title, for a source with a better picture they can hear in
  * their language: one that has it itself, or one with the original audio whose sync map onto the
@@ -240,13 +266,13 @@ export class BetterVideoService {
     if (!bProbe || !bFile || trackIn(bFile, language) < 0) return null;
     logger.info(
       'BetterVideo',
-      `${key}: looking for a better picture in ${language} than source ${b.source.id}`
+      `${key}: looking for a ${request.standby ? 'standby' : 'better picture'} in ${language} ${request.standby ? 'for' : 'than'} source ${b.source.id}`
     );
     // B's class: its probed picture, else its label
     const bRank = pictureRank(bFile) >= 0 ? pictureRank(bFile) : qualityRank(b.source);
     const { maxBitrateKbps, maxVideoQuality } = request.preferences;
     const maxRank = maxVideoQuality ? maxQualityRank(maxVideoQuality) : Infinity;
-    if (bRank >= maxRank) {
+    if (!request.standby && bRank >= maxRank) {
       logger.info('BetterVideo', `${key}: source ${b.source.id} is already ${maxVideoQuality}`);
       return null;
     }
@@ -255,8 +281,12 @@ export class BetterVideoService {
       .filter(
         source =>
           source.id !== b.source.id &&
-          !request.avoidSourceIds?.includes(source.id) &&
-          this.looksBetter(source, bRank) &&
+          (request.recoveredSourceId === undefined
+            ? !request.avoidSourceIds?.includes(source.id)
+            : source.id === request.recoveredSourceId) &&
+          (request.standby
+            ? source.hasVideo !== false && qualityRank(source) >= Math.max(0, bRank)
+            : this.looksBetter(source, bRank)) &&
           // Within the viewer's limits, as far as the label and size tell
           qualityRank(source) <= maxRank &&
           (playable.kind === 'episode' ||
@@ -270,7 +300,11 @@ export class BetterVideoService {
       .sort(
         (x, y) =>
           Number(y.id === request.firstSourceId) - Number(x.id === request.firstSourceId) ||
-          qualityRank(y) - qualityRank(x) ||
+          // A standby stands in for the playing file: the nearest class, not the highest
+          (request.standby
+            ? Number(likelyHasAudio(y, language)) - Number(likelyHasAudio(x, language)) ||
+              qualityRank(x) - qualityRank(y)
+            : qualityRank(y) - qualityRank(x)) ||
           // Within a class: likely in the viewer's language (nothing to sync), then the original,
           // then the best swarm
           Number(likelyHasAudio(y, language)) - Number(likelyHasAudio(x, language)) ||
@@ -280,8 +314,10 @@ export class BetterVideoService {
       );
     let checked = 0;
     let probed = 0;
+    const maxChecked = request.standby ? MAX_STANDBY_CANDIDATES : MAX_CANDIDATES;
+    const maxProbed = request.standby ? MAX_STANDBY_PROBES : MAX_PROBES;
     for (const candidate of candidates) {
-      if (!wanted() || checked >= MAX_CANDIDATES || probed >= MAX_PROBES) break;
+      if (!wanted() || checked >= maxChecked || probed >= maxProbed) break;
       // Pinned through preparation: its codec, bitrate and health rules decide what plays here.
       const prepared = await this.deps.preparation
         .prepare(playable, {
@@ -323,7 +359,7 @@ export class BetterVideoService {
     }
     logger.info(
       'BetterVideo',
-      `${key}: no better picture found (${probed} probed, ${checked} taller checked)`
+      `${key}: no ${request.standby ? 'standby' : 'better picture'} found (${probed} probed, ${checked} checked)`
     );
     return null;
   }
@@ -366,7 +402,12 @@ export class BetterVideoService {
       const only = aFile.audio.length === 1 ? aFile.audio[0]! : null;
       if (only?.language === 'und')
         only.language = expectedAudioLanguage(target.source) ?? only.language;
-      if (!betterPicture({ source: target.source, file: aFile }, { source: b.source, file: bFile }))
+      if (request.standby) {
+        if (pictureRank(aFile) < pictureRank(bFile))
+          return reject(`is a lesser picture (${aFile.width}×${aFile.height})`, 'skipped');
+      } else if (
+        !betterPicture({ source: target.source, file: aFile }, { source: b.source, file: bFile })
+      )
         return reject(`looks no better (${aFile.width}×${aFile.height})`, 'skipped');
       const { maxBitrateKbps, maxVideoQuality } = request.preferences;
       if (maxVideoQuality && pictureRank(aFile) > maxQualityRank(maxVideoQuality))
@@ -386,6 +427,7 @@ export class BetterVideoService {
         );
       const language = streamLanguageCode(request.language);
       const native = trackIn(aFile, language) >= 0;
+      if (request.standby && !native) return reject(`has no ${language} audio`, 'skipped');
       if (!native && (original === 'und' || trackIn(aFile, original) < 0))
         return reject(
           `has no ${[...new Set([language, original])].join(' or ')} audio (${aFile.audio.map(track => track.language).join(', ') || 'none'})`,
@@ -395,17 +437,23 @@ export class BetterVideoService {
         return reject(
           `is another edition (${Math.round(durationOf(probe) ?? 0)} s against ${Math.round(durationOf(bProbe) ?? 0)} s)`
         );
+      const inStep =
+        Math.abs((durationOf(probe) ?? 0) - (durationOf(bProbe) ?? 0)) <=
+        NATIVE_LENGTH_TOLERANCE_SECONDS;
+      if (request.standby && !inStep) return reject('may not run in step with the playing file');
       if (!wanted()) return 'rejected';
       const streams = await this.streams(target, probe, ownerKey, await request.position(), wanted);
-      if (!streams) return reject('downloads slower than it plays');
-      const late = `did not get ${AHEAD_SECONDS} s ahead of the viewer in time`;
+      if (streams === 'slow') return reject('downloads slower than it plays');
+      // A standby need only take over: the viewer's own source is ahead already
+      const careful =
+        !request.standby && (streams === 'fragile' || request.recoveredSourceId !== undefined);
+      if (streams === 'fragile')
+        logger.info('BetterVideo', `${key}: source ${id} depends on its fastest peer`);
+      const needed = careful ? FRAGILE_AHEAD_SECONDS : AHEAD_SECONDS;
+      const late = `did not get ${needed} s ahead of the viewer in time`;
       // Its own track in the viewer's language, in step with the playing file: nothing to measure
-      if (
-        native &&
-        Math.abs((durationOf(probe) ?? 0) - (durationOf(bProbe) ?? 0)) <=
-          NATIVE_LENGTH_TOLERANCE_SECONDS
-      ) {
-        const window = await this.ahead(request, target, probe, bProbe, claims, { native });
+      if (native && inStep) {
+        const window = await this.ahead(request, target, probe, bProbe, claims, needed, { native });
         if (!window) return reject(late);
         taken = true;
         return { native, window };
@@ -426,7 +474,7 @@ export class BetterVideoService {
       if (outcome !== 'playable') return reject(`can't be synced (${outcome})`);
       const pieces = await this.deps.pairing.pieces(sync);
       if (!pieces?.length) return reject("can't be synced (no map)");
-      const window = await this.ahead(request, target, probe, bProbe, claims, {
+      const window = await this.ahead(request, target, probe, bProbe, claims, needed, {
         native,
         pieces,
       });
@@ -494,7 +542,8 @@ export class BetterVideoService {
    * average rate with a margin. One fast moment is not enough: a burst from a few peers is not a
    * swarm that keeps up. A source fast enough to finish what was asked is judged by how long that
    * took. What was downloaded before says nothing of that, so it is passed over. Time it is held
-   * back for the playing file doesn't count.
+   * back for the playing file doesn't count. `fragile` when it is fast enough only with its fastest
+   * peer: should that one leave, playback starves.
    */
   private async streams(
     target: PlaybackTarget,
@@ -502,11 +551,11 @@ export class BetterVideoService {
     ownerKey: string,
     position: number,
     wanted: () => boolean
-  ): Promise<boolean> {
+  ): Promise<StreamVerdict> {
     const { mediaLoad } = this.deps;
     const { source, filePath } = target;
-    if (!Number.isFinite(position)) return false;
-    if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return true;
+    if (!Number.isFinite(position)) return 'slow';
+    if (await mediaLoad.isFileComplete(source.id, filePath).catch(() => false)) return 'steady';
     const bytes = mediaLoad.getWarmupTargetBytes();
     let from = position;
     const duration = durationOf(probe);
@@ -530,8 +579,14 @@ export class BetterVideoService {
         if (from >= 1) return null;
       }
     };
+    /** Its speed at each sample without the fastest peer, while it had something to fetch. */
+    const withoutFastest: number[] = [];
+    const fastEnough = (): StreamVerdict =>
+      withoutFastest.length && duration && length && average(withoutFastest) < length / duration
+        ? 'fragile'
+        : 'steady';
     let window = await claimMissing();
-    if (!window) return true;
+    if (!window) return 'steady';
     let watchedMs = 0;
     let pausedMs = 0;
     let fetched = 0;
@@ -552,28 +607,31 @@ export class BetterVideoService {
       watchedMs += elapsed;
       if (!health) continue;
       length = health.fileLength ?? length;
-      if (watchedMs >= SPEED_SETTLE_MS) speeds.push(health.downloadSpeed);
+      if (watchedMs >= SPEED_SETTLE_MS) {
+        speeds.push(health.downloadSpeed);
+        if (health.fastestPeerSpeed !== undefined && !progress?.isComplete)
+          withoutFastest.push(Math.max(0, health.downloadSpeed - health.fastestPeerSpeed));
+      }
       if (!progress?.isComplete || !duration || !length) continue;
       // All here: the speed falls to nothing for want of anything to fetch
       fetched += progress.verifiedBytes - window.before;
       const needed = (length / duration) * STREAM_FACTOR;
       if (fetched >= (needed * SPEED_WATCH_MS) / 1000)
-        return fetched / (watchedMs / 1000) >= needed;
+        return fetched / (watchedMs / 1000) >= needed ? fastEnough() : 'slow';
       from += bytes / length;
-      if (from >= 1) return true;
+      if (from >= 1) return fastEnough();
       window = await claimMissing();
-      if (!window) return true;
+      if (!window) return fastEnough();
     }
     // Held back all along: what little it downloaded in between is no proof
-    if (!wanted() || pausedMs >= PAUSED_LIMIT_MS || speeds.length < 2) return false;
-    if (!duration || !length) return false;
-    const average = speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length;
-    return average >= (length / duration) * STREAM_FACTOR;
+    if (!wanted() || pausedMs >= PAUSED_LIMIT_MS || speeds.length < 2) return 'slow';
+    if (!duration || !length) return 'slow';
+    return average(speeds) >= (length / duration) * STREAM_FACTOR ? fastEnough() : 'slow';
   }
 
   /**
-   * Waits until the source can play on for two minutes from where the viewer is, from verified
-   * bytes alone; with synced audio, the playing file must hold its audio for as long. Its bytes
+   * Waits until the source can play on for `needed` seconds from where the viewer is, from verified
+   * bytes alone; with synced audio, the playing file must hold its audio for two minutes. Its bytes
    * are claimed as the viewer moves on. Null when time runs out, too little of the title is left,
    * or the file can't show how much time it holds (no index, or an older media-load): only a
    * whole file is enough then.
@@ -584,6 +642,7 @@ export class BetterVideoService {
     probe: ProbeResult,
     bProbe: ProbeResult,
     claims: Claims,
+    needed: number,
     { native, pieces }: Pick<BetterVideoFind, 'native' | 'pieces'>
   ): Promise<BetterVideoFind['window'] | null> {
     const duration = durationOf(probe);
@@ -600,21 +659,21 @@ export class BetterVideoService {
     /** Both files are measured in the playing one's time, which a synced map stretches or cuts. */
     const playing = (a: number) => (pieces ? toPlayingTime(pieces, a) : a);
     const videoEnd = pieces ? Math.min(bDuration, playing(duration)) : duration;
-    const enough = (through: number, at: number, end: number) =>
-      through - at >= Math.min(AHEAD_SECONDS + HANDOFF_SECONDS, end - at) - EPSILON;
+    const enough = (through: number, at: number, end: number, seconds = AHEAD_SECONDS) =>
+      through - at >= Math.min(seconds + HANDOFF_SECONDS, end - at) - EPSILON;
     const started = this.now();
-    while (request.wanted() && this.now() - started < AHEAD_TIMEOUT_MS) {
+    const timeout = needed > AHEAD_SECONDS ? FRAGILE_AHEAD_TIMEOUT_MS : AHEAD_TIMEOUT_MS;
+    while (request.wanted() && this.now() - started < timeout) {
       const here = await place();
       if (here === 'end') return null;
       if (here !== 'cut') {
-        const wantedThrough =
-          pieces && toVideoTime(pieces, here.b + AHEAD_SECONDS + AHEAD_MARGIN_SECONDS);
+        const wantedThrough = pieces && toVideoTime(pieces, here.b + needed + AHEAD_MARGIN_SECONDS);
         const through = await this.verifiedThrough(
           target,
           here.a,
           duration,
           claims,
-          wantedThrough ? wantedThrough - here.a : undefined
+          wantedThrough ? wantedThrough - here.a : needed + AHEAD_MARGIN_SECONDS
         );
         // With its own audio, nothing more is needed from the playing file
         const audioThrough = !native
@@ -627,7 +686,7 @@ export class BetterVideoService {
         if (
           latest !== 'cut' &&
           latest.a >= here.a &&
-          enough(playing(through), pieces ? latest.b : latest.a, videoEnd) &&
+          enough(playing(through), pieces ? latest.b : latest.a, videoEnd, needed) &&
           enough(audioThrough, latest.b, bDuration)
         )
           return {

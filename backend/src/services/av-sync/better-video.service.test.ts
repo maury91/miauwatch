@@ -10,6 +10,7 @@ import {
   AHEAD_TIMEOUT_MS,
   type BetterVideoRequest,
   BetterVideoService,
+  FRAGILE_AHEAD_SECONDS,
   HANDOFF_SECONDS,
   LENGTH_TOLERANCE_SECONDS,
   MAX_CANDIDATES,
@@ -80,6 +81,7 @@ describe('BetterVideoService', () => {
     coverage,
     pieces = [{ aStart: 0, aEnd: RUNTIME, bStart: 0, rate: 1 }],
     paused = () => false,
+    fastest,
   }: {
     candidates: ContentSource[];
     probes: Record<number, ProbeResult>;
@@ -98,6 +100,8 @@ describe('BetterVideoService', () => {
     /** What a file's verified bytes hold from `start` (seconds), instead of `readyAfter`. */
     coverage?: (id: number, start: number, seconds: number, clock: number) => TimeCoverage;
     pieces?: SyncMapPiece[];
+    /** What a source's fastest peer sends of its speed. */
+    fastest?: Record<number, number>;
     /** When a source is held back for the viewer's playback. */
     paused?: (clock: number) => boolean;
   }) => {
@@ -130,6 +134,7 @@ describe('BetterVideoService', () => {
         downloadSpeed: speedAt ? speedAt(id, clock) : (speeds[id] ?? 0),
         fileLength: fileLengths[id] ?? null,
         paused: paused(clock),
+        ...(fastest?.[id] !== undefined ? { fastestPeerSpeed: fastest[id] } : {}),
       })),
       releaseClaims: jest.fn(async (_id: number, _owner?: string, _kind?: string) => undefined),
       removeStorageWithResult: jest.fn(async (_id: number, _conditions?: unknown) => ({
@@ -171,6 +176,53 @@ describe('BetterVideoService', () => {
 
   // 4 GB over 7 980 s needs ~0.5 MB/s, 0.6 MB/s with the margin
   const FAST = 2_000_000;
+
+  it.each([
+    ['one peer sends nearly all of it', FAST - 50_000, FRAGILE_AHEAD_SECONDS],
+    ['it is fast enough without its fastest peer', FAST / 4, AHEAD_SECONDS],
+  ])('needs more of a source stored when %s', async (_when, fastestPeer, needed) => {
+    let held = 0;
+    const { service, request } = setup({
+      candidates: [source(2, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'ita') },
+      speeds: { 2: FAST },
+      fastest: { 2: fastestPeer },
+      // Each check finds 40 s more
+      coverage: (_id, start, seconds) => covers(start, (held += 40), seconds),
+    });
+    const found = await service.search(request());
+    expect(found?.target.source.id).toBe(2);
+    expect(held).toBeGreaterThanOrEqual(needed + HANDOFF_SECONDS);
+    expect(held).toBeLessThan(needed + HANDOFF_SECONDS + 40);
+  });
+
+  it('checks a recovered source alone, though it was avoided', async () => {
+    const { service, request, prepare } = setup({
+      candidates: [source(2, '4K'), source(3, '4K')],
+      probes: { 1: probe(720, RUNTIME, 'ita'), 3: probe(2160, RUNTIME, 'ita') },
+      speeds: { 3: FAST },
+    });
+    const found = await service.search(request({ avoidSourceIds: [3], recoveredSourceId: 3 }));
+    expect(found?.target.source.id).toBe(3);
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes for a standby one as good, in step and with the viewer’s own audio', async () => {
+    const { service, request } = setup({
+      candidates: [2, 3, 4, 5].map(id => source(id, id === 2 ? 'HD' : 'FHD')),
+      probes: {
+        1: probe(1080, RUNTIME, 'ita'),
+        2: probe(720, RUNTIME, 'ita'), // a lesser picture
+        3: probe(1080, RUNTIME, 'eng'), // not their language
+        4: probe(1080, RUNTIME + 40, 'ita'), // out of step
+        5: probe(1080, RUNTIME, 'ita'),
+      },
+      speeds: { 2: FAST, 3: FAST, 4: FAST, 5: FAST },
+    });
+    expect(await service.search(request())).toBeNull();
+    const found = await service.search(request({ standby: true }));
+    expect(found?.target.source.id).toBe(5);
+  });
 
   it('tries original-audio sources one after the other and takes the first that passes', async () => {
     const sources = [2, 3, 4, 5, 6].map(id => source(id, '4K'));
