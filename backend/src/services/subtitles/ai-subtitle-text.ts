@@ -70,6 +70,16 @@ const ENTITIES: Record<string, string> = {
 const toSeconds = (stamp: string): number =>
   stamp.split(':').reduce((total, part) => total * 60 + Number(part), 0);
 
+/** `text` without what `tag` matches, also where removing one tag joins the parts of another. */
+function withoutTags(text: string, tag: RegExp): string {
+  let previous: string;
+  do {
+    previous = text;
+    text = text.replace(tag, '');
+  } while (text !== previous);
+  return text;
+}
+
 /** An ASS vector drawing (a sign's background) that a conversion left as text. */
 const DRAWING = /^m\s+-?[\d.]+\s+-?[\d.]+(?:\s+(?:[mnlbspc]|-?[\d.]+))*$/i;
 /** Cues of the same text this close (seconds) are one, drawn frame by frame. */
@@ -85,10 +95,7 @@ export function parseSourceCues(vtt: string): SourceCue[] {
     const [start, end] = lines[timing]
       .split('-->')
       .map(value => toSeconds(value.trim().split(/\s+/)[0]));
-    const text = lines
-      .slice(timing + 1)
-      .join('\n')
-      .replace(/<[^>]*>/g, '')
+    const text = withoutTags(lines.slice(timing + 1).join('\n'), /<[^>]*>/g)
       .replace(/&(amp|lt|gt|nbsp|lrm|rlm);/gi, (_, name: string) => ENTITIES[name.toLowerCase()])
       .trim();
     if (
@@ -148,11 +155,10 @@ export function turns(text: string): string[] {
 
 /** A model's text without markup, with real line breaks where it wrote a literal `\n` or `<br>`. */
 export const normalizeText = (text: string): string =>
-  text
-    .replace(/(?:\\r)?\\n/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?[a-z][^<>]*>/gi, '')
-
+  withoutTags(
+    text.replace(/(?:\\r)?\\n/gi, '\n').replace(/<br\s*\/?>/gi, '\n'),
+    /<\/?[a-z][^<>]*>/gi
+  )
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
     .split('\n')
     .map(line => line.trim())

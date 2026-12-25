@@ -50,6 +50,8 @@ describe('AI subtitle text', () => {
   it('turns escaped and HTML line breaks into real ones and drops markup', () => {
     expect(normalizeText('- Ciao\\n- Addio<br/><i>Va bene</i>')).toBe('- Ciao\n- Addio\nVa bene');
     expect(normalizeText('5 < 6 > 2')).toBe('5 < 6 > 2');
+    // Removing the inner tag must not leave another
+    expect(normalizeText('<<i>script>Ciao</<i>script>')).toBe('Ciao');
   });
 
   it('puts each speaker back on a line only when the parts match the source', () => {
