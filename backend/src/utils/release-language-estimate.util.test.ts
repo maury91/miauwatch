@@ -106,6 +106,13 @@ describe('estimateReleaseLanguages', () => {
     ]);
   });
 
+  it('keeps Bulgarian audio as audio beside a subtitle word', () => {
+    expect(estimateReleaseLanguages('Movie 2019 1080p BGAudio Subs', english).audio).toEqual([
+      'bg',
+      'en',
+    ]);
+  });
+
   it('takes no language from words that are mostly in titles', () => {
     for (const name of [
       'A Serbian Film 2010 1080p',

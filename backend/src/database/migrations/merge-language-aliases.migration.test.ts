@@ -8,9 +8,9 @@ import { logger } from '@logger';
 
 import { ContentSource } from '@entities/content-source.entity';
 
-import { mergeNorwegianCodes } from './merge-norwegian-codes.migration';
+import { mergeLanguageAliases } from './merge-language-aliases.migration';
 
-describe('mergeNorwegianCodes', () => {
+describe('mergeLanguageAliases', () => {
   const dbHelper = createTestDatabase();
 
   beforeAll(() => {
@@ -21,7 +21,7 @@ describe('mergeNorwegianCodes', () => {
     await dbHelper.cleanup();
   });
 
-  it('records Bokmål and Nynorsk as Norwegian, once, and nothing else', async () => {
+  it('renames recorded aliases to the code they are read as, once, and nothing else', async () => {
     const db = await dbHelper.setupTestDatabase();
     const factory = new TestDataFactory(db);
     const repository = db.getRepository(ContentSource);
@@ -35,16 +35,21 @@ describe('mergeNorwegianCodes', () => {
     };
     const norwegian = await probed(['en', 'nb'], ['nb', 'no', 'nn', 'sv']);
     const subtitled = await probed(null, ['nn']);
+    const aliases = await probed(['ice', 'scr', 'scc', 'mac'], ['alb', 'baq']);
     const other = await probed(['en'], ['da']);
 
-    await mergeNorwegianCodes({ db, logger });
-    await mergeNorwegianCodes({ db, logger });
+    await mergeLanguageAliases({ db, logger });
+    await mergeLanguageAliases({ db, logger });
 
     expect(await norwegian()).toEqual([
       ['en', 'no'],
       ['no', 'sv'],
     ]);
     expect(await subtitled()).toEqual([null, ['no']]);
+    expect(await aliases()).toEqual([
+      ['is', 'hr', 'sr', 'mk'],
+      ['sq', 'eu'],
+    ]);
     expect(await other()).toEqual([['en'], ['da']]);
   });
 });

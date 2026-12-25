@@ -3,18 +3,21 @@ import { streamLanguageCode } from '@utils/stream-language.util';
 
 import type { Migration } from './migration.types';
 
+/** The codes recorded as they were before `streamLanguageCode` mapped them. */
+const ALIASES = ['nb', 'nn', 'ice', 'scr', 'scc', 'mac', 'alb', 'baq'];
+
 /**
- * Tracks tagged Bokmål or Nynorsk were recorded as `nb` and `nn`, and are now read as `no`, as the
- * other Norwegian ones: rename those recorded, so a viewer's Norwegian finds them.
+ * Probed tracks were recorded under codes now read as another one: Bokmål and Nynorsk (`no`), and
+ * three-letter forms such as `alb` (`sq`). Rename those recorded, so a viewer's language finds them.
  */
-export const mergeNorwegianCodes: Migration = async ({ db, logger }) => {
+export const mergeLanguageAliases: Migration = async ({ db, logger }) => {
   const sources = await db
     .getRepository(ContentSource)
     .createQueryBuilder('cs')
     .select(['cs.id', 'cs.audioLangProbed', 'cs.subLangProbed'])
     .where(
       ['audio_lang_probed', 'sub_lang_probed']
-        .flatMap(column => ['nb', 'nn'].map(code => `cs.${column} LIKE '%"${code}"%'`))
+        .flatMap(column => ALIASES.map(code => `cs.${column} LIKE '%"${code}"%'`))
         .join(' OR ')
     )
     .getMany();
@@ -28,5 +31,5 @@ export const mergeNorwegianCodes: Migration = async ({ db, logger }) => {
         subLangProbed: merged(subLangProbed),
       });
   });
-  logger.info('Migrations', `Merged the Norwegian languages of ${sources.length} sources`);
+  logger.info('Migrations', `Renamed the probed languages of ${sources.length} sources`);
 };

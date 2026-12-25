@@ -243,6 +243,11 @@ const ISO_639_2: Record<string, string> = {
   vi: 'vie',
   zh: 'zho',
   bs: 'bos',
+  ga: 'gle',
+  mk: 'mkd',
+  mt: 'mlt',
+  nn: 'nno',
+  sq: 'sqi',
 };
 
 /** An HLS `LANGUAGE` (BCP 47: `it`, `fr-FR`, `es-419`) as a three-letter code; `und` if none. */

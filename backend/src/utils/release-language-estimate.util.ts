@@ -113,7 +113,8 @@ const LANGUAGE_TAGS: Array<{ code: string; regex: RegExp; role: Role }> = [
   // Full names, and codes only where they are no common word. Titles: A Serbian Film, The Maltese
   // Falcon; "Irish" alone is mostly a title's too.
   { code: 'is', regex: word('icelandic|[ií]slenska'), role: 'either' },
-  { code: 'bg', regex: word('bulgarian|bg[ ._-]?audio'), role: 'either' },
+  { code: 'bg', regex: word('bulgarian'), role: 'either' },
+  { code: 'bg', regex: word('bg[ ._-]?audio'), role: 'audio' },
   { code: 'bg', regex: word('BUL', 'u'), role: 'either' },
   { code: 'hr', regex: word('croatian|hrvatski'), role: 'either' },
   { code: 'hr', regex: word('HRV', 'u'), role: 'either' },
