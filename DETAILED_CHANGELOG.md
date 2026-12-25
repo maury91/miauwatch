@@ -2,7 +2,7 @@
 
 Implementation and upgrade notes. For a shorter overview, see the [release notes](CHANGELOG.md).
 
-## Unreleased
+## 2026-12-25 v0.6.0 3. Smarter Streaming and More Ways to Watch
 
 ### Diagnostics
 
