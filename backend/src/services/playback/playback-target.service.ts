@@ -10,9 +10,10 @@ import type {
   LinkOptions,
   MediaLoadClientService,
 } from '@services/media-load/media-load-client.service';
+import type { MovieFileService } from '@services/source/movie-file.service';
 import type { SourceAvailabilityService } from '@services/source/source-availability.service';
 import type { SourceHealthService } from '@services/source/source-health.service';
-import { containsPlayableVideo, mainVideoPath } from '@services/source/video-files';
+import { containsPlayableVideo } from '@services/source/video-files';
 
 import type { PlaybackTarget } from './playback-target';
 
@@ -34,16 +35,18 @@ export class PlaybackTargetService {
     db: Database,
     private readonly downloads: Pick<MediaLoadClientService, 'resolveLayout'>,
     private readonly sourceHealth: Pick<SourceHealthService, 'markFailed'>,
-    private readonly availability: Pick<SourceAvailabilityService, 'recordFiles'>
+    private readonly availability: Pick<SourceAvailabilityService, 'recordFiles'>,
+    private readonly movieFiles: Pick<MovieFileService, 'pathIn'>
   ) {
     this.contentSources = db.getContentSourceRepository();
     this.episodeSources = db.getEpisodeSourceRepository();
   }
 
   /**
-   * The movie's main video: the largest video file in the source. The choice is stored on the
-   * movie link the first time it is made, so every later caller reads the same file. Resolving
-   * a source without a known file list attaches its torrent to fetch the metadata.
+   * The movie's video: the largest in the source, or the one named after the movie in a pack of
+   * films. The choice is stored on the movie link the first time it is made, so every later caller
+   * reads the same file. Resolving a source without a known file list attaches its torrent to
+   * fetch the metadata.
    */
   async forMovie(
     movieId: number,
@@ -54,12 +57,18 @@ export class PlaybackTargetService {
     if (known) return { source, filePath: known, matchKind: 'movie' };
     const layout = await this.downloads.resolveLayout(source, options);
     assertFilesKnown(layout.files);
-    const videoPath = containsPlayableVideo(layout.files) ? mainVideoPath(layout.files) : null;
-    if (!videoPath) {
+    if (!containsPlayableVideo(layout.files)) {
       // A fake or archive-only torrent: remember it so it is never picked again.
       await this.rejectFake(source, layout.files);
       throw new ErrorWithStatus('Source does not contain a video file', 'source_file_unavailable');
     }
+    const videoPath = await this.movieFiles.pathIn(movieId, layout.files);
+    // The pack is not a fake: it still plays the films it holds.
+    if (!videoPath)
+      throw new ErrorWithStatus(
+        'No file of this source is clearly the movie',
+        'source_file_unavailable'
+      );
     const filePath = await this.contentSources.setMovieVideoFilePath(movieId, source.id, videoPath);
     return { source, filePath, matchKind: 'movie' };
   }

@@ -112,6 +112,13 @@ export const body = style({
   },
 });
 
+/** A long query is cut short instead of drawing past the pill. */
+export const bodyLabel = style({
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+});
+
 const removeSizes: Record<string, StyleRule> = {};
 for (const size of chipSizes) {
   const inner = `${parseFloat(controlSize[size].height) - 2 * (parseFloat(border) + parseFloat(innerInset))}rem`;

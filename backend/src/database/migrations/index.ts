@@ -19,6 +19,7 @@ import { reestimateDutchAudio } from './reestimate-dutch-audio.migration';
 import { rejectUnnamedDirectLinks } from './reject-unnamed-direct-links.migration';
 import { rescoreDirectLinks } from './rescore-direct-links.migration';
 import { rescoreUnseededSources } from './rescore-unseeded-sources.migration';
+import { resetPackMovieFiles } from './reset-pack-movie-files.migration';
 import { resetSourceServiceSearches } from './reset-source-service-searches.migration';
 import { restoreMisjudgedSources } from './restore-misjudged-sources.migration';
 import { vacuumPlaintext } from './vacuum-plaintext.migration';
@@ -51,4 +52,5 @@ export const migrations: readonly Migration[] = [
   lowercaseProbeTags,
   reestimateDutchAudio,
   mergeLanguageAliases,
+  resetPackMovieFiles,
 ];

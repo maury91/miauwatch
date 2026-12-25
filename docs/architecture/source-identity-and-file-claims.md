@@ -26,7 +26,7 @@ Implementation: [source entity](../../backend/src/entities/content-source.entity
 
 A `PlaybackTarget` names a source, file path, and match kind, with an optional probed duration. Downloading, warming, reading, audio inspection, and subtitle operations use this target. The encrypted layout describes the file table; it does not choose a globally active video.
 
-For a movie, `PlaybackTargetService` uses the path saved on its movie/source association. If no path is saved, it resolves the source layout, selects the largest usable video, and persists the choice with first-writer-wins semantics. A source without usable video receives a failure verdict.
+For a movie, `PlaybackTargetService` uses the path saved on its movie/source association. If no path is saved, it resolves the source layout, selects the largest usable video (in a pack of films, the one [named after the movie](../../backend/src/services/source/movie-file-matcher.ts); none if that is unclear), and persists the choice with first-writer-wins semantics. A source without usable video receives a failure verdict.
 
 For an episode, resolution first checks the associated path exactly against the torrent layout. Otherwise it accepts a unique suffix match. Ambiguous and missing matches fail rather than selecting an arbitrary file. The canonical path is persisted. Association insertion and canonicalization share a serialized mutation boundary, including nullable-path cases; duplicate canonical associations merge safely.
 

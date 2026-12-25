@@ -142,11 +142,11 @@ export function RemovableChip({
           className={`${actionStyles.action} ${styles.part} ${styles.body}`}
           onClick={onClick}
         >
-          <span className={actionStyles.label}>{children}</span>
+          <span className={`${actionStyles.label} ${styles.bodyLabel}`}>{children}</span>
         </button>
       ) : (
         <span className={`${actionStyles.action} ${styles.part} ${styles.body}`} data-size={size}>
-          <span className={actionStyles.label}>{children}</span>
+          <span className={`${actionStyles.label} ${styles.bodyLabel}`}>{children}</span>
         </span>
       )}
       <button

@@ -43,6 +43,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Fixes
 
+- Downloads holding several films ("Harry Potter – the complete saga") now play the film you picked. Before, the largest film in the download could start instead. A download where your film can't be told apart is skipped.
 - A title whose audio needs converting starts by itself and at your saved position. Before, when the server only found that out as the title was opening, the player could sit paused, or start from the beginning. If you paused it while it was opening, it stays paused.
 - When a title's torrent takes more than a moment to open, or opens but isn't delivering, the server looks for a direct link in your language at the same time and plays the first one that opens, instead of leaving you waiting for peers. A source you picked yourself stays.
 - Direct links from addons that round a file's size (such as HdHub) now play; they were all refused before.
@@ -68,6 +69,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Anime prepared while you browse Home's rows no longer gets the audio language meant for other titles when your profile picks a different one for anime.
 - In a browser, switching audio track or seeking on a source stored as an MPEG-TS file (`.ts`) works: before, the player could fail with "The selected source could not provide the requested playback position" or a conversion error.
 - Many more European languages can be chosen in Preferences and searched for in the Audio and Subtitles menus: Dutch, the Nordic, Baltic and Balkan languages, Czech, Slovak, Hungarian, Romanian, Bulgarian, Greek, Ukrainian, Turkish, Catalan, Galician, Basque, Irish, Maltese and others. Releases that name them are recognised, including more Dutch dubs (such as "NL gesproken" or "EN NL"), and Norwegian audio is found for viewers whose device is set to Bokmål or Nynorsk.
+- On TV, Search's side rail no longer widens when you move to its Back button, and the on-screen keyboard no longer shifts sideways as you move across it. A long recent search is cut short to fit.
 
 ## 2026-12-13 v0.5.0 Smarter Playback and a more personalized home
 

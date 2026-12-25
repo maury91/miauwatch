@@ -53,18 +53,20 @@ export class SearchTitlesService {
   /**
    * The title's names in the languages in use, without `title` itself or repeats. A language the
    * catalog fails to answer for is skipped: the search goes on with the others. `only` asks for
-   * those languages instead (a search in one language).
+   * those languages instead (a search in one language); `onFailure` hears of a language skipped.
    */
   async titlesFor(
     kind: 'movie' | 'show',
     mediaId: number,
     title: string,
-    only?: readonly string[]
+    only?: readonly string[],
+    onFailure?: () => void
   ): Promise<string[]> {
     const languages =
       only ??
       (await this.languages().catch((error: unknown) => {
         logger.warn('SearchTitles', 'Unable to read the languages in use', error);
+        onFailure?.();
         return [];
       }));
     const names = await Promise.all(
@@ -78,6 +80,7 @@ export class SearchTitlesService {
           return detail.mediaType === 'movie' ? detail.title : detail.name;
         } catch (error) {
           logger.warn('SearchTitles', `No ${language} title for ${kind} ${mediaId}`, error);
+          onFailure?.();
           return null;
         }
       })

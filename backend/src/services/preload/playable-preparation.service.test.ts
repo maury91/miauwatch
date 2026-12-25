@@ -1706,7 +1706,7 @@ describe('PlayablePreparationService', () => {
           mediaService: {
             getMovieByMediaId: async () => ({ local: { id: 7, runtime: 120 } }),
           } as never,
-          sourceService: movieService(sources as never) as never,
+          sourceService: movieService(sources) as never,
           targets: movieTargets as never,
         }).prepare(
           { kind: 'movie', mediaId: 42 },
@@ -2030,6 +2030,53 @@ describe('PlayablePreparationService', () => {
     ]);
   });
 
+  describe('a stored pack of films', () => {
+    const setupPack = (complete: string[]) => {
+      const list = Buffer.from(
+        JSON.stringify([
+          { path: 'P/A.mkv', length: 100, offset: 0 },
+          { path: 'P/B.mkv', length: 90, offset: 100 },
+        ])
+      );
+      const pathIn = jest.fn().mockResolvedValue('P/B.mkv');
+      const service = new PlayablePreparationService({
+        mediaService: {
+          getMovieByMediaId: jest.fn().mockResolvedValue({ local: { id: 7 } }),
+        } as never,
+        sourceService: {
+          ...movieService([]),
+          getSourcesForMovie: jest.fn().mockResolvedValue([{ ...candidate(1, 9), file: list }]),
+        } as never,
+        storage: {
+          ...storageOf(() => ({ videoCompletedAt: new Date() })),
+          isFileComplete: jest.fn(async (_id: number, path: string) => complete.includes(path)),
+        } as never,
+        movieFiles: { pathIn } as never,
+      });
+      const prepare = () =>
+        service.prepare({ kind: 'movie', mediaId: 42 }, { ...warmOptions(), through: 'local' });
+      return { pathIn, prepare };
+    };
+
+    it("is not complete for a movie when only another film's file is", async () => {
+      expect((await setupPack(['P/A.mkv']).prepare()).target).toBeNull();
+      expect(await setupPack(['P/B.mkv']).prepare()).toMatchObject({
+        localStart: 'complete',
+        target: { filePath: 'P/B.mkv' },
+      });
+    });
+
+    it("looks for the movie's file again after its names could not be had", async () => {
+      const { pathIn, prepare } = setupPack(['P/B.mkv']);
+      pathIn.mockRejectedValueOnce(new Error('busy'));
+      pathIn.mockRejectedValueOnce(new Error('busy'));
+      expect((await prepare()).target).toBeNull();
+      expect((await prepare()).target).toMatchObject({ filePath: 'P/B.mkv' });
+      await prepare();
+      expect(pathIn).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('reports exhaustion once every source proves fake', async () => {
     const sources = [candidate(1, 9), candidate(2, 8)];
     const service = new PlayablePreparationService({
@@ -2044,6 +2091,48 @@ describe('PlayablePreparationService', () => {
     const prepared = await service.prepare({ kind: 'movie', mediaId: 42 }, warmOptions());
 
     expect(prepared).toMatchObject({ source: null, target: null, exhausted: true });
+  });
+
+  it.each([
+    ['known from its file list', true],
+    ['found when it is opened', false],
+  ])('goes on with the next source when a pack lacks the movie, %s', async (_, listed) => {
+    const list = Buffer.from(
+      JSON.stringify([
+        { path: 'P/A.mkv', length: 100 },
+        { path: 'P/B.mkv', length: 90 },
+      ])
+    );
+    const sources = [{ ...candidate(1, 9), ...(listed ? { file: list } : {}) }, candidate(2, 8)];
+    const targets = {
+      forMovie: jest.fn(async (_movieId: number, source: { id: number }) => {
+        if (source.id === 1)
+          throw new ErrorWithStatus(
+            'No file of this source is clearly the movie',
+            'source_file_unavailable'
+          );
+        return { source, filePath: 'movie.mkv', matchKind: 'movie' };
+      }),
+    };
+    const pathIn = jest.fn().mockResolvedValue(null);
+    const sourceHealth = new SourceHealthService();
+    const service = new PlayablePreparationService({
+      mediaService: {
+        getMovieByMediaId: jest.fn().mockResolvedValue({ local: { id: 7 } }),
+      } as never,
+      sourceService: movieService(sources) as never,
+      targets: targets as never,
+      movieFiles: { pathIn } as never,
+      sourceHealth,
+    });
+
+    const prepared = await service.prepare({ kind: 'movie', mediaId: 42 }, warmOptions());
+
+    expect(prepared.source?.id).toBe(2);
+    expect(targets.forMovie.mock.calls.map(([, source]) => source.id)).toEqual(
+      listed ? [2] : [1, 2]
+    );
+    expect(sourceHealth.hasFailed(1)).toBe(false);
   });
 
   it('never picks a source already known to be fake', async () => {

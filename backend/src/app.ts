@@ -63,6 +63,7 @@ import { SearchService } from '@services/search/search.service';
 import { AuditLogService } from '@services/security/audit-log.service';
 import { createSecurityCleanup } from '@services/security/security-cleanup';
 import { SourceMetadataFileService, SourceService } from '@services/source';
+import { MovieFileService } from '@services/source/movie-file.service';
 import { ProviderLanguageStatsService } from '@services/source/provider-language-stats.service';
 import { ReleaseLanguageService } from '@services/source/release-language.service';
 import { SearchTitlesService } from '@services/source/search-titles.service';
@@ -183,11 +184,13 @@ try {
     providerStats: new ProviderLanguageStatsService(db),
     storage: mediaLoadClient,
   });
+  const movieFileService = new MovieFileService(db.getMovieRepository(), searchTitles);
   const playbackTargetService = new PlaybackTargetService(
     db,
     mediaLoadClient,
     sourceHealthService,
-    sourceAvailabilityService
+    sourceAvailabilityService,
+    movieFileService
   );
   const streamService = new StreamService(db, mediaService, playbackTargetService, sourceService);
   const syncedTracksService = new SyncedTracksService({
@@ -251,6 +254,7 @@ try {
     warmup: sourceWarmupController,
     storage: mediaLoadClient,
     targets: playbackTargetService,
+    movieFiles: movieFileService,
     sourceHealth: sourceHealthService,
     raceSize: () => configurationService.get('SOURCE_RACE_SIZE') ?? DEFAULT_SOURCE_RACE_SIZE,
   });
