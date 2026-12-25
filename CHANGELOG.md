@@ -4,72 +4,52 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ## Unreleased
 
-### Diagnostics
-
-- Administrators get a Diagnostics page under Settings, recording only while its Collect diagnostics switch is on (off by default; also under the Download server settings). It shows how often Watch started on the first source and how long playback took to start. Each Watch has a timeline of the searches, the source picked from the ranked candidates, the downloads, the safety checks and any switch to another source, kept for 30 days.
-- The page also records the work that prepares titles ahead of Watch: preloads while browsing, the next episode while one plays, and watchlist downloads. Each Watch shows whether it played the source that was prepared for it, and the page shows how often that happens.
-- A Providers table shows each source provider's part: how often it was searched, failed or wasn't needed, how fast it answered, and how the releases picked from it played. Each search also shows when each provider was asked, how long it took and why it failed or was skipped.
-- Diagnostics also charts the server's activity over the chosen period: download and upload speed split between torrent peers and direct HTTP, the VPN connection's uptime (with its percentage, when a VPN is in use), the seeders and leechers a chosen torrent is connected to, and searches, successful searches and errored searches by source. History is kept for 30 days.
-- While Collect diagnostics is on, the page also charts the server's memory, CPU and storage over the chosen period, by service, and a table compares each service's memory and CPU before and after an update of its runtime (Bun). Kept for 30 days.
-- In Settings → Sources, each source has an Activity button that charts its own searches, successful ones and errors, and Advanced setup links to the community Stremio addons site. In Settings → Storage, a loaded torrent shows its connected seeders and leechers and its speeds, and selecting a download opens its charts for the last 24 hours.
-
-### Sources
-
-- Administrators can add source catalogs (by web address or pasted JSON) in Settings → Sources, then search them and add the sources they choose, which start switched off. First-time setup offers a catalog as the first way to add sources, in place of the indexer search, and turns on each source added there. Existing repositories also appear as catalogs. Going back to an older version requires a backup of the sources data from before the upgrade.
-- Sources can be installed from Nuvio plugin repositories (such as PriSynx). Each scraper is added disabled; approve the hosts it may contact under its settings (`*.example.com` covers a site's subdomains), then enable it. Its Test button runs a sample title and lists any hosts it still needs. Scrapers run in an isolated sandbox with time, memory and request limits, and can only reach the hosts you approved.
-- Scrapers that build their own stream playlist (such as PriSynx's DualSync, which joins a video with Italian audio served separately) now play, with the extra audio in the Audio menu, as long as every host the playlist names is approved.
-- Scraper and Stremio addon sources have a Parallel connections setting for their direct downloads. Set it to 1 for hosts that cut off downloads read over several connections at once (such as Altadefinizione, whose downloads stopped around halfway).
-
-### Home
-
-- Moving between Home's rows is lighter on Samsung TVs: the rows already on screen no longer redraw with each move.
+**Back up the sources database before upgrading.** The upgrade turns existing repositories into catalogs. If you go back to an older version, you'll need to restore that backup.
 
 ### Playback
 
-- AI subtitles: films and TV episodes with English subtitles, including those inside the video file, can be translated into Italian or Lithuanian while you watch. The Subtitles menu offers an **AI translation** track, clearly marked, and nothing is translated until you choose it. Finished parts are kept for everyone on the server. Administrators turn it on under **AI subtitles** in the server settings with an OpenRouter key, and choose the translation model and a monthly spending limit ($5 by default).
-- HLS streams that offer subtitles as separate tracks now bring them along: the server saves each one (up to 10) next to the video, and they show in the Subtitles menu like a release's own subtitle files. A subtitle the addon also lists directly appears once.
-- TV versions of a video now carry its separate subtitle files too (such as those an HLS stream brings), so they stay with the TV version.
-- The Audio menu lists each source's seeders (green) and leechers (red), or Direct for a source streamed from a direct link, which has no peers, plays first a language's sources that can play on your device, and marks those that can't. Turn on Live source details in Preferences to see, while a video plays, the source's seeders and leechers and its download and upload speeds on a small line above the seek bar (off by default).
-- The Audio menu marks the tracks the player switches to instantly, without reloading the video (Instant), and says so under each language that switches that way. On Samsung TVs, after a track that needs converted audio, choosing a track the TV plays itself returns to the TV's own player, so later switches are instant again.
-- Streams from Stremio addons that serve each language's audio separately (common on Italian streaming sites) now play, with every language in the Audio menu. Before, they were skipped. Direct links now rank as available instead of behind every torrent with a seeder, and the language an addon marks with a flag (🇮🇹) counts from the first search, so a direct Italian stream plays before dead Italian torrents are tried. A direct link's quality (720p, 360p) is read from its file name when the addon's title doesn't give it.
-- Preferences has a Playback section where you choose the highest picture quality (720p up to 4K) and the highest bitrate your connection keeps up with, for example 11 Mbit/s on a TV whose connection tops out there. Every source choice keeps within them: starting a title, preloading, failing over, the next episode and the better-video search. A source above them still plays when it is the only one. The bitrate you set replaces the device's own limit (8 Mbit/s on the TV).
-- Watch starts sooner: it plays the best source that is ready in your language (one already downloaded, one whose start is downloaded, or a direct link) instead of waiting for a sharper one to begin downloading. If you ask for a certain quality, sources in that quality come first.
-- When nothing is ready yet, Watch tries several sources at the same time and plays the one that gets through its own film fastest, instead of trying them one after another. Each one only has to deliver the start of the film to win. All of them get the same share of the connection, and the ones that lose stop. Other downloads slow down meanwhile, such as the film you just left. Dead direct links drop out by themselves and give their place to the next source at once. Administrators choose how many are tried under **Sources tried at once** in the server settings (5 by default, 1 for one at a time).
-- While a title's page is open, the server already looks for its direct links and gets its best torrents ready, so Watch has less left to do.
-- The whole server answers faster on large libraries: routine background checks no longer hold up pages and playback for seconds at a time.
-- When a film or episode starts below your highest picture quality, Miauwatch searches in the background for a sharper copy that keeps your audio language: one that has it, or one in the original language that lines up with your audio. Once that copy downloads fast enough and has the next two minutes ready, the player switches to it at the same moment and shows "Switching to higher quality video". What you are watching always downloads first, and if the sharper copy can't play, the player goes back to the one you had, at the same moment. Turn off Search for better video quality in Preferences to stop the search; it goes no higher than your Highest picture quality and bitrate, and leaves a source you picked alone. If a synced track (marked Synced in the Audio menu) is out of sync, choose Report out of sync: the release the audio comes from plays instead, and the track is checked again, or dropped if it was already checked.
-- Playback no longer waits for a download to stall before acting. When a download gets too slow, Miauwatch prepares another source while there is still video stored, and switches before it runs out. While a torrent plays well it keeps a second one of the same quality and language ready to take over, when it finds one, and only on bandwidth the playing one can spare. A torrent that was left goes on downloading ahead of you for a few minutes, and the player returns to it once it is reliable again. Torrents that depend on a single fast peer need five minutes stored, instead of two, before the player moves to them. The second torrent, the return and the stricter rule need the better picture setting.
-- Titles prepared ahead of time (while you browse, the next episode, and new episodes of shows on your watchlist) are downloaded in the best picture quality available within your limits.
+- While you browse, Miauwatch looks for direct links and gets torrents ready. Press Watch and it starts with a source that's ready in your language. If none is ready, it tries several at once and plays the first one that delivers the opening seconds.
+- In Preferences → Playback, you can set the highest picture quality and bitrate your connection can handle. These limits also apply when Miauwatch prepares titles as you browse, downloads the next episode or saves something from your watchlist. It can go over either limit if there's no other playable copy.
+- If a sharper copy becomes available while you watch, the player switches to it without losing your place or changing the audio. If the switch fails, it goes back. Search for better video quality is on by default. It skips the search if you picked the source yourself.
+- When a download slows down, Miauwatch looks for another source before the buffer runs out. With Search for better video quality on, it can also keep a backup torrent ready and switch back when the original recovers.
+- If a download contains several films, you get the one you picked. Miauwatch skips the download if it can't tell which file is yours.
+- Videos that need audio conversion resume where you left off. If you pause while the video is opening, it stays paused.
+- In a browser, you can now seek and switch audio tracks in MPEG-TS files.
 
-### Fixes
+### Audio and subtitles
 
-- Downloads holding several films ("Harry Potter – the complete saga") now play the film you picked. Before, the largest film in the download could start instead. A download where your film can't be told apart is skipped.
-- A title whose audio needs converting starts by itself and at your saved position. Before, when the server only found that out as the title was opening, the player could sit paused, or start from the beginning. If you paused it while it was opening, it stays paused.
-- When a title's torrent takes more than a moment to open, or opens but isn't delivering, the server looks for a direct link in your language at the same time and plays the first one that opens, instead of leaving you waiting for peers. A source you picked yourself stays.
-- Direct links from addons that round a file's size (such as HdHub) now play; they were all refused before.
-- Unless you ask for a certain quality, Watch no longer picks enormous files (such as a 103 GB copy) when a lighter one exists, and a file that can't fit in storage no longer pushes out what is stored.
-- Starting a film while storage is nearly full could leave every new film stuck on "Preparing" until the server was restarted. It no longer does. Trying several sources no longer makes room for each of their whole files either, which deleted other downloads and held up the start by several seconds.
-- Films start on the first direct link that works. The search for a better picture goes on while you watch, and the player moves to it without starting over. Slow direct links show their first picture sooner. Heavily compressed copies, such as a whole film in 4K in 300 MB, don't count as a better picture or win a start because their file is small. This needs the better picture setting, which is on by default.
-- Files that write their audio languages in capitals (such as many HdHub links) now show them in the Audio menu, and play in your language when they have it. Before, they counted as having no language, which also kept the search for a sharper copy from starting. When a file's only audio track names no language at all, that search now goes by the language its release is in, or by the one you chose when the release may be in several. A sharper copy with a single unnamed audio track can now be used too, when its release is in one language only, and so can one with a slightly different length, such as extra studio logos at the start: the switch still lands on the same moment.
-- A film no longer stops at "Audio conversion requires an H.264 video source" while other copies of it can play. The player moves on to one of them, and Try again no longer returns to the same file.
-- Torrents connect to more of their peers and start sooner, above all behind a VPN: the server now contacts peers at a steady pace instead of all at once, which made the VPN lose most of the attempts. A film also no longer waits up to half a minute when a peer goes silent partway through its first seconds.
-- Watch no longer waits, sometimes for most of a minute, for an earlier title's download to finish opening before it starts.
-- Direct links from addons such as HdHub are now read with their real name, quality and languages. Many working links were passed over before because they looked like Hindi-only versions or not like videos. Links that only lead to a download page are left out.
-- A direct link that names its language (an Italian site's, for example) is no longer expected to have the original audio too, so it isn't picked for viewers who want the original.
-- When a VPN server stops answering, Miauwatch notices within about 20 seconds, says the connection is down and keeps the title's sources for when it returns. Before, it could take minutes, and good sources were given up meanwhile.
-- Seeder and leecher counts are more accurate: a source's own trackers are checked too, and a release no tracker knows (common for Italian releases) counts the peers sharing it through the DHT instead of showing 0/0.
-- Searching for more sources in a language now also asks addons that only carry that language (such as IlCorsaroViola for Italian), even for titles searched before the addon was added.
-- Choosing a profile on Who's watching no longer leaves Home stuck behind the pulsing logo, as it could on Samsung TVs after picking an admin profile.
-- Switching audio to another language no longer gets stuck on a source the device can't play (such as an AV1 file whose audio would need converting). The player plays another source in that language instead, and keeps it. When there is none, it goes back to the source you were watching and says the language can't play, rather than stopping on an error. If the source you picked for a language fails, the next one is in that language too. Switch to … audio is only offered for sources that can play.
-- When the player moves to another source for its audio, it keeps that audio even if the server is still reading the file. Before, it could play the file's default language.
-- Watch no longer picks a sharper copy made for another language over one in yours when your profile names no audio language.
-- Picking a specific source in the Audio menu plays that source, even one that stalled earlier; another source used to play instead. A torrent the server hasn't opened before now starts within seconds: it used to wait 45 seconds or more first.
-- The server no longer stops saving changes while Diagnostics records playback, which could discard watch progress and sign the TV out at the next server restart.
-- A source picked in the Audio menu that gets no data no longer leaves playback stuck on it: the player moves to the best source in the same language (one already downloaded first) instead of asking for the dead one again.
-- Anime prepared while you browse Home's rows no longer gets the audio language meant for other titles when your profile picks a different one for anime.
-- In a browser, switching audio track or seeking on a source stored as an MPEG-TS file (`.ts`) works: before, the player could fail with "The selected source could not provide the requested playback position" or a conversion error.
-- Many more European languages can be chosen in Preferences and searched for in the Audio and Subtitles menus: Dutch, the Nordic, Baltic and Balkan languages, Czech, Slovak, Hungarian, Romanian, Bulgarian, Greek, Ukrainian, Turkish, Catalan, Galician, Basque, Irish, Maltese and others. Releases that name them are recognised, including more Dutch dubs (such as "NL gesproken" or "EN NL"), and Norwegian audio is found for viewers whose device is set to Bokmål or Nynorsk.
-- On TV, Search's side rail no longer widens when you move to its Back button, and the on-screen keyboard no longer shifts sideways as you move across it. A long recent search is cut short to fit.
+- Choose AI translation in the Subtitles menu to translate English subtitles into Italian or Lithuanian as you watch. Nothing is translated until you choose the track. Miauwatch saves each translated section for everyone on the server.
+- Administrators can turn on AI subtitles with an OpenRouter key in server settings, choose the model and set a monthly spending limit. The default is $5.
+- You can choose 27 more European languages in Preferences and in the Audio and Subtitles menus, including Dutch, Greek and Ukrainian.
+- If you prefer a different audio language for anime, Miauwatch uses it when preparing titles as you browse.
+- When a stream delivers audio separately, each language appears in the Audio menu. HLS streams can also bring along up to 10 subtitle tracks, even on TV.
+- The Audio menu lists sources your device can play first and marks tracks you can switch to instantly. If a switch fails, the player tries another source in that language. If none works, it goes back to what you were watching.
+- If a track marked Synced drifts out of sync, choose Report out of sync to play the copy the audio came from.
+- The Audio menu shows seeder and leecher counts or Direct for direct links. Enable Live source details in Preferences to see peer counts and transfer speeds above the seek bar.
+
+### Samsung TVs
+
+- Apps2Samsung can tell each beta and stable release apart by its package version. See the [TV installation guide](docs/setup/samsung-tv.md).
+- Home no longer gets stuck on the pulsing logo after you choose a profile. Moving between rows is smoother, too.
+- The Search keyboard stays in place as you move across it. Long recent searches are shortened to fit.
+- Instant audio switching works again as soon as you return from a converted track to one the TV can play directly.
+
+### Sources and server performance
+
+- In server settings, administrators can change Sources tried at once. The default is 5. Set it to 1 to try one source at a time.
+- In Settings → Sources, enter a catalog URL or paste its JSON, then search the catalog and install the sources you want. They start disabled. If you add them during first-time setup, they're enabled right away.
+- You can install scrapers from Nuvio repositories such as PriSynx. Each runs in a sandbox and can contact only the hosts you approve. Once you've enabled it, use Test to see which hosts it still needs.
+- If a scraper or Stremio addon stops downloading halfway through a file, try setting Parallel connections to 1.
+- Direct links now work even when an addon rounds the file size. Miauwatch recognizes quality and language information in more filenames, tags and addon descriptions. Searching for a language also checks addons that carry only that language.
+- Torrents connect more reliably over a VPN. If the VPN stops responding, Miauwatch detects it in about 20 seconds and keeps your sources for when it reconnects.
+- Pages load faster during background checks on large libraries.
+- Trying several sources at once takes less disk space. Low disk space no longer leaves new titles stuck on "Preparing".
+
+### Diagnostics
+
+- Settings → Diagnostics shows administrators the last 30 days of transfer speeds, VPN uptime, torrent peer counts and provider searches. The server keeps this history by default. You can also check individual providers under Sources and downloads under Storage.
+- Turn on Collect diagnostics to see how long playback takes to start, which sources Miauwatch tried, what it prepared ahead of time and where playback failed. This also records CPU, memory and storage use by service. The server keeps these details for 30 days.
+- Recording diagnostics no longer causes lost watch progress or signs you out after a server restart.
 
 ## 2026-12-13 v0.5.0 Smarter Playback and a more personalized home
 
