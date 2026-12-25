@@ -342,6 +342,46 @@ describe('SourceWarmupController', () => {
     controller.close();
   });
 
+  it.each([
+    [
+      'is refused',
+      async (promoted: PromiseWithResolvers<boolean>) => promoted.resolve(false),
+      true,
+    ],
+    [
+      'fails',
+      async (promoted: PromiseWithResolvers<boolean>) => promoted.reject(new Error('gone')),
+      true,
+    ],
+    ['succeeds', async (promoted: PromiseWithResolvers<boolean>) => promoted.resolve(true), false],
+  ])('settles an inspection replaced during a promotion that %s', async (_how, settle, aborted) => {
+    const { driver } = setupTest();
+    const signals: AbortSignal[] = [];
+    const controller = new SourceWarmupController(
+      driver,
+      async (_target, _key, _language, signal) => {
+        signals.push(signal!);
+      }
+    );
+    await controller.warm(source(1), 'one', 'm:1');
+    let paused!: (value: boolean) => void;
+    driver.pauseSource.mockReturnValueOnce(new Promise(resolve => (paused = resolve)));
+    const warming = controller.warm(source(2), 'two', 'm:2');
+    const promoted = Promise.withResolvers<boolean>();
+    driver.promoteSource.mockReturnValueOnce(promoted.promise);
+    // Not in the slot yet, so the promotion doesn't wait for the slot
+    const promoting = controller.promote(source(2), 'viewer').catch(() => false);
+    paused(true);
+    await warming;
+    await controller.warm(source(3), 'three', 'm:3');
+    expect(signals[1]!.aborted).toBe(false);
+    await settle(promoted);
+    await promoting;
+    expect(signals[1]!.aborted).toBe(aborted);
+    expect(signals[2]!.aborted).toBe(false);
+    controller.close();
+  });
+
   it('takes a source promoted before its warmup reached the slot out of it afterwards', async () => {
     const { driver } = setupTest();
     const signals: AbortSignal[] = [];

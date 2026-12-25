@@ -628,6 +628,11 @@ export class PlaybackSessionService {
   private readonly downloads?: PlaybackSessionServiceOptions['downloads'];
   /** Torrents viewers were moved off, given a chance to catch up. */
   private readonly recovery?: SourceRecovery;
+  /**
+   * Watched claims to release once `recovery` has its own on the source, by source and owner.
+   * Forgotten when the viewer is promoted to the source again: the claim is that session's then.
+   */
+  private readonly handingOver = new Map<string, symbol>();
   private readonly progress?: Pick<ProgressRepository, 'findByKey'>;
   private readonly playedSources?: Pick<ContentSourceRepository, 'recordPlayed'>;
   private readonly remux?: Pick<
@@ -1195,7 +1200,7 @@ export class PlaybackSessionService {
       // Each viewer keeps what they started watching; another viewer's claim is independent.
       const ownerKey = watchOwner;
       if (prepared.target && (prepared.state === 'ready' || prepared.state === 'warming')) {
-        await this.warmup?.promote(prepared.target, ownerKey);
+        await this.keepWatched(prepared.target, ownerKey);
       }
       options.onStage?.('promote');
       for (let attempt = 0; !options.deferDownload && attempt < MAX_DELIVERY_ATTEMPTS; attempt++) {
@@ -1235,7 +1240,7 @@ export class PlaybackSessionService {
                 allowHevc = false;
                 prepared = await admit(fallback, false);
                 if (prepared.target && prepared.state !== 'cold') {
-                  await this.warmup?.promote(prepared.target, ownerKey);
+                  await this.keepWatched(prepared.target, ownerKey);
                 }
                 continue;
               }
@@ -1277,7 +1282,7 @@ export class PlaybackSessionService {
               );
               prepared = await admit(switched, allowHevc);
               if (prepared.target && prepared.state !== 'cold')
-                await this.warmup?.promote(prepared.target, ownerKey);
+                await this.keepWatched(prepared.target, ownerKey);
               continue;
             }
             // Start as if the source weren't there: one that needs converting beats none. It
@@ -1295,7 +1300,7 @@ export class PlaybackSessionService {
                 await this.releaseWatched(source.id, ownerKey);
                 prepared = await admit(other, allowHevc);
                 if (prepared.target && prepared.state !== 'cold')
-                  await this.warmup?.promote(prepared.target, ownerKey);
+                  await this.keepWatched(prepared.target, ownerKey);
                 continue;
               }
             }
@@ -1388,7 +1393,7 @@ export class PlaybackSessionService {
           );
           const target = prepared.target!;
           if (prepared.state === 'ready' || prepared.state === 'warming')
-            await this.warmup?.promote(target, ownerKey);
+            await this.keepWatched(target, ownerKey);
           const known = await this.audioPlaybackService
             .knownDelivery(target, withSkip(prepared.source, preferences))
             .catch(() => null);
@@ -1399,7 +1404,7 @@ export class PlaybackSessionService {
           prepared.target &&
           (prepared.state === 'ready' || prepared.state === 'warming')
         ) {
-          await this.warmup?.promote(prepared.target, ownerKey);
+          await this.keepWatched(prepared.target, ownerKey);
         }
       }
       if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
@@ -2564,6 +2569,13 @@ export class PlaybackSessionService {
     return false;
   }
 
+  /** Keep the source a viewer is about to play for them. */
+  private async keepWatched(target: PlaybackTarget, ownerKey: string): Promise<void> {
+    if (!this.warmup) return;
+    this.handingOver.delete(`${target.source.id}|${ownerKey}`);
+    await this.warmup.promote(target, ownerKey);
+  }
+
   /**
    * Stop keeping a source this viewer was promoted to and no longer plays, so it does not take
    * room from the source played instead. Kept while another of their sessions still plays it.
@@ -2637,7 +2649,22 @@ export class PlaybackSessionService {
               playhead.durationSeconds
             )
           : null;
-      void (chance ? chance.catch(() => undefined).then(letGo) : letGo()).catch(error =>
+      const handOver = async () => {
+        const key = `${sourceId}|${ownerKey}`;
+        const handing = Symbol();
+        this.handingOver.set(key, handing);
+        await chance?.catch(() => undefined);
+        // Their next session may be on this source already, and shares the claim
+        if (this.handingOver.get(key) !== handing) return;
+        this.handingOver.delete(key);
+        if (
+          this.ownerPlays(sourceId, ownerKey) ||
+          this.watchOnce?.ownerInFlight(sourceId, ownerKey)
+        )
+          return;
+        await letGo();
+      };
+      void (chance ? handOver() : letGo()).catch(error =>
         logger.warn('PlaybackSessionService', `Failed to release failed source ${sourceId}`, error)
       );
     }

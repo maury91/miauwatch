@@ -1476,7 +1476,8 @@ describe('PlaybackSessionService', () => {
       const setupSupply = async ({
         backup = {},
         search,
-      }: { backup?: object; search?: jest.Mock } = {}) => {
+        promote,
+      }: { backup?: object; search?: jest.Mock; promote?: jest.Mock } = {}) => {
         jest.useFakeTimers();
         jest.setSystemTime(100_000);
         const state = {
@@ -1547,6 +1548,7 @@ describe('PlaybackSessionService', () => {
           } as never,
           downloads: downloads as never,
           ...(search ? { betterVideo: { search } as never } : {}),
+          ...(promote ? { warmup: { promote } as never } : {}),
         });
         const updates = jest.fn();
         service.onDeliveryUpdate(event => updates(event.update));
@@ -1701,6 +1703,41 @@ describe('PlaybackSessionService', () => {
           await jest.advanceTimersByTimeAsync(0);
         }
         expect(downloads.releaseClaims).toHaveBeenCalledWith(1, owner, 'warmup');
+      });
+
+      it.each([
+        ['plays it again', false],
+        ['is being admitted to it again', true],
+      ])('keeps the claim on a source whose viewer %s meanwhile', async (_when, inFlight) => {
+        const promote = jest.fn(async () => true);
+        const { service, state, downloads, updates, watch } = await setupSupply({ promote });
+        const claimed = Promise.withResolvers<{ firstPiece: number; lastPiece: number }>();
+        downloads.warmSource.mockImplementation(async (...args) =>
+          String(args[2]).startsWith('better-video:recovery:')
+            ? claimed.promise
+            : { firstPiece: 0, lastPiece: 9 }
+        );
+        await watch(30);
+        state.speed = 0;
+        state.buffered = 60;
+        await watch(40);
+        expect(updates).toHaveBeenCalledTimes(1);
+        const promoted = Promise.withResolvers<boolean>();
+        if (inFlight) promote.mockReturnValueOnce(promoted.promise);
+        promote.mockClear();
+        const next = service.create(
+          'user',
+          { kind: 'movie', mediaId: 1 },
+          { quality: 'auto', allowHevc: false }
+        );
+        if (!inFlight) await next;
+        await jest.advanceTimersByTimeAsync(0);
+        expect(promote).toHaveBeenCalledTimes(1);
+        claimed.resolve({ firstPiece: 0, lastPiece: 9 });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(downloads.releaseClaims).not.toHaveBeenCalledWith(1, 'user:user:m:1', 'watched');
+        promoted.resolve(true);
+        await next;
       });
 
       it('has a standby take over before anything lesser', async () => {

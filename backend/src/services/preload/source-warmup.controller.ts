@@ -75,8 +75,14 @@ const fileKey = ({ source, filePath }: PlaybackTarget) => `${source.id}:${filePa
 export class SourceWarmupController {
   private slot: WarmSlot | null = null;
   private preparation: { abort: AbortController; key: string } | null = null;
-  /** Files being promoted, by how many viewers: their inspection is no longer the slot's to end. */
-  private readonly promoting = new Map<string, number>();
+  /**
+   * Files being promoted, by how many viewers. The slot leaves their inspections alone meanwhile:
+   * one it would have ended is `deferred`, and ended if no viewer `adopted` the file after all.
+   */
+  private readonly promoting = new Map<
+    string,
+    { viewers: number; adopted: boolean; deferred: AbortController[] }
+  >();
   private generation = 0;
   /** The latest `warm` call's claim; see `WarmSlot.claim`. */
   private claim = 0;
@@ -287,11 +293,13 @@ export class SourceWarmupController {
     };
     // From now on, and until the file is out of the slot: a warmup of it can fail meanwhile
     const key = fileKey(target);
-    this.promoting.set(key, (this.promoting.get(key) ?? 0) + 1);
+    const promotion = this.promoting.get(key) ?? { viewers: 0, adopted: false, deferred: [] };
+    promotion.viewers++;
+    this.promoting.set(key, promotion);
     const settled = () => {
-      const others = (this.promoting.get(key) ?? 1) - 1;
-      if (others) this.promoting.set(key, others);
-      else this.promoting.delete(key);
+      if (--promotion.viewers) return;
+      this.promoting.delete(key);
+      if (!promotion.adopted) for (const abort of promotion.deferred) abort.abort();
     };
     // Only the slot's own file waits for its attachment. Any other file, one of the same title
     // included, has nothing to do with what is being warmed.
@@ -302,13 +310,18 @@ export class SourceWarmupController {
       });
       // A warmup of it may have been on its way to the slot: taken out once it is there, or the
       // next one would pause what the viewer plays. The viewer doesn't wait for that.
-      if (promoted) void this.withTransition(async () => adopt()).finally(settled);
-      else settled();
+      if (promoted) {
+        promotion.adopted = true;
+        void this.withTransition(async () => adopt()).finally(settled);
+      } else settled();
       return promoted;
     }
     return this.withTransition(async () => {
       const promoted = await this.driver.promoteSource(target, ownerKey);
-      if (promoted) adopt();
+      if (promoted) {
+        promotion.adopted = true;
+        adopt();
+      }
       return promoted;
     }).finally(settled);
   }
@@ -417,10 +430,12 @@ export class SourceWarmupController {
 
   private cancelPreparation(): void {
     const { preparation } = this;
-    // Left to the viewer about to play the file, who shares it
-    if (!preparation || this.promoting.has(preparation.key)) return;
-    preparation.abort.abort();
+    if (!preparation) return;
     this.preparation = null;
+    // Left to the viewer about to play the file, who shares it
+    const promotion = this.promoting.get(preparation.key);
+    if (promotion) promotion.deferred.push(preparation.abort);
+    else preparation.abort.abort();
   }
 
   private cancelReadinessCheck(): void {
