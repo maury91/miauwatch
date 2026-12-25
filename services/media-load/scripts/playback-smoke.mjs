@@ -21,10 +21,14 @@ const admin = createClient(management, conn.transport);
 const securityKey = randomBytes(32).toString('base64');
 await cli.attach({ securityKey });
 const downloads = '/tmp/videos';
+// The container has no network. Empty lists served here keep download errors out of the log.
+const lists = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
 const applied = await admin.applyConfig({
   values: {
     ...new MediaLoadConfigService().defaults(),
     DOWNLOAD_PATH: downloads,
+    BEST_TRACKERS_DOWNLOAD_URL: `${lists.url}trackers.txt`,
+    BLACKLISTED_TRACKERS_DOWNLOAD_URL: `${lists.url}blocklist.txt`,
     DISABLE_DISCOVERY: 'true',
     MEDIA_LOAD_DISABLE_VPN_CHECK: 'true',
   },
@@ -102,3 +106,4 @@ assert.deepEqual(bytes, content);
 await Bun.write('/tmp/play.mp4', bytes);
 console.log('Verified range and full response', size);
 conn.close();
+await lists.stop(true);

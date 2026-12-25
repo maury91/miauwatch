@@ -85,12 +85,17 @@ export const localTransport = (
         } catch (error) {
           normalize(method, error);
         } finally {
-          const closing = iterator?.return?.();
-          // A cancelled implementation may still be busy: it cleans up without the caller waiting.
-          if (controller.signal.aborted) closing?.catch(() => undefined);
-          else await closing;
-          controller.abort();
-          streamOptions?.signal?.removeEventListener('abort', onAbort);
+          try {
+            const closing = iterator?.return?.();
+            // A cancelled implementation may still be busy: it cleans up without the caller waiting.
+            if (controller.signal.aborted) closing?.catch(() => undefined);
+            else await closing;
+          } catch (error) {
+            normalize(method, error);
+          } finally {
+            controller.abort();
+            streamOptions?.signal?.removeEventListener('abort', onAbort);
+          }
         }
       })();
     },

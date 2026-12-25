@@ -101,7 +101,14 @@ try {
       stderr: 'inherit',
       detached: nohup,
     });
-    writeFileSync(join(cwd, APP_PID_FILE), String(app.pid));
+    try {
+      writeFileSync(join(cwd, APP_PID_FILE), String(app.pid));
+    } catch (error) {
+      // Likely a full disk. The cleanup below must not take the workspace from a running app.
+      app.kill('SIGTERM');
+      await app.exited;
+      throw error;
+    }
     process.exitCode = await app.exited;
   }
 } finally {

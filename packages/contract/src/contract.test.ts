@@ -32,6 +32,7 @@ const demo = contract('demo', '1.0', {
   boom: call<void, never>(),
   count: stream<{ to: number }, number>(),
   stuck: stream<void, string>(),
+  badClose: stream<void, string>(),
   ticks: event<number, { even?: boolean }>(),
   file: bytes<{ name: string }, 'missing'>({ status: { missing: 404 } }),
 });
@@ -101,6 +102,13 @@ const setup = () => {
         }
       } finally {
         if (i < to) stats.streamAborted = true;
+      }
+    },
+    badClose: async function* () {
+      try {
+        yield 'first';
+      } finally {
+        throw new Error('close failed');
       }
     },
     // Ignores its signal: after the first item it only moves on when `release` is called.
@@ -633,3 +641,27 @@ export const typeChecks = (transport: Transport) => {
   }).implement(demo, { echo: ({ text }) => ({ text }) });
   return text;
 };
+
+test('a local stream that fails to close reports a contract error and drops its listener', async () => {
+  const { service } = setup();
+  const client = createClient(demo, localTransport(service));
+  const { signal } = new AbortController();
+  let listeners = 0;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((...args: Parameters<typeof add>) => {
+    listeners += 1;
+    add(...args);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+    listeners -= 1;
+    remove(...args);
+  }) as typeof signal.removeEventListener;
+  await assert.rejects(
+    (async () => {
+      for await (const _ of client.badClose(undefined, { signal })) break;
+    })(),
+    error => isContractError(error, 'internal')
+  );
+  assert.equal(listeners, 0);
+});

@@ -52,4 +52,4 @@ docker compose -p miauwatch-tests -f backend-e2e/docker/docker-compose.test.yml 
 docker compose -p miauwatch-dev -f backend-e2e/docker/docker-compose.dev.yml logs tmdb-mock
 ```
 
-In CI, a failed run uploads `e2e-test-logs` with the container logs and `admin-credentials.json`.
+In CI, a failed run uploads `e2e-test-logs-split` or `e2e-test-logs-compact` with the container logs and `admin-credentials.json`.

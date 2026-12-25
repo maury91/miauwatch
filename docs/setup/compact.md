@@ -27,10 +27,10 @@ docker compose -f docker-compose.yml -f docker-compose.compact.yml up -d --no-bu
 
 Use the same Compose project name, data volumes and downloads directory when switching layouts. Back up the data and stop the previous stack first with its original Compose files and `down` without `-v`. Two stacks must never write the same databases. Run the same command with the compact files to stop this layout before switching back. Keep the existing service token and list encryption key. The compact overlay includes its build definitions and replaces the split services. Leave out the build and all-in-one overlays. Rebuild locally to update.
 
-Service addresses saved in Miauwatch's settings override the ones in the Compose files, so they can still name containers the new layout doesn't run. After stopping the old stack and before starting the new one, clear them with the old stack's Compose files. The Compose values then apply.
+Service addresses saved in Miauwatch's settings override the ones in the Compose files, so they can still name containers the new layout doesn't run. After stopping the old stack and before starting the new one, clear them with the command below. Give it the same `-p` and `-f` options you stopped the old stack with, so that it opens the same data volume. The Compose values then apply.
 
 ```sh
-docker compose run --rm --no-deps --entrypoint bun miauwatch -e "const fs = require('fs'), file = '/usr/src/app/data/config.json', config = JSON.parse(fs.readFileSync(file, 'utf8')); for (const key in config) if (key.endsWith('_SERVICE_URL')) { console.log('Cleared', key, config[key]); delete config[key]; } fs.writeFileSync(file, JSON.stringify(config, null, 2));"
+docker compose -f docker-compose.yml run --rm --no-deps --entrypoint bun miauwatch -e "const fs = require('fs'), file = '/usr/src/app/data/config.json', config = JSON.parse(fs.readFileSync(file, 'utf8')); for (const key in config) if (key.endsWith('_SERVICE_URL')) { console.log('Cleared', key, config[key]); delete config[key]; } fs.writeFileSync(file + '.tmp', JSON.stringify(config, null, 2), { mode: 0o600 }); fs.renameSync(file + '.tmp', file);"
 ```
 
 The command prints what it clears, and nothing if no address was saved. If one of them is a service you run elsewhere, enter it again in the settings.
