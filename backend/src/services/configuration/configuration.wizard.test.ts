@@ -60,6 +60,18 @@ describe('isNonInteractiveMode', () => {
     mockIsatty.mockReturnValue(false);
     expect(isNonInteractiveMode()).toBe(true);
   });
+
+  it('leaves setup to the browser in the standalone executable, even in a terminal', () => {
+    mockIsatty.mockReturnValue(true);
+    const previous = process.env.SETUP_IN_BROWSER;
+    process.env.SETUP_IN_BROWSER = 'true';
+    try {
+      expect(isNonInteractiveMode()).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.SETUP_IN_BROWSER;
+      else process.env.SETUP_IN_BROWSER = previous;
+    }
+  });
 });
 
 describe('handlerFromInstance', () => {

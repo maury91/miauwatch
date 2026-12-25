@@ -10,6 +10,7 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
 - `docker-compose.compact.yml` runs two compiled images: `miauwatch-app` (backend, catalog, lists and a Bunqueue child process) and `miauwatch-network-services` (source search and media load). List `docker-compose.vpn.yml` after it, as both set `SOURCES_SERVICE_URL`. Saved `*_SERVICE_URL` settings override the Compose values: [check them](docs/setup/compact.md#two-docker-images) before switching layouts.
 - `npm run build:app` builds `dist/miauwatch`, a standalone executable with the UI, backend, services and broker (`scripts/app/`). Each run extracts a private `miauwatch-<pid>-*` workspace to the temp directory and removes it on exit, including on Ctrl+C or a closed terminal (`nohup` keeps it running). The next start removes any left by a killed launcher, once the app recorded in its `app.pid` has exited too.
 - The executable checks for tar, xz (Linux), FFmpeg, ffprobe, Git and mpv before it unpacks (`scripts/app/dependencies.mjs`). It prints the install command for the system's package manager and, when stdin and stdout are a terminal, offers to run it. "Don't ask again" creates `.skip-dependency-prompt` in the data directory. Only a missing tar or xz stops the start.
+- The standalone executable sets `SETUP_IN_BROWSER=true` (`scripts/app/host.mjs`), so the backend skips its terminal setup prompts even with a terminal attached and starts serving the web wizard at once. Set it to `false` to be asked in the terminal instead.
 - Each service exports `createHost()` from `src/host.ts`. `scripts/app/host.mjs` registers the services it hosts (`backend/src/services/remote/hosted.ts`), and `RemoteService` sends calls, streams and byte reads to them in process. Cancelling an in-process stream ends its pending read at once, as over the network. Events, management and signed URLs keep the loopback connection.
 - The broker runs in its own process group, so Ctrl+C no longer ends it before the backend has shut down. In the standalone executable it also stops when the app is killed, so the next start finds its ports free. The backend uses the hosted broker whatever `BUNQUEUE_*` values are saved, and connects to hosted services with the environment's `SERVICE_TOKEN`. In the contract package, `connect()` accepts a function for `token`, read on every connection.
 - Hosted services answer no `resourceUsage` of their own: the backend's figures already include them.
@@ -18,6 +19,11 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
 ### Playback
 
 - A source switch in a browser keeps its position. The position saved on leaving a source updated `resume` while its `<video>` still played, and `usePlaybackProgress` resumed that element, using up `resumeApplied`, so the new stream opened at 0. Progress that changes now resumes an element only once the requested stream's `loadedmetadata` has fired.
+
+### Browsing
+
+- The `details.warming`, `warmReady`, `warmPaused`, `warmFailed` and `warmNotRequested` messages name the source instead of the torrent in English, Italian and Lithuanian: HTTP sources are prepared too.
+- `I18nProvider` compares `navigator.languages` by content before handing it to `useSyncExternalStore`. A browser that returned a new array on every read made React render without end (error 185).
 
 ### Audio and subtitles
 

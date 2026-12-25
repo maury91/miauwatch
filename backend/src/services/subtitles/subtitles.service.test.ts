@@ -1576,7 +1576,7 @@ describe('AI translation candidates', () => {
       return {
         ok: true,
         body: {
-          data: online[query.get('languages')!].filter(
+          data: (online[query.get('languages')!] ?? []).filter(
             result =>
               ((result as { attributes: { hearing_impaired?: boolean } }).attributes
                 .hearing_impaired ===

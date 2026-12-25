@@ -47,7 +47,7 @@ npm run build:app
 
 To check a build, run `scripts/app/smoke.sh`. It starts the executable on a temporary data directory, kills it, restarts it and stops it. CI does the same on Linux x64.
 
-The executable includes Bun, the UI, backend, all four services and Bunqueue. It runs in the foreground. Stop it with Ctrl+C. The first run creates `~/.miauwatch` for settings, databases and downloads. Set `DATA_DIR` before launch to choose another location. Keep this directory when replacing the executable. Use a single running instance per directory. The internal ports below must be free, including port 3001 used by the Docker E2E image fixture.
+The executable includes Bun, the UI, backend, all four services and Bunqueue. It runs in the foreground: open the web app to finish the setup. Stop it with Ctrl+C. The first run creates `~/.miauwatch` for settings, databases and downloads. Set `DATA_DIR` before launch to choose another location. Keep this directory when replacing the executable. Use a single running instance per directory. The internal ports below must be free, including port 3001 used by the Docker E2E image fixture.
 
 The UI listens on loopback by default. Ports 3001–3004 and 6789–6790 are used on loopback for internal services and the broker. All traffic uses the host network, so use a system VPN if needed. Choose Docker for separate VPN routing.
 

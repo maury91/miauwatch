@@ -10,13 +10,21 @@ function subscribeDeviceLanguages(listener: () => void): () => void {
   return () => window.removeEventListener('languagechange', listener);
 }
 
+let lastLanguages = NO_LANGUAGES;
+
+/** Some browsers and extensions return a new list on every read, which React takes for a change. */
+function readDeviceLanguages(): readonly string[] {
+  const languages = navigator.languages ?? NO_LANGUAGES;
+  const same =
+    languages.length === lastLanguages.length &&
+    languages.every((language, index) => language === lastLanguages[index]);
+  if (!same) lastLanguages = [...languages];
+  return lastLanguages;
+}
+
 /** The server renders English, so hydration starts from English too. */
 function useDeviceLanguages(): readonly string[] {
-  return useSyncExternalStore(
-    subscribeDeviceLanguages,
-    () => navigator.languages ?? NO_LANGUAGES,
-    () => NO_LANGUAGES
-  );
+  return useSyncExternalStore(subscribeDeviceLanguages, readDeviceLanguages, () => NO_LANGUAGES);
 }
 
 /**

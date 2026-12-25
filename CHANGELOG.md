@@ -9,12 +9,17 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Installation
 
 - You can run Miauwatch in two Docker containers instead of four. Your current setup keeps working if you don't switch. See [Running Miauwatch with fewer containers](docs/setup/compact.md).
-- You can also build Miauwatch as a single executable and run it without Docker. It offers to install FFmpeg and the other programs it needs. We've tested it on Apple silicon Macs and 64-bit Intel/AMD Linux.
+- You can also build Miauwatch as a single executable and run it without Docker. You finish the setup in your browser. It offers to install FFmpeg and the other programs it needs. We've tested it on Apple silicon Macs and 64-bit Intel/AMD Linux.
 - The server now runs on Bun 1.5, which needs less memory for downloads. In our test transfer, peak memory use fell by about half.
 
 ### Playback
 
 - Switching to a sharper copy or another source in a browser no longer restarts the film from the beginning.
+
+### Browsing
+
+- The label under the watch button now says "Preparing source" instead of "Preparing torrent", as sources can be direct links as well as torrents.
+- Miauwatch no longer opens to a blank page in browsers that return a new language list each time it's read.
 
 ### Audio and subtitles
 

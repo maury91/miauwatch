@@ -428,7 +428,9 @@ describe('AiSubtitlesService', () => {
       const { ranges } = await settle({ text, position: 130 });
       // The next request finds the one just downloaded
       expect(ranges.length).toBeGreaterThanOrEqual(2);
-      await new Promise(resolve => setTimeout(resolve, 30));
+      const deadline = Date.now() + 2000;
+      while (lines(translations()).length < 3 && Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 5));
       expect(lines(translations())).toEqual(['Line 1', 'Line 2', 'Line 3']);
     });
 

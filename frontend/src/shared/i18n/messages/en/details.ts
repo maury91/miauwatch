@@ -2,11 +2,11 @@ import type { MessageSection } from '../types';
 
 /** The details page: actions, ratings, seasons and episodes. */
 export const details = {
-  'details.warming': 'Preparing torrent ({progress}%)',
-  'details.warmReady': 'Torrent ready',
-  'details.warmPaused': 'Torrent preparation paused',
-  'details.warmFailed': 'Could not prepare the torrent',
-  'details.warmNotRequested': 'Torrent preparation not requested',
+  'details.warming': 'Preparing source ({progress}%)',
+  'details.warmReady': 'Source ready',
+  'details.warmPaused': 'Source preparation paused',
+  'details.warmFailed': 'Could not prepare the source',
+  'details.warmNotRequested': 'Source preparation not requested',
   'details.removeFromWatchlist': 'Remove from watchlist',
   'details.addToWatchlist': 'Add to watchlist',
   'details.dislike': "Don't like it",

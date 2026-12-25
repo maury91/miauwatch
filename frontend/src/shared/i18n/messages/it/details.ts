@@ -2,11 +2,11 @@ import type { details as english } from '../en/details';
 import type { Translation } from '../types';
 
 export const details: Translation<typeof english> = {
-  'details.warming': 'Preparazione del torrent ({progress}%)',
-  'details.warmReady': 'Torrent pronto',
-  'details.warmPaused': 'Preparazione del torrent in pausa',
-  'details.warmFailed': 'Preparazione del torrent non riuscita',
-  'details.warmNotRequested': 'Preparazione del torrent non richiesta',
+  'details.warming': 'Preparazione della fonte ({progress}%)',
+  'details.warmReady': 'Fonte pronta',
+  'details.warmPaused': 'Preparazione della fonte in pausa',
+  'details.warmFailed': 'Preparazione della fonte non riuscita',
+  'details.warmNotRequested': 'Preparazione della fonte non richiesta',
   'details.removeFromWatchlist': 'Rimuovi dalla watchlist',
   'details.addToWatchlist': 'Aggiungi alla watchlist',
   'details.dislike': 'Non mi piace',
