@@ -16,6 +16,12 @@ describe('streamLanguageCode', () => {
     ['pt_BR', 'pt'],
     ['EN', 'en'],
     ['es-419', 'es'],
+    ['nob', 'no'],
+    ['nn-NO', 'no'],
+    ['mac', 'mk'],
+    ['alb', 'sq'],
+    ['ice', 'is'],
+    ['baq', 'eu'],
   ])('reads %s as %s', (tag, code) => {
     expect(streamLanguageCode(tag)).toBe(code);
   });

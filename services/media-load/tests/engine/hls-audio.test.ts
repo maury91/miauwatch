@@ -52,6 +52,17 @@ function segment(
   return concat(...out);
 }
 
+it.each([
+  ['bs', 'bos'],
+  ['ga-IE', 'gle'],
+  ['mk', 'mkd'],
+  ['mt', 'mlt'],
+  ['nn', 'nno'],
+  ['sq', 'sqi'],
+])('names the HLS language %s as %s', (language, code) => {
+  expect(iso639(language)).toBe(code);
+});
+
 describe('TS helpers', () => {
   it('reads back the PMT it writes, with each stream language', () => {
     const pmt = program(

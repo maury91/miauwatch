@@ -13,7 +13,9 @@ import { dropUntitledSpecialLinks } from './drop-untitled-special-links.migratio
 import { encryptSensitiveColumns } from './encrypt-sensitive-columns.migration';
 import { generateMissingAvatars } from './generate-missing-avatars.migration';
 import { lowercaseProbeTags } from './lowercase-probe-tags.migration';
+import { mergeLanguageAliases } from './merge-language-aliases.migration';
 import type { Migration } from './migration.types';
+import { reestimateDutchAudio } from './reestimate-dutch-audio.migration';
 import { rejectUnnamedDirectLinks } from './reject-unnamed-direct-links.migration';
 import { rescoreDirectLinks } from './rescore-direct-links.migration';
 import { rescoreUnseededSources } from './rescore-unseeded-sources.migration';
@@ -47,4 +49,6 @@ export const migrations: readonly Migration[] = [
   dropAssumedDirectAudio,
   rejectUnnamedDirectLinks,
   lowercaseProbeTags,
+  reestimateDutchAudio,
+  mergeLanguageAliases,
 ];

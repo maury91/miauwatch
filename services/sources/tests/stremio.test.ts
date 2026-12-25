@@ -993,6 +993,37 @@ it('takes no language from the subtitles or the name of a direct link', () => {
   ).toMatchObject({ title: '4KHDHub 1080p ENG', files: ['4KHDHub 1080p.ts'] });
 });
 
+it.each([
+  ['Polish', 'POLISH'],
+  ['Croatian', 'CROATIAN'],
+  ['Gaeilge', 'GAEILGE'],
+  ['Íslenska', 'ICELANDIC'],
+  ['Català', 'CATALAN'],
+])('reads %s beside a direct link', (written, word) => {
+  expect(
+    direct(`[Host] [💾 6 GB] The Movie 2020 1080p\n${written}`, 'https://files.example/abc')!.title
+  ).toBe(`The Movie 2020 1080p ${word}`);
+});
+
+it.each(['Dutch', 'NLD', 'Nederlands', 'Flemish'])(
+  'reads %s beside a direct link as Dutch',
+  written => {
+    expect(
+      direct(`[Host] [💾 6 GB] The Movie 2020 1080p\n${written}`, 'https://files.example/abc')!
+        .title
+    ).toBe('The Movie 2020 1080p DUTCH');
+  }
+);
+
+it.each(['Nederlands ondertiteld', 'Vlaams ondertiteld'])('reads no audio from %s', written => {
+  expect(
+    direct(
+      `[Host] [💾 6 GB] The Movie 2020 1080p\nEnglish, ${written}`,
+      'https://files.example/abc'
+    )!.title
+  ).toBe('The Movie 2020 1080p ENG');
+});
+
 it('leaves out download pages and keeps the names of files that are no video', () => {
   const line = '[HubCloud] [💾 9 GB] Movie 2020 1080p.mkv\nEnglish';
   expect(direct(line, 'https://hubcloud.example/drive/abc')).toBeNull();

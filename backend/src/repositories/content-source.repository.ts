@@ -303,6 +303,26 @@ export class ContentSourceRepository {
     );
   }
 
+  /**
+   * Forget the estimate of torrents whose name gives Dutch but whose estimated audio lacks it: the
+   * `source.languages` job estimates them again from their stored release name.
+   */
+  async forgetMissedDutchEstimates(): Promise<number> {
+    const result = await this.db.write(() =>
+      this.repository
+        .createQueryBuilder()
+        .update(ContentSource)
+        .set({ audioLangEstimate: null })
+        .where("transport = 'torrent' AND (',' || languages || ',') LIKE '%,DUTCH,%'")
+        .andWhere('audio_lang_estimate IS NOT NULL')
+        .andWhere(
+          "NOT EXISTS (SELECT 1 FROM json_each(audio_lang_estimate) WHERE json_each.value = 'nl')"
+        )
+        .execute()
+    );
+    return result.affected ?? 0;
+  }
+
   /** Take the English assumed after a direct link's named languages out of its estimate. */
   async dropAssumedDirectAudio(): Promise<number> {
     const result = await this.db.write(() =>

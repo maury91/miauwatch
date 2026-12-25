@@ -361,7 +361,7 @@ export function useSubtitles({
 
   // Read when a session starts, not a dependency: the title's details can arrive later
   const preferredLanguageRef = useRef('en');
-  preferredLanguageRef.current = preferredLanguage ?? (navigator.language.split('-')[0] || 'en');
+  preferredLanguageRef.current = preferredLanguage ?? mediaLanguage(navigator.language) ?? 'en';
   const autoEnableRef = useRef(autoEnable);
   autoEnableRef.current = autoEnable;
   const showLanguageRef = useRef(showLanguage);

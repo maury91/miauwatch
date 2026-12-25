@@ -66,6 +66,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - A source picked in the Audio menu that gets no data no longer leaves playback stuck on it: the player moves to the best source in the same language (one already downloaded first) instead of asking for the dead one again.
 - Anime prepared while you browse Home's rows no longer gets the audio language meant for other titles when your profile picks a different one for anime.
 - In a browser, switching audio track or seeking on a source stored as an MPEG-TS file (`.ts`) works: before, the player could fail with "The selected source could not provide the requested playback position" or a conversion error.
+- Many more European languages can be chosen in Preferences and searched for in the Audio and Subtitles menus: Dutch, the Nordic, Baltic and Balkan languages, Czech, Slovak, Hungarian, Romanian, Bulgarian, Greek, Ukrainian, Turkish, Catalan, Galician, Basque, Irish, Maltese and others. Releases that name them are recognised, including more Dutch dubs (such as "NL gesproken" or "EN NL"), and Norwegian audio is found for viewers whose device is set to Bokmål or Nynorsk.
 
 ## 2026-12-13 v0.5.0 Smarter Playback and a more personalized home
 

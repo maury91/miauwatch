@@ -694,6 +694,32 @@ it('orders show evidence, language matches, category evidence, unrestricted and 
   db.close();
 });
 
+it('asks a provider for Norwegian first whichever of its codes the search and the provider use', async () => {
+  const calls: string[] = [];
+  const { client, admin, db } = setup(url => {
+    calls.push(url.host);
+    return Response.json({ results: [] });
+  });
+  useProviders(
+    db,
+    ['general', 'norwegian'].map((id, index) => ({
+      id,
+      priority: 10 * (index + 1),
+      yaml: idTitle(id, id),
+    }))
+  );
+  await ready(admin);
+  await client.updateProvider({ id: 'test-general', settings: { targetLanguages: '*' } });
+  await client.updateProvider({ id: 'test-norwegian', settings: { targetLanguages: 'nb' } });
+  for (const [index, wanted] of [{ language: 'nb' }, { audioLanguage: 'nb' }].entries()) {
+    calls.length = 0;
+    const media = { ...request.media, tmdbId: 200 + index, imdbId: `tt765432${index}` };
+    await collect(client.search({ ...request, media, ...wanted }));
+    expect([...new Set(calls)]).toEqual(['norwegian', 'general']);
+  }
+  db.close();
+});
+
 it('scopes supplemental coverage by language and HTTP preference across the service boundary', async () => {
   const { client, admin, db } = setup(() => Response.json({ results: [] }));
   useProviders(db, [{ id: 'a', yaml: idTitle('a', 'a'), priority: 10 }]);

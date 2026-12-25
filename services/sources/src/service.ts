@@ -26,6 +26,7 @@ import type { Provider, ProviderQuery, RawResult } from './providers/types';
 import { CatalogService } from './repositories/catalog.service';
 import { RepositoryService } from './repositories/repository.service';
 import { TorrentFileService } from './torrent-file/torrent-file.service';
+import { languageCode } from './util/language';
 import { createSeal } from './util/seal';
 
 /**
@@ -296,7 +297,16 @@ export function createSourcesService(options: SourcesServiceOptions): {
         resolve = r;
       });
       pending.add(task);
-      const iterator = planner.search(request, signal);
+      // Languages as providers' are read (`nb` → `no`), so both match
+      const { language, audioLanguage } = request;
+      const iterator = planner.search(
+        {
+          ...request,
+          ...(language ? { language: languageCode(language) ?? language } : {}),
+          ...(audioLanguage ? { audioLanguage: languageCode(audioLanguage) ?? audioLanguage } : {}),
+        },
+        signal
+      );
       const finish = () => {
         pending.delete(task);
         resolve();

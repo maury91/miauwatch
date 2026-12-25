@@ -27,6 +27,10 @@ const word = (alternatives: string, flags = 'iu') =>
 
 type Role = 'audio' | 'either' | 'subtitles';
 
+const WORD_END = '(?![\\p{L}\\p{N}])';
+/** Tags that make an "NL" beside them a language of the same list ("EN NL", "NL-ENG"). */
+const NL_NEIGHBOURS = '(?<![\\p{L}\\p{N}])(?:EN|ENG|ENGLISH|DE|GER|GERMAN|FR|FRE|FRA|FRENCH)';
+
 /**
  * Language tags as release names write them: the language, and what the tag says it is for. Tags
  * joined to a subtitle word ("Eng-Subs") are subtitles; with a space between ("ENG Sub"), the
@@ -57,10 +61,28 @@ const LANGUAGE_TAGS: Array<{ code: string; regex: RegExp; role: Role }> = [
     role: 'either',
   },
   { code: 'pt', regex: word('legendado'), role: 'subtitles' },
-  { code: 'nl', regex: word('nld|dut|dutch'), role: 'either' },
-  { code: 'nl', regex: word('nl-?subs?'), role: 'subtitles' },
-  { code: 'sv', regex: word('swe|swedish'), role: 'either' },
-  { code: 'da', regex: word('danish|dk'), role: 'either' },
+  { code: 'nl', regex: word('nld|dut|dutch|nederlands|vlaams|flemish'), role: 'either' },
+  // A bare "NL" mostly means Dutch subtitles: it counts only in a list with another language.
+  {
+    code: 'nl',
+    regex: word(
+      `(?<=(?:${NL_NEIGHBOURS})[ ._+/,&-]+)NL|NL(?=[ ._+/,&-]+(?:${NL_NEIGHBOURS})${WORD_END})`,
+      'u'
+    ),
+    role: 'either',
+  },
+  {
+    code: 'nl',
+    regex: word('(?:nl|nederlands|vlaams)[ ._-]?gesproken|nl[ ._-]?(?:audio|dub(?:bed)?)'),
+    role: 'audio',
+  },
+  {
+    code: 'nl',
+    regex: word('nl[ ._-]?subs?|(?:nl|nederlandse?|vlaams)[ ._-]?ondertitel(?:d|s|ing)'),
+    role: 'subtitles',
+  },
+  { code: 'sv', regex: word('swe|swedish|svenska'), role: 'either' },
+  { code: 'da', regex: word('danish|dansk|dk'), role: 'either' },
   { code: 'no', regex: word('norwegian|norsk'), role: 'either' },
   { code: 'fi', regex: word('finnish|suomi'), role: 'either' },
   { code: 'pl', regex: word('pl|pol|polish|lektor|pl[ ._-]?dub'), role: 'either' },
@@ -88,6 +110,29 @@ const LANGUAGE_TAGS: Array<{ code: string; regex: RegExp; role: Role }> = [
   { code: 'ml', regex: word('mal|malayalam'), role: 'either' },
   { code: 'kn', regex: word('kan|kannada'), role: 'either' },
   { code: 'bn', regex: word('bengali|bangla'), role: 'either' },
+  // Full names, and codes only where they are no common word. Titles: A Serbian Film, The Maltese
+  // Falcon; "Irish" alone is mostly a title's too.
+  { code: 'is', regex: word('icelandic|[ií]slenska'), role: 'either' },
+  { code: 'bg', regex: word('bulgarian'), role: 'either' },
+  { code: 'bg', regex: word('bg[ ._-]?audio'), role: 'audio' },
+  { code: 'bg', regex: word('BUL', 'u'), role: 'either' },
+  { code: 'hr', regex: word('croatian|hrvatski'), role: 'either' },
+  { code: 'hr', regex: word('HRV', 'u'), role: 'either' },
+  { code: 'sr', regex: word('(?:serbian|srpski)(?![ ._-]+film)'), role: 'either' },
+  { code: 'sr', regex: word('SRP', 'u'), role: 'either' },
+  { code: 'sl', regex: word('slovenian|slovene|slovenski'), role: 'either' },
+  { code: 'sl', regex: word('SLV', 'u'), role: 'either' },
+  { code: 'bs', regex: word('bosnian|bosanski'), role: 'either' },
+  { code: 'mk', regex: word('macedonian|makedonski'), role: 'either' },
+  { code: 'sq', regex: word('albanian|shqip'), role: 'either' },
+  { code: 'et', regex: word('estonian|eesti'), role: 'either' },
+  { code: 'lv', regex: word('latvian|latviski'), role: 'either' },
+  { code: 'ca', regex: word('catalan|català|catala'), role: 'either' },
+  { code: 'gl', regex: word('galician|galego'), role: 'either' },
+  { code: 'eu', regex: word('basque|euskera|euskara'), role: 'either' },
+  { code: 'ga', regex: word('gaeilge|irish[ ._-]?gaelic'), role: 'either' },
+  { code: 'mt', regex: word('maltese(?![ ._-]+falcon)'), role: 'either' },
+  { code: 'bg', regex: word('bg-?subs?'), role: 'subtitles' },
   { code: 'lt', regex: word('ltu|lithuanian|liet|lietuvi\\p{L}*'), role: 'either' },
   { code: 'lt', regex: word('lt-?subs?'), role: 'subtitles' },
 ];

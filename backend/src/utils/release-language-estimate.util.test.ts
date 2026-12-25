@@ -60,6 +60,90 @@ describe('estimateReleaseLanguages', () => {
     ).toEqual({ audio: ['ja'], subtitles: ['es', 'en'] });
   });
 
+  it('reads the ways Dutch releases name their dub', () => {
+    for (const tag of [
+      'NL gesproken',
+      'Nederlands Gesproken',
+      'NL Audio',
+      'NL.Dubbed',
+      'Vlaams',
+      'Flemish',
+    ])
+      expect(estimateReleaseLanguages(`Movie 2019 ${tag} 1080p`, english)).toEqual({
+        audio: ['nl', 'en'],
+        subtitles: [],
+      });
+    expect(estimateReleaseLanguages('Movie 2019 1080p EN NL', english).audio).toEqual(['en', 'nl']);
+    expect(estimateReleaseLanguages('Movie.2019.1080p.NL-ENG.x264', english).audio).toEqual([
+      'nl',
+      'en',
+    ]);
+  });
+
+  it.each([
+    ['is', 'Icelandic'],
+    ['bg', 'BGAudio'],
+    ['bg', 'BUL'],
+    ['hr', 'Croatian'],
+    ['sr', 'Srpski'],
+    ['sl', 'Slovenian'],
+    ['bs', 'Bosnian'],
+    ['mk', 'Macedonian'],
+    ['sq', 'Albanian'],
+    ['et', 'Estonian'],
+    ['lv', 'Latvian'],
+    ['ca', 'Català'],
+    ['gl', 'Galego'],
+    ['eu', 'Euskera'],
+    ['ga', 'Gaeilge'],
+    ['mt', 'Maltese'],
+    ['sv', 'Svenska'],
+    ['da', 'Dansk'],
+  ])('reads %s from %s', (code, tag) => {
+    expect(estimateReleaseLanguages(`Movie 2019 1080p ${tag} x264`, english).audio).toEqual([
+      code,
+      'en',
+    ]);
+  });
+
+  it('keeps Bulgarian audio as audio beside a subtitle word', () => {
+    expect(estimateReleaseLanguages('Movie 2019 1080p BGAudio Subs', english).audio).toEqual([
+      'bg',
+      'en',
+    ]);
+  });
+
+  it('takes no language from words that are mostly in titles', () => {
+    for (const name of [
+      'A Serbian Film 2010 1080p',
+      'The Maltese Falcon 1941 1080p',
+      'The Irish Wedding 2019 1080p',
+      'The Cat Est 2019 1080p',
+    ])
+      expect(estimateReleaseLanguages(name, english).audio).toEqual(['en']);
+  });
+
+  it('does not take Dutch subtitles, or an NL that says neither, for a dub', () => {
+    for (const tag of [
+      'NL Subs',
+      'NL.Subs',
+      'NLSubs',
+      'NL ondertiteld',
+      'Nederlands ondertiteld',
+      'Nederlandse ondertiteling',
+    ])
+      expect(estimateReleaseLanguages(`Movie 2019 1080p ${tag}`, english)).toEqual({
+        audio: ['en'],
+        subtitles: ['nl'],
+      });
+    expect(estimateReleaseLanguages('Movie 2019 1080p ENG NL Subs', english)).toEqual({
+      audio: ['en'],
+      subtitles: ['nl'],
+    });
+    expect(estimateReleaseLanguages('Movie 2019 1080p NL x264', english).audio).toEqual(['en']);
+    expect(estimateReleaseLanguages('www.site.nl Movie 2019 1080p', english).audio).toEqual(['en']);
+  });
+
   it('adds the original and English to an unnamed MULTi or DUAL', () => {
     expect(
       estimateReleaseLanguages('The.Mongoose.2026.MULTi.VF2.1080p.WEB.H264-SUPPLY', english).audio

@@ -14,7 +14,8 @@ const pad = (n: number) => String(n).padStart(2, '0');
  * search in a language adds it to the title. Languages without a common tag are searched by
  * their own titles alone: Latvian among them, as `LAT` in release names means Latin-American
  * Spanish, and Lithuanian, as the release-name parser doesn't count a bare `LT` (too common), so
- * what it found would never show as Lithuanian. Picked from the names of stored releases (`CZ`
+ * what it found would never show as Lithuanian. Smaller languages (Bosnian, Basque, Irish…) have
+ * none either. Picked from the names of stored releases (`CZ`
  * over `CZECH`, `TR` over `TURKISH`); each one the parser reads as its language.
  */
 export const LANGUAGE_TAGS: Readonly<Record<string, string>> = {
@@ -41,6 +42,13 @@ export const LANGUAGE_TAGS: Readonly<Record<string, string>> = {
   ko: 'KOREAN',
   zh: 'CHINESE',
   hi: 'HINDI',
+  is: 'ICELANDIC',
+  bg: 'BULGARIAN',
+  hr: 'CROATIAN',
+  sr: 'SERBIAN',
+  sl: 'SLOVENIAN',
+  et: 'ESTONIAN',
+  ca: 'CATALAN',
 };
 
 /** A search in a language: its titles alone, and the title's queries with the language's tag. */
