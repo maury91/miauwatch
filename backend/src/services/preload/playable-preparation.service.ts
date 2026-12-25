@@ -32,6 +32,7 @@ import {
   type SourceLimits,
   withinLimits,
 } from '@services/playback/source-filters';
+import type { MovieFileService } from '@services/source/movie-file.service';
 import type { SourceService } from '@services/source/source.service';
 import { isUsableSource } from '@services/source/source-availability.service';
 import type { SourceHealthService } from '@services/source/source-health.service';
@@ -102,6 +103,8 @@ export interface PreparedPlayable {
   noRoom?: boolean;
   /** The source's file could not be checked now (an error, not a verdict): it is not ruled out. */
   unresolved?: boolean;
+  /** The source's files are known and none is the playable (a pack without this movie). */
+  ruledOut?: boolean;
   /** The race going on behind the direct link this start plays (see `playFirstLink`). */
   upgrade?: SourceUpgrade;
 }
@@ -241,6 +244,8 @@ export interface PlayablePreparationServiceOptions {
   warmup?: SourceWarmupController;
   storage?: PreparationStorage;
   targets?: Pick<PlaybackTargetService, 'forEpisode' | 'forMovie'>;
+  /** Finds a movie's file in a pack; without it the largest video is taken. */
+  movieFiles?: Pick<MovieFileService, 'pathIn'>;
   sourceHealth?: Pick<SourceHealthService, 'hasFailed'>;
   /** How many sources a start tries at once (`SOURCE_RACE_SIZE`); 1, the default here, is one. */
   raceSize?: () => number;
@@ -274,6 +279,7 @@ export class PlayablePreparationService {
   private readonly warmup?: SourceWarmupController;
   private readonly storage?: PreparationStorage;
   private readonly targets?: Pick<PlaybackTargetService, 'forEpisode' | 'forMovie'>;
+  private readonly movieFiles?: Pick<MovieFileService, 'pathIn'>;
   private readonly sourceHealth?: Pick<SourceHealthService, 'hasFailed'>;
   private readonly raceSize: () => number;
 
@@ -284,6 +290,7 @@ export class PlayablePreparationService {
     warmup,
     storage,
     targets,
+    movieFiles,
     sourceHealth,
     raceSize = () => 1,
   }: PlayablePreparationServiceOptions) {
@@ -293,6 +300,7 @@ export class PlayablePreparationService {
     this.warmup = warmup;
     this.storage = storage;
     this.targets = targets;
+    this.movieFiles = movieFiles;
     this.sourceHealth = sourceHealth;
     this.raceSize = raceSize;
   }
@@ -506,6 +514,13 @@ export class PlayablePreparationService {
     }
     /** Sources that cannot fit in storage, found when playback is about to start. */
     let noRoom = new Set<number>();
+    /** Packs of films this movie is not in: they stay usable for the films they hold. */
+    const withoutMovie = new Set<number>();
+    const fileOf = async (source: ContentSource) => {
+      const file = await this.movieFile(media.local.id, source);
+      if (file?.absent) withoutMovie.add(source.id);
+      return file;
+    };
     // The pinned source is never avoided: a viewer may pick again one that failed before.
     const avoided = (sourceId: number) =>
       sourceId !== options.sourceId && !!options.avoidSourceIds?.includes(sourceId);
@@ -522,7 +537,10 @@ export class PlayablePreparationService {
     const avoid = (list: ContentSource[]) =>
       list.filter(
         source =>
-          !avoided(source.id) && !noRoom.has(source.id) && (options.acceptSource?.(source) ?? true)
+          !avoided(source.id) &&
+          !noRoom.has(source.id) &&
+          !withoutMovie.has(source.id) &&
+          (options.acceptSource?.(source) ?? true)
       );
     const pickable = (source: ContentSource) =>
       isUsableSource(source) && filterVideoCodecSources([source], options.preferences).length > 0;
@@ -556,14 +574,8 @@ export class PlayablePreparationService {
         media.local.runtime * 60,
         complete,
         async source => {
-          const file = await this.movieFile(source);
-          if (
-            file &&
-            complete.has(source.id) &&
-            this.storage?.isFileComplete &&
-            !(await this.storage.isFileComplete(source.id, file.path).catch(() => false))
-          )
-            complete.delete(source.id);
+          const file = await fileOf(source);
+          if (!(await this.coversMovie(source.id, file, complete))) complete.delete(source.id);
           return file;
         },
         source => this.resolveMovieTarget(media.local.id, source)
@@ -577,7 +589,7 @@ export class PlayablePreparationService {
         eligible,
         options,
         media.local.runtime * 60,
-        source => this.movieFile(source),
+        fileOf,
         (source, link) => this.resolveMovieTarget(media.local.id, source, link),
         async () => lighter(avoid(await this.sourceService.getSourcesForMovie(media.local.id)))
       );
@@ -589,7 +601,7 @@ export class PlayablePreparationService {
     if (options.through === 'warm') {
       // Playback streams only the main video: size by it, once the torrent's files are known
       const usable = eligible.filter(isUsableSource);
-      const files = await Promise.all(usable.map(source => this.movieFile(source)));
+      const files = await Promise.all(usable.map(fileOf));
       noRoom = await this.withoutRoom(
         usable.map((source, index) => ({
           sourceId: source.id,
@@ -599,18 +611,33 @@ export class PlayablePreparationService {
       );
       if (noRoom.size) recordNoRoom(noRoom);
       eligible = avoid(eligible);
-      if (!eligible.some(isUsableSource)) return withoutRoomResult(playable);
+      if (!eligible.some(isUsableSource))
+        return noRoom.size ? withoutRoomResult(playable) : exhausted(playable);
     }
     let sources = chosen(eligible, options.sourceId, undefined, pickable);
     if (options.through !== 'local' && !sources.some(source => source.hasVideo === true)) {
       // Nothing verified yet: check the candidates in the background, well before Watch.
       this.sourceService.requestMovieVerification(media.local.id, 10);
     }
-    const candidates = filterVideoCodecSources(sources, options.preferences);
+    let candidates = filterVideoCodecSources(sources, options.preferences);
     // Every eligible source, not only the chosen one: a stored fallback is not judged by its swarm.
     const complete = await this.storedSourceIds(
       filterVideoCodecSources(eligible, options.preferences).map(source => source.id)
     );
+    // A pack stored for another of its films has not this one.
+    await Promise.all(
+      eligible
+        .filter(source => complete.has(source.id))
+        .map(async source => {
+          if (!(await this.coversMovie(source.id, await fileOf(source), complete)))
+            complete.delete(source.id);
+        })
+    );
+    if (options.through === 'local') {
+      // A stored pack without this movie must not hide another stored copy.
+      sources = avoid(sources);
+      candidates = avoid(candidates);
+    }
     const completedSources = candidates.filter(source => complete.has(source.id));
     this.throwIfAborted(options.signal);
     if (!complete.size)
@@ -646,7 +673,10 @@ export class PlayablePreparationService {
             sources,
             options,
             runtimeSeconds
-              ? { runtimeSeconds, fileLengthOf: await this.movieFileLengths(sources) }
+              ? {
+                  runtimeSeconds,
+                  fileLengthOf: await this.movieFileLengths(media.local.id, sources),
+                }
               : undefined,
             complete
           )
@@ -654,7 +684,7 @@ export class PlayablePreparationService {
       this.select(sources, options.preferences, true, bitrate, complete, warmSourceId);
     if (options.through === 'local') {
       if (usableSource) {
-        const file = await this.movieFile(usableSource);
+        const file = await fileOf(usableSource);
         const stored = complete.has(usableSource.id);
         if (
           file?.playable &&
@@ -700,9 +730,11 @@ export class PlayablePreparationService {
           source = fallback;
           continue;
         }
-        const rejected = source.hasVideo === false || this.hasFailed(source.id, complete);
+        if (result.ruledOut) withoutMovie.add(source.id);
+        const rejected =
+          result.ruledOut || source.hasVideo === false || this.hasFailed(source.id, complete);
         if (result.target || !rejected) return result;
-        if (!eligible.some(isUsableSource)) return exhausted(playable);
+        if (!avoid(eligible).some(isUsableSource)) return exhausted(playable);
         if (tried.size >= MAX_SOURCE_ATTEMPTS) return result;
         const untried = (list: ContentSource[]) => list.filter(item => !tried.has(item.id));
         const remaining = untried(sources);
@@ -1310,6 +1342,7 @@ export class PlayablePreparationService {
       let stored = complete.has(source.id);
       if (!stored && !hints.has(source.id) && !direct(source)) continue;
       const file = await fileOf(source);
+      if (file?.absent) continue;
       stored = complete.has(source.id);
       if (this.hasFailed(source.id, complete)) continue;
       if (
@@ -1546,6 +1579,7 @@ export class PlayablePreparationService {
         checking++;
         try {
           const file = await fileOf(source);
+          if (file?.absent) continue;
           const bytes = file?.length ?? source.size;
           if (!withinLimits(source, preferences, runtimeSeconds || undefined, () => bytes))
             continue;
@@ -1925,7 +1959,7 @@ export class PlayablePreparationService {
         target: null,
         state: 'cold',
         warmup: emptyWarmup('failed'),
-        ...(ruledOut ? {} : { unresolved: true }),
+        ...(ruledOut ? { ruledOut: true } : { unresolved: true }),
       };
     }
     this.throwIfAborted(options.signal);
@@ -2119,19 +2153,33 @@ export class PlayablePreparationService {
    * A season pack's size is the whole season, so it cannot stand for the episode.
    */
   /**
-   * The length of the movie's main video (the largest video file, as playback picks it), or null
-   * while the torrent's files are unknown: fetching them is left to playback.
+   * The movie's video, as playback picks it (`absent` for a pack without the movie), or null while
+   * the torrent's files are unknown: fetching them is left to playback.
    */
-  private async movieFile(source: ContentSource): Promise<PlayedFile | null> {
+  private async movieFile(movieId: number, source: ContentSource): Promise<PlayedFile | null> {
     if (!source.file) return null;
-    const key = `${source.id}:movie`;
+    const key = `${source.id}:movie:${movieId}`;
     let played = this.episodeFileSizeCache.get(key);
     if (played === undefined) {
       try {
         const torrent = await parseTorrent(source.file);
         const files = torrent.files ?? [];
-        const path = mainVideoPath(files);
+        let path: string | null;
+        try {
+          path = this.movieFiles
+            ? await this.movieFiles.pathIn(movieId, files)
+            : mainVideoPath(files);
+        } catch (error) {
+          // The movie's names could not be had now: nothing is known of the pack, so ask again.
+          logger.debug(
+            'PlayablePreparationService',
+            `The movie's file in source ${source.id} is not known yet`,
+            error
+          );
+          return null;
+        }
         const file = files.find(item => item.path === path);
+        const absent = !file && containsPlayableVideo(files);
         played = file
           ? {
               path: file.path,
@@ -2139,8 +2187,11 @@ export class PlayablePreparationService {
               offset: file.offset,
               pieceLength: torrent.pieceLength,
               playable: containsPlayableVideo(files),
+              onlyVideo: files.filter(item => isVideoFile(item.path)).length === 1,
             }
-          : null;
+          : absent
+            ? { path: '', length: 0, absent }
+            : null;
       } catch {
         played = null;
       }
@@ -2151,12 +2202,27 @@ export class PlayablePreparationService {
     return played;
   }
 
+  /**
+   * Whether a source recorded as complete has the movie: completion covers the files that were
+   * asked for, which in a pack may be another film's. An unknown file list can't tell.
+   */
+  private async coversMovie(
+    sourceId: number,
+    file: PlayedFile | null,
+    complete: ReadonlySet<number>
+  ): Promise<boolean> {
+    if (!complete.has(sourceId)) return false;
+    if (file?.absent) return false;
+    if (!file || file.onlyVideo || !this.storage?.isFileComplete) return true;
+    return this.storage.isFileComplete(sourceId, file.path).catch(() => false);
+  }
+
   /** Each movie source's main video length, null while its torrent's files are unknown. */
-  private async movieFileLengths(sources: ContentSource[]): Promise<PlayedSize> {
+  private async movieFileLengths(movieId: number, sources: ContentSource[]): Promise<PlayedSize> {
     const lengths = new Map<number, number>();
     for (const source of sources) {
-      const file = await this.movieFile(source);
-      if (file) lengths.set(source.id, file.length);
+      const file = await this.movieFile(movieId, source);
+      if (file && !file.absent) lengths.set(source.id, file.length);
     }
     return source => lengths.get(source.id) ?? null;
   }
@@ -2272,6 +2338,8 @@ interface PlayedFile {
   /** The torrent holds no other video: its completion is this file's. */
   onlyVideo?: boolean;
   playable?: boolean;
+  /** The torrent is a pack of films without this one: there is nothing to play in it. */
+  absent?: boolean;
   offset?: number;
   pieceLength?: number;
 }

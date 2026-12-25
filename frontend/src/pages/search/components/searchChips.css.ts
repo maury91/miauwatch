@@ -10,10 +10,18 @@ export const list = style({ margin: `-${space['2xs']} 0` });
 
 export const cell = style({ padding: `${space['2xs']} 0` });
 
+/**
+ * Spaced after each chip only: a negative side margin would make the scrolling column wider than
+ * its view, and focus would then scroll the keyboard sideways.
+ */
 export const row = style({
   display: 'flex',
   flexWrap: 'wrap',
-  margin: `-${space['2xs']}`,
+  margin: `-${space['2xs']} 0`,
 });
 
-export const rowItem = style({ padding: space['2xs'] });
+export const rowItem = style({
+  boxSizing: 'border-box',
+  maxWidth: '100%',
+  padding: `${space['2xs']} ${space.xs} ${space['2xs']} 0`,
+});

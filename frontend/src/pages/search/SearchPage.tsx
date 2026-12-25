@@ -251,7 +251,7 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
     >
       <FocusScope id={SEARCH_NAV.scope} layout="horizontal" initialId={initialId}>
         <div className={styles.rail}>
-          <NavRail label={t('search.search')} navId={SEARCH_NAV.rail}>
+          <NavRail label={t('search.search')} navId={SEARCH_NAV.rail} expandOnFocus={false}>
             <NavItem
               navId={SEARCH_NAV.back}
               icon={<ArrowLeftIcon />}

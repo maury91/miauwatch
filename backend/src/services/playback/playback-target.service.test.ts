@@ -3,6 +3,7 @@ import { configureFakerSeed } from '@__test-utils__/utils';
 
 import type { Database } from '@database/database';
 import type { EncryptedStorageLayout } from '@entities/storage.entity';
+import { mainVideoPath } from '@services/source/video-files';
 
 import { PlaybackTargetService } from './playback-target.service';
 
@@ -39,7 +40,18 @@ describe('PlaybackTargetService', () => {
     } as unknown as Database;
     const sourceHealth = { markFailed: jest.fn() };
     const availability = { recordFiles: jest.fn().mockResolvedValue(false) };
-    const service = new PlaybackTargetService(database, downloads, sourceHealth, availability);
+    const movieFiles = {
+      pathIn: jest.fn(async (_movieId: number, files: Array<{ path: string; length: number }>) =>
+        mainVideoPath(files)
+      ),
+    };
+    const service = new PlaybackTargetService(
+      database,
+      downloads,
+      sourceHealth,
+      availability,
+      movieFiles as never
+    );
     const source = createMockContentSource({ id: 5 });
     return {
       service,
@@ -49,6 +61,7 @@ describe('PlaybackTargetService', () => {
       source,
       sourceHealth,
       availability,
+      movieFiles,
     };
   };
 
@@ -103,6 +116,19 @@ describe('PlaybackTargetService', () => {
     );
     expect(repository.setMovieVideoFilePath).not.toHaveBeenCalled();
     expect(sourceHealth.markFailed).toHaveBeenCalledWith(5);
+  });
+
+  it('refuses a pack without the movie, keeping it for the films it holds', async () => {
+    const { service, repository, source, sourceHealth, availability, movieFiles } = setupTest();
+    movieFiles.pathIn.mockResolvedValue(null);
+
+    await expect(service.forMovie(7, source)).rejects.toMatchObject({
+      status: 'source_file_unavailable',
+    });
+    expect(repository.setMovieVideoFilePath).not.toHaveBeenCalled();
+    expect(sourceHealth.markFailed).not.toHaveBeenCalled();
+    expect(availability.recordFiles).not.toHaveBeenCalled();
+    expect(source.hasVideo).not.toBe(false);
   });
 
   it('remembers a fake whose only video is a sample beside an executable', async () => {

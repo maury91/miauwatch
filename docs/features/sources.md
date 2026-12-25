@@ -29,6 +29,8 @@ A provider is a website or service that helps find releases. Miauwatch can searc
 
 For TV shows, it can look for individual episodes or a whole-season download. A season pack contains separate episode files; support for two episodes combined into one video is a different, unfinished feature described under [Watching](watching.md).
 
+A movie pack holds several films, such as a whole saga. Miauwatch plays the file named after the film you picked, by its title in the languages your profiles use and its release year. When no file is clearly that film, it skips the pack and tries another source.
+
 ## Anime
 
 Anime is recognised from a public list that links TMDB titles to AniList and AniDB entries; no setting is needed. TMDB often lists several anime seasons (cours) as one long season, while release groups number each cour from 1 ("2nd Season - 07") or count from the first episode ("- 31"). Miauwatch works out which cour and episode a TMDB episode is from the air dates, searches with the AniDB episode id where a provider supports it, and with the anime's romaji and English titles otherwise. It accepts a release only when its season and number fit, and finds the episode's file inside batch downloads.

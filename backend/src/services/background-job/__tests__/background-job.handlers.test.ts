@@ -7,6 +7,7 @@ import { configureFakerSeed } from '@__test-utils__/utils';
 import type { SourceJourney } from '@entities/source-journey.entity';
 import { SourceJourneyRecorder } from '@services/diagnostics/source-journey.recorder';
 import { PlaybackTargetService } from '@services/playback/playback-target.service';
+import { mainVideoPath } from '@services/source/video-files';
 
 import { registerBackgroundJobHandlers } from '../background-job.handlers';
 import type { BackgroundJobWorker } from '../background-job.worker';
@@ -76,7 +77,8 @@ const setupTest = () => {
     { getContentSourceRepository: () => ({}), getEpisodeSourceRepository: () => ({}) } as never,
     downloadService as never,
     { markFailed: jest.fn() },
-    { recordFiles: jest.fn().mockResolvedValue(true) }
+    { recordFiles: jest.fn().mockResolvedValue(true) },
+    { pathIn: async (_movieId, files) => mainVideoPath(files) }
   );
 
   const notificationService = {
