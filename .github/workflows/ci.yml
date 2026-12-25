@@ -279,15 +279,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The standalone executable (npm run build:app): built, started, killed, restarted and stopped.
+  standalone:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup test environment
+        uses: ./.github/actions/setup-test-environment
+
+      - name: Build the executable
+        run: npm run build:app
+        timeout-minutes: 15
+
+      - name: Start, kill, restart and stop it
+        run: scripts/app/smoke.sh
+        timeout-minutes: 10
+
   # The branch rules require a check with this exact name, which a matrix job does not report: its
   # checks are named after each layout.
   e2e-tests:
     if: always()
-    needs: [e2e-layout, e2e-details]
+    needs: [e2e-layout, e2e-details, standalone]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every E2E job to pass
-        run: test "${{ needs.e2e-layout.result }} ${{ needs.e2e-details.result }}" = "success success"
+        run: test "${{ needs.e2e-layout.result }} ${{ needs.e2e-details.result }} ${{ needs.standalone.result }}" = "success success success"
 
   visual-tests:
     runs-on: ubuntu-24.04

@@ -45,11 +45,24 @@ npm run build:app
 ./dist/miauwatch
 ```
 
+To check a build, run `scripts/app/smoke.sh`. It starts the executable on a temporary data directory, kills it, restarts it and stops it. CI does the same on Linux x64.
+
 The executable includes Bun, the UI, backend, all four services and Bunqueue. It runs in the foreground. Stop it with Ctrl+C. The first run creates `~/.miauwatch` for settings, databases and downloads. Set `DATA_DIR` before launch to choose another location. Keep this directory when replacing the executable. Use a single running instance per directory. The internal ports below must be free, including port 3001 used by the Docker E2E image fixture.
 
 The UI listens on loopback by default. Ports 3001–3004 and 6789–6790 are used on loopback for internal services and the broker. All traffic uses the host network, so use a system VPN if needed. Choose Docker for separate VPN routing.
 
-Bun compiles a launcher that unpacks a private temporary workspace at each start and removes it on exit. A workspace left by a killed launcher is removed at the next start, unless its app is still running. Closing the terminal stops Miauwatch, even with its output redirected to a file. To keep it running, start it with `nohup`. TypeORM decorators, native modules, models and migration files run from that workspace. This uses Bun's regular runtime for application code. The host needs tar with XZ support and space for the extracted files. Install Git for provider repositories, FFmpeg and ffprobe for media processing, and mpv for seek previews.
+Bun compiles a launcher that unpacks a private temporary workspace at each start and removes it on exit. A workspace left by a killed launcher is removed at the next start, unless its app is still running. Closing the terminal stops Miauwatch, even with its output redirected to a file. To keep it running, start it with `nohup`. TypeORM decorators, native modules, models and migration files run from that workspace. This uses Bun's regular runtime for application code. The host needs space for the extracted files.
+
+At startup, Miauwatch looks for the programs it doesn't include and shows the command that installs any missing ones with Homebrew, MacPorts, APT, DNF, Pacman or Zypper. In a terminal it offers to run that command. Without a terminal, for example as a service, it only prints it.
+
+| Program              | Used for                                                                 |
+| -------------------- | ------------------------------------------------------------------------ |
+| tar, and xz on Linux | Unpacking Miauwatch. It can't start without them                         |
+| FFmpeg and ffprobe   | Converting audio and video, reading tracks and subtitles                 |
+| Git                  | Source providers from a repository                                       |
+| mpv                  | Faster previews while seeking. Miauwatch uses FFmpeg for them without it |
+
+On Fedora the command installs `ffmpeg-free`, which supports fewer formats. For the full FFmpeg, use [RPM Fusion](https://rpmfusion.org).
 
 ## How local calls work
 

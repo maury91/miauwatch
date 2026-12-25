@@ -6,7 +6,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Installation
 
-- You can run Miauwatch with two Docker images instead of four containers, or build it as a single executable for your computer. See [Running Miauwatch with fewer containers](docs/setup/compact.md).
+- You can run Miauwatch with two Docker images instead of four containers, or build it as a single executable for your computer. The executable offers to install FFmpeg and the other programs it needs. See [Running Miauwatch with fewer containers](docs/setup/compact.md).
 - The server now runs on Bun 1.5.
 
 ## 2026-12-25 v0.6.0 3. Smarter Streaming and More Ways to Watch

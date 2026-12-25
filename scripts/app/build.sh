@@ -11,7 +11,7 @@ for manifest in backend/package.json frontend/package.json backend-e2e/package.j
   cp "$manifest" "$stage/runtime/$manifest"
 done
 cp scripts/app/{host,exit-with-parent}.mjs "$stage/runtime/scripts/app/"
-cp scripts/app/launcher.mjs "$stage/"
+cp scripts/app/{launcher,dependencies}.mjs "$stage/"
 cp -R dist/frontend "$stage/runtime/public"
 for package in anime-mapping contract service-contracts service-configuration source-metadata-extractor vpn-guard; do
   cp -R "packages/$package/dist" "$stage/runtime/packages/$package/"

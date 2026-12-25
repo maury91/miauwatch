@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 
 import { dlopen, FFIType } from 'bun:ffi';
 
+import { checkDependencies } from './dependencies.mjs';
 import archive from './runtime.tar.xz' with { type: 'file' };
 
 // The app's pid, in its workspace: the app outlives a launcher that is killed.
@@ -58,6 +59,10 @@ for (const name of readdirSync(tmpdir())) {
   }
 }
 
+const dataDir = resolve(process.env.DATA_DIR || join(homedir(), '.miauwatch'));
+// Before the signal handlers: Ctrl+C at its question, or in the package manager, just quits.
+if (!checkDependencies(dataDir)) process.exit(1);
+
 // Handled before anything is extracted, so that every way out reaches the cleanup below.
 let app;
 let stoppedBy;
@@ -98,7 +103,7 @@ try {
         ...process.env,
         BUN_BE_BUN: '1',
         ...(process.env.DOWNLOAD_PATH && { DOWNLOAD_PATH: resolve(process.env.DOWNLOAD_PATH) }),
-        DATA_DIR: resolve(process.env.DATA_DIR || join(homedir(), '.miauwatch')),
+        DATA_DIR: dataDir,
       },
       stdin: 'inherit',
       stdout: 'inherit',
