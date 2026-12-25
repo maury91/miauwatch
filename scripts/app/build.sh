@@ -10,7 +10,7 @@ for manifest in backend/package.json frontend/package.json backend-e2e/package.j
   mkdir -p "$stage/runtime/${manifest%/*}"
   cp "$manifest" "$stage/runtime/$manifest"
 done
-cp scripts/app/host.mjs "$stage/runtime/scripts/app/"
+cp scripts/app/{host,exit-with-parent}.mjs "$stage/runtime/scripts/app/"
 cp scripts/app/launcher.mjs "$stage/"
 cp -R dist/frontend "$stage/runtime/public"
 for package in anime-mapping contract service-contracts service-configuration source-metadata-extractor vpn-guard; do

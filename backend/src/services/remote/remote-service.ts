@@ -461,7 +461,7 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
         const ungated = definition?.kind === 'call' && definition.ungated;
         if (!ungated && !this.isReady()) return Promise.reject(notConfigured());
         return data()
-          .call(method, input, { timeoutMs: this.timeoutMs(), ...options })
+          .call(method, input, { ...options, timeoutMs: options?.timeoutMs ?? this.timeoutMs() })
           .catch(mapError);
       },
       stream: (method, input, options) => {

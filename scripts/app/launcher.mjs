@@ -32,19 +32,18 @@ const appPid = workspace => {
 // nohup starts a program with SIGHUP ignored, which a handler would undo. There is no JavaScript API
 // to read that; where the output goes does not tell, as it can be redirected without nohup.
 const ignoresHangup = () => {
-  try {
-    const { symbols } = dlopen(process.platform === 'darwin' ? 'libSystem.B.dylib' : 'libc.so.6', {
-      sigaction: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-    });
-    // Larger than any platform's `struct sigaction`, which starts with the handler.
-    const current = new BigUint64Array(32);
-    const SIG_IGN = 1n;
-    return (
-      symbols.sigaction(constants.signals.SIGHUP, null, current) === 0 && current[0] === SIG_IGN
-    );
-  } catch {
-    return !process.stdout.isTTY; // No such libc (musl): nohup redirects the output.
+  const { SIGHUP } = constants.signals;
+  if (process.platform === 'linux') {
+    const ignored = /^SigIgn:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'));
+    return ((BigInt(`0x${ignored[1]}`) >> BigInt(SIGHUP - 1)) & 1n) === 1n;
   }
+  const { symbols } = dlopen('libSystem.B.dylib', {
+    sigaction: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  });
+  // Larger than `struct sigaction`, which starts with the handler.
+  const current = new BigUint64Array(32);
+  const SIG_IGN = 1n;
+  return symbols.sigaction(SIGHUP, null, current) === 0 && current[0] === SIG_IGN;
 };
 
 // A launcher that was killed could not remove its workspace: its name holds the launcher's pid.
@@ -63,7 +62,12 @@ for (const name of readdirSync(tmpdir())) {
 let app;
 let stoppedBy;
 const signals = ['SIGINT', 'SIGTERM'];
-const nohup = ignoresHangup();
+let nohup = false; // Unless known: closing the terminal then stops the app, as it does by default.
+try {
+  nohup = ignoresHangup();
+} catch (error) {
+  console.warn('Could not tell whether nohup is in use:', error.message);
+}
 if (!nohup) signals.push('SIGHUP');
 for (const signal of signals)
   process.on(signal, () => {

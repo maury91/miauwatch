@@ -39,7 +39,14 @@ const queueDir = join(services, 'bunqueue');
 mkdirSync(queueDir, { recursive: true });
 // AOT executables omit Bun's CLI. Docker ships Bun separately for the broker.
 const queue = Bun.spawn(
-  [standalone ? process.execPath : '/usr/local/bin/bun', resolve('bunqueue.js')],
+  standalone
+    ? [
+        process.execPath,
+        '--preload',
+        resolve('scripts/app/exit-with-parent.mjs'),
+        resolve('bunqueue.js'),
+      ]
+    : ['/usr/local/bin/bun', resolve('bunqueue.js')],
   {
     env: {
       PATH: env.PATH,
@@ -50,6 +57,8 @@ const queue = Bun.spawn(
       HTTP_PORT: env.HTTP_PORT || '6790',
       AUTH_TOKENS: env.BUNQUEUE_TOKEN,
     },
+    // A killed app takes the broker with it. In Docker the container's end does that.
+    stdin: standalone ? 'pipe' : 'ignore',
     stdout: 'inherit',
     stderr: 'inherit',
     // In its own process group, Ctrl+C in a terminal does not reach it: the broker has to outlive
