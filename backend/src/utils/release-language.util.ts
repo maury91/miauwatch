@@ -32,6 +32,21 @@ const MARKET_LANGUAGES = new Set<Language>([
   Language.TURKISH,
   Language.GREEK,
   Language.HINDI,
+  Language.ICELANDIC,
+  Language.BULGARIAN,
+  Language.CROATIAN,
+  Language.SERBIAN,
+  Language.SLOVENIAN,
+  Language.BOSNIAN,
+  Language.MACEDONIAN,
+  Language.ALBANIAN,
+  Language.ESTONIAN,
+  Language.LATVIAN,
+  Language.CATALAN,
+  Language.GALICIAN,
+  Language.BASQUE,
+  Language.IRISH,
+  Language.MALTESE,
 ]);
 
 /**

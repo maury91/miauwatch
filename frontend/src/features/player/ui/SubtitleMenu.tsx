@@ -59,7 +59,7 @@ const isMediaLanguage = (value: string | null | undefined): value is string =>
 
 function readPreferences(key: string | null): Preferences {
   const browserLanguage =
-    typeof navigator === 'undefined' ? 'en' : navigator.language.split('-')[0];
+    typeof navigator === 'undefined' ? 'en' : mediaLanguage(navigator.language);
   const defaults = {
     language: isMediaLanguage(browserLanguage) ? browserLanguage : 'en',
   };

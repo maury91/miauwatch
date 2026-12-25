@@ -271,6 +271,14 @@ describe('AudioMenu', () => {
     expect(screen.getByRole('radiogroup', { name: 'Audio language' })).toBeInTheDocument();
   });
 
+  it('offers Dutch, the viewer’s language, when the title has none', () => {
+    const { onSearch } = renderMenu({ defaultLanguage: 'nl' });
+    fireEvent.click(screen.getByRole('button', { name: 'More languages' }));
+    const more = screen.getByRole('group', { name: 'More languages' });
+    fireEvent.click(within(more).getByRole('button', { name: 'Dutch' }));
+    expect(onSearch).toHaveBeenCalledWith('nl');
+  });
+
   it('searches a language without sources, which then works like a listed one', () => {
     const { onSearch, onPlaySource, rerender } = renderMenu();
     fireEvent.click(screen.getByRole('button', { name: 'More languages' }));

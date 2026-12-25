@@ -1,4 +1,4 @@
-import { mediaLanguage, primaryLanguage } from './media-languages';
+import { languageName, MEDIA_LANGUAGES, mediaLanguage, primaryLanguage } from './media-languages';
 
 describe('primaryLanguage', () => {
   it.each([
@@ -49,5 +49,15 @@ describe('mediaLanguage', () => {
     expect(mediaLanguage('fil')).toBe('fil');
     expect(mediaLanguage('chinese')).toBeUndefined();
     expect(mediaLanguage('not a language')).toBeUndefined();
+  });
+
+  it('reads both written forms of Norwegian as the one offered', () => {
+    for (const code of ['nb-NO', 'nn', 'nob', 'nor']) expect(mediaLanguage(code)).toBe('no');
+    expect(languageName('nb')).toBe('Norwegian');
+  });
+
+  it('names every offered language', () => {
+    for (const code of MEDIA_LANGUAGES)
+      expect(languageName(code)).not.toMatch(/^(language\.|.{2}$)/);
   });
 });

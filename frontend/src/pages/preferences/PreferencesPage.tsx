@@ -16,6 +16,7 @@ import {
   INTERFACE_LANGUAGES,
   languageName,
   MEDIA_LANGUAGES,
+  mediaLanguage,
   type MessageKey,
   ORIGINAL_LANGUAGE,
   resolveInterfaceLanguage,
@@ -419,7 +420,7 @@ function mediaLanguageItems(
   t: Translate,
   { original, anime }: { original: boolean; anime: boolean }
 ): SelectItems {
-  const device = navigator.language?.split('-')[0] ?? 'en';
+  const device = mediaLanguage(navigator.language) ?? 'en';
   return [
     {
       value: AUTOMATIC,

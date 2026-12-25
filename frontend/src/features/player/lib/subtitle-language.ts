@@ -1,6 +1,7 @@
 import { mediaSubtitleKey, readMediaSubtitles } from '@features/player/lib/media-subtitles';
 import { latestEpisodeProgress } from '@features/progress/lib/episode-rules';
 import type { MediaDto, ProgressEntry } from '@miauwatch/backend';
+import { mediaLanguage } from '@shared/i18n';
 
 /**
  * The subtitle language to prepare for a title: the one last chosen for it (for a show, for
@@ -19,6 +20,5 @@ export function subtitleLanguageForMedia(
         ? latestEpisodeProgress(entries, media.mediaId)?.playable
         : undefined;
   const saved = playable ? readMediaSubtitles(mediaSubtitleKey(userId, playable)) : null;
-  const browser = browserLanguage.split('-')[0] ?? 'en';
-  return saved?.language ?? (/^[a-z]{2,3}$/i.test(browser) ? browser : 'en');
+  return saved?.language ?? mediaLanguage(browserLanguage) ?? 'en';
 }

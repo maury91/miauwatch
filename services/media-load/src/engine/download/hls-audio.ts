@@ -242,6 +242,7 @@ const ISO_639_2: Record<string, string> = {
   uk: 'ukr',
   vi: 'vie',
   zh: 'zho',
+  bs: 'bos',
 };
 
 /** An HLS `LANGUAGE` (BCP 47: `it`, `fr-FR`, `es-419`) as a three-letter code; `und` if none. */

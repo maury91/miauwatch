@@ -7,6 +7,8 @@ it('reads language tags as the codes preferences use', () => {
   expect(languageCode('en-US')).toBe('en');
   expect(languageCode('pt_BR')).toBe('pt');
   expect(languageCode('DUT')).toBe('nl');
+  expect(languageCode('nb-NO')).toBe('no');
+  expect(languageCode('hrv')).toBe('hr');
   // No two-letter form: kept as it is
   expect(languageCode('fil')).toBe('fil');
   expect(languageCode('constructor')).toBeUndefined();
