@@ -48,4 +48,14 @@ export const subtitles: Translation<typeof english> = {
   'subtitles.track': 'Takelis {number}',
   'subtitles.searchOnline': 'Ieškoti internete',
   'subtitles.noneOnline': 'Internete daugiau subtitrų šia kalba nerasta.',
+  'subtitles.aiTranslation': 'DI vertimas',
+  'subtitles.fromEnglish': 'Iš anglų kalbos',
+  'subtitles.translating': 'Verčiama…',
+  'subtitles.translationFailed': 'Nepavyko išversti šios dalies.',
+  'subtitles.translationStopped': 'Ši dalis dar neišversta. Tęskite vertimą subtitrų meniu.',
+  'subtitles.continueTranslation': 'Tęsti vertimą',
+  'subtitles.translationBudget': 'Pasiektas DI vertimo mėnesio išlaidų limitas.',
+  'subtitles.translationAccount':
+    'DI vertimas neprieinamas: reikia patikrinti serverio „OpenRouter“ paskyrą.',
+  'subtitles.translationUnavailable': 'DI vertimas laikinai nepasiekiamas.',
 };

@@ -1,3 +1,5 @@
+import type { CastMember } from '@miauwatch/service-contracts';
+
 import { logger } from '../../logger';
 import type { ApiCache } from '../../utils/api-cache';
 import { RateLimiter } from '../../utils/rate-limiter';
@@ -9,6 +11,15 @@ import { ProviderError } from '../provider';
 interface TmdbGenre {
   id: number;
   name: string;
+}
+interface TmdbCastMember {
+  character?: string | null;
+  gender?: number | null;
+}
+interface TmdbCredits {
+  cast?: TmdbCastMember[];
+  /** Episodes only. */
+  guest_stars?: TmdbCastMember[];
 }
 interface TmdbImages {
   secure_base_url: string;
@@ -262,6 +273,35 @@ export class TmdbClient {
         still_path: stills[index] || null,
       })),
     };
+  }
+
+  /** A movie's characters, without TMDB's `(voice)` and `(uncredited)` notes. */
+  getMovieCast(mediaId: number): Promise<CastMember[]> {
+    return this.getCast(`movie-credits:${mediaId}`, `/movie/${mediaId}/credits?language=en-US`);
+  }
+
+  /** An episode's characters: the season's regulars, then its guests. */
+  getEpisodeCast(
+    tvMediaId: number,
+    seasonNumber: number,
+    episodeNumber: number
+  ): Promise<CastMember[]> {
+    return this.getCast(
+      `episode-credits:${tvMediaId}:${seasonNumber}:${episodeNumber}`,
+      `/tv/${tvMediaId}/season/${seasonNumber}/episode/${episodeNumber}/credits?language=en-US`
+    );
+  }
+
+  private async getCast(key: string, path: string): Promise<CastMember[]> {
+    const data = await this.cached<TmdbCredits>(key, dayMs, path);
+    return [...(data.cast ?? []), ...(data.guest_stars ?? [])].flatMap(member => {
+      const character = (member.character ?? '')
+        .replace(/\s*\((?:voice|uncredited)\)/gi, '')
+        .trim();
+      if (!character) return [];
+      const gender = ({ 1: 'female', 2: 'male', 3: 'nonbinary' } as const)[member.gender ?? 0];
+      return [{ character, gender: gender ?? 'unknown' }];
+    });
   }
 
   /** Movie details projected to the persistable shape (port of getMovieDetails v2). */

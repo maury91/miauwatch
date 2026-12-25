@@ -5,6 +5,7 @@ import {
   type BatchResponse,
   type CardImageFormat,
   type CardImageSize,
+  type CastMember,
   catalog,
   type EpisodeLayout,
   type ExternalMediaLookup,
@@ -43,6 +44,20 @@ export class CatalogClientService extends RemoteService<typeof catalog> {
 
   getMovie(mediaId: number, language: string): Promise<MovieDetail | null> {
     return this.recording(language, orNull(this.client.getMovie({ mediaId, language })));
+  }
+
+  /** The movie's characters. Rejects with `unsupported` on a catalog older than contract 2.3. */
+  getMovieCast(mediaId: number): Promise<CastMember[] | null> {
+    return orNull(this.client.getMovieCast({ mediaId }));
+  }
+
+  /** An episode's characters, by TMDB's season and episode. Rejects like `getMovieCast`. */
+  getEpisodeCast(
+    tvMediaId: number,
+    seasonNumber: number,
+    episodeNumber: number
+  ): Promise<CastMember[] | null> {
+    return orNull(this.client.getEpisodeCast({ tvMediaId, seasonNumber, episodeNumber }));
   }
 
   getTVShow(mediaId: number, language: string): Promise<TVShowDetail | null> {

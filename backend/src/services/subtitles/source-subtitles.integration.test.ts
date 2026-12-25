@@ -97,7 +97,12 @@ integration('torrent and embedded subtitle delivery', () => {
         });
       },
     };
-    return { source, service: new SourceSubtitlesService(download as never) };
+    const getTimeCoverage = jest.fn();
+    return {
+      source,
+      getTimeCoverage,
+      service: new SourceSubtitlesService({ ...download, getTimeCoverage } as never),
+    };
   };
 
   it('discovers embedded ASS plus a matching torrent ASS and converts both to sanitized WebVTT', async () => {
@@ -136,6 +141,36 @@ integration('torrent and embedded subtitle delivery', () => {
       service.close();
     }
   }, 30_000);
+
+  it('reads a stretch for translation only where the video is downloaded', async () => {
+    const { source, service, getTimeCoverage } = setupTest();
+    const coverage = (covered: boolean) => ({ covered, durationSeconds: 300 });
+    try {
+      const track = (await service.discover(source))[0];
+      const read = (start: number, atPlayhead = false) =>
+        service.getStoredWindow(source, track, start, atPlayhead);
+      getTimeCoverage.mockResolvedValue(coverage(false));
+      expect(await read(240)).toBeNull();
+      getTimeCoverage.mockResolvedValue(coverage(true));
+      const body = await read(240);
+      expect(body).toContain('Distant cue');
+      expect(body).not.toContain('After seek');
+      expect(getTimeCoverage).toHaveBeenLastCalledWith(9, 'Movie.mkv', { seconds: 230 }, 130);
+      expect((await read(120))?.trim()).toBe('WEBVTT');
+      expect((await read(360))?.trim()).toBe('WEBVTT');
+      // At the playhead it reads at once, and believes the result once the video is all there
+      getTimeCoverage.mockResolvedValue(coverage(false));
+      expect(await read(0, true)).toBeNull();
+      getTimeCoverage.mockResolvedValueOnce(coverage(false)).mockResolvedValue(coverage(true));
+      expect(await read(0, true)).toContain('First cue');
+      // An older media-load, or a file without an index, can't say
+      getTimeCoverage.mockRejectedValue(new Error('unsupported'));
+      expect(await read(0, true)).toContain('First cue');
+      expect(await read(0)).toBeNull();
+    } finally {
+      service.close();
+    }
+  }, 60_000);
 
   it('keeps the original clock after seeking and bounds extraction to the nearby window', async () => {
     const { source, service } = setupTest();

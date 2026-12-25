@@ -47,4 +47,15 @@ export const subtitles = {
   'subtitles.track': 'Track {number}',
   'subtitles.searchOnline': 'Search online',
   'subtitles.noneOnline': 'No more subtitles found online for this language.',
+  'subtitles.aiTranslation': 'AI translation',
+  'subtitles.fromEnglish': 'From English',
+  'subtitles.translating': 'Translating…',
+  'subtitles.translationFailed': "Couldn't translate this part.",
+  'subtitles.translationStopped':
+    "This part isn't translated yet. Continue the translation from the subtitles menu.",
+  'subtitles.continueTranslation': 'Continue translating',
+  'subtitles.translationBudget': "AI translation has reached this month's spending limit.",
+  'subtitles.translationAccount':
+    "AI translation isn't available: its OpenRouter account needs attention.",
+  'subtitles.translationUnavailable': 'AI translation is temporarily unavailable.',
 } satisfies MessageSection;

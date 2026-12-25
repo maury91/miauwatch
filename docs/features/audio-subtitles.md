@@ -34,6 +34,16 @@ Plain captions use white outlined text without a black box, near the bottom of t
 
 For movies, Miauwatch can search OpenSubtitles for additional subtitles when the administrator configures an API key. The movie needs an IMDb identifier for this search. OpenSubtitles search for TV episodes is not implemented; episodes can still use the local subtitle options described above.
 
+## AI translation
+
+When the administrator sets an OpenRouter key, movies and TV episodes with complete English subtitles also offer an **AI translation** track in Italian and Lithuanian. Miauwatch translates the part you are watching and a few minutes ahead, and keeps finished parts for later. The first lines take a few seconds to appear.
+
+The English text can be a subtitle file that came with the video, a text track inside the video or, for movies, a track from OpenSubtitles. Tracks with only signs, songs or foreign lines are not used, and neither are tracks stored as pictures. A track inside the video is translated ahead only as far as the video has downloaded.
+
+Nothing is translated until someone chooses the track, because each new part costs the administrator a little money. A remembered AI track shows the parts already translated; choose Continue translating for the rest. Translations can contain mistakes, such as the wrong gender for a speaker.
+
+The subtitle text and the title, synopsis and character names are sent to OpenRouter and the model provider it uses.
+
 ## Subtitle preferences and timing
 
 The player lets you choose a subtitle language and adjust its timing if the words appear too early or too late. It also supports a hearing-impaired preference, for subtitles that include information such as sound effects when available.
@@ -44,13 +54,14 @@ Subtitle choices and timing are remembered for the account and title. Moving to 
 
 [ToDo.md](../../ToDo.md) calls for an account-facing place to choose default audio and subtitle languages, and whether subtitles should turn on automatically. The existing player selections and remembered title preferences do not yet provide that complete settings page.
 
-Automatic subtitle translation and language-learning subtitles are also planned. They are not part of the current subtitle player; see the future language features in the [feature overview](../features.md).
+Language-learning subtitles are also planned. They are not part of the current subtitle player; see the future language features in the [feature overview](../features.md).
 
 ## Implementation references
 
 - [Audio inspection and conversion](../../backend/src/services/playback/audio-playback.service.ts)
 - [Local subtitle discovery](../../backend/src/services/subtitles/source-subtitles.service.ts)
 - [OpenSubtitles integration](../../backend/src/services/subtitles/subtitles.service.ts)
+- [AI translation](../../backend/src/services/subtitles/ai-subtitles.service.ts)
 - [Styled browser subtitle rendering](../../frontend/src/features/player/lib/ass-subtitles.ts)
 - [Shared plain captions](../../frontend/src/features/player/ui/SubtitleCaption.tsx)
 - [Subtitle controls](../../frontend/src/features/player/ui/SubtitleMenu.tsx)

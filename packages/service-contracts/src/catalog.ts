@@ -210,10 +210,16 @@ export interface CatalogStatusDetails {
   lastShowSync: string | null;
 }
 
+/** A credited character of a movie or an episode. `gender` is the actor's: only a hint for an animated role. */
+export interface CastMember {
+  character: string;
+  gender: 'female' | 'male' | 'nonbinary' | 'unknown';
+}
+
 /** Most media refs a batch method accepts. */
 export const MAX_BATCH_ITEMS = 50;
 
-export const catalog = contract('catalog', '2.2', {
+export const catalog = contract('catalog', '2.3', {
   getMovie: call<{ mediaId: number; language: string }, MovieDetail, 'not_found'>({ dedupe: true }),
   getShow: call<{ mediaId: number; language: string }, TVShowDetail, 'not_found'>({ dedupe: true }),
   getSeason: call<
@@ -226,6 +232,14 @@ export const catalog = contract('catalog', '2.2', {
     dedupe: true,
     since: 1,
   }),
+  /** A movie's characters, in billing order (English names). */
+  getMovieCast: call<{ mediaId: number }, CastMember[], 'not_found'>({ dedupe: true, since: 3 }),
+  /** An episode's characters, guests last (English names). Season and episode are TMDB's. */
+  getEpisodeCast: call<
+    { tvMediaId: number; seasonNumber: number; episodeNumber: number },
+    CastMember[],
+    'not_found'
+  >({ dedupe: true, since: 3 }),
   search: call<{ query: string; page: number; language: string }, SearchResponse>({ dedupe: true }),
   /** Popular titles of a genre; `mediaType` keeps one kind (a catalog genre only, not a shortcut). */
   discover: call<

@@ -14,6 +14,7 @@ export const config = {
   'config.summary.JWT': 'API sessions and access token settings.',
   'config.summary.QUEUE': 'Connection to the background job queue.',
   'config.summary.SERVER': 'HTTP server and runtime settings.',
+  'config.summary.AI_SUBTITLES': 'AI translation of English subtitles through OpenRouter.',
   'config.summary.fallback': 'Optional service settings.',
   'config.needsSetup': 'Needs setup',
   'config.ready': 'Ready',

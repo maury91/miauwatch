@@ -1,3 +1,5 @@
+import type { CastMember } from '@miauwatch/service-contracts';
+
 import { logger } from '../../logger';
 import type { ApiCache } from '../../utils/api-cache';
 import type {
@@ -50,6 +52,27 @@ export class TmdbProvider implements CatalogProvider {
   async getMovie(mediaId: number): Promise<ProviderMovie | null> {
     try {
       return await this.client.getMovieDetails(mediaId);
+    } catch (error) {
+      if (error instanceof ProviderError && error.isNotFound) return null;
+      throw error;
+    }
+  }
+
+  getMovieCast(mediaId: number): Promise<CastMember[] | null> {
+    return this.castOrNull(this.client.getMovieCast(mediaId));
+  }
+
+  getEpisodeCast(
+    tvMediaId: number,
+    seasonNumber: number,
+    episodeNumber: number
+  ): Promise<CastMember[] | null> {
+    return this.castOrNull(this.client.getEpisodeCast(tvMediaId, seasonNumber, episodeNumber));
+  }
+
+  private async castOrNull(cast: Promise<CastMember[]>): Promise<CastMember[] | null> {
+    try {
+      return await cast;
     } catch (error) {
       if (error instanceof ProviderError && error.isNotFound) return null;
       throw error;

@@ -112,7 +112,7 @@ See [Downloads, storage, and privacy](docs/features/storage-privacy.md#planned-e
 
 ## Auto-translation
 
-- [ ] Add support for translating subtitles with the use of LLMs
+- [x] Add support for translating subtitles with the use of LLMs
 
 ## Language learning
 

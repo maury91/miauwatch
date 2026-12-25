@@ -99,7 +99,7 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - **Planned:** translate the interface, including Italian and Lithuanian.
 - **Planned:** choose an interface language and account-level default audio and subtitle languages.
 - **Planned:** choose whether subtitles should start enabled.
-- **Planned:** translate subtitles using language models.
+- Translate English subtitles of movies and TV episodes into Italian or Lithuanian with a language model, when the administrator sets it up.
 - **Planned:** use partially translated subtitles to help learn a language.
 
 The backlog also includes more consistent form controls and additional end-to-end tests. These improve usability and reliability rather than adding a separate viewing feature. See [ToDo.md](../ToDo.md) for the working task list.

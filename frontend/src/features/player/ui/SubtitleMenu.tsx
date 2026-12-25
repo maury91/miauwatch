@@ -35,6 +35,7 @@ const NAV = {
   search: 'subtitle-search',
   tracks: 'subtitle-tracks',
   timing: 'subtitle-timing',
+  translate: 'subtitle-translate',
 } as const;
 
 const OFF_ROW = `${NAV.language}:off`;
@@ -125,6 +126,8 @@ function subtitlesProviderText(provider: SubtitleCandidateDto['provider']): stri
       return translate('subtitles.embedded');
     case 'torrent':
       return translate('subtitles.files');
+    case 'ai':
+      return translate('subtitles.fromEnglish');
     case 'http-source':
       return translate('subtitles.source');
     default:
@@ -138,7 +141,9 @@ function trackOption(candidate: SubtitleCandidateDto, index: number): RadioOptio
   return {
     value: candidate.id,
     label: [
-      translate('subtitles.track', { number: index + 1 }),
+      candidate.provider === 'ai'
+        ? translate('subtitles.aiTranslation')
+        : translate('subtitles.track', { number: index + 1 }),
       candidate.hearingImpaired ? translate('subtitles.sdh') : null,
     ]
       .filter(Boolean)
@@ -172,6 +177,7 @@ export function SubtitleMenu({
   loading,
   searchingLanguage = null,
   message,
+  onContinueTranslation,
   selectedId,
   offset,
   onSearch,
@@ -201,6 +207,8 @@ export function SubtitleMenu({
   /** The language `onSearch` is looking up, while it does. */
   searchingLanguage?: string | null;
   message: string;
+  /** Goes on translating the AI track that shows; absent when there is nothing to continue. */
+  onContinueTranslation?: () => void;
   selectedId: string | null;
   offset: number;
   /**
@@ -293,18 +301,23 @@ export function SubtitleMenu({
     if (!open) returnTo.current = [];
   }, [open]);
 
-  /** Shows the language: its last used track, else its first plain one (not SDH), else its first. */
-  const chooseLanguage = (language: string) => {
+  /**
+   * Shows the language: its last used track, else its first plain one (not SDH), else its first. An
+   * AI track costs money to make, so a language with nothing else opens its tracks to choose it.
+   */
+  const chooseLanguage = (language: string, rowId: string) => {
     const tracks = byLanguage.get(language);
     if (!tracks?.length) return;
     if (isMediaLanguage(language)) updatePreferences({ language });
     if (showing === language) return;
     const last = lastTrack.current.get(language);
+    const authored = tracks.filter(candidate => candidate.provider !== 'ai');
     const track =
       tracks.find(candidate => candidate.id === last) ??
-      tracks.find(candidate => !candidate.hearingImpaired) ??
-      tracks[0];
-    onSelect(track.id);
+      authored.find(candidate => !candidate.hearingImpaired) ??
+      authored[0];
+    if (track) onSelect(track.id);
+    else push({ kind: 'language', language }, rowId);
   };
   const search = (language: string) => {
     if (searchingLanguage === language) return;
@@ -335,7 +348,7 @@ export function SubtitleMenu({
       label={languageName(language)}
       {...countText(language)}
       checked={showing === language}
-      onActivate={() => chooseLanguage(language)}
+      onActivate={() => chooseLanguage(language, rowId)}
       onOpen={() => push({ kind: 'language', language }, rowId, 'open')}
       openLabel={t('subtitles.languageTracks', { language: languageName(language) })}
     />
@@ -413,7 +426,9 @@ export function SubtitleMenu({
     const tracks = byLanguage.get(language) ?? [];
     const searching = searchingLanguage === language;
     const nothingOnline =
-      searched.has(language) && !searching && !tracks.some(candidate => !isLocal(candidate));
+      searched.has(language) &&
+      !searching &&
+      !tracks.some(candidate => !isLocal(candidate) && candidate.provider !== 'ai');
     return (
       <>
         {tracks.length > 0 && (
@@ -565,6 +580,11 @@ export function SubtitleMenu({
               <Text role="status" aria-live="polite">
                 {message}
               </Text>
+              {onContinueTranslation && (
+                <Button navId={NAV.translate} onClick={onContinueTranslation}>
+                  {t('subtitles.continueTranslation')}
+                </Button>
+              )}
             </div>
           )}
         </ScrollArea>

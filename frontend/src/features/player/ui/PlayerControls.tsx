@@ -243,6 +243,7 @@ export function PlayerControls({
   subtitleLoading,
   subtitleSearchingLanguage,
   subtitleMessage,
+  onContinueTranslation,
   selectedSubtitleId,
   subtitleOffset,
   onSearchSubtitles,
@@ -287,6 +288,8 @@ export function PlayerControls({
   /** The language `onSearchSubtitles` is looking up, while it does. */
   subtitleSearchingLanguage?: string | null;
   subtitleMessage: string;
+  /** Goes on translating the AI track that shows; absent when there is nothing to continue. */
+  onContinueTranslation?: () => void;
   selectedSubtitleId: string | null;
   subtitleOffset: number;
   /** Looks a language's subtitle tracks up online, adding them; what shows stays. */
@@ -919,6 +922,7 @@ export function PlayerControls({
                 loading={subtitleLoading}
                 searchingLanguage={subtitleSearchingLanguage}
                 message={subtitleMessage}
+                onContinueTranslation={onContinueTranslation}
                 selectedId={selectedSubtitleId}
                 offset={subtitleOffset}
                 onSearch={onSearchSubtitles}

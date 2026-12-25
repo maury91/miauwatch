@@ -60,6 +60,7 @@ vi.mock('@features/player/api/playback.api', async () => {
       return [trigger, { ...result, reset }] as const;
     },
     useSearchSubtitlesMutation: () => [searchSubtitles],
+    useTranslateSubtitlesMutation: () => [vi.fn()],
   };
 });
 vi.mock('@features/notifications/api/notifications.api', async () => {

@@ -21,6 +21,52 @@ describe('TmdbClient', () => {
     jest.useRealTimers();
   });
 
+  it("lists a movie's characters without TMDB's notes, gender included", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      urls.push(String(input));
+      return Response.json({
+        cast: [
+          { character: 'Ray (voice)', gender: 2 },
+          { character: 'Venus (voice) (uncredited)', gender: 1 },
+          { character: 'Robot', gender: 0 },
+          { character: '', gender: 1 },
+        ],
+      });
+    }) as typeof fetch;
+    const client = new TmdbClient(makeCache([]), {
+      apiUrl: 'https://tmdb.example/3',
+      accessToken: 'token',
+    });
+
+    expect(await client.getMovieCast(7)).toEqual([
+      { character: 'Ray', gender: 'male' },
+      { character: 'Venus', gender: 'female' },
+      { character: 'Robot', gender: 'unknown' },
+    ]);
+    expect(urls[0]).toContain('/movie/7/credits');
+  });
+
+  it("lists an episode's regulars, then its guests", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      urls.push(String(input));
+      return Response.json({
+        cast: [{ character: 'Ann', gender: 1 }],
+        guest_stars: [{ character: 'Patient (uncredited)', gender: 2 }],
+      });
+    }) as typeof fetch;
+    const client = new TmdbClient(makeCache([]), {
+      apiUrl: 'https://tmdb.example/3',
+      accessToken: 'token',
+    });
+    expect(await client.getEpisodeCast(5, 1, 15)).toEqual([
+      { character: 'Ann', gender: 'female' },
+      { character: 'Patient', gender: 'male' },
+    ]);
+    expect(urls[0]).toContain('/tv/5/season/1/episode/15/credits');
+  });
+
   it('rejects a timed-out request as a provider error', async () => {
     jest.useFakeTimers();
     let requestStarted: (() => void) | undefined;

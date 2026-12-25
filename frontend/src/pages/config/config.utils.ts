@@ -118,10 +118,12 @@ export const formatServiceName = (name: string) =>
       ? 'Media catalog'
       : name === 'CATALOG_RUNTIME'
         ? 'Catalog runtime'
-        : name === name.toUpperCase() && name.length > 4
-          ? name
-              .toLowerCase()
-              .split('_')
-              .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-              .join(' ')
-          : name;
+        : name === 'AI_SUBTITLES'
+          ? 'AI subtitles'
+          : name === name.toUpperCase() && name.length > 4
+            ? name
+                .toLowerCase()
+                .split('_')
+                .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+                .join(' ')
+            : name;

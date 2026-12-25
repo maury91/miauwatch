@@ -26,6 +26,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ### Playback
 
+- AI subtitles: films and TV episodes with English subtitles, including those inside the video file, can be translated into Italian or Lithuanian while you watch. The Subtitles menu offers an **AI translation** track, clearly marked, and nothing is translated until you choose it. Finished parts are kept for everyone on the server. Administrators turn it on under **AI subtitles** in the server settings with an OpenRouter key, and choose the translation model and a monthly spending limit ($5 by default).
 - HLS streams that offer subtitles as separate tracks now bring them along: the server saves each one (up to 10) next to the video, and they show in the Subtitles menu like a release's own subtitle files. A subtitle the addon also lists directly appears once.
 - TV versions of a video now carry its separate subtitle files too (such as those an HLS stream brings), so they stay with the TV version.
 - The Audio menu lists each source's seeders (green) and leechers (red), or Direct for a source streamed from a direct link, which has no peers, plays first a language's sources that can play on your device, and marks those that can't. Turn on Live source details in Preferences to see, while a video plays, the source's seeders and leechers and its download and upload speeds on a small line above the seek bar (off by default).

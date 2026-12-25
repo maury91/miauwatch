@@ -145,6 +145,14 @@ class FakeProvider implements CatalogProvider {
     return { page: 1, totalPages: 0, totalResults: 0, results: [] };
   }
 
+  async getMovieCast() {
+    return [];
+  }
+
+  async getEpisodeCast() {
+    return [];
+  }
+
   async getGenres(language: string): Promise<ProviderGenre[]> {
     this.genreCalls++;
     return [{ id: 28, name: language === 'it' ? 'Azione' : 'Action' }];

@@ -713,6 +713,13 @@ function PlayerScreen({
                 data-testid="subtitle-caption"
               />
             )}
+            {subtitles.translationNotice && !subtitles.nativeCaption && (
+              <SubtitleCaption
+                text={subtitles.translationNotice}
+                raise={subtitles.controlsInset}
+                data-testid="subtitle-translation-notice"
+              />
+            )}
             <PlayerControls
               // The controls listen to one media element; a switch to converted audio replaces it
               key={playsInAvplay ? 'avplay' : 'video'}
@@ -802,6 +809,7 @@ function PlayerScreen({
               subtitleLoading={subtitles.loading}
               subtitleSearchingLanguage={subtitles.browsingLanguage}
               subtitleMessage={subtitles.message}
+              onContinueTranslation={subtitles.continueTranslation}
               selectedSubtitleId={subtitles.selectedId}
               subtitleOffset={subtitles.offset}
               onSearchSubtitles={subtitles.browse}

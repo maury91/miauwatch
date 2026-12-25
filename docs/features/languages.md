@@ -2,7 +2,7 @@
 
 [Back to all features](../features.md)
 
-This group describes **planned work** from [ToDo.md](../../ToDo.md). The interface translation and subtitle-translation features below are not currently available.
+This group describes **planned work** from [ToDo.md](../../ToDo.md). Automatic subtitle translation is available for some movies; the sections below say what is still planned.
 
 ## Interface translations — planned
 
@@ -14,9 +14,9 @@ A language settings screen would let each user choose an interface language and 
 
 Some language behavior already exists: playback can match audio to browser language preferences, the player lets you select tracks, and subtitle preferences can be remembered for an account and title. The planned work adds explicit, central settings. See [Audio, subtitles, and video compatibility](audio-subtitles.md) for what works today.
 
-## Automatic subtitle translation — planned
+## Automatic subtitle translation
 
-The backlog proposes using a language model to translate subtitle text. For example, it could make subtitles understandable when a source does not include the viewer's language. There is no implemented translation service or selection screen to use today; provider choice, cost, and quality are not specified in the task list.
+Miauwatch can translate English subtitles of movies and TV episodes into Italian or Lithuanian while you watch, when the administrator sets an OpenRouter key. See [AI translation](audio-subtitles.md#ai-translation). Other languages are not supported yet.
 
 ## Subtitles for language learning — planned
 

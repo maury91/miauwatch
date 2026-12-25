@@ -35,6 +35,23 @@ const STYLED_CODECS = new Set(['ass', 'ssa']);
 const EXTENSIONS = new Set(['.srt', '.vtt', '.ass', '.ssa']);
 const STYLED_EXTENSIONS = new Set(['.ass', '.ssa']);
 
+/** Embedded tracks are read this much at a time, starting a little early for cues already up. */
+const WINDOW_SECONDS = 120;
+const WINDOW_LEAD_SECONDS = 10;
+
+/** FFmpeg's options to write a track as WebVTT. */
+const webVttArgs = (track: SourceSubtitle): string[] => [
+  '-map',
+  track.provider === 'embedded' ? `0:${track.streamIndex}` : '0:s:0',
+  '-vn',
+  '-an',
+  '-c:s',
+  'webvtt',
+  '-f',
+  'webvtt',
+  'pipe:1',
+];
+
 export interface SourceSubtitle {
   fileId: string;
   provider: 'embedded' | 'torrent';
@@ -152,6 +169,8 @@ interface RunOptions {
   sidecar?: boolean;
   startSeconds?: number;
   speculative?: boolean;
+  /** Not for a viewer's own subtitles: runs beside them, never in their place. */
+  background?: boolean;
   signal?: AbortSignal;
   /** Options placed before the input. */
   inputArgs?: string[];
@@ -176,6 +195,7 @@ export class SourceSubtitlesService {
   >();
   private readonly processes = new Set<ChildProcess>();
   private active = 0;
+  private activeInBackground = 0;
   private closed = false;
 
   constructor(private readonly downloads: MediaLoadClientService) {}
@@ -245,7 +265,7 @@ export class SourceSubtitlesService {
         [
           // Attachments are listed too, without their data: they are the release's fonts.
           '-show_entries',
-          'stream=index,codec_type,codec_name,extradata_size:stream_tags=language,title,filename,mimetype:stream_disposition=hearing_impaired',
+          'stream=index,codec_type,codec_name,extradata_size:stream_tags=language,title,filename,mimetype:stream_disposition=hearing_impaired,forced',
           '-of',
           'json',
         ],
@@ -268,7 +288,7 @@ export class SourceSubtitlesService {
         codec_name: string;
         extradata_size?: number;
         tags?: { language?: string; title?: string; filename?: string; mimetype?: string };
-        disposition?: { hearing_impaired?: number };
+        disposition?: { hearing_impaired?: number; forced?: number };
       }>;
     };
     lowerCaseTags(probe);
@@ -307,30 +327,63 @@ export class SourceSubtitlesService {
         release:
           stream.tags?.title || `Embedded ${stream.codec_name.toUpperCase()} track ${stream.index}`,
         hearingImpaired: stream.disposition?.hearing_impaired === 1,
+        ...(stream.disposition?.forced === 1 ? { forced: true } : {}),
       }));
   }
 
   /** Extract a track discovered for the target video; sidecars are revalidated against it. */
   async getTrack(target: PlaybackTarget, track: SourceSubtitle, startSeconds = 0): Promise<string> {
     const sidecar = await this.checkTrack(target, track);
-    const args = [
-      '-map',
-      track.provider === 'embedded' ? `0:${track.streamIndex}` : '0:s:0',
-      '-vn',
-      '-an',
-      '-c:s',
-      'webvtt',
-      '-f',
-      'webvtt',
-      'pipe:1',
-    ];
-    const body = await this.run(sidecar ? withFile(target, track.path!) : target, 'ffmpeg', args, {
-      sidecar,
-      startSeconds,
-    });
+    const body = await this.run(
+      sidecar ? withFile(target, track.path!) : target,
+      'ffmpeg',
+      webVttArgs(track),
+      { sidecar, startSeconds }
+    );
     return track.provider === 'embedded'
-      ? webVttWindow(body, startSeconds, startSeconds + 120)
+      ? webVttWindow(body, startSeconds, startSeconds + WINDOW_SECONDS)
       : toWebVtt(body);
+  }
+
+  /**
+   * An embedded track's text around `startSeconds` for translation, or null when it can't be read
+   * whole yet. Only `atPlayhead` waits for the video to download there (the viewer is waiting for
+   * it too); any other stretch is read once it is stored, so it never pulls the download ahead.
+   */
+  async getStoredWindow(
+    target: PlaybackTarget,
+    track: SourceSubtitle,
+    startSeconds: number,
+    atPlayhead: boolean
+  ): Promise<string | null> {
+    await this.checkTrack(target, track);
+    const from = Math.max(0, startSeconds - WINDOW_LEAD_SECONDS);
+    // Null from a media-load that can't say
+    const coverage = () =>
+      this.downloads
+        .getTimeCoverage(
+          target.source.id,
+          target.filePath,
+          { seconds: from },
+          startSeconds + WINDOW_SECONDS - from
+        )
+        .catch(() => null);
+    const before = await coverage();
+    // Past the end of the video there is nothing to wait for
+    if (before?.durationSeconds != null && startSeconds >= before.durationSeconds)
+      return 'WEBVTT\n\n';
+    if (!atPlayhead && !before?.covered) return null;
+    const body = await this.run(target, 'ffmpeg', webVttArgs(track), {
+      startSeconds,
+      speculative: !atPlayhead,
+      background: true,
+    });
+    if (!before?.covered) {
+      // A read cut short ends like a whole one: what it gave counts only if the video is all here
+      const after = await coverage();
+      if (after?.durationSeconds != null && !after.covered) return null;
+    }
+    return webVttWindow(body, startSeconds, startSeconds + WINDOW_SECONDS);
   }
 
   /**
@@ -361,7 +414,7 @@ export class SourceSubtitlesService {
       { sidecar, startSeconds, maxBytes: MAX_ASS_BYTES }
     );
     return track.provider === 'embedded'
-      ? assWindow(body, startSeconds, startSeconds + 120)
+      ? assWindow(body, startSeconds, startSeconds + WINDOW_SECONDS)
       : toAss(body);
   }
 
@@ -532,6 +585,7 @@ export class SourceSubtitlesService {
       sidecar = false,
       startSeconds = 0,
       speculative = false,
+      background = false,
       signal,
       inputArgs = [],
       maxBytes = MAX_BYTES,
@@ -539,13 +593,16 @@ export class SourceSubtitlesService {
     }: RunOptions = {}
   ): Promise<Buffer | string> {
     signal?.throwIfAborted();
-    if (this.closed || this.active >= 2) throw new Error('Subtitle preparation is busy');
-    this.active++;
+    if (this.closed || (background ? this.activeInBackground : this.active) >= 2)
+      throw new Error('Subtitle preparation is busy');
+    if (background) this.activeInBackground++;
+    else this.active++;
     let active = true;
     const release = () => {
       if (active) {
         active = false;
-        this.active--;
+        if (background) this.activeInBackground--;
+        else this.active--;
       }
     };
     const cancel = () => {
@@ -578,11 +635,13 @@ export class SourceSubtitlesService {
           ? [
               '-nostdin',
               ...common,
-              ...(sidecar ? [] : ['-ss', String(Math.max(0, startSeconds - 10)), '-copyts']),
+              ...(sidecar
+                ? []
+                : ['-ss', String(Math.max(0, startSeconds - WINDOW_LEAD_SECONDS)), '-copyts']),
               ...inputArgs,
               '-i',
               opened.url,
-              ...(sidecar ? [] : ['-to', String(startSeconds + 120)]),
+              ...(sidecar ? [] : ['-to', String(startSeconds + WINDOW_SECONDS)]),
               ...args,
             ]
           : [...common, '-probesize', String(PROBE_SIZE_BYTES), ...args, opened.url],
