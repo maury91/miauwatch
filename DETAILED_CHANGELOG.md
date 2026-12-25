@@ -15,7 +15,15 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
 - Hosted services answer no `resourceUsage` of their own: the backend's figures already include them.
 - CI runs the Docker E2E lanes on both the split and the compact images (`E2E_COMPACT`), with separate layer caches and artifacts.
 
-## 2026-12-25 v0.6.0 3. Smarter Streaming and More Ways to Watch
+### Playback
+
+- A source switch in a browser keeps its position. The position saved on leaving a source updated `resume` while its `<video>` still played, and `usePlaybackProgress` resumed that element, using up `resumeApplied`, so the new stream opened at 0. Progress that changes now resumes an element only once the requested stream's `loadedmetadata` has fired.
+
+### Audio and subtitles
+
+- AI subtitles: `TARGET_LANGUAGES` grows from Italian and Lithuanian to the 35 European languages of `MEDIA_LANGUAGES` besides English. The prompt names the variety or script where there is a choice: Bokmål, European Spanish and Portuguese, and Latin script for Serbian and Bosnian. `restoreTurns` also splits turns after a Greek question mark (`;`) and a closing `“`. `PROMPT_VERSION` stays 1, so stored Italian and Lithuanian translations are kept; who speaks is stored per English track and shared by every language.
+
+## 2026-12-25 v0.6.0 Smarter Streaming and More Ways to Watch
 
 ### Diagnostics
 

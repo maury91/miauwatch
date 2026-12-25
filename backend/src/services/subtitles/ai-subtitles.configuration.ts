@@ -11,7 +11,7 @@ export type AiSubtitlesModel = (typeof AI_SUBTITLES_MODELS)[number];
 export const aiSubtitlesConfigurationDefinition = serviceConfiguration({
   name: 'AI subtitles',
   description:
-    'Translate English subtitles of movies and TV episodes into Italian or Lithuanian while you watch. A translation starts only when a viewer chooses an AI track. The subtitle text and the title, synopsis and character names are then sent to OpenRouter and the model provider it uses.',
+    'Translate English subtitles of movies and TV episodes into 35 European languages while you watch. A translation starts only when a viewer chooses an AI track. The subtitle text and the title, synopsis and character names are then sent to OpenRouter and the model provider it uses.',
   variables: {
     OPENROUTER_API_KEY: variable({
       label: 'OpenRouter key',

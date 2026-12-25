@@ -1,12 +1,14 @@
 import {
   characterLimit,
   cueRanges,
+  isTargetLanguage,
   normalizeText,
   parseSourceCues,
   rememberFacts,
   rememberNames,
   restoreTurns,
   sourceHash,
+  TARGET_LANGUAGES,
   turns,
   withGenders,
   wrapText,
@@ -59,6 +61,19 @@ describe('AI subtitle text', () => {
     expect(restoreTurns('- Hi.\n- Bye.', 'Ciao.\nAddio.')).toBe('- Ciao.\n- Addio.');
     expect(restoreTurns('- Hi.\n- Bye.\n- Go.', 'Ciao. - Addio.')).toBe('Ciao. - Addio.');
     expect(restoreTurns('Well-known', 'Ben noto - davvero')).toBe('Ben noto - davvero');
+    // A Greek question ends in `;`, and German closes a quote with “
+    expect(restoreTurns('- Coming?\n- Yes.', 'Έρχεσαι; - Ναι.')).toBe('- Έρχεσαι;\n- Ναι.');
+    expect(restoreTurns('- "Hi."\n- Bye.', '„Hallo.“ - Tschüss.')).toBe('- „Hallo.“\n- Tschüss.');
+  });
+
+  it('translates into every European language the app offers, and only those', () => {
+    for (const language of ['it', 'lt', 'fr', 'es', 'de', 'nl', 'el', 'uk', 'mt', 'no'])
+      expect(isTargetLanguage(language)).toBe(true);
+    for (const language of ['en', 'ja', 'ko', 'zh', 'constructor'])
+      expect(isTargetLanguage(language)).toBe(false);
+    expect(Object.keys(TARGET_LANGUAGES)).toHaveLength(35);
+    // A translation's ID holds a two-letter code
+    for (const language of Object.keys(TARGET_LANGUAGES)) expect(language).toMatch(/^[a-z]{2}$/);
   });
 
   it('wraps a long line near its middle and never merges speakers', () => {

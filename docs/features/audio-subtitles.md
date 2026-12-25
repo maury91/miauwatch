@@ -36,11 +36,13 @@ For movies, Miauwatch can search OpenSubtitles for additional subtitles when the
 
 ## AI translation
 
-When the administrator sets an OpenRouter key, movies and TV episodes with complete English subtitles also offer an **AI translation** track in Italian and Lithuanian. Miauwatch translates the part you are watching and a few minutes ahead, and keeps finished parts for later. The first lines take a few seconds to appear.
+When the administrator sets an OpenRouter key, movies and TV episodes with complete English subtitles also offer an **AI translation** track in every European language the Subtitles menu lists, 35 besides English. Miauwatch translates the part you are watching and a few minutes ahead, and keeps finished parts for later. The first lines take a few seconds to appear.
 
 The English text can be a subtitle file that came with the video, a text track inside the video or, for movies, a track from OpenSubtitles. Tracks with only signs, songs or foreign lines are not used, and neither are tracks stored as pictures. A track inside the video is translated ahead only as far as the video has downloaded.
 
-Nothing is translated until someone chooses the track, because each new part costs the administrator a little money. A remembered AI track shows the parts already translated; choose Continue translating for the rest. Translations can contain mistakes, such as the wrong gender for a speaker.
+Nothing is translated until someone chooses the track, because each new part costs the administrator a little money. A remembered AI track shows the parts already translated; choose Continue translating for the rest. Translations can contain mistakes, such as the wrong gender for a speaker, and may be weaker in languages with fewer speakers, such as Maltese, Irish or Basque.
+
+Bosnian and Serbian are written in the Latin script, Norwegian as Bokmål, and Spanish and Portuguese as spoken in Europe.
 
 The subtitle text and the title, synopsis and character names are sent to OpenRouter and the model provider it uses.
 

@@ -1624,6 +1624,14 @@ describe('AI translation candidates', () => {
     expect(candidates[1].id).toMatch(/^ai_it_[A-Za-z0-9_-]{8,}$/);
   });
 
+  it('offers a translation into other European languages, not into the rest', async () => {
+    const { service, online } = withAi();
+    online['en'] = [entry(3, video)];
+    const greek = await service.search('streaming-key', 'user', 'el');
+    expect(aiTracks(greek)[0]).toMatchObject({ fileId: 'ai:el:opensubtitles:3', language: 'el' });
+    expect(aiTracks(await service.search('streaming-key', 'user', 'ja'))).toEqual([]);
+  });
+
   it('prefers a whole English file that came with the source', async () => {
     const { service, online, sourceSubtitles } = withAi();
     online['en'] = [entry(3, video)];
@@ -1782,7 +1790,7 @@ describe('AI translation candidates', () => {
       'unavailable'
     );
     await expect(
-      service.translate(made(3, 'fr'), 'streaming-key', 'user', 0, true)
+      service.translate(made(3, 'ja'), 'streaming-key', 'user', 0, true)
     ).rejects.toThrow('unavailable');
     expect(translate).not.toHaveBeenCalled();
     await service.translate(made(3), 'streaming-key', 'user', 0, false);
