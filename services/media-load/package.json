@@ -29,12 +29,12 @@
     "@types/filename-reserved-regex": "3.0.0",
     "@types/random-access-file": "4.0.0",
     "@types/thunky": "1.1.2",
-    "bun-types": "^1.4.0",
+    "bun-types": "^1.5.0",
     "typed-emitter": "2.1.0",
     "typescript": "5.9.3"
   },
   "engines": {
-    "bun": ">=1.4.0"
+    "bun": ">=1.5.0"
   },
   "trustedDependencies": [
     "node-datachannel"

@@ -21,6 +21,8 @@ import type { ConfigurableService, ServiceInstanceStatus } from '@mytypes/config
 import type { ConfigurationService } from '@services/configuration/configuration.service';
 import type { ServiceName } from '@services/configuration/configuration.types';
 
+import { hostedTransport, isHosted } from './hosted';
+
 /**
  * The previous major of the contract and how to serve the current client on top of it, so this
  * backend still works (possibly degraded) with a service one major behind.
@@ -82,7 +84,7 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
     this.connection = connect({
       url: () => this.connectedUrl,
       // Shared secret the services check on every connection (SERVICE_TOKEN, unset: no check)
-      token: this.serviceToken(),
+      token: () => this.serviceToken(this.connectedUrl),
       timeoutMs: () => this.timeoutMs(),
       // Signs `bytes` URLs; the service learns it on every connection.
       ticketKey: randomBytes(32).toString('base64url'),
@@ -142,8 +144,13 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
     await this.discovery?.catch(() => undefined);
   }
 
-  /** The service process' memory and CPU (rejects `unsupported` for a service before `$` 1.1). */
+  /**
+   * The service process' memory and CPU. Rejects `unsupported` for a service before `$` 1.1, and
+   * for one inside this process, whose usage is already the backend's.
+   */
   resourceUsage(): Promise<ResourceUsage> {
+    if (isHosted(this.connectedUrl))
+      return Promise.reject(new ContractError('unsupported', 'Runs in the backend process'));
     return this.admin.resourceUsage(undefined, { timeoutMs: RESOURCE_USAGE_TIMEOUT_MS });
   }
 
@@ -189,7 +196,7 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
     }
     const probe = connect({
       url,
-      token: this.serviceToken(),
+      token: this.serviceToken(url),
       timeoutMs: this.timeoutMs(),
     });
     try {
@@ -214,8 +221,12 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
 
   /* ---------- discovery ---------- */
 
-  /** The secret shared with the internal services (`SERVICE_TOKEN`; unset: no check). */
-  private serviceToken(): string | undefined {
+  /**
+   * The secret shared with the internal services (`SERVICE_TOKEN`; unset: no check). A service
+   * inside this process checks the environment's, which a saved setting may differ from.
+   */
+  private serviceToken(url: string): string | undefined {
+    if (isHosted(url)) return process.env.SERVICE_TOKEN || undefined;
     const token = this.configuration.getDynamic('SERVICE_TOKEN');
     return typeof token === 'string' && token ? token : undefined;
   }
@@ -437,21 +448,30 @@ export class RemoteService<C extends Contract> implements ConfigurableService {
       }
       throw error;
     };
+    // Keep discovery, events and signed URLs on the existing connection. Direct calls
+    // follow the live endpoint, including when a saved setting switches to a remote host.
+    const data = () => {
+      return this.connection.state === 'ready'
+        ? (hostedTransport(this.connectedUrl) ?? transport)
+        : transport;
+    };
     return {
       call: (method, input, options) => {
         const definition = this.methodDefinition(method);
         const ungated = definition?.kind === 'call' && definition.ungated;
         if (!ungated && !this.isReady()) return Promise.reject(notConfigured());
-        return transport.call(method, input, options).catch(mapError);
+        return data()
+          .call(method, input, { ...options, timeoutMs: options?.timeoutMs ?? this.timeoutMs() })
+          .catch(mapError);
       },
       stream: (method, input, options) => {
         if (!this.isReady()) throw notConfigured();
-        return transport.stream(method, input, options);
+        return data().stream(method, input, options);
       },
       subscribe: (method, listener, options) => transport.subscribe(method, listener, options),
       bytesPath: (method, input, ttl) => transport.bytesPath(method, input, ttl),
       bytesUrl: (method, input, ttl) => transport.bytesUrl(method, input, ttl),
-      bytesOpen: (method, input, init) => transport.bytesOpen(method, input, init).catch(mapError),
+      bytesOpen: (method, input, init) => data().bytesOpen(method, input, init).catch(mapError),
       minor: (name, major) => transport.minor?.(name, major),
     };
   }

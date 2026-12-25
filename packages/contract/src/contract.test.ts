@@ -31,6 +31,8 @@ const demo = contract('demo', '1.0', {
   slow: call<void, string>(),
   boom: call<void, never>(),
   count: stream<{ to: number }, number>(),
+  stuck: stream<void, string>(),
+  badClose: stream<void, string>(),
   ticks: event<number, { even?: boolean }>(),
   file: bytes<{ name: string }, 'missing'>({ status: { missing: 404 } }),
 });
@@ -58,7 +60,14 @@ const setup = () => {
     for (const listener of listeners) listener();
   };
   const tickListeners = new Set<(value: number) => void>();
-  const stats = { getCalls: 0, slowAborted: false, streamAborted: false, errors: [] as unknown[] };
+  const stats = {
+    getCalls: 0,
+    slowAborted: false,
+    streamAborted: false,
+    stuckClosed: false,
+    release: null as (() => void) | null,
+    errors: [] as unknown[],
+  };
 
   const service = defineService({
     info: { id: 'demo', name: 'Demo', description: 'Test service', version: '1.0.0' },
@@ -93,6 +102,22 @@ const setup = () => {
         }
       } finally {
         if (i < to) stats.streamAborted = true;
+      }
+    },
+    badClose: async function* () {
+      try {
+        yield 'first';
+      } finally {
+        throw new Error('close failed');
+      }
+    },
+    // Ignores its signal: after the first item it only moves on when `release` is called.
+    stuck: async function* () {
+      try {
+        yield 'first';
+        await new Promise<void>(resolve => (stats.release = resolve));
+      } finally {
+        stats.stuckClosed = true;
       }
     },
     ticks: (emit, filter) => {
@@ -281,6 +306,32 @@ for (const [mode, create] of Object.entries(harnesses)) {
         for await (const item of client.count({ to: 100_000 })) if (item === 5) break;
         await until(() => stats.streamAborted);
       } finally {
+        await harness.close();
+      }
+    });
+
+    test('cancelling wakes a read the implementation has not answered', async () => {
+      const { client, harness, stats } = await start();
+      try {
+        const controller = new AbortController();
+        const items: string[] = [];
+        const reading = (async () => {
+          for await (const item of client.stuck(undefined, { signal: controller.signal }))
+            items.push(item);
+        })();
+        await until(() => stats.release !== null && items.length === 1);
+        controller.abort();
+        const late = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('The read was not woken')), 1_000).unref()
+        );
+        await assert.rejects(Promise.race([reading, late]), error =>
+          isContractError(error, 'cancelled')
+        );
+        assert.equal(stats.stuckClosed, false);
+        stats.release!();
+        await until(() => stats.stuckClosed);
+      } finally {
+        stats.release?.();
         await harness.close();
       }
     });
@@ -523,6 +574,27 @@ describe('remote connection lifecycle', () => {
     }
   });
 
+  test('a token function is read again on every connection', async () => {
+    const fixture = setup();
+    const service = defineService({
+      info: fixture.service.info,
+      configuration: setupConfig(),
+      token: 'right',
+    });
+    const server = await serve(service, { hostname: '127.0.0.1', port: 0 });
+    let token = 'wrong';
+    const connection = connect({ url: `http://127.0.0.1:${server.port}`, token: () => token });
+    try {
+      await assert.rejects(connection.ready(300));
+      token = 'right';
+      connection.reconnect();
+      await connection.ready(5000);
+    } finally {
+      connection.close();
+      await server.stop();
+    }
+  });
+
   test('a wrong token never becomes ready', async () => {
     const fixture = setup();
     const service = defineService({
@@ -569,3 +641,27 @@ export const typeChecks = (transport: Transport) => {
   }).implement(demo, { echo: ({ text }) => ({ text }) });
   return text;
 };
+
+test('a local stream that fails to close reports a contract error and drops its listener', async () => {
+  const { service } = setup();
+  const client = createClient(demo, localTransport(service));
+  const { signal } = new AbortController();
+  let listeners = 0;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((...args: Parameters<typeof add>) => {
+    listeners += 1;
+    add(...args);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+    listeners -= 1;
+    remove(...args);
+  }) as typeof signal.removeEventListener;
+  await assert.rejects(
+    (async () => {
+      for await (const _ of client.badClose(undefined, { signal })) break;
+    })(),
+    error => isContractError(error, 'internal')
+  );
+  assert.equal(listeners, 0);
+});

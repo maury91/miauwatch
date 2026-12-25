@@ -46,6 +46,7 @@ lerna-debug.log*
 # -----------------------------------------------------------------------------
 **/*.spec.*
 **/*.test.*
+services/media-load/scripts/playback-smoke.mjs
 backend/test-fixtures/
 backend/src/__mocks__/
 backend/src/__test-utils__/

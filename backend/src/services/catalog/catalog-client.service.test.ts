@@ -10,6 +10,7 @@ import { type ArtworkUpdate, catalog, type MovieDetail } from '@miauwatch/servic
 
 import { CatalogClientService } from '@services/catalog/catalog-client.service';
 import type { ConfigurationService } from '@services/configuration/configuration.service';
+import { registerHost, stopHosts } from '@services/remote/hosted';
 
 const movie: MovieDetail = {
   mediaType: 'movie',
@@ -41,6 +42,9 @@ const update: ArtworkUpdate = {
   heroLogoStatus: 'ready',
 };
 
+/** Answered `not_found` after 300 ms. */
+const SLOW_MOVIE = 7;
+
 const until = async (check: () => boolean) => {
   const started = Date.now();
   while (!check()) {
@@ -50,7 +54,7 @@ const until = async (check: () => boolean) => {
 };
 
 /** A served catalog with only the methods these tests use. */
-const startCatalog = async (port = 0) => {
+const startCatalog = async (port = 0, token?: string) => {
   const artworkListeners = new Set<(update: ArtworkUpdate) => void>();
   const getMovieCalls: Array<{ mediaId: number; language: string }> = [];
   const configuration: ManagedConfiguration = {
@@ -64,7 +68,7 @@ const startCatalog = async (port = 0) => {
   const impl: Partial<Impl<typeof catalog>> = {
     getMovie: async (input, ctx) => {
       getMovieCalls.push(input);
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise(resolve => setTimeout(resolve, input.mediaId === SLOW_MOVIE ? 300 : 10));
       return input.mediaId === 603 ? movie : ctx.fail('not_found');
     },
     artwork: emit => {
@@ -78,6 +82,7 @@ const startCatalog = async (port = 0) => {
   const service = defineService({
     info: { id: 'media-catalog', name: 'Catalog', description: 'Fake', version: '1' },
     configuration,
+    token,
   }).implement(
     catalog,
     new Proxy(impl, {
@@ -87,19 +92,21 @@ const startCatalog = async (port = 0) => {
   const server = await serve(service, { hostname: '127.0.0.1', port });
   return {
     server,
+    service,
     getMovieCalls,
     emitArtwork: (value: ArtworkUpdate) => artworkListeners.forEach(listener => listener(value)),
     artworkSubscribers: () => artworkListeners.size,
   };
 };
 
-const connectClient = (server: RunningServer) => {
+const connectClient = (server: RunningServer, saved: Record<string, string> = {}) => {
   const configuration = {
     getDynamic: jest.fn(
       (key: string) =>
         ({
           CATALOG_SERVICE_URL: `http://127.0.0.1:${server.port}`,
           CATALOG_SERVICE_TIMEOUT_MS: '2000',
+          ...saved,
         })[key]
     ),
     registerRemoteConfiguration: jest.fn(),
@@ -126,6 +133,71 @@ describe('CatalogClientService', () => {
   afterEach(async () => {
     clients.splice(0).forEach(client => client.stop());
     await Promise.all(servers.splice(0).map(server => server.stop()));
+  });
+
+  it('uses the hosted catalog directly and falls back to the wire after removal', async () => {
+    const { client, service, server } = await setupTest();
+    registerHost(`http://127.0.0.1:${server.port}`, service, async () => {});
+    try {
+      await expect(client.getMovie(603, 'en')).resolves.toBe(movie);
+    } finally {
+      await stopHosts();
+    }
+    await expect(client.getMovie(603, 'en')).resolves.not.toBe(movie);
+  });
+
+  it('keeps the configured timeout for a hosted call that leaves it undefined', async () => {
+    const { server, service } = await startCatalog();
+    servers.push(server);
+    const saved: Record<string, string> = {};
+    const catalogClient = connectClient(server, saved);
+    clients.push(catalogClient);
+    await catalogClient.initialize();
+    await until(() => catalogClient.isReady());
+    registerHost(`http://127.0.0.1:${server.port}`, service, async () => {});
+    saved.CATALOG_SERVICE_TIMEOUT_MS = '30';
+    const slow = { mediaId: SLOW_MOVIE, language: 'en' };
+    try {
+      await expect(
+        catalogClient.client.getMovie(slow, { timeoutMs: undefined })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      // An explicit 0 turns the deadline off.
+      await expect(catalogClient.client.getMovie(slow, { timeoutMs: 0 })).rejects.toMatchObject({
+        code: 'not_found',
+      });
+    } finally {
+      await stopHosts();
+    }
+  });
+
+  it('leaves the usage of a hosted catalog to the backend process', async () => {
+    const { client, service, server } = await setupTest();
+    await expect(client.resourceUsage()).resolves.toMatchObject({ rssBytes: expect.any(Number) });
+    registerHost(`http://127.0.0.1:${server.port}`, service, async () => {});
+    try {
+      await expect(client.resourceUsage()).rejects.toMatchObject({ code: 'unsupported' });
+    } finally {
+      await stopHosts();
+    }
+  });
+
+  it('connects to a hosted catalog with the environment token, not the saved one', async () => {
+    const previous = process.env.SERVICE_TOKEN;
+    process.env.SERVICE_TOKEN = 'environment';
+    try {
+      const { server, service } = await startCatalog(0, 'environment');
+      servers.push(server);
+      registerHost(`http://127.0.0.1:${server.port}`, service, async () => {});
+      const client = connectClient(server, { SERVICE_TOKEN: 'saved' });
+      clients.push(client);
+      await client.initialize();
+      await until(() => client.isReady());
+      expect(client.isReady()).toBe(true);
+    } finally {
+      await stopHosts();
+      if (previous === undefined) delete process.env.SERVICE_TOKEN;
+      else process.env.SERVICE_TOKEN = previous;
+    }
   });
 
   it('calls the catalog with typed inputs and maps not_found to null', async () => {

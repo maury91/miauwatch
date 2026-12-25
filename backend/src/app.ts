@@ -58,6 +58,7 @@ import { ProgressService } from '@services/progress/progress.service';
 import { MediaRatingService } from '@services/ratings/media-rating.service';
 import { RealtimeGateway } from '@services/realtime/realtime.gateway';
 import { RealtimeSearchChannel } from '@services/realtime/realtime.search';
+import { stopHosts } from '@services/remote/hosted';
 import { RequestService } from '@services/request/request.service';
 import { SearchService } from '@services/search/search.service';
 import { AuditLogService } from '@services/security/audit-log.service';
@@ -572,6 +573,7 @@ try {
       await auditLogService.close();
       await sourceJourneys.close();
       await resourceUsageRecorder.close();
+      await stopHosts();
       await db.close();
       process.exit(0);
     })();
@@ -627,6 +629,7 @@ try {
 
   const port = configurationService.getOrThrow('PORT');
   httpServer.current = Bun.serve({
+    hostname: process.env.MIAUWATCH_BIND_HOST,
     port,
     // Bun closes a connection after this many idle seconds (default 10). A stream can wait
     // longer than that for its first pieces, so allow the maximum.

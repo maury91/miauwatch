@@ -1,13 +1,7 @@
 import { serve } from '@miauwatch/contract';
 
-import { CatalogRuntime } from './catalog/bootstrap';
-import { CatalogConfigService } from './config/config.service';
-import { CatalogDatabase } from './db/database';
-import { CardImageService } from './services/card-image.service';
-import { loadEnv } from './env';
+import { createHost } from './host';
 import { logger } from './logger';
-import { createCatalogService } from './service';
-import type { ServiceContext } from './service-context';
 
 const SCOPE = 'MediaCatalog';
 
@@ -20,21 +14,7 @@ const SCOPE = 'MediaCatalog';
  * retried in the background.
  */
 
-const env = loadEnv();
-const db = new CatalogDatabase(env.dataDir);
-const config = new CatalogConfigService();
-
-const context: ServiceContext = {
-  env,
-  config,
-  db,
-  catalog: null,
-  cardImages: new CardImageService(),
-};
-
-const runtime = new CatalogRuntime(context, config);
-
-const service = createCatalogService(context);
+const { service, env, close } = createHost();
 const server = await serve(service, { hostname: env.host, port: env.port });
 
 logger.info(SCOPE, `Media catalog service listening on http://${env.host}:${env.port}`);
@@ -47,8 +27,7 @@ const shutdown = (signal: string, code = 0): Promise<void> => {
     logger.info(SCOPE, `Received ${signal}, shutting down...`);
     try {
       await server.stop();
-      await runtime.stop();
-      db.close();
+      await close();
     } catch (error) {
       exitCode = 1;
       logger.error(SCOPE, 'Shutdown failed', error);

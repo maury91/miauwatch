@@ -198,7 +198,7 @@ describe('CardImageService', () => {
     const provider = fakeProvider();
     const service = new CardImageService(10 * 1024 * 1024, provider.fetcher);
     provider.failLogos(true);
-    expect(service.render(source, 'sm', 'jpeg')).rejects.toThrow('logo unavailable');
+    await expect(service.render(source, 'sm', 'jpeg')).rejects.toThrow('logo unavailable');
     await Bun.sleep(0);
     provider.failLogos(false);
     expect((await service.render(source, 'sm', 'jpeg')).bytes.byteLength).toBeGreaterThan(0);

@@ -1,5 +1,5 @@
 # Build context is the repository root so the service can consume shared contracts.
-FROM oven/bun:1.4.0 AS bun-runtime
+FROM oven/bun:1.5.0 AS bun-runtime
 
 FROM node:22-slim AS builder
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun

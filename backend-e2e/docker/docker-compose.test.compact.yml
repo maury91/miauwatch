@@ -1,0 +1,33 @@
+# The same isolated provider fixtures as the split stack, with the production AOT targets.
+services:
+  backend:
+    image: miauwatch-e2e-app:${E2E_IMAGE_TAG:-local}
+    build:
+      target: app
+      args:
+        INCLUDE_CATALOG: '1'
+    init: true
+    environment:
+      BUNQUEUE_HOST: 127.0.0.1
+      CATALOG_SERVICE_URL: http://127.0.0.1:3001
+      LIST_SERVICE_URL: http://127.0.0.1:3002
+      CATALOG_DISABLE_BACKGROUND_TASKS: ${CATALOG_DISABLE_BACKGROUND_TASKS:-true}
+      ANILIST_API_URL: http://anilist-mock/
+      ANIME_LISTS_URL: http://anime-lists-mock/Fribb/anime-lists/master/anime-list-full.json
+      CATALOG_ANIME_LISTS_URL: http://anime-lists-mock/Fribb/anime-lists/master/anime-list-full.json
+      CATALOG_ANI_ZIP_URL: http://anizip-mock/mappings
+    volumes:
+      - test_bunqueue_data:/app/data/bunqueue
+      - list_service_data:/app/data/list-service
+
+  miauwatch-services:
+    image: miauwatch-e2e-network-services:${E2E_IMAGE_TAG:-local}
+    build:
+      target: network-services
+      args:
+        INCLUDE_SOURCES: '1'
+    volumes: !override
+      - sources_data:/app/data/sources
+      - test_downloads:/usr/src/app/downloads
+    healthcheck:
+      test: ['CMD', 'bun', '/app/healthcheck.ts']

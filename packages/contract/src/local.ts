@@ -61,18 +61,41 @@ export const localTransport = (
         if (streamOptions?.signal?.aborted)
           throw new ContractError('cancelled', 'Stream cancelled');
         const controller = new AbortController();
-        const onAbort = () => controller.abort();
+        let iterator: AsyncIterator<unknown> | undefined;
+        // One listener for the whole stream: it rejects the read that is pending, if any.
+        let cancelRead: (() => void) | null = null;
+        const onAbort = () => {
+          controller.abort();
+          cancelRead?.();
+        };
         streamOptions?.signal?.addEventListener('abort', onAbort, { once: true });
+        const read = (source: AsyncIterator<unknown>) =>
+          new Promise<IteratorResult<unknown>>((resolve, reject) => {
+            cancelRead = () => reject(new ContractError('cancelled', 'Stream cancelled'));
+            source.next().then(resolve, reject);
+          });
         try {
-          for await (const item of service.openStream(method, input, controller.signal)) {
+          iterator = service.openStream(method, input, controller.signal)[Symbol.asyncIterator]();
+          while (true) {
+            const result = await read(iterator);
             if (controller.signal.aborted) throw new ContractError('cancelled', 'Stream cancelled');
-            yield item;
+            if (result.done) return;
+            yield result.value;
           }
         } catch (error) {
           normalize(method, error);
         } finally {
-          controller.abort();
-          streamOptions?.signal?.removeEventListener('abort', onAbort);
+          try {
+            const closing = iterator?.return?.();
+            // A cancelled implementation may still be busy: it cleans up without the caller waiting.
+            if (controller.signal.aborted) closing?.catch(() => undefined);
+            else await closing;
+          } catch (error) {
+            normalize(method, error);
+          } finally {
+            controller.abort();
+            streamOptions?.signal?.removeEventListener('abort', onAbort);
+          }
         }
       })();
     },

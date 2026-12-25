@@ -61,11 +61,11 @@
     "@types/debug": "4.1.12",
     "@types/jest": "30.0.0",
     "@types/sinonjs__fake-timers": "15.0.1",
-    "bun-types": "^1.4.0",
+    "bun-types": "^1.5.0",
     "dts-bundle-generator": "9.5.1"
   },
   "type": "module",
   "engines": {
-    "bun": ">=1.4.0"
+    "bun": ">=1.5.0"
   }
 }

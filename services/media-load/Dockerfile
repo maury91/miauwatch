@@ -1,6 +1,6 @@
 # Development image (docker-compose.dev.yml). The published miauwatch-media-load image is the
 # `media-load` target of services/Dockerfile.
-FROM oven/bun:1.4.0 AS bun-runtime
+FROM oven/bun:1.5.0 AS bun-runtime
 
 FROM node:22-slim AS runtime
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun

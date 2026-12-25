@@ -1,7 +1,9 @@
 # Bunqueue 2.8.61's compiled server and its executable expect the Bun Alpine
 # runtime. Build the application dependencies on the same base so native
 # packages such as sharp use the matching musl binaries.
-FROM ghcr.io/egeominotti/bunqueue:2.8.61 AS builder
+FROM oven/bun:1.5.0-alpine AS bun-runtime
+FROM ghcr.io/egeominotti/bunqueue:2.8.61 AS build-libs
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 
 USER root
 RUN apk add --no-cache nodejs npm
@@ -50,6 +52,7 @@ RUN npm run build --workspace @miauwatch/source-metadata-extractor && \
     npm run build --workspace @miauwatch/service-configuration && \
     npm run build --workspace @miauwatch/anime-mapping && \
     npm run build --workspace @miauwatch/vpn-guard
+FROM build-libs AS builder
 # Bun cannot prune: reinstall the services' production dependencies alone.
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     rm -rf node_modules && \
@@ -69,6 +72,7 @@ RUN --mount=type=cache,target=/root/.npm \
 # differ in which services they contain and run (CMD), so containers of any of them can share one
 # /app/data volume: each service keeps its own directory in it.
 FROM ghcr.io/egeominotti/bunqueue:2.8.61 AS runtime-base
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 
 USER root
 RUN apk add --no-cache bash git su-exec && \
@@ -143,7 +147,8 @@ CMD ["sources"]
 # 5 s for two minutes of 5.1), which held TV remuxes at about 3x real time instead of 20x. Its
 # production dependencies are installed here, so native packages get their glibc binaries; the
 # workspace packages it uses are plain JavaScript and come from the Alpine builder.
-FROM oven/bun:1.4.0 AS media-load-builder
+FROM oven/bun:1.5.0 AS media-load-builder
+ARG INCLUDE_SOURCES
 RUN apt-get update && \
     apt-get install -y --no-install-recommends nodejs npm ca-certificates && \
     rm -rf /var/lib/apt/lists/*
@@ -165,7 +170,7 @@ COPY services/sources/package.json services/sources/package.json
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     for attempt in 1 2 3; do \
       bun install --frozen-lockfile --production --ignore-scripts \
-        --filter @miauwatch/media-load-service && break; \
+        --filter @miauwatch/media-load-service ${INCLUDE_SOURCES:+--filter @miauwatch/sources-service} && break; \
       [ "$attempt" = 3 ] && exit 1; \
       echo "bun install failed (attempt $attempt), retrying"; sleep 20; \
     done
@@ -177,7 +182,7 @@ RUN --mount=type=cache,target=/root/.npm \
       echo "node-datachannel download failed (attempt $attempt), retrying"; sleep 20; \
     done
 
-FROM oven/bun:1.4.0 AS media-load
+FROM oven/bun:1.5.0 AS media-load
 # FFmpeg builds the TV remuxes (HLS, audio converted to E-AC-3) of stored files. The entrypoint
 # drops to the bunqueue user (uid 1001, as in the other images, so a shared volume keeps its
 # owner) with su-exec, which gosu stands in for.
@@ -190,12 +195,12 @@ RUN apt-get update && \
     chown -R bunqueue:bunqueue /app/data /usr/src/app/downloads
 WORKDIR /workspace
 COPY --from=media-load-builder --chown=1001:1001 /workspace/node_modules ./node_modules
-COPY --from=builder --chown=1001:1001 /workspace/packages/source-metadata-extractor ./packages/source-metadata-extractor
-COPY --from=builder --chown=1001:1001 /workspace/packages/contract ./packages/contract
-COPY --from=builder --chown=1001:1001 /workspace/packages/service-contracts ./packages/service-contracts
-COPY --from=builder --chown=1001:1001 /workspace/packages/service-configuration ./packages/service-configuration
-COPY --from=builder --chown=1001:1001 /workspace/packages/vpn-guard ./packages/vpn-guard
-COPY --from=builder --chown=1001:1001 /workspace/services/media-load ./services/media-load
+COPY --from=build-libs --chown=1001:1001 /workspace/packages/source-metadata-extractor ./packages/source-metadata-extractor
+COPY --from=build-libs --chown=1001:1001 /workspace/packages/contract ./packages/contract
+COPY --from=build-libs --chown=1001:1001 /workspace/packages/service-contracts ./packages/service-contracts
+COPY --from=build-libs --chown=1001:1001 /workspace/packages/service-configuration ./packages/service-configuration
+COPY --from=build-libs --chown=1001:1001 /workspace/packages/vpn-guard ./packages/vpn-guard
+COPY --from=build-libs --chown=1001:1001 /workspace/services/media-load ./services/media-load
 COPY --chown=1001:1001 services/entrypoint.sh /app/miauwatch-services-entrypoint.sh
 COPY --chown=1001:1001 services/healthcheck.ts /app/healthcheck.ts
 RUN chmod +x /app/miauwatch-services-entrypoint.sh
@@ -209,6 +214,19 @@ EXPOSE 3004
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=10 CMD bun /app/healthcheck.ts
 ENTRYPOINT ["/bin/bash", "/app/miauwatch-services-entrypoint.sh"]
 CMD ["media-load"]
+
+FROM media-load AS network-services
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+COPY --from=build-libs --chown=1001:1001 /workspace/packages/anime-mapping ./packages/anime-mapping
+COPY --from=build-libs --chown=1001:1001 /workspace/services/sources ./services/sources
+# Only the compiler needs the type declarations. Keep the native WebRTC binding on disk.
+RUN --mount=from=build-libs,source=/workspace/node_modules/typed-emitter,target=/workspace/node_modules/typed-emitter \
+    --mount=from=build-libs,source=/workspace/node_modules/bun-types,target=/workspace/node_modules/bun-types \
+    bun compile --compile-in-place --external node-datachannel services/media-load/src/index.ts --outfile /app/media-load && \
+    bun compile --compile-in-place services/sources/src/index.ts --outfile /app/sources
+ENV SOURCES_DATA_DIR=/app/data/sources MEDIA_LOAD_DATA_DIR=/app/data/media-load
+EXPOSE 3003
+CMD ["sources", "media-load"]
 
 # --- miauwatch-services: every service in one container, to save resources. Also the default
 # target. Override CMD to run a subset. ---

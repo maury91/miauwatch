@@ -1,3 +1,5 @@
+# Health checks set start_interval next to start_period: until the first success, Docker checks at
+# start_interval (5s unless set), not at interval.
 services:
   # Docker does not publish ports for containers attached only to an internal
   # network. A fixed TCP proxy exposes the app and image fixtures to host
@@ -79,6 +81,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
+      start_interval: 1s
     depends_on:
       miauwatch-services:
         condition: service_healthy
@@ -150,6 +153,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 5s
+      start_interval: 1s
     depends_on:
       tmdb-mock:
         condition: service_healthy
@@ -167,6 +171,8 @@ services:
   # TMDB Image Mock Service
   tmdb-images:
     image: miauwatch-e2e-tmdb-images:${E2E_IMAGE_TAG:-local}
+    # As PID 1 it would ignore SIGTERM, and `down` would wait 10s to kill it.
+    init: true
     build:
       context: mock
       dockerfile: tmdb-images.Dockerfile
@@ -184,6 +190,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 5s
+      start_interval: 0.5s
 
   # TMDB API Mock Service
   tmdb-mock:
@@ -205,6 +212,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 10s
+      start_interval: 0.5s
     volumes:
       - ../../test-fixtures/providers/tmdb:/app/data
     networks:
@@ -235,6 +243,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 10s
+      start_interval: 0.5s
     volumes:
       - ../../test-fixtures/providers/trakt:/app/data
     networks:
@@ -262,6 +271,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 10s
+      start_interval: 0.5s
     volumes:
       - ../../test-fixtures/providers/anilist:/app/data
     networks:
@@ -286,6 +296,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 10s
+      start_interval: 0.5s
     volumes:
       - ../../test-fixtures/providers/anizip:/app/data
     networks:
@@ -310,6 +321,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 10s
+      start_interval: 0.5s
     volumes:
       - ../../test-fixtures/providers/anime-lists:/app/data
     networks:
@@ -331,6 +343,7 @@ services:
       timeout: 2s
       retries: 30
       start_period: 10s
+      start_interval: 0.5s
     volumes:
       - ./indexer/data:/app/data
       - ./indexer/definitions:/app/definitions:ro
@@ -340,6 +353,8 @@ services:
   # Local HTTP tracker lists and UDP scrape responses keep torrent setup offline.
   tracker-mock:
     image: node:22-alpine
+    # As PID 1 it would ignore SIGTERM, and `down` would wait 10s to kill it.
+    init: true
     user: '${USER_ID:-1000}:${GROUP_ID:-1000}'
     command: ['node', '/app/index.js']
     volumes:

@@ -1,0 +1,36 @@
+# Layer after docker-compose.yml and before docker-compose.vpn.yml.
+services:
+  miauwatch:
+    image: ghcr.io/${MIAUWATCH_IMAGE_NAMESPACE:-${MIAUFLIX_IMAGE_NAMESPACE:-maury91}}/miauwatch-app:${MIAUWATCH_VERSION:-${MIAUFLIX_VERSION:-latest}}
+    build:
+      context: .
+      target: app
+      args:
+        INCLUDE_CATALOG: '1'
+    init: true
+    environment:
+      BUNQUEUE_HOST: 127.0.0.1
+      CATALOG_SERVICE_URL: http://127.0.0.1:3001
+      LIST_SERVICE_URL: http://127.0.0.1:3002
+      LIST_SERVICE_ENCRYPTION_KEY: ${LIST_SERVICE_ENCRYPTION_KEY:-}
+      CATALOG_DISABLE_BACKGROUND_TASKS: ${CATALOG_DISABLE_BACKGROUND_TASKS:-false}
+      SOURCES_SERVICE_URL: http://miauwatch-media-load:3003
+    volumes:
+      - miauflix_services_data:/app/data
+    depends_on: !override
+      miauwatch-media-load:
+        condition: service_healthy
+
+  miauwatch-media-load:
+    image: ghcr.io/${MIAUWATCH_IMAGE_NAMESPACE:-${MIAUFLIX_IMAGE_NAMESPACE:-maury91}}/miauwatch-network-services:${MIAUWATCH_VERSION:-${MIAUFLIX_VERSION:-latest}}
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      target: network-services
+      args:
+        INCLUDE_SOURCES: '1'
+
+  miauwatch-catalog-services:
+    profiles: [split]
+  miauwatch-sources:
+    profiles: [split]

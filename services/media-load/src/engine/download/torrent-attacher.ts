@@ -117,7 +117,7 @@ export class TorrentAttacher {
     } else if (dhtBootstrap?.length) {
       options.dht = { bootstrap: dhtBootstrap };
     }
-    // Bun panics inside utp-native's libuv timers (x64 and macOS prebuilds; arm64 has none), so
+    // Bun 1.5 panics at uv_udp_init in utp-native on macOS arm64. Linux arm64 lacks a prebuild.
     // uTP stays off under Bun; TCP and WebRTC peers remain. See plan/utp-dgram.
     if ('Bun' in globalThis) options.utp = false;
     this.client = new WebTorrent(options);

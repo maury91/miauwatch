@@ -3,7 +3,7 @@
 # packages are read from their src/ through the `source` export condition (`bun --conditions=source`,
 # and Vite's resolve.conditions), so no build runs here. The image only changes when the
 # lockfile, a package.json or a tsconfig does.
-FROM oven/bun:1.4.0 AS bun-runtime
+FROM oven/bun:1.5.0 AS bun-runtime
 
 FROM node:22-slim
 # The backend and services run on Bun; Bun installs the workspaces and Node runs Vite.

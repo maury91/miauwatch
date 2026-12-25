@@ -124,7 +124,11 @@ phase() {
 }
 
 compose() {
-    docker compose -p "$PROJECT_NAME" -f "$DOCKER_COMPOSE_FILE" "$@"
+    local files=(-f "$DOCKER_COMPOSE_FILE")
+    if [[ "$MODE" == test && "${E2E_COMPACT:-false}" == true ]]; then
+        files+=(-f docker/docker-compose.test.compact.yml)
+    fi
+    docker compose -p "$PROJECT_NAME" "${files[@]}" "$@"
 }
 
 # Function to check if environment is already running (wraps shared function with mode-specific messaging)
