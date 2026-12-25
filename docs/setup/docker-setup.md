@@ -481,3 +481,9 @@ It pulls the images of the files in `COMPOSE_FILE`, recreates the containers tha
 git pull
 npm run prod
 ```
+
+### Going back to an older version
+
+An update can change the databases, and an older version refuses to start on a changed one, so choosing the older image isn't enough. Make a [backup](#backup-strategy) before updating. To go back, stop the containers, restore both data volumes from it and set `MIAUWATCH_VERSION` in `.env` to the version you had, which also keeps Watchtower from updating again. Anything saved after the backup is lost.
+
+Without such a backup, the backend's own database is still copied to `backups/database-<date>-before-schema-migration.sqlite` in its data directory before an update changes it. Only the newest copy is kept, and it doesn't cover the other services' data.

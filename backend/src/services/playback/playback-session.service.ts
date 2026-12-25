@@ -630,9 +630,17 @@ export class PlaybackSessionService {
   private readonly recovery?: SourceRecovery;
   /**
    * Watched claims to release once `recovery` has its own on the source, by source and owner.
-   * Forgotten when the viewer is promoted to the source again: the claim is that session's then.
+   * Forgotten once the viewer plays the source again: the claim is that session's then.
    */
   private readonly handingOver = new Map<string, symbol>();
+  /**
+   * Session starts promoted to a source and not over yet, by source and owner. They share the
+   * watched claim, so its release waits for them (`release`): it goes if none plays the source.
+   */
+  private readonly admitting = new Map<
+    string,
+    { sourceId: number; admissions: Set<symbol>; release: boolean }
+  >();
   private readonly progress?: Pick<ProgressRepository, 'findByKey'>;
   private readonly playedSources?: Pick<ContentSourceRepository, 'recordPlayed'>;
   private readonly remux?: Pick<
@@ -867,7 +875,7 @@ export class PlaybackSessionService {
     const journey = options.deferDownload
       ? undefined
       : this.journeys?.beginPlay(userId, playable, options.previousPlaybackId, options.sessionId);
-    if (!journey) return this.createSession(userId, playable, preferences, options);
+    if (!journey) return this.admitSession(userId, playable, preferences, options);
     const span = journey.span('session', {
       status: 'creating',
       data: {
@@ -888,7 +896,7 @@ export class PlaybackSessionService {
     };
     try {
       const session = await withJourney(journey, () =>
-        this.createSession(userId, playable, preferences, { ...options, onStage })
+        this.admitSession(userId, playable, preferences, { ...options, onStage })
       );
       if (!session) {
         span.end({ status: 'failed', reason: 'no_source', data: { stages } });
@@ -927,11 +935,26 @@ export class PlaybackSessionService {
     }
   }
 
-  private async createSession(
+  private async admitSession(
     userId: string,
     playable: PlayableRef,
     preferences: AudioPlaybackPreferences & PlaybackPreferences,
     options: CreateSessionOptions
+  ): Promise<PlaybackSession | null> {
+    const admission = Symbol();
+    try {
+      return await this.createSession(userId, playable, preferences, options, admission);
+    } finally {
+      this.admissionOver(admission, this.watchOwnerKey(userId, playable));
+    }
+  }
+
+  private async createSession(
+    userId: string,
+    playable: PlayableRef,
+    preferences: AudioPlaybackPreferences & PlaybackPreferences,
+    options: CreateSessionOptions,
+    admission: symbol
   ): Promise<PlaybackSession | null> {
     // Prefetches never download or download-verify a file, so watch-once does not apply to them.
     const [user, resumeFraction] = await Promise.all([
@@ -1200,7 +1223,7 @@ export class PlaybackSessionService {
       // Each viewer keeps what they started watching; another viewer's claim is independent.
       const ownerKey = watchOwner;
       if (prepared.target && (prepared.state === 'ready' || prepared.state === 'warming')) {
-        await this.keepWatched(prepared.target, ownerKey);
+        await this.keepWatched(prepared.target, ownerKey, admission);
       }
       options.onStage?.('promote');
       for (let attempt = 0; !options.deferDownload && attempt < MAX_DELIVERY_ATTEMPTS; attempt++) {
@@ -1240,7 +1263,7 @@ export class PlaybackSessionService {
                 allowHevc = false;
                 prepared = await admit(fallback, false);
                 if (prepared.target && prepared.state !== 'cold') {
-                  await this.keepWatched(prepared.target, ownerKey);
+                  await this.keepWatched(prepared.target, ownerKey, admission);
                 }
                 continue;
               }
@@ -1266,7 +1289,7 @@ export class PlaybackSessionService {
                     chosenForLanguage ? STAND_IN_SEARCH_MS : STARTING_STAND_IN_SEARCH_MS
                   )
                 : null;
-            if (alternative) await this.releaseWatched(source.id, ownerKey);
+            if (alternative) await this.releaseWatched(source.id, ownerKey, { admission });
             const switched =
               alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
             currentJourney()?.event('delivery', {
@@ -1282,7 +1305,7 @@ export class PlaybackSessionService {
               );
               prepared = await admit(switched, allowHevc);
               if (prepared.target && prepared.state !== 'cold')
-                await this.keepWatched(prepared.target, ownerKey);
+                await this.keepWatched(prepared.target, ownerKey, admission);
               continue;
             }
             // Start as if the source weren't there: one that needs converting beats none. It
@@ -1297,10 +1320,10 @@ export class PlaybackSessionService {
                   sourceId: other.source.id,
                   data: { from: source.id, error: error.message },
                 });
-                await this.releaseWatched(source.id, ownerKey);
+                await this.releaseWatched(source.id, ownerKey, { admission });
                 prepared = await admit(other, allowHevc);
                 if (prepared.target && prepared.state !== 'cold')
-                  await this.keepWatched(prepared.target, ownerKey);
+                  await this.keepWatched(prepared.target, ownerKey, admission);
                 continue;
               }
             }
@@ -1373,7 +1396,8 @@ export class PlaybackSessionService {
         if (found && !alternative) searchBehind = reference;
         // Candidate lookup does not warm the file. Release our old claim before the replacement
         // asks for space, so its admission can reclaim the abandoned source.
-        const released = alternative && (await this.releaseWatched(converting, ownerKey));
+        const released =
+          alternative && (await this.releaseWatched(converting, ownerKey, { admission }));
         const switched =
           alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
         currentJourney()?.event('delivery', {
@@ -1393,7 +1417,7 @@ export class PlaybackSessionService {
           );
           const target = prepared.target!;
           if (prepared.state === 'ready' || prepared.state === 'warming')
-            await this.keepWatched(target, ownerKey);
+            await this.keepWatched(target, ownerKey, admission);
           const known = await this.audioPlaybackService
             .knownDelivery(target, withSkip(prepared.source, preferences))
             .catch(() => null);
@@ -1404,7 +1428,7 @@ export class PlaybackSessionService {
           prepared.target &&
           (prepared.state === 'ready' || prepared.state === 'warming')
         ) {
-          await this.keepWatched(prepared.target, ownerKey);
+          await this.keepWatched(prepared.target, ownerKey, admission);
         }
       }
       if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
@@ -2570,21 +2594,53 @@ export class PlaybackSessionService {
   }
 
   /** Keep the source a viewer is about to play for them. */
-  private async keepWatched(target: PlaybackTarget, ownerKey: string): Promise<void> {
+  private async keepWatched(
+    target: PlaybackTarget,
+    ownerKey: string,
+    admission: symbol
+  ): Promise<void> {
     if (!this.warmup) return;
-    this.handingOver.delete(`${target.source.id}|${ownerKey}`);
+    const sourceId = target.source.id;
+    const key = `${sourceId}|${ownerKey}`;
+    const entry = this.admitting.get(key) ?? { sourceId, admissions: new Set(), release: false };
+    entry.admissions.add(admission);
+    this.admitting.set(key, entry);
     await this.warmup.promote(target, ownerKey);
+  }
+
+  /** A session start is over, its session live or not: do the releases that waited for it. */
+  private admissionOver(admission: symbol, ownerKey: string): void {
+    for (const [key, entry] of this.admitting) {
+      if (!entry.admissions.delete(admission)) continue;
+      if (this.ownerPlays(entry.sourceId, ownerKey)) {
+        entry.release = false;
+        this.handingOver.delete(key);
+      }
+      if (entry.admissions.size) continue;
+      this.admitting.delete(key);
+      if (entry.release) void this.releaseWatched(entry.sourceId, ownerKey);
+    }
   }
 
   /**
    * Stop keeping a source this viewer was promoted to and no longer plays, so it does not take
-   * room from the source played instead. Kept while another of their sessions still plays it.
+   * room from the source played instead. Kept while another of their sessions still plays it
+   * (unless it `failed`, which moves them all), or is starting on it: `admission` is the caller's.
    */
-  private async releaseWatched(sourceId: number, ownerKey: string): Promise<boolean> {
+  private async releaseWatched(
+    sourceId: number,
+    ownerKey: string,
+    { admission, failed = false }: { admission?: symbol; failed?: boolean } = {}
+  ): Promise<boolean> {
     if (!this.downloads) return false;
-    // An admission of theirs between its claim and its grant shares the claim too.
-    if (this.ownerPlays(sourceId, ownerKey) || this.watchOnce?.ownerInFlight(sourceId, ownerKey))
+    if (!failed && this.ownerPlays(sourceId, ownerKey)) return false;
+    const starting = this.admitting.get(`${sourceId}|${ownerKey}`);
+    if (starting && [...starting.admissions].some(other => other !== admission)) {
+      starting.release = true;
       return false;
+    }
+    // A watch-once admission between its claim and its grant; it drops the claim if it fails
+    if (this.watchOnce?.ownerInFlight(sourceId, ownerKey)) return false;
     try {
       await this.downloads.releaseClaims(sourceId, ownerKey, 'watched');
       return true;
@@ -2633,11 +2689,6 @@ export class PlaybackSessionService {
     this.endJourneySession(playbackId, live, reason);
     const expired = live.expiresAt <= now;
     const ownerKey = this.watchOwnerKey(live.userId, live.playable);
-    const letGo = async () => {
-      // Another of their sessions still plays it
-      if (reason === 'running_out' && this.ownerPlays(sourceId, ownerKey)) return;
-      await this.downloads?.releaseClaims(sourceId, ownerKey, 'watched');
-    };
     if (release) {
       const { playing, playhead } = live;
       const chance =
@@ -2649,24 +2700,20 @@ export class PlaybackSessionService {
               playhead.durationSeconds
             )
           : null;
-      const handOver = async () => {
+      const letGo = async () => {
+        // Their other sessions on a failed source are being moved off it as well
+        if (!chance)
+          return this.releaseWatched(sourceId, ownerKey, { failed: reason === 'source_failed' });
         const key = `${sourceId}|${ownerKey}`;
         const handing = Symbol();
         this.handingOver.set(key, handing);
-        await chance?.catch(() => undefined);
-        // Their next session may be on this source already, and shares the claim
+        await chance.catch(() => undefined);
+        // Their next session may have played this source since: the claim is its own
         if (this.handingOver.get(key) !== handing) return;
         this.handingOver.delete(key);
-        if (
-          this.ownerPlays(sourceId, ownerKey) ||
-          this.watchOnce?.ownerInFlight(sourceId, ownerKey)
-        )
-          return;
-        await letGo();
+        await this.releaseWatched(sourceId, ownerKey);
       };
-      void (chance ? handOver() : letGo()).catch(error =>
-        logger.warn('PlaybackSessionService', `Failed to release failed source ${sourceId}`, error)
-      );
+      void letGo();
     }
     if (expired) return;
     logger.warn(

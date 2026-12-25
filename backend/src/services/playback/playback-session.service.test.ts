@@ -1477,7 +1477,13 @@ describe('PlaybackSessionService', () => {
         backup = {},
         search,
         promote,
-      }: { backup?: object; search?: jest.Mock; promote?: jest.Mock } = {}) => {
+        recovers = true,
+      }: {
+        backup?: object;
+        search?: jest.Mock;
+        promote?: jest.Mock;
+        recovers?: boolean;
+      } = {}) => {
         jest.useFakeTimers();
         jest.setSystemTime(100_000);
         const state = {
@@ -1546,7 +1552,9 @@ describe('PlaybackSessionService', () => {
             }),
             knownProbe: async () => null,
           } as never,
-          downloads: downloads as never,
+          downloads: (recovers
+            ? downloads
+            : { ...downloads, getRangeProgress: undefined }) as never,
           ...(search ? { betterVideo: { search } as never } : {}),
           ...(promote ? { warmup: { promote } as never } : {}),
         });
@@ -1739,6 +1747,81 @@ describe('PlaybackSessionService', () => {
         promoted.resolve(true);
         await next;
       });
+
+      it.each([
+        ['before', true],
+        ['after', false],
+      ])(
+        'lets go of a source whose viewer fails to start on it again, %s its recovery is claimed',
+        async (_when, failsFirst) => {
+          const promote = jest.fn(async () => true);
+          const { service, state, downloads, watch } = await setupSupply({ promote });
+          const claimed = Promise.withResolvers<{ firstPiece: number; lastPiece: number }>();
+          downloads.warmSource.mockImplementation(async (...args) =>
+            String(args[2]).startsWith('better-video:recovery:')
+              ? claimed.promise
+              : { firstPiece: 0, lastPiece: 9 }
+          );
+          await watch(30);
+          state.speed = 0;
+          state.buffered = 60;
+          await watch(40);
+          const promoted = Promise.withResolvers<boolean>();
+          promote.mockReturnValueOnce(promoted.promise);
+          const next = service
+            .create('user', { kind: 'movie', mediaId: 1 }, { quality: 'auto', allowHevc: false })
+            .catch((error: Error) => error.message);
+          await jest.advanceTimersByTimeAsync(0);
+          const steps = [
+            async () => {
+              promoted.reject(new Error('media-load is gone'));
+              expect(await next).toBe('media-load is gone');
+            },
+            async () => claimed.resolve({ firstPiece: 0, lastPiece: 9 }),
+          ];
+          const watched = () =>
+            downloads.releaseClaims.mock.calls.filter(([, , kind]) => kind === 'watched');
+          const [first, second] = failsFirst ? steps : steps.reverse();
+          await first!();
+          await jest.advanceTimersByTimeAsync(0);
+          expect(watched()).toEqual([]);
+          await second!();
+          await jest.advanceTimersByTimeAsync(0);
+          expect(watched()).toEqual([[1, 'user:user:m:1', 'watched']]);
+        }
+      );
+
+      it.each([
+        ['starts', true],
+        ['fails to start', false],
+      ])(
+        'without a recovery, waits for a session of theirs that %s on the source',
+        async (_how, starts) => {
+          const promote = jest.fn(async () => true);
+          const { service, state, downloads, updates, watch } = await setupSupply({
+            promote,
+            recovers: false,
+          });
+          await watch(30);
+          state.speed = 0;
+          state.buffered = 60;
+          const promoted = Promise.withResolvers<boolean>();
+          promote.mockReturnValueOnce(promoted.promise);
+          const other = service
+            .create('user', { kind: 'movie', mediaId: 1 }, { quality: 'auto', allowHevc: false })
+            .catch(() => null);
+          await watch(40);
+          expect(updates).toHaveBeenCalledTimes(1);
+          const watched = () =>
+            downloads.releaseClaims.mock.calls.filter(([, , kind]) => kind === 'watched');
+          expect(watched()).toEqual([]);
+          if (starts) promoted.resolve(true);
+          else promoted.reject(new Error('media-load is gone'));
+          expect(!!(await other)).toBe(starts);
+          await jest.advanceTimersByTimeAsync(0);
+          expect(watched()).toEqual(starts ? [] : [[1, 'user:user:m:1', 'watched']]);
+        }
+      );
 
       it('has a standby take over before anything lesser', async () => {
         const standby = movie({ id: 7, size: 3_600 * RATE });
