@@ -1,10 +1,17 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { dlopen, FFIType } from 'bun:ffi';
+
 import archive from './runtime.tar.xz' with { type: 'file' };
 
+// The app's pid, in its workspace: the app outlives a launcher that is killed.
+const APP_PID_FILE = 'app.pid';
+
 const isRunning = pid => {
+  // Recorded by an earlier run: this process only reuses the number.
+  if (!pid || pid === process.pid) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -13,12 +20,40 @@ const isRunning = pid => {
   }
 };
 
+const appPid = workspace => {
+  try {
+    return Number(readFileSync(join(workspace, APP_PID_FILE), 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0; // killed before the app started
+    throw error;
+  }
+};
+
+// nohup starts a program with SIGHUP ignored, which a handler would undo. There is no JavaScript API
+// to read that; where the output goes does not tell, as it can be redirected without nohup.
+const ignoresHangup = () => {
+  try {
+    const { symbols } = dlopen(process.platform === 'darwin' ? 'libSystem.B.dylib' : 'libc.so.6', {
+      sigaction: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    });
+    // Larger than any platform's `struct sigaction`, which starts with the handler.
+    const current = new BigUint64Array(32);
+    const SIG_IGN = 1n;
+    return (
+      symbols.sigaction(constants.signals.SIGHUP, null, current) === 0 && current[0] === SIG_IGN
+    );
+  } catch {
+    return !process.stdout.isTTY; // No such libc (musl): nohup redirects the output.
+  }
+};
+
 // A launcher that was killed could not remove its workspace: its name holds the launcher's pid.
 for (const name of readdirSync(tmpdir())) {
   const pid = Number(/^miauwatch-(\d+)-/.exec(name)?.[1]);
-  if (!pid || (pid !== process.pid && isRunning(pid))) continue;
+  if (!pid || isRunning(pid)) continue;
+  const workspace = join(tmpdir(), name);
   try {
-    rmSync(join(tmpdir(), name), { recursive: true, force: true });
+    if (!isRunning(appPid(workspace))) rmSync(workspace, { recursive: true, force: true });
   } catch {
     // Another user's, in a shared temp directory.
   }
@@ -28,8 +63,8 @@ for (const name of readdirSync(tmpdir())) {
 let app;
 let stoppedBy;
 const signals = ['SIGINT', 'SIGTERM'];
-// nohup redirects the output and ignores SIGHUP: a handler would undo that.
-if (process.stdout.isTTY) signals.push('SIGHUP');
+const nohup = ignoresHangup();
+if (!nohup) signals.push('SIGHUP');
 for (const signal of signals)
   process.on(signal, () => {
     stoppedBy ??= signal;
@@ -44,6 +79,9 @@ try {
   const unpack = Bun.spawn(['tar', '-xJf', '-', '-C', cwd], {
     stdin: Bun.file(archive),
     stderr: 'inherit',
+    // Bun.spawn restores the default SIGHUP action in a child. In a session of its own, a hangup
+    // does not reach it.
+    detached: nohup,
   });
   const failed = await unpack.exited;
   if (stoppedBy) {
@@ -61,7 +99,9 @@ try {
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
+      detached: nohup,
     });
+    writeFileSync(join(cwd, APP_PID_FILE), String(app.pid));
     process.exitCode = await app.exited;
   }
 } finally {

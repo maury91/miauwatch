@@ -27,6 +27,14 @@ docker compose -f docker-compose.yml -f docker-compose.compact.yml up -d --no-bu
 
 Use the same Compose project name, data volumes and downloads directory when switching layouts. Back up the data and stop the previous stack first with its original Compose files and `down` without `-v`. Two stacks must never write the same databases. Run the same command with the compact files to stop this layout before switching back. Keep the existing service token and list encryption key. The compact overlay includes its build definitions and replaces the split services. Leave out the build and all-in-one overlays. Rebuild locally to update.
 
+Service addresses saved in Miauwatch's settings override the ones in the Compose files, so they can still name containers the new layout doesn't run. After stopping the old stack and before starting the new one, clear them with the old stack's Compose files. The Compose values then apply.
+
+```sh
+docker compose run --rm --no-deps --entrypoint bun miauwatch -e "const fs = require('fs'), file = '/usr/src/app/data/config.json', config = JSON.parse(fs.readFileSync(file, 'utf8')); for (const key in config) if (key.endsWith('_SERVICE_URL')) { console.log('Cleared', key, config[key]); delete config[key]; } fs.writeFileSync(file, JSON.stringify(config, null, 2));"
+```
+
+The command prints what it clears, and nothing if no address was saved. If one of them is a service you run elsewhere, enter it again in the settings.
+
 ## Standalone executable
 
 Build on the target machine with Bun 1.5.0, Node 22, npm, Bash, curl, tar, gzip and XZ support. The build downloads and checks the pinned Bunqueue source archive. A native macOS arm64 build has been tested.
@@ -41,7 +49,7 @@ The executable includes Bun, the UI, backend, all four services and Bunqueue. It
 
 The UI listens on loopback by default. Ports 3001–3004 and 6789–6790 are used on loopback for internal services and the broker. All traffic uses the host network, so use a system VPN if needed. Choose Docker for separate VPN routing.
 
-Bun compiles a launcher that unpacks a private temporary workspace at each start and removes it on exit. A workspace left by a killed launcher is removed at the next start. TypeORM decorators, native modules, models and migration files run from that workspace. This uses Bun's regular runtime for application code. The host needs tar with XZ support and space for the extracted files. Install Git for provider repositories, FFmpeg and ffprobe for media processing, and mpv for seek previews.
+Bun compiles a launcher that unpacks a private temporary workspace at each start and removes it on exit. A workspace left by a killed launcher is removed at the next start, unless its app is still running. Closing the terminal stops Miauwatch, even with its output redirected to a file. To keep it running, start it with `nohup`. TypeORM decorators, native modules, models and migration files run from that workspace. This uses Bun's regular runtime for application code. The host needs tar with XZ support and space for the extracted files. Install Git for provider repositories, FFmpeg and ffprobe for media processing, and mpv for seek previews.
 
 ## How local calls work
 

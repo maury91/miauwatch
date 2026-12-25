@@ -31,6 +31,7 @@ const demo = contract('demo', '1.0', {
   slow: call<void, string>(),
   boom: call<void, never>(),
   count: stream<{ to: number }, number>(),
+  stuck: stream<void, string>(),
   ticks: event<number, { even?: boolean }>(),
   file: bytes<{ name: string }, 'missing'>({ status: { missing: 404 } }),
 });
@@ -58,7 +59,14 @@ const setup = () => {
     for (const listener of listeners) listener();
   };
   const tickListeners = new Set<(value: number) => void>();
-  const stats = { getCalls: 0, slowAborted: false, streamAborted: false, errors: [] as unknown[] };
+  const stats = {
+    getCalls: 0,
+    slowAborted: false,
+    streamAborted: false,
+    stuckClosed: false,
+    release: null as (() => void) | null,
+    errors: [] as unknown[],
+  };
 
   const service = defineService({
     info: { id: 'demo', name: 'Demo', description: 'Test service', version: '1.0.0' },
@@ -93,6 +101,15 @@ const setup = () => {
         }
       } finally {
         if (i < to) stats.streamAborted = true;
+      }
+    },
+    // Ignores its signal: after the first item it only moves on when `release` is called.
+    stuck: async function* () {
+      try {
+        yield 'first';
+        await new Promise<void>(resolve => (stats.release = resolve));
+      } finally {
+        stats.stuckClosed = true;
       }
     },
     ticks: (emit, filter) => {
@@ -281,6 +298,32 @@ for (const [mode, create] of Object.entries(harnesses)) {
         for await (const item of client.count({ to: 100_000 })) if (item === 5) break;
         await until(() => stats.streamAborted);
       } finally {
+        await harness.close();
+      }
+    });
+
+    test('cancelling wakes a read the implementation has not answered', async () => {
+      const { client, harness, stats } = await start();
+      try {
+        const controller = new AbortController();
+        const items: string[] = [];
+        const reading = (async () => {
+          for await (const item of client.stuck(undefined, { signal: controller.signal }))
+            items.push(item);
+        })();
+        await until(() => stats.release !== null && items.length === 1);
+        controller.abort();
+        const late = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('The read was not woken')), 1_000).unref()
+        );
+        await assert.rejects(Promise.race([reading, late]), error =>
+          isContractError(error, 'cancelled')
+        );
+        assert.equal(stats.stuckClosed, false);
+        stats.release!();
+        await until(() => stats.stuckClosed);
+      } finally {
+        stats.release?.();
         await harness.close();
       }
     });

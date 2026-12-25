@@ -95,7 +95,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  e2e-tests:
+  e2e-layout:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -247,6 +247,16 @@ jobs:
             frontend/e2e/initial-user-setup.e2e.spec.ts-snapshots/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The branch rules require a check with this exact name, which a matrix job does not report: its
+  # checks are named after each layout.
+  e2e-tests:
+    if: always()
+    needs: e2e-layout
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every layout to pass
+        run: test "${{ needs.e2e-layout.result }}" = success
 
   visual-tests:
     runs-on: ubuntu-24.04

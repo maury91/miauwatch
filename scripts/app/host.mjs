@@ -31,9 +31,9 @@ for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () => {
     if (!started) process.exit(1);
   });
-// Closing the terminal stops the app too. nohup redirects the output and ignores SIGHUP: a handler
-// would undo that.
-if (process.stdout.isTTY) process.on('SIGHUP', () => process.kill(process.pid, 'SIGTERM'));
+// Closing the terminal stops the app too. Under nohup the launcher starts it in its own session,
+// which a hangup does not reach.
+process.on('SIGHUP', () => process.kill(process.pid, 'SIGTERM'));
 
 const queueDir = join(services, 'bunqueue');
 mkdirSync(queueDir, { recursive: true });

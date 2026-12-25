@@ -109,15 +109,16 @@ The home-hero lane hides source preparation with `home-hero.screenshot.css` and 
 
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, and on `v*` tags:
 
-| Job            | What it runs                                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test`         | `npm run build`, `npm run check`, `npm test` (with `HTTP_VCR_MODE=replay`), the mock servers' own tests, the TV pairing service                 |
-| `e2e-tests`    | In order: `npm run test:e2e`, the list-priority test with background workers, the initial-setup flow, then the offline details and voting lanes |
-| `visual-tests` | `npm run test:visual`                                                                                                                           |
-| `tizen-tv`     | The native Samsung TV runtime's tests and its `.tpk` build                                                                                      |
-| `publish-*`    | Docker images, on pushes and manual runs (not pull requests)                                                                                    |
+| Job            | What it runs                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test`         | `npm run build`, `npm run check`, `npm test` (with `HTTP_VCR_MODE=replay`), the mock servers' own tests, the TV pairing service                                                                   |
+| `e2e-layout`   | On the split and the compact images, in order: `npm run test:e2e`, the list-priority test with background workers, the initial-setup flow, then (split only) the offline details and voting lanes |
+| `e2e-tests`    | Passes when `e2e-layout` passed on both layouts. The branch rules require this name                                                                                                               |
+| `visual-tests` | `npm run test:visual`                                                                                                                                                                             |
+| `tizen-tv`     | The native Samsung TV runtime's tests and its `.tpk` build                                                                                                                                        |
+| `publish-*`    | Docker images, on pushes and manual runs (not pull requests)                                                                                                                                      |
 
-The `e2e-tests` steps stop at the first failure, so a later lane that didn't run hasn't passed. When a job fails:
+The `e2e-layout` steps stop at the first failure, so a later lane that didn't run hasn't passed. When a job fails:
 
 1. Find the first failing step.
 2. Download its artifacts: `e2e-test-logs` (container logs and the extracted admin credentials), `playwright-report-e2e`, or `visual-test-failures`. Look at the actual image, the diff and the trace.
