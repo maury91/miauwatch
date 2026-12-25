@@ -4,6 +4,8 @@ import type {
   CreatePlaybackSessionResponse,
   PlayableRef,
   SubtitleSearchResponse,
+  SubtitleTranslationRequest,
+  SubtitleTranslationResponse,
 } from '@miauwatch/backend';
 import { createApi } from '@reduxjs/toolkit/query/react';
 import { authenticatedRequest } from '@shared/api/authenticated-request';
@@ -114,6 +116,25 @@ export const playbackApi = createApi({
         });
       },
     }),
+    /** An AI track around a position. A mutation: with `generate` it sets off translating. */
+    translateSubtitles: builder.mutation<SubtitleTranslationResponse, SubtitleTranslationRequest>({
+      async queryFn(input, api) {
+        const session = selectCurrentSessionId(api.getState() as RootState);
+        const headers: Record<string, string> = session ? { 'X-Session-Id': session } : {};
+        return authenticatedRequest<SubtitleTranslationResponse>({
+          requestFn: () =>
+            backendClient.api.subtitles.translations.$post({ json: input }, { headers }),
+          session,
+          errorContext: t('subtitles.loadFailed'),
+          onInvalidSession: () => {
+            api.dispatch({ type: 'auth/clearAuth' });
+            api.dispatch(
+              authApi.endpoints.listSessions.initiate(undefined, { forceRefetch: true })
+            );
+          },
+        });
+      },
+    }),
     prebuffer: builder.mutation<
       { buffer: TvBuffer | null },
       Pick<CreatePlaybackSessionRequest, 'playable' | 'preferences'>
@@ -184,6 +205,7 @@ export const {
   usePrebufferMutation,
   useCreateSessionMutation,
   useSearchSubtitlesMutation,
+  useTranslateSubtitlesMutation,
   useGetAudioSourcesQuery,
   useSearchAudioSourcesMutation,
 } = playbackApi;

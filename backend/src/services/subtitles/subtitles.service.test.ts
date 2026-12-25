@@ -15,7 +15,7 @@ import { PlaybackSessionService } from '../playback/playback-session.service';
 import type { PlaybackTarget } from '../playback/playback-target';
 import { ExternalSubtitleRefusedError } from './external-subtitle-fetch';
 import { SourceSubtitlesService } from './source-subtitles.service';
-import { SubtitlesService } from './subtitles.service';
+import { type SubtitleCandidate, SubtitlesService } from './subtitles.service';
 
 const video = 'Movie.Title.2026.1080p.WEB-DL.H264-GROUP.mkv';
 const entry = (fileId: number, release: string, extra = {}) => ({
@@ -35,7 +35,7 @@ const answerSearch = (request: jest.Mock, results: unknown[]) => {
   request.mockResolvedValueOnce({ ok: true, body: { data: results.filter(sdh) } });
 };
 
-const setupTest = (directory: string) => {
+const setupTest = (directory: string, aiSubtitles?: object) => {
   const grant = {
     sourceId: 9,
     userId: 'user',
@@ -63,6 +63,7 @@ const setupTest = (directory: string) => {
     getTrack: jest.fn().mockResolvedValue('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nLocal cue\n'),
     getAssTrack: jest.fn().mockResolvedValue('[Script Info]\n[Events]\nFormat: Start, End, Text\n'),
     getFonts: jest.fn(),
+    getStoredWindow: jest.fn().mockResolvedValue(null),
   };
   const sourcesClient = { resolveHttp: jest.fn(), renewHttp: jest.fn() };
   const externalSubtitleFetch = jest.fn();
@@ -74,6 +75,7 @@ const setupTest = (directory: string) => {
     sourceSubtitles: sourceSubtitles as never,
     sourcesClient: sourcesClient as never,
     externalSubtitleFetch: externalSubtitleFetch as never,
+    aiSubtitles: aiSubtitles as never,
   });
   const search = (results: unknown[]) => {
     answerSearch(request, results);
@@ -1540,5 +1542,250 @@ describe('subtitle ranking and durable downloads', () => {
         realSourceSubtitles.close();
       }
     }, 30_000);
+  });
+});
+
+describe('AI translation candidates', () => {
+  let directory: string;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'miauwatch-subtitle-test-'));
+    jest
+      .mocked(parseTorrent)
+      .mockResolvedValue({ files: [{ name: video, length: 1000 }] } as never);
+  });
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+    jest.clearAllMocks();
+  });
+
+  const withAi = (enabled = true) => {
+    const translate = jest.fn().mockResolvedValue({ cues: [], ranges: [], paused: null });
+    const test = setupTest(directory, { enabled: () => enabled, translate });
+    const online: Record<string, unknown[]> = { en: [], it: [] };
+    test.request.mockImplementation(async (url: URL | string) => {
+      const address = String(url);
+      if (address.endsWith('/download'))
+        return { ok: true, body: { link: 'https://dl.opensubtitles.com/file' } };
+      if (address.startsWith('https://dl.'))
+        return {
+          ok: true,
+          body: new TextEncoder().encode('1\n00:00:01,000 --> 00:00:02,000\nHello\n').buffer,
+        };
+      const query = new URL(address).searchParams;
+      const sdh = query.get('hearing_impaired') === 'only';
+      return {
+        ok: true,
+        body: {
+          data: online[query.get('languages')!].filter(
+            result =>
+              ((result as { attributes: { hearing_impaired?: boolean } }).attributes
+                .hearing_impaired ===
+                true) ===
+              sdh
+          ),
+        },
+      };
+    });
+    return { ...test, translate, online };
+  };
+  const sidecar = (path: string, extra = {}) => ({
+    fileId: `9:torrent:${path}`,
+    provider: 'torrent',
+    language: 'en',
+    release: path,
+    hearingImpaired: false,
+    path,
+    ...extra,
+  });
+  const embedded = (release = 'English', extra = {}) => ({
+    ...sidecar(release),
+    fileId: '9:Movie.mkv:embedded:2',
+    provider: 'embedded',
+    language: 'eng',
+    path: undefined,
+    streamIndex: 2,
+    ...extra,
+  });
+  const aiTracks = (result: { candidates: SubtitleCandidate[] }) =>
+    result.candidates.filter(candidate => candidate.provider === 'ai');
+
+  it('offers one translation, last, of the best whole English track', async () => {
+    const { service, online } = withAi();
+    online['en'] = [
+      entry(1, video, { foreign_parts_only: true }),
+      entry(2, video, { hearing_impaired: true }),
+      entry(3, video),
+      entry(4, 'Other.Release'),
+    ];
+    online['it'] = [entry(5, video, { language: 'it' })];
+    const { candidates } = await service.search('streaming-key', 'user', 'it');
+    expect(candidates.map(candidate => candidate.provider)).toEqual(['opensubtitles', 'ai']);
+    expect(candidates[1]).toMatchObject({ fileId: 'ai:it:opensubtitles:3', language: 'it' });
+    expect(candidates[1].id).toMatch(/^ai_it_[A-Za-z0-9_-]{8,}$/);
+  });
+
+  it('prefers a whole English file that came with the source', async () => {
+    const { service, online, sourceSubtitles } = withAi();
+    online['en'] = [entry(3, video)];
+    sourceSubtitles.discover.mockResolvedValue([
+      sidecar('Movie.forced.srt', { forced: true }),
+      embedded(),
+      sidecar('Movie.en.srt'),
+      embedded(),
+    ]);
+    const result = await service.search('streaming-key', 'user', 'it');
+    expect(aiTracks(result)[0].fileId).toBe('ai:it:torrent:9:torrent:Movie.en.srt');
+  });
+
+  it('offers none for another language, without a key, or without an English track', async () => {
+    const test = withAi();
+    expect(aiTracks(await test.service.search('streaming-key', 'user', 'it'))).toEqual([]);
+    await rm(join(directory, 'subtitles'), { recursive: true, force: true });
+    test.online['en'] = [entry(3, video)];
+    expect(aiTracks(await test.service.search('streaming-key', 'user', 'en'))).toEqual([]);
+    const off = withAi(false);
+    off.online['en'] = [entry(3, video)];
+    expect(aiTracks(await off.service.search('streaming-key', 'user', 'it'))).toEqual([]);
+  });
+
+  it('translates an episode’s own track, read from the video a stretch at a time', async () => {
+    const { service, translate, sourceSubtitles, verify, streamService, source, request } =
+      withAi();
+    verify.mockResolvedValue({
+      ...(await verify()),
+      playableKind: 'episode',
+      playableKey: 'e:5:2:3',
+    });
+    streamService.resolvePlaybackTarget.mockResolvedValue({ target: source, movie: null });
+    const own = embedded('English [SDH]', { hearingImpaired: true });
+    sourceSubtitles.discover.mockResolvedValue([
+      embedded('Signs & Songs', { fileId: '9:Movie.mkv:embedded:3' }),
+      embedded('English', { fileId: '9:Movie.mkv:embedded:4', forced: true }),
+      own,
+    ]);
+    const result = await service.search('streaming-key', 'user', 'it');
+    const [candidate] = aiTracks(result);
+    expect(candidate.fileId).toBe(`ai:it:embedded:${own.fileId}`);
+    expect(request).not.toHaveBeenCalled();
+    await service.translate(candidate.id, 'streaming-key', 'user', 0, true);
+    const { text, title } = translate.mock.calls[0][0];
+    expect(title).toEqual({ kind: 'episode', showMediaId: 5, seasonNumber: 2, episodeNumber: 3 });
+    expect(text.id).toContain(own.fileId);
+    await text.read(240, false);
+    expect(sourceSubtitles.getStoredWindow).toHaveBeenCalledWith(source, own, 240, false);
+    expect(sourceSubtitles.getTrack).not.toHaveBeenCalled();
+    for (const other of result.candidates.slice(0, 2))
+      await expect(
+        service.translate(`ai_it_${other.id}`, 'streaming-key', 'user', 0, true)
+      ).rejects.toThrow('unavailable');
+  });
+
+  it('takes a film’s own track before OpenSubtitles’', async () => {
+    const { service, online, sourceSubtitles } = withAi();
+    online['en'] = [entry(3, video)];
+    sourceSubtitles.discover.mockResolvedValue([embedded()]);
+    const result = await service.search('streaming-key', 'user', 'it');
+    expect(aiTracks(result)[0].fileId).toBe('ai:it:embedded:9:Movie.mkv:embedded:2');
+  });
+
+  it('asks nobody online for a search of the tracks at hand', async () => {
+    const { service, request, online } = withAi();
+    online['en'] = [entry(3, video)];
+    expect(aiTracks(await service.search('streaming-key', 'user', 'it', false, true))).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
+    await service.search('streaming-key', 'user', 'it');
+    request.mockClear();
+    expect(aiTracks(await service.search('streaming-key', 'user', 'it', false, true))).toHaveLength(
+      1
+    );
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('translates the English text for the grant’s own viewer only', async () => {
+    const { service, online, translate, verify } = withAi();
+    online['en'] = [entry(3, video)];
+    const [candidate] = aiTracks(await service.search('streaming-key', 'user', 'it'));
+    await service.translate(candidate.id, 'streaming-key', 'user', 42, true);
+    expect(translate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        language: 'it',
+        position: 42,
+        generate: true,
+        viewer: 'streaming-key',
+        text: expect.stringContaining('Hello'),
+      })
+    );
+    translate.mockClear();
+    await expect(
+      service.translate(candidate.id, 'streaming-key', 'someone-else', 0, true)
+    ).rejects.toThrow('unavailable');
+    verify.mockResolvedValue(null);
+    await expect(service.translate(candidate.id, 'streaming-key', 'user', 0, true)).rejects.toThrow(
+      'unavailable'
+    );
+    expect(translate).not.toHaveBeenCalled();
+  });
+
+  it('translates a track offered from half an answer', async () => {
+    const { service, online, translate, request } = withAi();
+    online['en'] = [entry(3, video)];
+    const answer = request.getMockImplementation()!;
+    request.mockImplementation(async (url: URL | string) =>
+      String(url).includes('hearing_impaired=only')
+        ? { ok: false, status: 500, body: {} }
+        : answer(url)
+    );
+    const [candidate] = aiTracks(await service.search('streaming-key', 'user', 'it'));
+    await service.translate(candidate.id, 'streaming-key', 'user', 0, true);
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an ID made up for a track named as forced', async () => {
+    const { service, online, translate, sourceSubtitles } = withAi();
+    online['en'] = [entry(3, video), entry(4, 'Movie.2020.Forced')];
+    sourceSubtitles.discover.mockResolvedValue([sidecar('Movie.en.foreign.srt')]);
+    const own = await service.search('streaming-key', 'user', 'it');
+    const local = own.candidates.find(candidate => candidate.provider === 'torrent')!;
+    expect(aiTracks(own)[0].fileId).toBe('ai:it:opensubtitles:3');
+    for (const id of [Buffer.from('v1:9:4').toString('base64url'), local.id])
+      await expect(
+        service.translate(`ai_it_${id}`, 'streaming-key', 'user', 0, true)
+      ).rejects.toThrow('unavailable');
+    expect(translate).not.toHaveBeenCalled();
+  });
+
+  it('asks anew for an English list stored without telling the partial tracks', async () => {
+    const { service, online } = withAi();
+    online['en'] = [entry(1, video, { foreign_parts_only: true }), entry(3, 'Other.Release')];
+    const folder = join(directory, 'subtitles/searches');
+    await mkdir(folder, { recursive: true });
+    const listed = (id: number, name: string) => {
+      const item = entry(id, name) as { attributes: Record<string, unknown> };
+      delete item.attributes['foreign_parts_only'];
+      return item;
+    };
+    await writeFile(
+      join(folder, 'tt123-en.json'),
+      JSON.stringify({ data: [listed(1, video), listed(3, 'Other.Release')] })
+    );
+    const result = await service.search('streaming-key', 'user', 'it');
+    expect(aiTracks(result)[0].fileId).toBe('ai:it:opensubtitles:3');
+  });
+
+  it('refuses an ID made up for a track that is not the movie’s English one', async () => {
+    const { service, online, translate } = withAi();
+    online['en'] = [entry(3, video)];
+    await service.search('streaming-key', 'user', 'it');
+    const made = (fileId: number, language = 'it') =>
+      `ai_${language}_${Buffer.from(`v1:9:${fileId}`).toString('base64url')}`;
+    await expect(service.translate(made(77), 'streaming-key', 'user', 0, true)).rejects.toThrow(
+      'unavailable'
+    );
+    await expect(
+      service.translate(made(3, 'fr'), 'streaming-key', 'user', 0, true)
+    ).rejects.toThrow('unavailable');
+    expect(translate).not.toHaveBeenCalled();
+    await service.translate(made(3), 'streaming-key', 'user', 0, false);
+    expect(translate).toHaveBeenCalledTimes(1);
   });
 });

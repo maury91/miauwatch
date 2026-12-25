@@ -14,6 +14,7 @@ export const config: Translation<typeof english> = {
   'config.summary.JWT': 'API seansų ir prieigos raktų nustatymai.',
   'config.summary.QUEUE': 'Prisijungimas prie foninių užduočių eilės.',
   'config.summary.SERVER': 'HTTP serverio ir veikimo nustatymai.',
+  'config.summary.AI_SUBTITLES': 'Angliškų subtitrų DI vertimas per „OpenRouter“.',
   'config.summary.fallback': 'Papildomi paslaugos nustatymai.',
   'config.needsSetup': 'Reikia sukonfigūruoti',
   'config.ready': 'Paruošta',

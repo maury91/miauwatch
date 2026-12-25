@@ -51,7 +51,10 @@ export function useSubtitleLanguage({
         cancelSearch();
         return;
       }
-      const found = candidates.find(inLanguage);
+      // A machine translation is only ever turned on from the panel: making one costs money
+      const found = candidates.find(
+        candidate => inLanguage(candidate) && candidate.provider !== 'ai'
+      );
       if (found) select(found.id);
       else void search(language, { autoSelect: true });
     },

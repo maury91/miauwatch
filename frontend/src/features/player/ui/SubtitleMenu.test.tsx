@@ -263,6 +263,29 @@ describe('SubtitleMenu', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('labels an AI track, and turns it on only when chosen itself', () => {
+    const { onSelect, rerender } = renderMenu({ candidates: [candidate('ai-it', 'it', 'ai')] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Italian' }));
+    expect(onSelect).not.toHaveBeenCalled();
+    const track = screen.getByRole('radio', { name: 'AI translation' });
+    expect(track).toHaveAccessibleDescription('From English · ai-it release');
+    fireEvent.click(track);
+    expect(onSelect).toHaveBeenCalledWith('ai-it');
+
+    const onContinueTranslation = vi.fn();
+    rerender({ selectedId: 'ai-it', message: 'Not translated yet', onContinueTranslation });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue translating' }));
+    expect(onContinueTranslation).toHaveBeenCalledOnce();
+  });
+
+  it('chooses an ordinary track of the language before an AI one', () => {
+    const { onSelect } = renderMenu({
+      candidates: [candidate('ai-it', 'it', 'ai'), candidate('file-it', 'it', 'torrent', true)],
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Italian' }));
+    expect(onSelect).toHaveBeenCalledWith('file-it');
+  });
+
   it('draws the sheet over the container it is given', () => {
     const container = document.createElement('div');
     document.body.append(container);

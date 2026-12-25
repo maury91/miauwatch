@@ -6,8 +6,8 @@ import { authGuard } from '@middleware/auth.middleware';
 import { SubtitleAccessError } from '@services/subtitles/subtitles.service';
 
 import type { RouteDeps } from './common.types';
-import type { SubtitleFontListResponse } from './subtitles.types';
-import { subtitleSearchRequestSchema } from './subtitles.types';
+import type { SubtitleFontListResponse, SubtitleTranslationResponse } from './subtitles.types';
+import { subtitleSearchRequestSchema, subtitleTranslationRequestSchema } from './subtitles.types';
 
 export const createSubtitleRoutes = ({
   rateLimitGuard,
@@ -37,6 +37,29 @@ export const createSubtitleRoutes = ({
             throw new HttpError(403, error.message);
           }
           throw new HttpError(502, 'Subtitle search is unavailable', { cause: error });
+        }
+      }
+    )
+    .post(
+      '/translations',
+      rateLimitGuard(5),
+      authGuard(),
+      zValidator('json', subtitleTranslationRequestSchema),
+      async c => {
+        const { candidateId, streamingKey, position, generate } = c.req.valid('json');
+        try {
+          const translation: SubtitleTranslationResponse = await subtitlesService.translate(
+            candidateId,
+            streamingKey,
+            c.get('sessionInfo').user.id,
+            position,
+            generate
+          );
+          return c.json(translation, 200, { 'cache-control': 'private, no-store' });
+        } catch (error) {
+          if (error instanceof SubtitleAccessError)
+            throw new HttpError(404, 'Translation is unavailable');
+          throw new HttpError(502, 'Translation could not be loaded', { cause: error });
         }
       }
     )

@@ -73,6 +73,7 @@ import { SourcesClientService } from '@services/sources-client/sources-client.se
 import { StatsService } from '@services/stats/stats.service';
 import { StorageCleanupService } from '@services/storage/storage-cleanup.service';
 import { StorageInventoryService } from '@services/storage/storage-inventory.service';
+import { AiSubtitlesService } from '@services/subtitles/ai-subtitles.service';
 import { SourceSubtitlesService } from '@services/subtitles/source-subtitles.service';
 import { SubtitlesService } from '@services/subtitles/subtitles.service';
 import { TvPairingService } from '@services/tv-pairing/tv-pairing.service';
@@ -428,7 +429,13 @@ try {
     network: mediaLoadClient,
     limits: profileService,
   });
+  const aiSubtitlesService = new AiSubtitlesService({
+    config: configurationService,
+    requestService,
+    catalog: catalogClient,
+  });
   const subtitlesService = new SubtitlesService({
+    aiSubtitles: aiSubtitlesService,
     config: configurationService,
     requestService,
     playbackSessionService,
@@ -456,6 +463,7 @@ try {
   configurationService.registerService('LIST', listClient);
   configurationService.registerService('SOURCES', sourcesClientService);
   configurationService.registerService('MEDIA_LOAD', mediaLoadClient);
+  configurationService.registerService('AI_SUBTITLES', aiSubtitlesService);
 
   // Run the configuration setup, if the environment is interactive the setup will guide the user into configuring all the unconfigured services
   // if it is not, it will still be possible through the frontend
@@ -551,6 +559,7 @@ try {
       await Promise.race([drained, new Promise<void>(resolve => setTimeout(resolve, 5_000))]);
 
       sourceSubtitlesService.close();
+      await aiSubtitlesService.close();
       tvRemuxService.close();
       await audioPlaybackService.close();
       seekThumbnailService.close();

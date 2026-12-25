@@ -1,3 +1,5 @@
+import type { CastMember } from '@miauwatch/service-contracts';
+
 import type { MediaType } from '../types';
 
 /**
@@ -166,6 +168,16 @@ export interface CatalogProvider {
 
   /** Full movie details incl. translations. Null when unknown to the catalog. */
   getMovie(mediaId: number): Promise<ProviderMovie | null>;
+
+  /** The movie's characters in billing order. Null when unknown to the catalog. */
+  getMovieCast(mediaId: number): Promise<CastMember[] | null>;
+
+  /** An episode's characters, guests last. Null when unknown to the catalog. */
+  getEpisodeCast(
+    tvMediaId: number,
+    seasonNumber: number,
+    episodeNumber: number
+  ): Promise<CastMember[] | null>;
 
   /** Full tv show details incl. season summaries and translations. */
   getTVShow(mediaId: number): Promise<ProviderTVShow | null>;

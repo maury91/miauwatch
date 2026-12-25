@@ -49,4 +49,15 @@ export const subtitles: Translation<typeof english> = {
   'subtitles.track': 'Traccia {number}',
   'subtitles.searchOnline': 'Cerca online',
   'subtitles.noneOnline': 'Nessun altro sottotitolo trovato online per questa lingua.',
+  'subtitles.aiTranslation': 'Traduzione AI',
+  'subtitles.fromEnglish': 'Dall’inglese',
+  'subtitles.translating': 'Traduzione in corso…',
+  'subtitles.translationFailed': 'Impossibile tradurre questa parte.',
+  'subtitles.translationStopped':
+    'Questa parte non è ancora tradotta. Continua la traduzione dal menu dei sottotitoli.',
+  'subtitles.continueTranslation': 'Continua la traduzione',
+  'subtitles.translationBudget': 'La traduzione AI ha raggiunto il limite di spesa del mese.',
+  'subtitles.translationAccount':
+    'La traduzione AI non è disponibile: controlla l’account OpenRouter del server.',
+  'subtitles.translationUnavailable': 'La traduzione AI è momentaneamente indisponibile.',
 };

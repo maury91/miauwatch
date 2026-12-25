@@ -7,15 +7,19 @@ import type { HttpSubtitle } from '@miauwatch/service-contracts';
 import parseTorrent from 'parse-torrent';
 
 import type { ContentSource } from '@entities/content-source.entity';
+import type { PlaybackGrant } from '@entities/playback-grant.entity';
 import type { ConfigService } from '@mytypes/configuration';
+import { playableFromKey } from '@mytypes/playable.types';
 import type { PlaybackSessionService } from '@services/playback/playback-session.service';
-import type { StreamService } from '@services/playback/stream.service';
+import type { ResolvedPlayback, StreamService } from '@services/playback/stream.service';
 import type { RequestService } from '@services/request/request.service';
 import { isHttpSource } from '@services/source/source-transport';
 import { isVideoFile } from '@services/source/video-files';
 import type { SourcesClientService } from '@services/sources-client/sources-client.service';
 import { streamLanguageCode } from '@utils/stream-language.util';
 
+import { isTargetLanguage } from './ai-subtitle-text';
+import type { AiSubtitlesService, AiTranslation } from './ai-subtitles.service';
 import {
   type ExternalSubtitleFetcher,
   ExternalSubtitleRefusedError,
@@ -55,7 +59,8 @@ export interface SubtitleFontInfo {
 
 export interface SubtitleCandidate {
   id: string;
-  provider: 'embedded' | 'http-source' | 'opensubtitles' | 'torrent';
+  /** `ai`: a machine translation of another candidate, read with `translate`. */
+  provider: 'ai' | 'embedded' | 'http-source' | 'opensubtitles' | 'torrent';
   fileId: number | string;
   language: string;
   languageLabel: string;
@@ -89,6 +94,8 @@ interface OpenSubtitlesResult {
     release?: string;
     hearing_impaired?: boolean;
     from_trusted?: boolean;
+    /** Only the lines in a foreign language, not the whole dialogue. */
+    foreign_parts_only?: boolean;
     moviehash_match?: boolean;
     feature_details?: { imdb_id?: number | string };
     files: OpenSubtitlesFile[];
@@ -99,6 +106,14 @@ interface OpenSubtitlesResult {
 interface SearchResults {
   results: OpenSubtitlesResult[];
   complete: boolean;
+}
+
+/** An OpenSubtitles track with how well it fits the source's file. */
+interface RankedTrack {
+  candidate: OpenSubtitlesResult['attributes'];
+  match: SubtitleCandidate['match'];
+  release: string;
+  score: number | null;
 }
 
 interface CandidateRecord {
@@ -127,6 +142,64 @@ function makeCandidateId(
     .digest('base64url')
     .slice(0, 24);
 }
+
+/** Lists stored apart (`-standard`, `-sdh`) or from one mixed page (`-all`) are not read. */
+const searchListName = (imdbId: string, language: string): string =>
+  `${imdbId}-${language.toLowerCase()}.json`;
+
+const searchParams = (imdbId: string, language: string): URLSearchParams =>
+  new URLSearchParams({
+    imdb_id: String(Number(imdbId.slice(2))),
+    languages: language,
+    type: 'movie',
+    order_by: 'download_count',
+    order_direction: 'desc',
+  });
+
+/** A translation's ID names its language and the candidate it is made from. */
+const aiCandidateId = (language: string, sourceId: string): string => `ai_${language}_${sourceId}`;
+
+function decodeAiCandidate(id: string): { language: string; sourceId: string } | null {
+  const match = /^ai_([a-z]{2})_(.+)$/.exec(id);
+  return match ? { language: match[1], sourceId: match[2] } : null;
+}
+
+/** A track of only signs or foreign lines, by its name. */
+const namedForced = (name: string): boolean => /\b(?:forced|foreign)\b/i.test(name);
+
+/** An embedded track of signs and songs only, by its title. */
+const namedSigns = (title: string): boolean =>
+  /\b(?:signs?|songs?|karaoke)\b/i.test(title) && !/\b(?:full|dialogue?s?)\b/i.test(title);
+
+/** Whether a track found with the source is a whole English one, so it may be translated. */
+const isWholeEnglishTrack = (
+  { language, provider, release }: SubtitleCandidate,
+  local?: SourceSubtitle
+): boolean =>
+  streamLanguageCode(language) === 'en' &&
+  !local?.forced &&
+  !namedForced(release) &&
+  !(provider === 'embedded' && namedSigns(release));
+
+/** An OpenSubtitles track of the whole English dialogue: one that may be translated. */
+const isWholeEnglish = ({
+  language,
+  release,
+  foreign_parts_only,
+  files,
+}: OpenSubtitlesResult['attributes']): boolean =>
+  language === 'en' &&
+  !foreign_parts_only &&
+  !namedForced(`${release ?? ''} ${files[0].file_name ?? ''}`);
+
+/** Whether a stored list says which tracks hold only foreign lines; older ones left it out. */
+const flagsForeignParts = (list: unknown): boolean => {
+  const data = (list as { data?: unknown } | null)?.data;
+  return (
+    !Array.isArray(data) ||
+    data.every(entry => typeof entry?.attributes?.foreign_parts_only === 'boolean')
+  );
+};
 
 function decodeOpenSubtitlesCandidate(id: string): { sourceId: number; fileId: number } | null {
   try {
@@ -157,6 +230,8 @@ export interface SubtitlesServiceOptions {
   sourcesClient?: SourcesClientService;
   /** Guarded provider fetch for http-source tracks; injectable in tests. */
   externalSubtitleFetch?: ExternalSubtitleFetcher;
+  /** Offers machine translations of English tracks; none without it. */
+  aiSubtitles?: Pick<AiSubtitlesService, 'enabled' | 'translate'>;
 }
 
 /** OpenSubtitles search and playback-bound subtitle delivery. */
@@ -183,6 +258,9 @@ export class SubtitlesService {
   private readonly sourceSubtitles: SourceSubtitlesService;
   private readonly sourcesClient?: SourcesClientService;
   private readonly externalFetch: ExternalSubtitleFetcher;
+  private readonly aiSubtitles?: SubtitlesServiceOptions['aiSubtitles'];
+  /** OpenSubtitles files known to be a movie's English tracks, as `imdbId:fileId`. */
+  private readonly englishFiles = new Set<string>();
 
   constructor({
     config,
@@ -192,6 +270,7 @@ export class SubtitlesService {
     sourceSubtitles,
     sourcesClient,
     externalSubtitleFetch,
+    aiSubtitles,
   }: SubtitlesServiceOptions) {
     this.config = config;
     this.requestService = requestService;
@@ -200,19 +279,14 @@ export class SubtitlesService {
     this.sourceSubtitles = sourceSubtitles;
     this.sourcesClient = sourcesClient;
     this.externalFetch = externalSubtitleFetch ?? fetchExternalSubtitle;
+    this.aiSubtitles = aiSubtitles;
   }
 
   /** Populate the same search cache used by authorized playback requests. */
   async warmSearch(imdbId: string | null | undefined, language: string): Promise<void> {
     const apiKey = this.apiKey();
     if (!apiKey || !imdbId || !/^tt\d+$/.test(imdbId) || !/^[a-z]{2,3}$/i.test(language)) return;
-    const params = new URLSearchParams({
-      imdb_id: String(Number(imdbId.slice(2))),
-      languages: language,
-      type: 'movie',
-      order_by: 'download_count',
-      order_direction: 'desc',
-    });
+    const params = searchParams(imdbId, language);
     await this.searchResults(imdbId, language, params, apiKey, false);
   }
 
@@ -227,6 +301,95 @@ export class SubtitlesService {
     if (!grant || grant.userId !== userId) throw new SubtitleAccessError('Playback is unavailable');
     const resolved = await this.streamService.resolvePlaybackTarget(grant);
     if (!resolved) throw new SubtitleAccessError('Playback source is unavailable');
+    const translatable = !!this.aiSubtitles?.enabled() && isTargetLanguage(language.toLowerCase());
+    // Asked for at the same time, so offering a translation doesn't add to the search's wait
+    const english = translatable
+      ? this.englishTrack(resolved.movie?.imdbId, resolved.target.source, localOnly)
+      : null;
+    const result = await this.searchTracks(
+      streamingKey,
+      userId,
+      language,
+      refresh,
+      localOnly,
+      grant,
+      resolved
+    );
+    if (!english) return result;
+    const source = this.localEnglishTrack(result.candidates) ?? (await english);
+    if (!source) return result;
+    const code = language.toLowerCase();
+    const translation: SubtitleCandidate = {
+      id: aiCandidateId(code, source.id),
+      provider: 'ai',
+      fileId: `ai:${code}:${source.provider}:${source.fileId}`,
+      language: code,
+      languageLabel: this.languageName(code),
+      release: source.release,
+      hearingImpaired: source.hearingImpaired,
+      trusted: false,
+      match: source.match,
+      filenameSimilarity: source.filenameSimilarity,
+    };
+    return { ...result, available: true, candidates: [...result.candidates, translation] };
+  }
+
+  /**
+   * The whole-dialogue English track that came with the source, its plain one before SDH. One
+   * inside the video comes after files, whose whole text is at hand, but before OpenSubtitles'
+   * tracks: it is always in time with the video.
+   */
+  private localEnglishTrack(candidates: readonly SubtitleCandidate[]): SubtitleCandidate | null {
+    const tracks = candidates.filter(
+      candidate =>
+        candidate.provider !== 'opensubtitles' &&
+        isWholeEnglishTrack(candidate, this.candidates.get(candidate.id)?.local)
+    );
+    const files = tracks.filter(candidate => candidate.provider !== 'embedded');
+    const found = files.length ? files : tracks;
+    return found.find(candidate => !candidate.hearingImpaired) ?? found[0] ?? null;
+  }
+
+  /** OpenSubtitles' best whole-dialogue English track; with `storedOnly`, from the stored list. */
+  private async englishTrack(
+    imdbId: string | null | undefined,
+    source: Pick<ContentSource, 'file' | 'id'>,
+    storedOnly: boolean
+  ): Promise<SubtitleCandidate | null> {
+    const apiKey = this.apiKey();
+    if (!apiKey || !imdbId || !/^tt\d+$/.test(imdbId)) return null;
+    try {
+      const found = storedOnly
+        ? await this.storedSearchResults(imdbId, 'en')
+        : await this.searchResults(imdbId, 'en', searchParams(imdbId, 'en'), apiKey, false);
+      const ranked = await this.rankOnline(
+        (found?.results ?? []).filter(({ attributes }) => isWholeEnglish(attributes)),
+        source
+      );
+      const best = ranked.find(({ candidate }) => !candidate.hearing_impaired) ?? ranked[0];
+      if (!best) return null;
+      // Noted here too: a list one half of which failed is used, but not stored
+      this.englishFiles.add(`${imdbId}:${best.candidate.files[0].file_id}`);
+      return this.onlineCandidate(best, source.id);
+    } catch (error) {
+      logger.warn(
+        'SubtitlesService',
+        'No English track to translate',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  private async searchTracks(
+    streamingKey: string,
+    userId: string,
+    language: string,
+    refresh: boolean,
+    localOnly: boolean,
+    grant: PlaybackGrant,
+    resolved: ResolvedPlayback
+  ): Promise<SubtitleSearchResult> {
     const { source } = resolved.target;
     // CP3.2: a rendition sidecar (local, no expiry) wins over the same track arriving via
     // HttpLink.subtitles; embedded tracks never dedupe (existing no-dedup behavior). The
@@ -323,13 +486,7 @@ export class SubtitlesService {
     if (!movie) throw new SubtitleAccessError('Playback source is unavailable');
     if (!movie.imdbId || !/^tt\d+$/.test(movie.imdbId)) return localResult();
 
-    const params = new URLSearchParams({
-      imdb_id: String(Number(movie.imdbId.slice(2))),
-      languages: language,
-      type: 'movie',
-      order_by: 'download_count',
-      order_direction: 'desc',
-    });
+    const params = searchParams(movie.imdbId, language);
 
     try {
       const found = await this.searchResults(movie.imdbId, language, params, apiKey, refresh);
@@ -340,34 +497,7 @@ export class SubtitlesService {
           searchedOnline: false,
           candidates: local,
         };
-      const videoFilename = await this.getSelectedVideoFilename(source.file);
-      const sorted = found.results
-        .map(result => {
-          const candidate = result.attributes;
-          const release = candidate.release || candidate.files[0].file_name || 'Subtitle';
-          const score = filenameSimilarity(
-            videoFilename,
-            [candidate.release, candidate.files[0].file_name].filter(
-              (name): name is string => !!name
-            )
-          );
-          const match: SubtitleCandidate['match'] = candidate.moviehash_match
-            ? 'file'
-            : score !== null && score >= 60
-              ? 'release'
-              : 'title';
-          return { result, candidate, match, release, score };
-        })
-        .sort(
-          (left, right) =>
-            Number(right.match === 'file') - Number(left.match === 'file') ||
-            (right.score ?? -1) - (left.score ?? -1) ||
-            Number(right.candidate.from_trusted ?? false) -
-              Number(left.candidate.from_trusted ?? false) ||
-            // Of two equal matches, the plain one first: it is the one turned on by itself
-            Number(left.candidate.hearing_impaired ?? false) -
-              Number(right.candidate.hearing_impaired ?? false)
-        );
+      const sorted = await this.rankOnline(found.results, source);
       // Each kind keeps its own share, so SDH tracks aren't pushed out by plain ones
       const kept = { plain: 0, sdh: 0 };
       const ranked = sorted.filter(({ candidate }) => {
@@ -376,23 +506,11 @@ export class SubtitlesService {
       });
 
       this.prune();
-      const candidates = ranked.map(({ result, candidate, match, release, score }) => {
-        const id = makeCandidateId('opensubtitles', source.id, result.attributes.files[0].file_id);
-        const item: SubtitleCandidate = {
-          id,
-          provider: 'opensubtitles',
-          fileId: result.attributes.files[0].file_id,
-          language: candidate.language,
-          languageLabel: this.languageName(candidate.language),
-          release,
-          hearingImpaired: candidate.hearing_impaired ?? false,
-          trusted: candidate.from_trusted ?? false,
-          match,
-          filenameSimilarity: score,
-        };
-        this.candidates.set(id, {
+      const candidates = ranked.map(track => {
+        const item = this.onlineCandidate(track, source.id);
+        this.candidates.set(item.id, {
           candidate: item,
-          fileId: result.attributes.files[0].file_id,
+          fileId: item.fileId,
           streamingKey,
           userId,
           sourceId: grant.sourceId,
@@ -422,6 +540,58 @@ export class SubtitlesService {
         candidates: local,
       };
     }
+  }
+
+  /** OpenSubtitles tracks, the best match for the source's file first. */
+  private async rankOnline(
+    results: OpenSubtitlesResult[],
+    source: Pick<ContentSource, 'file'>
+  ): Promise<RankedTrack[]> {
+    const videoFilename = await this.getSelectedVideoFilename(source.file);
+    return results
+      .map(result => {
+        const candidate = result.attributes;
+        const release = candidate.release || candidate.files[0].file_name || 'Subtitle';
+        const score = filenameSimilarity(
+          videoFilename,
+          [candidate.release, candidate.files[0].file_name].filter((name): name is string => !!name)
+        );
+        const match: SubtitleCandidate['match'] = candidate.moviehash_match
+          ? 'file'
+          : score !== null && score >= 60
+            ? 'release'
+            : 'title';
+        return { candidate, match, release, score };
+      })
+      .sort(
+        (left, right) =>
+          Number(right.match === 'file') - Number(left.match === 'file') ||
+          (right.score ?? -1) - (left.score ?? -1) ||
+          Number(right.candidate.from_trusted ?? false) -
+            Number(left.candidate.from_trusted ?? false) ||
+          // Of two equal matches, the plain one first: it is the one turned on by itself
+          Number(left.candidate.hearing_impaired ?? false) -
+            Number(right.candidate.hearing_impaired ?? false)
+      );
+  }
+
+  private onlineCandidate(
+    { candidate, match, release, score }: RankedTrack,
+    sourceId: number
+  ): SubtitleCandidate {
+    const fileId = candidate.files[0].file_id;
+    return {
+      id: makeCandidateId('opensubtitles', sourceId, fileId),
+      provider: 'opensubtitles',
+      fileId,
+      language: candidate.language,
+      languageLabel: this.languageName(candidate.language),
+      release,
+      hearingImpaired: candidate.hearing_impaired ?? false,
+      trusted: candidate.from_trusted ?? false,
+      match,
+      filenameSimilarity: score,
+    };
   }
 
   /** Searches in progress by title and language; `refresh` when it asks OpenSubtitles anew. */
@@ -459,6 +629,36 @@ export class SubtitlesService {
     }
   }
 
+  /** The list a search stored, or null when there is none. */
+  private async storedSearchResults(
+    imdbId: string,
+    language: string
+  ): Promise<SearchResults | null> {
+    const directory = resolve(this.config.getOrThrow('DATA_DIR'), 'subtitles', 'searches');
+    try {
+      const file = await open(resolve(directory, searchListName(imdbId, language)), 'r');
+      try {
+        if ((await file.stat()).size > MAX_SEARCH_LIST_BYTES)
+          throw new Error('Stored subtitle list is too large');
+        const list: unknown = JSON.parse(await file.readFile('utf8'));
+        // English tracks are translated from: a list that can't tell the partial ones is asked anew
+        if (language.toLowerCase() === 'en' && !flagsForeignParts(list)) return null;
+        return { results: this.parseSearchResponse(list, imdbId), complete: true };
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      if (
+        typeof error !== 'object' ||
+        error === null ||
+        !('code' in error) ||
+        error.code !== 'ENOENT'
+      )
+        throw error;
+      return null;
+    }
+  }
+
   private async fetchSearchResults(
     imdbId: string,
     language: string,
@@ -467,31 +667,10 @@ export class SubtitlesService {
     refresh: boolean
   ): Promise<SearchResults | null> {
     const directory = resolve(this.config.getOrThrow('DATA_DIR'), 'subtitles', 'searches');
-    const filename = resolve(
-      directory,
-      // Lists stored apart (`-standard`, `-sdh`) or from one mixed page (`-all`) are not read
-      `${imdbId}-${language.toLowerCase()}.json`
-    );
+    const filename = resolve(directory, searchListName(imdbId, language));
     if (!refresh) {
-      try {
-        const file = await open(filename, 'r');
-        try {
-          if ((await file.stat()).size > MAX_SEARCH_LIST_BYTES)
-            throw new Error('Stored subtitle list is too large');
-          const results = this.parseSearchResponse(JSON.parse(await file.readFile('utf8')), imdbId);
-          return { results, complete: true };
-        } finally {
-          await file.close();
-        }
-      } catch (error) {
-        if (
-          typeof error !== 'object' ||
-          error === null ||
-          !('code' in error) ||
-          error.code !== 'ENOENT'
-        )
-          throw error;
-      }
+      const stored = await this.storedSearchResults(imdbId, language);
+      if (stored) return stored;
     }
     const token = Symbol(filename);
     this.latestProviderSearch.set(filename, token);
@@ -761,6 +940,73 @@ export class SubtitlesService {
     return loading;
   }
 
+  /**
+   * A translated track around `position`. The candidate it is made from is authorized on every
+   * read, as when it is read itself. Only `generate` (the viewer chose the track) starts paid work.
+   */
+  async translate(
+    candidateId: string,
+    streamingKey: string,
+    userId: string,
+    position: number,
+    generate: boolean
+  ): Promise<AiTranslation> {
+    const translation = decodeAiCandidate(candidateId);
+    if (!this.aiSubtitles || !translation || !isTargetLanguage(translation.language))
+      throw new SubtitleAccessError('Subtitle is unavailable');
+    const { record, resolved } = await this.authorizedCandidate(translation.sourceId, streamingKey);
+    const { movie, target } = resolved;
+    const playable = playableFromKey(record.playableKey);
+    if (
+      record.userId !== userId ||
+      !playable ||
+      (playable.kind === 'movie' && !movie) ||
+      !(await this.isEnglishDialogue(record, movie?.imdbId ?? null))
+    )
+      throw new SubtitleAccessError('Subtitle is unavailable');
+    const { local } = record;
+    if (local && target.source.id !== record.sourceId)
+      throw new SubtitleAccessError('Playback source is unavailable');
+    return this.aiSubtitles.translate({
+      text:
+        local?.provider === 'embedded'
+          ? {
+              // A source's row ID may be used again once it is removed; not with its time
+              id: `${target.source.id}:${target.source.createdAt?.getTime()}:${local.fileId}`,
+              read: (start, atPlayhead) =>
+                this.sourceSubtitles.getStoredWindow(target, local, start, atPlayhead),
+            }
+          : await this.getTrack(translation.sourceId, streamingKey),
+      language: translation.language,
+      title:
+        playable.kind === 'movie'
+          ? { kind: 'movie', mediaId: playable.mediaId, title: movie!.title }
+          : playable,
+      position,
+      viewer: streamingKey,
+      generate,
+    });
+  }
+
+  /** Whether a candidate is a whole English track, so nothing else is ever paid to translate. */
+  private async isEnglishDialogue(
+    { candidate, fileId, local }: CandidateRecord,
+    imdbId: string | null
+  ): Promise<boolean> {
+    if (candidate.provider === 'opensubtitles') {
+      const key = `${imdbId}:${fileId}`;
+      // A candidate rebuilt from its ID knows no language: the movie's stored list does
+      if (!this.englishFiles.has(key) && imdbId) {
+        const stored = await this.storedSearchResults(imdbId, 'en');
+        for (const { attributes } of stored?.results ?? [])
+          if (isWholeEnglish(attributes))
+            this.englishFiles.add(`${imdbId}:${attributes.files[0].file_id}`);
+      }
+      return this.englishFiles.has(key);
+    }
+    return isWholeEnglishTrack(candidate, local);
+  }
+
   /** The attached font the track's dialogue style uses, or null when the release has none. */
   async getFont(candidateId: string, streamingKey: string): Promise<SubtitleFont | null> {
     const { record, resolved } = await this.authorizedCandidate(candidateId, streamingKey);
@@ -957,6 +1203,7 @@ export class SubtitlesService {
             release: typeof value['release'] === 'string' ? value['release'] : undefined,
             hearing_impaired: value['hearing_impaired'] === true,
             from_trusted: value['from_trusted'] === true,
+            foreign_parts_only: value['foreign_parts_only'] === true,
             moviehash_match: value['moviehash_match'] === true,
             feature_details: details as { imdb_id?: number | string } | undefined,
             files: [

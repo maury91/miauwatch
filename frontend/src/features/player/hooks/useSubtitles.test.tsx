@@ -3,10 +3,14 @@ import type { SubtitleCandidateDto } from '@miauwatch/backend';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { searchSubtitles } = vi.hoisted(() => ({ searchSubtitles: vi.fn() }));
+const { searchSubtitles, translateSubtitles } = vi.hoisted(() => ({
+  searchSubtitles: vi.fn(),
+  translateSubtitles: vi.fn(),
+}));
 
 vi.mock('@features/player/api/playback.api', () => ({
   useSearchSubtitlesMutation: () => [searchSubtitles],
+  useTranslateSubtitlesMutation: () => [translateSubtitles],
 }));
 vi.mock('@features/player/lib/ass-subtitles', () => ({
   assRendererSupported: () => false,
@@ -134,6 +138,16 @@ describe('replaceLanguageCandidates', () => {
       local.id,
       'found-fr',
     ]);
+  });
+
+  it('keeps one translation per language, the one just found', () => {
+    const ai = (id: string, language: string) =>
+      ({ ...candidate, id, language, provider: 'ai' }) as SubtitleCandidateDto;
+    const current = [ai('old-es', 'es'), ai('old-it', 'it'), online('found-es', 'es')];
+    const ids = (found: SubtitleCandidateDto[]) =>
+      replaceLanguageCandidates(current, found, 'es', false).map(item => item.id);
+    expect(ids([ai('new-es', 'es')])).toEqual(['new-es', 'old-it', 'found-es']);
+    expect(ids([local])).toEqual([local.id, 'old-es', 'old-it', 'found-es']);
   });
 
   it('treats tracks from this source as non-local, like online ones', () => {
@@ -507,5 +521,119 @@ describe('useSubtitles', () => {
     );
     expect(result.current.available).toBe(false);
     expect(result.current.loading).toBe(false);
+  });
+});
+
+describe('AI tracks', () => {
+  const aiCandidate = {
+    ...candidate,
+    id: 'ai_it_track-en',
+    fileId: 'ai:it:opensubtitles:3',
+    provider: 'ai',
+  } as unknown as SubtitleCandidateDto;
+  const line = { start: 1, end: 3, text: 'Ciao' };
+  const answer = (status: string, extra = {}) => ({
+    unwrap: () =>
+      Promise.resolve({
+        cues: status === 'ready' ? [line] : [],
+        ranges: [{ start: 0, end: 120, status }],
+        paused: null,
+        ...extra,
+      }),
+  });
+  const offer = (...candidates: SubtitleCandidateDto[]) =>
+    searchSubtitles.mockReset().mockReturnValue({
+      unwrap: () => Promise.resolve({ configured: true, available: true, candidates }),
+    });
+  const remember = (selectedFileId: number | string) =>
+    saveMediaSubtitles(storageKey, { language: 'it', selectedFileId, offset: 0 });
+  let fetchMock: ReturnType<typeof stubWindowFetch>;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    fetchMock = stubWindowFetch();
+    offer(aiCandidate);
+    translateSubtitles.mockReset().mockReturnValue(answer('ready'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('is never turned on by automatic subtitles', async () => {
+    const { result } = renderSubtitles({ preferredLanguage: 'it', autoEnable: true });
+    await waitFor(() => expect(result.current.candidates).toEqual([aiCandidate]));
+    expect(result.current.selectedId).toBeNull();
+    expect(translateSubtitles).not.toHaveBeenCalled();
+  });
+
+  it('translates once the viewer chooses it, asking again until the lines are there', async () => {
+    const { result } = renderSubtitles({ preferredLanguage: 'it' });
+    await waitFor(() => expect(result.current.candidates).toEqual([aiCandidate]));
+    vi.useFakeTimers();
+    translateSubtitles.mockReturnValue(answer('pending'));
+    act(() => result.current.select(aiCandidate.id));
+    expect(result.current.translationNotice).toBe('Translating…');
+    await act(async () => undefined);
+    expect(translateSubtitles).toHaveBeenLastCalledWith({
+      candidateId: aiCandidate.id,
+      streamingKey: 'key',
+      position: 0,
+      generate: true,
+    });
+    expect(result.current.translationNotice).toBe('Translating…');
+    translateSubtitles.mockReturnValue(answer('ready'));
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(result.current.cues).toEqual([line]);
+    expect(result.current.translationNotice).toBe('');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const asked = translateSubtitles.mock.calls.length;
+    act(() => result.current.select(null));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(translateSubtitles).toHaveBeenCalledTimes(asked);
+  });
+
+  it('restores the choice with stored lines only, until the viewer continues', async () => {
+    remember('ai:it:opensubtitles:another');
+    translateSubtitles.mockReturnValue(answer('idle'));
+    const { result } = renderSubtitles();
+    await waitFor(() => expect(result.current.selectedId).toBe(aiCandidate.id));
+    await waitFor(() => expect(result.current.continueTranslation).toBeDefined());
+    expect(translateSubtitles).toHaveBeenCalled();
+    expect(translateSubtitles.mock.calls.every(([request]) => request.generate === false)).toBe(
+      true
+    );
+    expect(result.current.message).toContain("isn't translated yet");
+    translateSubtitles.mockReturnValue(answer('ready'));
+    act(() => result.current.continueTranslation?.());
+    await waitFor(() => expect(result.current.cues).toEqual([line]));
+    expect(translateSubtitles.mock.lastCall?.[0]).toMatchObject({ generate: true });
+    expect(result.current.continueTranslation).toBeUndefined();
+  });
+
+  it('says why nothing is translated, over the video only for a moment', async () => {
+    const { result } = renderSubtitles({ preferredLanguage: 'it' });
+    await waitFor(() => expect(result.current.candidates).toEqual([aiCandidate]));
+    vi.useFakeTimers();
+    translateSubtitles.mockReturnValue(answer('idle', { paused: 'budget' }));
+    act(() => result.current.select(aiCandidate.id));
+    await act(async () => undefined);
+    expect(result.current.translationNotice).toContain('spending limit');
+    await act(() => vi.advanceTimersByTimeAsync(8000));
+    expect(result.current.translationNotice).toBe('');
+    expect(result.current.message).toContain('spending limit');
+  });
+
+  it('leaves an ordinary track untouched and switches to it at once', async () => {
+    offer(candidate, aiCandidate);
+    const { result } = renderSubtitles({ preferredLanguage: 'it' });
+    await waitFor(() => expect(result.current.candidates).toHaveLength(2));
+    act(() => result.current.select(aiCandidate.id));
+    await waitFor(() => expect(result.current.cues).toEqual([line]));
+    act(() => result.current.select(candidate.id));
+    expect(result.current.translationNotice).toBe('');
+    await waitFor(() => expect(result.current.cues[0]?.text).toBe('First'));
+    expect(result.current.cues).not.toContainEqual(line);
   });
 });

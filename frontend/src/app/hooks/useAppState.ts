@@ -50,7 +50,7 @@ export function getConfigurationPageState(
 ): 'config' | 'config_wizard' | null {
   // LIST (Trakt) enriches browsing but is not required to use the catalog.
   const isEssential = (group: string) =>
-    group !== 'LIST' && group !== 'TRAKT' && group !== 'SUBTITLES';
+    !['LIST', 'TRAKT', 'SUBTITLES', 'AI_SUBTITLES'].includes(group);
   const hasMissingRequiredConfig =
     configEntries?.some(
       entry => entry.required && !entry.hasValue && isEssential(entry.serviceGroup)

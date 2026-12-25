@@ -78,6 +78,7 @@ const SERVICE_SUMMARIES: Record<string, MessageKey> = {
   SOURCE: 'config.summary.SOURCE',
   TMDB: 'config.summary.TMDB',
   VPN: 'config.summary.VPN',
+  AI_SUBTITLES: 'config.summary.AI_SUBTITLES',
   JWT: 'config.summary.JWT',
   QUEUE: 'config.summary.QUEUE',
   SERVER: 'config.summary.SERVER',

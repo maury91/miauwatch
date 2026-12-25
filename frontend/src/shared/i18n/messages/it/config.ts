@@ -15,6 +15,7 @@ export const config: Translation<typeof english> = {
   'config.summary.JWT': 'Sessioni API e impostazioni dei token di accesso.',
   'config.summary.QUEUE': 'Connessione alla coda delle attività in background.',
   'config.summary.SERVER': 'Impostazioni del server HTTP e di esecuzione.',
+  'config.summary.AI_SUBTITLES': 'Traduzione AI dei sottotitoli inglesi tramite OpenRouter.',
   'config.summary.fallback': 'Impostazioni facoltative del servizio.',
   'config.needsSetup': 'Da configurare',
   'config.ready': 'Pronto',

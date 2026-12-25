@@ -1,3 +1,5 @@
+import type { CastMember } from '@miauwatch/service-contracts';
+
 import type { AnimeIndex } from '../anime/anime-index';
 import { AnimeLayoutService } from '../anime/anime-layout.service';
 import { AnimeLayoutRepository } from '../db/anime-layout.repo';
@@ -427,6 +429,20 @@ export class CatalogService {
       page,
       language
     );
+  }
+
+  /** The movie's characters, asked of the provider: they are not stored with the title. */
+  getMovieCast(mediaId: number): Promise<CastMember[] | null> {
+    return this.provider.getMovieCast(mediaId);
+  }
+
+  /** An episode's characters, by the provider's own season and episode numbers. */
+  getEpisodeCast(
+    tvMediaId: number,
+    seasonNumber: number,
+    episodeNumber: number
+  ): Promise<CastMember[] | null> {
+    return this.provider.getEpisodeCast(tvMediaId, seasonNumber, episodeNumber);
   }
 
   /* -------------------------------------------------------------------- genres */

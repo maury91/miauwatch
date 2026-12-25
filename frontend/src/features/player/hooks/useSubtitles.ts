@@ -22,6 +22,7 @@ import {
   useState,
 } from 'react';
 
+import { useAiSubtitles } from './useAiSubtitles';
 import type { ResumePoint } from './usePlaybackProgress';
 import type { PlaybackSource } from './usePlaybackSource';
 import { type SubtitleSearchOptions } from './useSubtitleLanguage';
@@ -30,6 +31,9 @@ import { type SubtitleSearchOptions } from './useSubtitleLanguage';
 function minuteWindow(seconds: number): number {
   return Math.floor(Math.max(0, seconds) / 60) * 60;
 }
+
+/** How long a note about a stretch that won't be translated for now stays over the video. */
+const NOTICE_MS = 8000;
 
 /** The cues are created from text already stripped of markup, so `text` is what is shown. */
 function cueText(cue: TextTrackCue): string {
@@ -55,10 +59,13 @@ export function replaceLanguageCandidates(
 ): SubtitleCandidateDto[] {
   const searched = mediaLanguage(language);
   const ids = new Set(found.map(candidate => candidate.id));
+  // One translation per language: the English track it is made from may be another by now
+  const translated = found.some(candidate => candidate.provider === 'ai');
   const kept = current.filter(
     candidate =>
       !isLocal(candidate) &&
-      (!online || mediaLanguage(candidate.language) !== searched) &&
+      ((!online && !(translated && candidate.provider === 'ai')) ||
+        mediaLanguage(candidate.language) !== searched) &&
       !ids.has(candidate.id)
   );
   return [...found, ...kept];
@@ -189,6 +196,11 @@ export function useSubtitles({
   }, [mediaElement, playsInAvplay]);
   const textTrackRef = useRef<TextTrack | null>(null);
   textTrackRef.current = textTrack;
+  /**
+   * The title the viewer chose an AI track for since the player opened: only then is what is
+   * missing translated. A restored choice shows what is stored until the viewer continues it.
+   */
+  const [translatingFor, setTranslatingFor] = useState<string | null>(null);
   const requestId = useRef(0);
   const browseRequestId = useRef(0);
   const currentStreamingKey = useRef<string | null>(null);
@@ -260,6 +272,7 @@ export function useSubtitles({
       setCues([]);
       setOffset(0);
       setSearchPreferences({ language });
+      if (!restoring) setTranslatingFor(null);
       const saved = rememberedSubtitles.current;
       const remembered = restoring || saved?.language === language ? saved : null;
       try {
@@ -290,8 +303,18 @@ export function useSubtitles({
               : result.candidates.find(
                   candidate => candidate.fileId === remembered.selectedFileId
                 )) ??
+            // Another English track may be the one to translate by now: the choice was the language
+            (String(remembered?.selectedFileId).startsWith('ai:')
+              ? result.candidates.find(
+                  candidate =>
+                    candidate.provider === 'ai' && mediaLanguage(candidate.language) === wanted
+                )
+              : undefined) ??
             (autoSelect
-              ? result.candidates.find(candidate => mediaLanguage(candidate.language) === wanted)
+              ? result.candidates.find(
+                  candidate =>
+                    candidate.provider !== 'ai' && mediaLanguage(candidate.language) === wanted
+                )
               : undefined);
           // The offset was tuned for the remembered file: another one (auto-selected) starts at 0
           const keepsOffset =
@@ -406,6 +429,7 @@ export function useSubtitles({
       cueTimes.current = new WeakMap();
       const remembered = rememberedSubtitles.current;
       const chosen = candidates.find(candidate => candidate.id === id);
+      setTranslatingFor(chosen?.provider === 'ai' ? storageKey : null);
       // A track is looked for again in its own language: one found by searching another language
       // than the remembered one is remembered with its language
       const chosenLanguage = chosen ? mediaLanguage(chosen.language) : undefined;
@@ -456,9 +480,47 @@ export function useSubtitles({
   );
 
   const selected = candidates.find(candidate => candidate.id === selectedId);
-  const trackUrl = selected
-    ? `${API_URL.replace(/\/+$/, '')}/api/subtitles/tracks/${encodeURIComponent(selected.id)}`
-    : null;
+  const isAi = selected?.provider === 'ai';
+  const translating = translatingFor === storageKey;
+  const ai = useAiSubtitles({
+    candidateId: isAi ? selected.id : null,
+    streamingKey: session?.streamingKey ?? null,
+    position: subtitleWindow,
+    generate: translating,
+  });
+  const continueTranslation = useCallback(() => setTranslatingFor(storageKey), [storageKey]);
+  /** What the panel says of the stretch at the playhead, when it has no translation to show. */
+  const translationMessage = !isAi
+    ? ''
+    : ai.status === 'pending'
+      ? t('subtitles.translating')
+      : ai.status === 'failed'
+        ? t('subtitles.translationFailed')
+        : ai.status === 'error'
+          ? t('subtitles.loadFailed')
+          : ai.status !== 'idle'
+            ? ''
+            : ai.paused === 'budget'
+              ? t('subtitles.translationBudget')
+              : ai.paused === 'account'
+                ? t('subtitles.translationAccount')
+                : ai.paused === 'unavailable'
+                  ? t('subtitles.translationUnavailable')
+                  : translating
+                    ? ''
+                    : t('subtitles.translationStopped');
+  /** The same over the video: while it is translated, or for a moment when it won't be. */
+  const [expiredNotice, setExpiredNotice] = useState('');
+  useEffect(() => {
+    setExpiredNotice('');
+    if (!translationMessage || ai.status === 'pending') return;
+    const timer = window.setTimeout(() => setExpiredNotice(translationMessage), NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [translationMessage, ai.status]);
+  const trackUrl =
+    selected && !isAi
+      ? `${API_URL.replace(/\/+$/, '')}/api/subtitles/tracks/${encodeURIComponent(selected.id)}`
+      : null;
   /** A styled track whose renderer failed falls back to WebVTT captions. */
   const [assFailedId, setAssFailedId] = useState<string | null>(null);
   const usesAss =
@@ -484,7 +546,7 @@ export function useSubtitles({
   });
   /** The chosen plain (WebVTT) track, unless it is drawn as styled ASS. */
   const url =
-    selected && session && !usesAss
+    trackUrl && session && !usesAss
       ? `${trackUrl}?streamingKey=${encodeURIComponent(session.streamingKey)}`
       : null;
   const windowed = selected?.provider === 'embedded';
@@ -503,7 +565,9 @@ export function useSubtitles({
     url: null,
     cues: NO_CUES,
   });
-  const plainCues = loaded.url === url ? loaded.cues : NO_CUES;
+  const plainCues = isAi ? ai.cues : loaded.url === url ? loaded.cues : NO_CUES;
+  /** What the plain cues belong to: the track's URL, or the AI track. */
+  const plainKey = isAi ? ai.key : url;
   const loadedWindows = useRef(new Set<number>());
   /** The window the playhead is in: a failure of one it left shows no error. */
   const currentWindow = useRef(subtitleWindow);
@@ -560,7 +624,7 @@ export function useSubtitles({
     if (!usesAss) setCues(plainCues);
   }, [plainCues, usesAss]);
 
-  /** The video element's track holds the cues of `url`; emptied when the choice changes. */
+  /** The video element's track holds the cues of `plainKey`; emptied when the choice changes. */
   const addedCues = useRef(new Set<SubtitleCue>());
   useEffect(() => {
     if (!textTrack) return;
@@ -572,10 +636,10 @@ export function useSubtitles({
       addedCues.current = new Set();
       setNativeCaption('');
     };
-  }, [textTrack, url, syncNativeCaption]);
+  }, [textTrack, plainKey, syncNativeCaption]);
 
   useEffect(() => {
-    if (!textTrack || !url) return;
+    if (!textTrack || !plainKey) return;
     textTrack.mode = 'hidden';
     const current = offsetRef.current;
     for (const cue of plainCues) {
@@ -587,15 +651,15 @@ export function useSubtitles({
       textTrack.addCue(added);
     }
     syncNativeCaption();
-  }, [textTrack, url, plainCues, syncNativeCaption]);
+  }, [textTrack, plainKey, plainCues, syncNativeCaption]);
 
   useEffect(() => {
     if (!textTrack) return;
     // Hidden still tracks the active cues; the player draws them itself
-    textTrack.mode = url ? 'hidden' : 'disabled';
-    if (url) applyOffset();
+    textTrack.mode = plainKey ? 'hidden' : 'disabled';
+    if (plainKey) applyOffset();
     syncNativeCaption();
-  }, [applyOffset, syncNativeCaption, textTrack, url, offset, audioSeek, audioTrackIndex]);
+  }, [applyOffset, syncNativeCaption, textTrack, plainKey, offset, audioSeek, audioTrackIndex]);
 
   /** Follow the playhead (on seek and time updates) so embedded tracks load the right window. */
   const followPlayhead = useCallback((currentTime: number) => {
@@ -609,7 +673,12 @@ export function useSubtitles({
     available,
     loading,
     browsingLanguage,
-    message,
+    message: message || translationMessage,
+    /** Over the video, where the AI track has no line to show (yet). */
+    translationNotice: translationMessage === expiredNotice ? '' : translationMessage,
+    /** Goes on translating a restored AI track; absent when there is nothing to continue. */
+    continueTranslation:
+      isAi && !translating && ai.status === 'idle' ? continueTranslation : undefined,
     selectedId,
     selected,
     offset,

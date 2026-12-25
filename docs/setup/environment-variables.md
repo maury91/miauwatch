@@ -237,6 +237,9 @@ WATCH_ONCE_ABANDONED_HOURS=48
 - **VIDEO_CONVERSION**: Download setting: `auto` (default), `always` or `never`. When to convert video a client cannot decode (H.265 it cannot play, 10-bit H.264) to H.264, at most 1080p/30 fps. `auto` plays a comparable source that needs no conversion when there is one, and otherwise converts when the server has CPU to spare (75% of its cores, less the current load and running conversions), at 720p when 1080p does not fit. Compatible clients retain the original video.
 - **CONVERT_H265_TO_H264**: Older form of `VIDEO_CONVERSION`, used only while that is unset: `true` means `always`.
 - **OPENSUBTITLES_API_KEY**: Optional server-side key for movie subtitle searches. Embedded text subtitles and matching torrent subtitle files do not need this integration.
+- **OPENROUTER_API_KEY**: Optional [OpenRouter](https://openrouter.ai/settings/keys) key that turns on AI subtitles: English subtitles of movies and TV episodes translated into Italian or Lithuanian while a viewer watches, once they choose the AI track. The subtitle text and the title, synopsis and character names are sent to OpenRouter and the model provider it uses.
+- **AI_SUBTITLES_MODEL**: The model that writes the translation: `openai/gpt-6-luna` (default) or `deepseek/deepseek-v4.1-flash-1214`. DeepSeek V4.1 Flash always works out who is speaking.
+- **AI_SUBTITLES_MONTHLY_LIMIT**: Most to spend on AI subtitles in a calendar month (UTC), in US dollars (default 5). Finished translations stay available once it is reached.
 - **CONTENT_DOWNLOAD_LIMIT / CONTENT_UPLOAD_LIMIT** (media-load): Download settings for peer-transfer bandwidth, expressed as sizes such as `20MB`.
 - **CONTENT_SEED_DURATION_SECONDS** (media-load): Time to keep seeding after the main video finishes downloading; `0` stops seeding immediately. Retained encrypted files can still be reused until cleanup.
 

@@ -9,6 +9,7 @@ import { playbackConfigurationDefinition } from '@services/playback/playback.con
 import { vpnConfigurationDefinition } from '@services/security/vpn.configuration';
 import { sourceConfigurationDefinition } from '@services/source/source.configuration';
 import { sourcesConfigurationDefinition } from '@services/sources-client/sources.configuration';
+import { aiSubtitlesConfigurationDefinition } from '@services/subtitles/ai-subtitles.configuration';
 import { subtitlesConfigurationDefinition } from '@services/subtitles/subtitles.configuration';
 import { objectKeys } from '@utils/object.util';
 
@@ -24,6 +25,7 @@ export const services = {
   VPN: vpnConfigurationDefinition,
   DOWNLOAD: playbackConfigurationDefinition,
   SUBTITLES: subtitlesConfigurationDefinition,
+  AI_SUBTITLES: aiSubtitlesConfigurationDefinition,
 };
 
 export type ConfigurationGroup = {

@@ -139,6 +139,11 @@ export const createCatalogService = (context: ServiceContext): Service => {
         throw error;
       }
     },
+    getMovieCast: async ({ mediaId }, ctx) =>
+      (await catalog().getMovieCast(mediaId)) ?? ctx.fail('not_found'),
+    getEpisodeCast: async ({ tvMediaId, seasonNumber, episodeNumber }, ctx) =>
+      (await catalog().getEpisodeCast(tvMediaId, seasonNumber, episodeNumber)) ??
+      ctx.fail('not_found'),
     getShow: async ({ mediaId, language }, ctx) => {
       try {
         return (await catalog().getTVShow(mediaId, language)) ?? ctx.fail('not_found');
