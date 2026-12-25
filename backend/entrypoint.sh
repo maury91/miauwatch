@@ -125,5 +125,12 @@ echo "-------------------------------------"
 echo "Starting application as UID: $PUID, GID: $PGID"
 echo "-------------------------------------"
 
+if [ "${MIAUWATCH_APP:-}" = 1 ]; then
+    for dir in /app/data/{catalog,list-service,bunqueue}; do
+        mkdir -p "$dir"
+        chown -R "$PUID:$PGID" "$dir"
+    done
+fi
+
 # Execute the CMD as the specified user
 exec gosu $PUID:$PGID "$@" 

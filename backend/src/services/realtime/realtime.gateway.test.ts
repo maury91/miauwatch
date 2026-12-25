@@ -14,7 +14,7 @@ const openSocket = (gateway: RealtimeGateway, cookie = '') => {
     send: jest.fn(),
     close: jest.fn(),
     emit(event: 'close' | 'message', raw = '') {
-      if (event === 'message') void gateway.websocket.message(socket as never, raw);
+      if (event === 'message') void gateway.websocket.message?.(socket as never, raw);
       else void gateway.websocket.close?.(socket as never, 1000, '');
     },
   };

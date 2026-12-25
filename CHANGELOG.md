@@ -2,6 +2,13 @@
 
 Release notes for viewers and self-hosters. See the [detailed changelog](DETAILED_CHANGELOG.md) for implementation and upgrade notes.
 
+## Unreleased
+
+### Installation
+
+- You can run Miauwatch with two Docker images instead of four containers, or build it as a single executable for your computer. See [Running Miauwatch with fewer containers](docs/setup/compact.md).
+- The server now runs on Bun 1.5.
+
 ## 2026-12-25 v0.6.0 3. Smarter Streaming and More Ways to Watch
 
 **Back up the sources database before upgrading.** The upgrade turns existing repositories into catalogs. If you go back to an older version, you'll need to restore that backup.

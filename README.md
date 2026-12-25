@@ -11,6 +11,8 @@ Miauwatch is a self-hosted app for watching movies and TV shows in your browser 
 
 ## Quick start
 
+For a local build, see [two Docker images or a standalone executable](docs/setup/compact.md).
+
 You'll need [Docker with Compose](https://docs.docker.com/get-docker/) and a free [TMDB API read access token](https://developer.themoviedb.org/docs) for the catalog.
 
 You can also connect these services:

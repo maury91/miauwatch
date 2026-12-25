@@ -1,7 +1,7 @@
 {
   "name": "miauwatch",
   "version": "0.6.0",
-  "packageManager": "bun@1.4.0",
+  "packageManager": "bun@1.5.0",
   "cache": true,
   "scripts": {
     "dev": "./scripts/start-docker-dev.sh",
@@ -13,6 +13,7 @@
     "build": "turbo run build",
     "build:backend": "turbo run build build:client --filter=@miauwatch/backend...",
     "build:frontend": "turbo run build --filter='./frontend'",
+    "build:app": "npm run build:libs && VITE_API_URL=/ npm run build:frontend && bash scripts/app/build.sh",
     "build:libs": "turbo run build --only --filter='./packages/source-metadata-extractor' --filter='./packages/service-configuration' --filter='./packages/contract' --filter='./packages/service-contracts' --filter='./packages/vpn-guard' --filter='./packages/anime-mapping'",
     "check": "turbo run check:ts lint && prettier --check \"{backend,backend-e2e,packages,frontend,scripts,services,tv-pairing}/**/*.{js,ts,tsx,json,css,scss,md}\" \"*.{js,ts,tsx,json,css,scss,md}\"",
     "fix": "turbo run lint -- --fix && prettier --write \"{backend,backend-e2e,packages,frontend,scripts,services,tv-pairing}/**/*.{js,ts,tsx,json,css,scss,md}\" \"*.{js,ts,tsx,json,css,scss,md}\"",

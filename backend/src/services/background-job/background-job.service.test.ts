@@ -34,6 +34,7 @@ jest.mock(
 import { configureFakerSeed } from '@__test-utils__/utils';
 
 import type { ConfigService } from '@mytypes/configuration';
+import { registerBroker } from '@services/remote/hosted';
 
 import { BackgroundJobService } from './background-job.service';
 
@@ -49,6 +50,17 @@ describe('BackgroundJobService', () => {
 
   beforeAll(() => {
     configureFakerSeed();
+  });
+
+  it('uses the broker the combined app started over the saved settings', () => {
+    expect(setupTest().getConnection()).toMatchObject({ host: 'queue', port: 6789 });
+    const broker = { host: '127.0.0.1', port: 7000, token: 'secret' };
+    registerBroker(broker);
+    try {
+      expect(setupTest().getConnection()).toEqual(broker);
+    } finally {
+      registerBroker(undefined);
+    }
   });
 
   beforeEach(() => {

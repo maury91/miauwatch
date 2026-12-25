@@ -2,6 +2,27 @@
 
 Miauwatch originally ran on Bun and moved to Node.js in `a2f8046c` ("Move from Bun to Node.js, implement magnet service"). The services moved back first; the backend followed on 2026-11-08 (see [The backend on Bun](#the-backend-on-bun-2026-11-08)). WebTorrent, now in the media-load service, still runs without uTP.
 
+## Bun 1.5.0 (2026-12-21)
+
+The workspace, CI and application images use Bun 1.5.0. See [compact deployments](../setup/compact.md) for the combined backend and standalone executable. Keep uTP disabled. On macOS arm64, `@thaunknown/utp-native@2.5.7` now reaches `uv_udp_init` and aborts there. The Linux arm64 package still lacks a native build.
+
+Two local TCP transfers per runtime on macOS arm64, using the encrypted v2 store and uTP off, gave the following ranges. Run `BENCH_SWARM_SECONDS=0 bun services/media-load/scripts/runtime-bench.ts` to repeat without contacting a public swarm.
+
+| Bun   | 512 MiB transfer  | CPU seconds/GiB | Sampled peak RSS | RSS after GC |
+| ----- | ----------------- | --------------- | ---------------- | ------------ |
+| 1.4.0 | 112.8–113.0 MiB/s | 5.1             | 1021–1022 MiB    | 1022 MiB     |
+| 1.5.0 | 113.4–114.2 MiB/s | 4.7–4.8         | 475–544 MiB      | 43–44 MiB    |
+
+These figures cover a seeder and leecher in one process. Production memory use depends on the workload.
+
+### Compiled Docker targets
+
+The compact `app` and `network-services` targets use `bun compile --compile-in-place`. The catalog reads Drizzle migrations relative to its module. Keep those paths intact and leave SQLite, Sharp and node-datachannel on disk. AOT executables omit the Bun CLI, so the app launches the broker with the image's Bun executable.
+
+On Docker Desktop Linux ARM64, four launches per mode with warm filesystem caches gave median time to the first successful health response of 427 ms under Bun and 83 ms compiled for the combined backend. Its median idle RSS was 167 MiB and 111 MiB respectively. This excludes the separate broker and uses a first-run database with no external providers.
+
+Run `E2E_COMPACT=true npm run test:e2e` to exercise the compiled pair with isolated providers. The CI playback check generates an H.264/AAC clip with FFmpeg, stores it encrypted, requests a range across two pieces and verifies the complete response before decoding it. The network is disabled for this check.
+
 ## Status (checked 2026-10-24)
 
 | Component                                | Version tested | Works on Bun? | Notes                                                              |
@@ -84,7 +105,7 @@ panic(main thread): unsupported uv function: uv_timer_init
 
 ### Workaround
 
-Pass `utp: false` in the WebTorrent options. The media-load service does so under Bun (`services/media-load/src/engine/download.service.ts`). Trade-off: uTP peers become unreachable (only TCP and WebRTC remain), which can reduce the peer count on some torrents.
+Pass `utp: false` in the WebTorrent options. The media-load service does so under Bun (`services/media-load/src/engine/download/torrent-attacher.ts`). Trade-off: uTP peers become unreachable (only TCP and WebRTC remain), which can reduce the peer count on some torrents.
 
 ## How to re-check
 
@@ -120,7 +141,7 @@ setTimeout(() => process.exit(1), 90_000);
 
 ## The backend on Bun (2026-11-08)
 
-The backend runs on Bun 1.4.0 in development, tests and the Docker image. What changed, and what Bun does differently:
+The backend originally switched to Bun 1.4.0 in development, tests and the Docker image. What changed, and what Bun does differently:
 
 - **Server.** `Bun.serve` replaces `@hono/node-server`; `serveStatic` and `getConnInfo` come from `hono/bun`. Bun closes idle connections after 10 s by default, so `idleTimeout` is 255 s (the maximum): a stream may wait that long for its first pieces. Shutdown awaits `server.stop()`.
 - **Realtime WebSocket.** Bun's own WebSockets replace `ws`: `Bun.serve` passes `/api/realtime` upgrades to `RealtimeGateway.upgrade()` and the sockets to its `websocket` handlers. A refused origin now gets a 403 response (the socket used to be dropped). Remote services use the global `WebSocket`.
@@ -135,18 +156,16 @@ The backend runs on Bun 1.4.0 in development, tests and the Docker image. What c
 `bun test --isolate` runs the backend suite (about 6 s for 95 files). `backend/src/__test-utils__/bun-jest.preload.ts` gives the tests the Jest behaviour they were written for:
 
 - Manual mocks in `src/__mocks__` stand in for their module in every test, as Jest does for module names, unless the test calls `jest.unmock()` or imports the module by a relative path.
-- Bun runs `jest.mock()` where it is written, after the imports. The preload reads the test file (`Bun.main`) and applies its top-level `jest.mock('module')` (no factory) and `jest.unmock('module')` calls first. A `jest.mock()` with a factory still runs in place; Bun updates the bindings of modules that already imported it.
+- Bun 1.5 hoists top-level `jest.mock()` factories before imports. Create mock functions in the factory and assert against the imported mock. The preload still handles manual mocks and `jest.unmock()`.
 - `jest.mock('module')` without a manual mock builds an automatic mock (functions and class methods become `jest.fn()`, each instance with its own method mocks, as in Jest). A factory returning a function or a plain object also becomes the default export, as with Jest's CommonJS interop.
 - `jest.requireActual()` (a `?actual` query string loads a mocked file again, unmocked), `jest.requireMock()`, `jest.mocked()`.
 - Fake timers are `@sinonjs/fake-timers` 13 (Jest 30's), with the async variants, which Bun lacks. `process.nextTick` and `queueMicrotask` are never faked.
 - Bun binds `jest` in a test file to its own object unless the file imports from `bun:test`, so a loader plugin prefixes test files with an import of the test globals (on their first line, keeping line numbers).
 
-Two Bun behaviours tests have to work around:
-
-- `expect(promise).rejects` (and `.resolves`) waits for the promise where it is written: one kept to be awaited later blocks the test.
+- Always await `.rejects`, `.resolves` and async `.toThrow()` assertions on Bun 1.5.
 - `jest.spyOn(Date, 'now')` returns a spy without installing it while fake timers replace `Date`; use `jest.setSystemTime()`.
 
 ## Migration checklist (for the media-load service, once uTP is unblocked)
 
 1. Re-run the smoke test with uTP enabled.
-2. Turn uTP back on in `services/media-load/src/engine/download.service.ts` and compare peers and speed with TCP only.
+2. Turn uTP back on in `services/media-load/src/engine/download/torrent-attacher.ts` and compare peers and speed with TCP only.

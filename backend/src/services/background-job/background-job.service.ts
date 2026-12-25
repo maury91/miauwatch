@@ -3,6 +3,7 @@ import { FlowProducer, type FlowStep, type JobOptions, Queue } from 'bunqueue-cl
 import { createHash } from 'crypto';
 
 import type { ConfigService, ServiceInstanceStatus } from '@mytypes/configuration';
+import { hostedBroker } from '@services/remote/hosted';
 
 import {
   type AllBackgroundJobPayloads,
@@ -31,7 +32,7 @@ export class BackgroundJobService {
   };
 
   constructor(config: ConfigService) {
-    this.connection = {
+    this.connection = hostedBroker() ?? {
       host: config.getOrThrow('BUNQUEUE_HOST'),
       port: config.getOrThrow('BUNQUEUE_PORT'),
       token: config.get('BUNQUEUE_TOKEN') || undefined,

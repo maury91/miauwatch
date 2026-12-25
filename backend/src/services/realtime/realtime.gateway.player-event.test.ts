@@ -34,7 +34,7 @@ const setupTest = async () => {
   };
   void gateway.websocket.open?.(socket as never);
   const emit = (message: object) =>
-    gateway.websocket.message(socket as never, JSON.stringify(message));
+    gateway.websocket.message?.(socket as never, JSON.stringify(message));
   await emit({ type: 'authenticate', session: 'session', clientId: 'client' });
   return { gateway, socket, emit };
 };

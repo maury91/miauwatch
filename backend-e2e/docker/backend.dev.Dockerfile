@@ -1,5 +1,5 @@
 # Development Dockerfile for backend with hot reloading
-FROM oven/bun:1.4.0 AS bun-runtime
+FROM oven/bun:1.5.0 AS bun-runtime
 
 FROM node:22-slim
 # The backend runs on Bun; Bun installs the workspaces and npm builds the shared packages.

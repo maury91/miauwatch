@@ -3,8 +3,10 @@
 # Guide: docs/setup/docker-setup.md#prebuilt-images
 #
 # This is the base of every deployment. Add features by listing more files in COMPOSE_FILE (in a
-# .env file next to the compose files; on Windows separate them with ; instead of :), any order:
+# .env file next to the compose files; on Windows separate them with ; instead of :), any order
+# except that docker-compose.vpn.yml goes after docker-compose.compact.yml:
 #   docker-compose.vpn.yml           route source search and torrents through NordVPN (gluetun)
+#   docker-compose.compact.yml      AOT backend with catalog and lists, plus source search and media load
 #   docker-compose.all-in-one.yml    run every service in one container (no VPN), to save resources
 #   docker-compose.https.yml         HTTPS for a domain with Caddy
 #   docker-compose.flaresolverr.yml  FlareSolverr for Cloudflare-protected sources

@@ -131,7 +131,13 @@ trap 'exit 143' TERM
 for name in "$@"; do
   case $name in
   bunqueue) launch bunqueue /app/bunqueue ;;
-  *) launch "$name" bun run --cwd "/workspace/services/$name" src/index.ts ;;
+  *)
+    if [[ -x /app/$name ]]; then
+      launch "$name" "/app/$name"
+    else
+      launch "$name" bun run --cwd "/workspace/services/$name" src/index.ts
+    fi
+    ;;
   esac
 done
 

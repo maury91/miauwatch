@@ -2,16 +2,16 @@ services:
   backend:
     build:
       cache_from:
-        - type=gha,scope=miauwatch-e2e-backend
+        - type=gha,scope=miauwatch-e2e-backend-${E2E_LAYOUT:-split}
       cache_to:
-        - type=gha,mode=max,scope=miauwatch-e2e-backend
+        - type=gha,mode=max,scope=miauwatch-e2e-backend-${E2E_LAYOUT:-split}
 
   miauwatch-services:
     build:
       cache_from:
-        - type=gha,scope=miauwatch-e2e-miauwatch-services
+        - type=gha,scope=miauwatch-e2e-miauwatch-services-${E2E_LAYOUT:-split}
       cache_to:
-        - type=gha,mode=max,scope=miauwatch-e2e-miauwatch-services
+        - type=gha,mode=max,scope=miauwatch-e2e-miauwatch-services-${E2E_LAYOUT:-split}
 
   tmdb-images:
     build:

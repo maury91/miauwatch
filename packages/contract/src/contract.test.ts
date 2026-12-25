@@ -523,6 +523,27 @@ describe('remote connection lifecycle', () => {
     }
   });
 
+  test('a token function is read again on every connection', async () => {
+    const fixture = setup();
+    const service = defineService({
+      info: fixture.service.info,
+      configuration: setupConfig(),
+      token: 'right',
+    });
+    const server = await serve(service, { hostname: '127.0.0.1', port: 0 });
+    let token = 'wrong';
+    const connection = connect({ url: `http://127.0.0.1:${server.port}`, token: () => token });
+    try {
+      await assert.rejects(connection.ready(300));
+      token = 'right';
+      connection.reconnect();
+      await connection.ready(5000);
+    } finally {
+      connection.close();
+      await server.stop();
+    }
+  });
+
   test('a wrong token never becomes ready', async () => {
     const fixture = setup();
     const service = defineService({

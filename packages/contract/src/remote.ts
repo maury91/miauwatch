@@ -18,7 +18,8 @@ import type { SubscribeOptions } from './types.js';
 export interface ConnectOptions {
   /** Service origin, e.g. `http://catalog:3001`. */
   url: string | (() => string);
-  token?: string;
+  /** Shared secret; a function is read again on every connection. */
+  token?: string | (() => string | undefined);
   /** Key for `bytes` URLs; sent to the service on every connection. */
   ticketKey?: string;
   /** Default timeout for calls. */
@@ -197,7 +198,14 @@ export const connect = (options: ConnectOptions): RemoteConnection => {
           return;
         }
         hello = info;
-        send([F.init, 0, { token: options.token, ticketKey: options.ticketKey }]);
+        send([
+          F.init,
+          0,
+          {
+            token: typeof options.token === 'function' ? options.token() : options.token,
+            ticketKey: options.ticketKey,
+          },
+        ]);
         return;
       }
       case F.ready:

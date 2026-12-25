@@ -45,7 +45,7 @@ exec docker run --rm --ipc=host --network=host \
   -w /workspace \
   ${docker_options[@]+"${docker_options[@]}"} \
   "$image" \
-  bash -lc "npm install -g bun@1.4.0 >/dev/null \
+  bash -lc "npm install -g bun@1.5.0 >/dev/null \
     && flock /root/.bun/install/cache/.miauwatch-install.lock bash -euo pipefail -c '
       current_lock_hash=\$(sha1sum < bun.lock | cut -c1-12)
       if [[ \"\$current_lock_hash\" != \"\$1\" ]]; then

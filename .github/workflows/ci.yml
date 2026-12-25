@@ -97,6 +97,14 @@ jobs:
 
   e2e-tests:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The default deployment's images, and the compiled ones of docker-compose.compact.yml
+        layout: [split, compact]
+    env:
+      E2E_COMPACT: ${{ matrix.layout == 'compact' }}
+      E2E_LAYOUT: ${{ matrix.layout }}
 
     steps:
       - name: Checkout code
@@ -128,11 +136,28 @@ jobs:
           workdir: backend-e2e/docker
           files: |
             docker-compose.test.yml
+            ${{ matrix.layout == 'compact' && 'docker-compose.test.compact.yml' || '' }}
             docker-compose.test.ci.yml
           load: true
 
       - name: Finish E2E image build timing
         run: date -u '+[E2E_PHASE] image-cache-build-end %Y-%m-%dT%H:%M:%SZ'
+
+      - name: Verify encrypted playback through the compiled media service
+        if: matrix.layout == 'compact'
+        run: |
+          docker run --rm --network none --entrypoint sh \
+            -e MEDIA_LOAD_DATA_DIR=/tmp/playback-smoke \
+            -v "$PWD/services/media-load/scripts/playback-smoke.mjs:/workspace/services/media-load/scripts/playback-smoke.mjs:ro" \
+            "miauwatch-e2e-network-services:${{ github.sha }}" -ec '
+              ffmpeg -v error -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i sine=frequency=440 \
+                -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart /tmp/test.mp4
+              /app/media-load &
+              pid=$!
+              trap "kill -TERM $pid; wait $pid" EXIT
+              timeout 45 bun services/media-load/scripts/playback-smoke.mjs
+              ffmpeg -v error -xerror -i /tmp/play.mp4 -f null -
+            '
 
       - name: Run E2E tests
         run: |
@@ -169,7 +194,9 @@ jobs:
           E2E_HOST_BUILD_PREPARED: 'true'
         timeout-minutes: 10
 
+      # These two lanes run no Miauwatch image: once is enough.
       - name: Run details page preparation E2E test
+        if: matrix.layout == 'split'
         run: |
           date -u '+[E2E_PHASE] details-lane-start %Y-%m-%dT%H:%M:%SZ'
           npm run test:e2e:details --workspace frontend
@@ -179,6 +206,7 @@ jobs:
         timeout-minutes: 10
 
       - name: Run offline details voting E2E tests
+        if: matrix.layout == 'split'
         run: |
           date -u '+[E2E_PHASE] details-voting-lane-start %Y-%m-%dT%H:%M:%SZ'
           npm run test:e2e:details-voting --workspace frontend
@@ -191,7 +219,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-test-logs
+          name: e2e-test-logs-${{ matrix.layout }}
           path: |
             backend-e2e/admin-credentials.json
             backend-e2e/logs/*.log
@@ -203,7 +231,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-e2e
+          name: playwright-report-e2e-${{ matrix.layout }}
           path: |
             frontend/playwright-report/
             frontend/test-results/
@@ -264,6 +292,8 @@ jobs:
         image:
           [
             miauwatch,
+            miauwatch-app,
+            miauwatch-network-services,
             miauwatch-services,
             miauwatch-catalog-services,
             miauwatch-media-catalog,
@@ -277,6 +307,14 @@ jobs:
           - image: miauwatch
             file: Dockerfile
             target: ''
+          - image: miauwatch-app
+            file: Dockerfile
+            target: app
+            args: INCLUDE_CATALOG=1
+          - image: miauwatch-network-services
+            file: services/Dockerfile
+            target: network-services
+            args: INCLUDE_SOURCES=1
           - image: miauwatch-services
             file: services/Dockerfile
             target: services
@@ -329,6 +367,7 @@ jobs:
           context: .
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
+          build-args: ${{ matrix.args }}
           platforms: ${{ matrix.platform }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -363,6 +402,10 @@ jobs:
           - image: miauwatch
             description: Miauwatch backend, serves the web frontend
             legacy: miauflix
+          - image: miauwatch-app
+            description: Miauwatch AOT backend, catalog, lists and queue
+          - image: miauwatch-network-services
+            description: Miauwatch AOT source search and torrent engine
           - image: miauwatch-services
             description: Miauwatch bunqueue, media catalog, lists, source search and torrent engine in one container
             legacy: miauflix-services
@@ -406,7 +449,9 @@ jobs:
       - name: Compute image name
         run: |
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_ENV"
-          echo "LEGACY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.legacy }}" >> "$GITHUB_ENV"
+          if [[ -n "${{ matrix.legacy }}" ]]; then
+            echo "LEGACY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.legacy }}" >> "$GITHUB_ENV"
+          fi
 
       - name: Image metadata
         id: meta

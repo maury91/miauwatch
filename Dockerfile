@@ -1,5 +1,5 @@
 # The backend runs on Bun, and Bun installs the workspace dependencies (bun.lock).
-FROM oven/bun:1.4.0 AS bun-runtime
+FROM oven/bun:1.5.0 AS bun-runtime
 
 # --- Dependency manifests (shared by builder and prod-deps) ---
 FROM node:22-slim AS deps-base
@@ -40,11 +40,12 @@ RUN sed -i 's/"prepare".*/"prepare": "echo skipped",/' packages/*/package.json |
 # Keeps devDependencies (TypeScript, Vite, Jest, Storybook, ...) and other
 # workspaces' dependencies out of the runtime image.
 FROM deps-base AS prod-deps
+ARG INCLUDE_CATALOG
 # Retried: bun install fails outright on a transient registry or GitHub download error.
 # Packages are hoisted to the root node_modules; the runtime stage also copies backend's own.
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     for attempt in 1 2 3; do \
-      bun install --frozen-lockfile --production --filter @miauwatch/backend && break; \
+      bun install --frozen-lockfile --production --filter @miauwatch/backend ${INCLUDE_CATALOG:+--filter @miauwatch/media-catalog --filter @miauwatch/list-service} && break; \
       [ "$attempt" = 3 ] && exit 1; \
       echo "bun install failed (attempt $attempt), retrying"; sleep 20; \
     done && \
@@ -85,7 +86,7 @@ RUN --mount=type=cache,target=/usr/src/app/.turbo \
 RUN touch .env
 
 # --- Runtime Stage ---
-FROM bun-runtime
+FROM bun-runtime AS backend
 WORKDIR /usr/src/app
 
 # gosu and curl for the entrypoint and healthcheck; FFmpeg for audio and remuxing; mpv for the
@@ -141,3 +142,27 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5m --retries=3 \
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["bun", "--env-file=.env", "./backend/src/app.ts"]
+
+# The compact layout hosts catalog and lists inside the backend.
+FROM deps-base AS broker
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
+COPY scripts/app/broker.sh .
+RUN sh broker.sh
+
+FROM builder AS app-libs
+RUN npm run build --workspace @miauwatch/anime-mapping
+
+FROM backend AS app
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+COPY --from=broker /usr/src/app/bunqueue.* ./
+COPY --from=app-libs /usr/src/app/packages/anime-mapping/dist ./packages/anime-mapping/dist
+COPY packages/anime-mapping/package.json ./packages/anime-mapping/
+COPY services/media-catalog ./services/media-catalog
+COPY services/list-service ./services/list-service
+COPY scripts/app/host.mjs ./scripts/app/
+# Keep migrations and native add-ons at the same paths used at compile time.
+RUN bun compile --compile-in-place --external sqlite3 --external sharp scripts/app/host.mjs --outfile /usr/local/bin/miauwatch
+ENV MIAUWATCH_APP=1
+CMD ["/usr/local/bin/miauwatch"]
+
+FROM backend AS default

@@ -1,8 +1,5 @@
-const mockLoggerError = jest.fn();
-const mockLoggerWarn = jest.fn();
-
 jest.mock('@logger', () => ({
-  logger: { error: mockLoggerError, warn: mockLoggerWarn },
+  logger: { error: jest.fn(), warn: jest.fn() },
 }));
 
 jest.mock(
@@ -18,6 +15,7 @@ jest.mock(
 );
 
 import { configureFakerSeed } from '@__test-utils__/utils';
+import { logger } from '@logger';
 import { Worker } from 'bunqueue-client';
 
 import type { BackgroundJobService } from './background-job.service';
@@ -103,12 +101,12 @@ describe('BackgroundJobWorker', () => {
       new Error('permanent')
     );
 
-    expect(mockLoggerWarn).toHaveBeenCalledWith(
+    expect(logger.warn).toHaveBeenCalledWith(
       'BackgroundJobWorker',
       expect.stringContaining('retryable'),
       expect.objectContaining({ attempt: 2, maxAttempts: 12 })
     );
-    expect(mockLoggerError).toHaveBeenCalledWith(
+    expect(logger.error).toHaveBeenCalledWith(
       'BackgroundJobWorker',
       expect.stringContaining('terminal'),
       expect.objectContaining({ attempt: 12, maxAttempts: 12 })

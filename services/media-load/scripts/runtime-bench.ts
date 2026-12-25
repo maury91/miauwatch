@@ -7,7 +7,7 @@
  *
  * Phase 1 seeds a random file to a leecher in the same process over TCP (no swarm variance: it
  * measures hashing, encryption, the wire protocol and I/O). Phase 2 downloads Debian's amd64
- * netinst from the public swarm for `BENCH_SWARM_SECONDS` (default 60). uTP is off in both
+ * netinst from the public swarm for `BENCH_SWARM_SECONDS` (default 60, 0 for local only). uTP is off in both
  * runtimes unless `BENCH_UTP=1` (Node only; Bun panics in utp-native). Data is deleted at the end.
  */
 import { randomBytes } from 'node:crypto';
@@ -18,7 +18,10 @@ import { join } from 'node:path';
 
 import WebTorrent, { type Torrent } from 'webtorrent';
 
-import EncryptedChunkStore from '../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
+import EncryptedChunkStore, {
+  CURRENT_ENCRYPTION_VERSION,
+  randomStoreSalt,
+} from '../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
 import { resolveDhtBootstrap } from '../src/engine/dht-bootstrap';
 
 setDefaultResultOrder('ipv4first');
@@ -38,7 +41,12 @@ const engineOptions = {
 const encrypted = (path: string) => ({
   path,
   store: EncryptedChunkStore,
-  storeOpts: { encryptionKey: key, filenameSalt: `bench-${path}` },
+  storeOpts: {
+    encryptionKey: key,
+    encryptionVersion: CURRENT_ENCRYPTION_VERSION,
+    filenameSalt: randomStoreSalt(),
+    contentSalt: randomStoreSalt(),
+  },
 });
 
 const gc = () => {
@@ -46,7 +54,7 @@ const gc = () => {
   else (globalThis as { gc?: () => void }).gc?.();
 };
 
-/** Samples CPU and RSS every second while `run` lasts. */
+/** Samples CPU and RSS every 250 ms while `run` lasts. */
 const measure = async (label: string, run: () => Promise<number>) => {
   gc();
   const rssBefore = process.memoryUsage().rss;
@@ -96,6 +104,7 @@ const local = () =>
           : seeder.once('listening', resolve)
       );
       const port = (seeder.address() as { port: number }).port;
+      if (!seeded.torrentFile) throw new Error('Seeder has no torrent file');
       const torrent = leecher.add(seeded.torrentFile, encrypted(join(dir, 'leech')));
       torrent.once('infoHash', () => torrent.addPeer(`127.0.0.1:${port}`));
       await new Promise<void>((resolve, reject) => {
@@ -136,7 +145,8 @@ const swarm = async () => {
   });
 };
 
-const results = [await local(), await swarm()];
+const results = [await local()];
+if (SWARM_SECONDS > 0) results.push(await swarm());
 rmSync(dir, { recursive: true, force: true });
 console.log(
   `\nRuntime bench under ${runtime} (${process.platform}/${process.arch}), uTP ${utp ? 'on' : 'off'}`

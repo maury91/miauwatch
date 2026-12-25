@@ -2,6 +2,18 @@
 
 Implementation and upgrade notes. For a shorter overview, see the [release notes](CHANGELOG.md).
 
+## Unreleased
+
+### Installation
+
+- The workspace, CI and all images use Bun 1.5.0. uTP stays off. See [Bun compatibility](docs/development/bun-compatibility.md) for the measurements.
+- `docker-compose.compact.yml` runs two compiled images: `miauwatch-app` (backend, catalog, lists and a Bunqueue child process) and `miauwatch-network-services` (source search and media load). List `docker-compose.vpn.yml` after it, as both set `SOURCES_SERVICE_URL`.
+- `npm run build:app` builds `dist/miauwatch`, a standalone executable with the UI, backend, services and broker (`scripts/app/`). Each run extracts a private `miauwatch-<pid>-*` workspace to the temp directory and removes it on exit, including on Ctrl+C or a closed terminal. The next start removes any left by a killed launcher.
+- Each service exports `createHost()` from `src/host.ts`. `scripts/app/host.mjs` registers the services it hosts (`backend/src/services/remote/hosted.ts`), and `RemoteService` sends calls, streams and byte reads to them in process. Events, management and signed URLs keep the loopback connection.
+- The broker runs in its own process group, so Ctrl+C no longer ends it before the backend has shut down. The backend uses the hosted broker whatever `BUNQUEUE_*` values are saved, and connects to hosted services with the environment's `SERVICE_TOKEN`. In the contract package, `connect()` accepts a function for `token`, read on every connection.
+- Hosted services answer no `resourceUsage` of their own: the backend's figures already include them.
+- CI runs the Docker E2E lanes on both the split and the compact images (`E2E_COMPACT`), with separate layer caches and artifacts.
+
 ## 2026-12-25 v0.6.0 3. Smarter Streaming and More Ways to Watch
 
 ### Diagnostics
