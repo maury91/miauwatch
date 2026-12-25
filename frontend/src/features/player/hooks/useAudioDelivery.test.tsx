@@ -1,7 +1,7 @@
 import type { PlayerMedia } from '@features/player/lib/avplay-media';
 import type { PlaybackDelivery } from '@miauwatch/backend';
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { startAudioPlayback } = vi.hoisted(() => ({ startAudioPlayback: vi.fn() }));
 vi.mock('@features/player/lib/audio-playback', () => ({ startAudioPlayback }));
@@ -56,6 +56,8 @@ function renderAudio(session: PlaybackSource['session'], video: PlayerMedia, avp
     restartSession: vi.fn(),
     pictureHeld: false,
     settlePendingFailure: vi.fn(),
+    chosenTrackIn: vi.fn((_delivery: PlaybackDelivery): number | null | undefined => undefined),
+    backToPrevious: vi.fn(() => true),
   };
   return { ...renderHook(props => useAudioDelivery(props), { initialProps: options }), options };
 }
@@ -66,7 +68,10 @@ describe('useAudioDelivery', () => {
   });
 
   it('seeks a direct stream on the element and plays it through AVPlay when available', () => {
-    const video = { currentTime: 0, paused: false } as PlayerMedia;
+    const video = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      paused: false,
+    }) as unknown as PlayerMedia;
     const { result } = renderAudio(sessionWith({}), video, true);
     expect(result.current.audioDelivery).toBeUndefined();
     expect(result.current.playsInAvplay).toBe(true);
@@ -277,8 +282,82 @@ describe('useAudioDelivery', () => {
     expect(enabled).toEqual([true, false]);
   });
 
+  describe('when the source was chosen for a track its session did not list yet', () => {
+    const late = (chosen: number | null) => {
+      const video = document.createElement('video');
+      const unprobed = { ...sessionWith({}), delivery: undefined } as never;
+      const { result, rerender, options } = renderAudio(unprobed, video);
+      options.chosenTrackIn.mockReturnValue(chosen);
+      const session = sessionWith({});
+      rerender({
+        ...options,
+        session,
+        deliveryUpdate: { type: 'delivery', delivery: session!.delivery, streamUrl: '' } as never,
+      });
+      return { result, options };
+    };
+
+    it('plays that track, converted when it has to be, not the default', () => {
+      const { result, options } = late(2);
+      expect(result.current.audioTrackIndex).toBe(2);
+      expect(startAudioPlayback).toHaveBeenCalledWith(
+        expect.objectContaining({ audioTrackIndex: 2 })
+      );
+      expect(options.settlePendingFailure).toHaveBeenCalledWith('audio-transcode');
+      expect(options.backToPrevious).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the source before it when that audio is gone', () => {
+      const { options } = late(null);
+      expect(options.backToPrevious).toHaveBeenCalledTimes(1);
+      expect(options.settlePendingFailure).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a late delivery names a chosen track that could play as it is', () => {
+    const playable = tracks.map(track => ({ ...track, canPlayDirect: true }));
+    // The test DOM's elements list audio tracks, as Safari's do; Chrome's have no such property
+    const list = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'audioTracks')!;
+    afterEach(() => {
+      Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', list);
+    });
+    const lateAt60 = (listsTracks: boolean) => {
+      if (!listsTracks) Reflect.deleteProperty(HTMLMediaElement.prototype, 'audioTracks');
+      const video = document.createElement('video');
+      expect('audioTracks' in video).toBe(listsTracks);
+      for (const [key, value] of Object.entries({ currentTime: 60, paused: false }))
+        Object.defineProperty(video, key, { configurable: true, value });
+      const pending = { ...sessionWith({}), playbackId: 'a', delivery: undefined } as never;
+      const { result, rerender, options } = renderAudio(pending, video);
+      options.chosenTrackIn.mockReturnValue(2);
+      const { delivery } = sessionWith({ audioTracks: playable })!;
+      rerender({
+        ...options,
+        session: { ...sessionWith({}), playbackId: 'a', delivery } as never,
+        deliveryUpdate: { type: 'delivery', delivery, streamUrl: '' } as never,
+      });
+      return { result, options };
+    };
+
+    it('converts it from where playback got to when the player cannot switch tracks', () => {
+      const { options } = lateAt60(false);
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback).toHaveBeenCalledWith(
+        expect.objectContaining({ audioTrackIndex: 2, startSeconds: 60, autoplay: true })
+      );
+      expect(options.settlePendingFailure).toHaveBeenCalledWith('audio-transcode');
+    });
+
+    it('stays on the direct stream when the player switches tracks itself', () => {
+      const { result, options } = lateAt60(true);
+      expect(result.current.audioDelivery).toBeUndefined();
+      expect(startAudioPlayback).not.toHaveBeenCalled();
+      expect(options.settlePendingFailure).toHaveBeenCalledWith('direct');
+    });
+  });
+
   it('asks for a new session when the backend says to recreate it', () => {
-    const video = { currentTime: 0, paused: false } as PlayerMedia;
+    const video = document.createElement('video');
     const { rerender, options } = renderAudio(sessionWith({}), video);
     rerender({ ...options, deliveryUpdate: { type: 'recreate' } as never });
     expect(options.restartSession).toHaveBeenCalledTimes(1);
@@ -286,7 +365,7 @@ describe('useAudioDelivery', () => {
   });
 
   it('says when the source stopped delivering, so the new session avoids it', () => {
-    const video = { currentTime: 0, paused: false } as PlayerMedia;
+    const video = document.createElement('video');
     const { rerender, options } = renderAudio(sessionWith({}), video);
     rerender({
       ...options,
@@ -309,5 +388,94 @@ describe('useAudioDelivery', () => {
     // The new session plays the TV version in AVPlay: converted audio stops, its frame stays.
     rerender({ ...options, session: sessionWith({ mode: 'remux' }), pictureHeld: true });
     expect(stop).toHaveBeenCalledWith({ keepPicture: true });
+  });
+
+  describe('when the probe asks for converted audio after the direct stream opened', () => {
+    /** A stream opened before its probe, whose element conversion pauses and empties. */
+    const openThenConvert = ({
+      element = {},
+      saved,
+      delivery = 'audio-transcode',
+      pressed = [],
+    }: {
+      element?: Partial<Record<'autoplay' | 'currentTime' | 'paused' | 'played', unknown>>;
+      saved?: number;
+      delivery?: PlaybackDelivery['mode'];
+      /** What the viewer did meanwhile, as the element tells it. */
+      pressed?: Array<'pause' | 'play'>;
+    }) => {
+      const video = document.createElement('video');
+      const state = { autoplay: true, currentTime: 0, paused: true, played: { length: 0 } };
+      Object.assign(state, element);
+      for (const key of Object.keys(state) as (keyof typeof state)[])
+        Object.defineProperty(video, key, { configurable: true, get: () => state[key] });
+      startAudioPlayback.mockImplementation(() => {
+        Object.assign(state, { paused: true, currentTime: 0, autoplay: false });
+        return () => undefined;
+      });
+      const pending = { ...sessionWith({}), playbackId: 'a', delivery: undefined } as never;
+      const { rerender, options } = renderAudio(pending, video);
+      for (const event of pressed) video.dispatchEvent(new Event(event));
+      if (saved !== undefined)
+        Object.assign(options.resume, {
+          resumeRef: {
+            current: { positionSeconds: saved, durationSeconds: 600, state: 'paused' },
+          },
+          savedPosition: () => saved,
+        });
+      const session = { ...sessionWith({ mode: delivery }), playbackId: 'a' } as never;
+      rerender({
+        ...options,
+        session,
+        deliveryUpdate: {
+          type: 'delivery',
+          delivery: sessionWith({ mode: delivery })!.delivery,
+          streamUrl: '/api/stream/key/audio',
+        } as never,
+      });
+      return { options };
+    };
+
+    it('starts by itself when the direct stream had not started yet', () => {
+      openThenConvert({});
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 0,
+        autoplay: true,
+      });
+    });
+
+    it('stays paused for a viewer who paused before the direct stream started', () => {
+      openThenConvert({ pressed: ['play', 'pause'] });
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({ autoplay: false });
+      openThenConvert({ pressed: ['pause', 'play'] });
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({ autoplay: true });
+    });
+
+    it('plays on from where the direct stream got to', () => {
+      openThenConvert({ element: { paused: false, currentTime: 12, played: { length: 1 } } });
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 12,
+        autoplay: true,
+      });
+    });
+
+    it('stays paused for a viewer who paused the direct stream', () => {
+      openThenConvert({ element: { currentTime: 12, played: { length: 1 } } });
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 12,
+        autoplay: false,
+      });
+    });
+
+    it('resumes at the saved position when the direct stream had not loaded', () => {
+      openThenConvert({ saved: 300 });
+      expect(startAudioPlayback).toHaveBeenCalledTimes(1);
+      expect(startAudioPlayback.mock.lastCall?.[0]).toMatchObject({
+        startSeconds: 300,
+        autoplay: true,
+      });
+    });
   });
 });

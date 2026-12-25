@@ -1030,18 +1030,29 @@ describe('subtitle ranking and durable downloads', () => {
     expect(setup.externalSubtitleFetch).toHaveBeenCalledTimes(1);
     expect(setup.externalSubtitleFetch.mock.calls[0][0].url).toContain('subs.example');
 
-    // (3) Session delivery from the same resolveHttp fake overrides the chapters,
+    // (3) The session starts with the chapters; the times from the same resolveHttp fake follow,
     // with the external credits end clamped to the probed duration.
-    const session = await createFlowSession(
-      flowSession(setup.source.source, setup.sourcesClient.resolveHttp)
-    );
+    const service = flowSession(setup.source.source, setup.sourcesClient.resolveHttp);
+    const listener = jest.fn();
+    service.onDeliveryUpdate(listener);
+    const session = await createFlowSession(service);
     expect(setup.sourcesClient.resolveHttp).toHaveBeenCalledWith('sealed-ref-1');
-    expect(session?.delivery).toMatchObject({
-      introStartSeconds: 5,
-      introEndSeconds: 35,
-      creditsStartSeconds: 3500,
-      creditsEndSeconds: 3600,
-    });
+    expect(session?.delivery).toMatchObject(flowChapterSkip);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        playbackId: session?.playbackId,
+        update: {
+          type: 'skip-times',
+          times: {
+            introStartSeconds: 5,
+            introEndSeconds: 35,
+            creditsStartSeconds: 3500,
+            creditsEndSeconds: 3600,
+          },
+        },
+      })
+    );
   });
 
   it('CP4.1 torrent regression: no external candidate and chapter skip intact', async () => {

@@ -101,6 +101,8 @@ export interface Download extends Pick<EventEmitter, 'on' | 'once' | 'removeList
   readonly wires?: readonly {
     type?: string;
     downloaded?: number;
+    /** Bytes a second it sends, averaged over a few seconds. */
+    downloadSpeed?: (bytes?: number) => number;
     isSeeder?: boolean;
     requests?: readonly ({ piece: number } | null)[];
   }[];

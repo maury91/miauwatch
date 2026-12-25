@@ -23,7 +23,7 @@ export const preferences: Translation<typeof english> = {
     'Durante la riproduzione, mostra sopra la barra di avanzamento i seeder, i leecher e le velocità di download e upload della fonte.',
   'preferences.dualSource': 'Cerca una qualità video migliore',
   'preferences.dualSourceDescription':
-    "Quando scegli un audio diverso dall'originale, cerca in background una copia più nitida del film e passa a quella con il tuo audio sincronizzato.",
+    'Passa automaticamente a una copia più nitida quando è pronta, mantenendo il tuo audio e continuando la riproduzione se il miglioramento non è disponibile.',
   'preferences.playback': 'Riproduzione',
   'preferences.maxVideoQuality': 'Qualità video massima',
   'preferences.maxVideoQualityDescription':

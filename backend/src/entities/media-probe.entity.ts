@@ -22,7 +22,7 @@ export class MediaProbe {
   @Column({ type: 'integer', default: 1 })
   version: number;
 
-  /** Raw ffprobe JSON, so delivery decisions can change without probing again. */
+  /** Raw ffprobe JSON (tag names in lowercase), so delivery decisions can change without probing again. */
   @Column({ type: 'text', name: 'v', transformer: encryptedText({ deterministic: false }) })
   result: string;
 

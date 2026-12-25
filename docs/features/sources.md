@@ -87,6 +87,8 @@ When a movie or episode already has playable sources, Miauwatch can start playba
 
 Enable **Prefer HTTP sources** (`SOURCE_PREFER_HTTP`, off by default) to favor compatible direct links over torrents with comparable audio and playback requirements. Torrents remain available as a fallback. The allowed transports setting always takes precedence.
 
+When someone presses Watch and nothing is ready, Miauwatch downloads from several sources at once and plays the one that fills its own file fastest. **Sources tried at once** (`SOURCE_RACE_SIZE`, 5 by default, 1 to 10) sets how many; they share the download limit equally, and 1 tries them one after another.
+
 Miauwatch limits requests, caches results, and temporarily backs off from failing providers. Background searches share the available request budget with interactive searches, so background work does not use every request allowance.
 
 ## FlareSolverr support

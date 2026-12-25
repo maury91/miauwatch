@@ -10,6 +10,8 @@ import {
   filterStreamableSources,
   filterVideoCodecSources,
   fitsQuality,
+  isStarved,
+  isStarvedPicture,
   preferWithinBitrate,
   preferWithinQuality,
   withinLimits,
@@ -292,6 +294,30 @@ describe('source-filters', () => {
       expect(withinLimits(fhd, { maxBitrateKbps: 4_000 }, HOUR)).toBe(false);
       expect(withinLimits(fhd, { maxBitrateKbps: 4_000 }, undefined)).toBe(true);
       expect(withinLimits(fhd, { maxVideoQuality: 'HD' }, HOUR)).toBe(false);
+    });
+
+    it('finds a picture starved of data, allowing newer codecs half as much', () => {
+      const starved = (quality: Quality | null, mb: number | null, codec?: VideoCodec) =>
+        isStarved(
+          // Its listed size says nothing
+          createMockContentSource({ quality, videoCodec: codec ?? null, size: 1 }),
+          2 * HOUR,
+          mb && mb * 1_000_000
+        );
+      // 296 MB over two hours is about 0.33 Mbit/s, 2.7 GB about 3 Mbit/s
+      expect(starved(Quality['4K'], 296)).toBe(true);
+      expect(starved(Quality['4K'], 2_700, VideoCodec.X264)).toBe(true);
+      expect(starved(Quality['4K'], 2_700, VideoCodec.X265)).toBe(false);
+      expect(starved(Quality['4K'], 2_700)).toBe(false);
+      expect(starved(Quality.HD, 700, VideoCodec.X264)).toBe(false);
+      expect(starved(Quality.SD, 100)).toBe(false);
+      // Unknown class, length or runtime
+      expect(starved(null, 100)).toBe(false);
+      expect(starved(Quality['4K'], null)).toBe(false);
+      expect(isStarved(of(Quality['4K']), undefined, 1_000)).toBe(false);
+      expect(isStarvedPicture(4, 3_000, 'h264')).toBe(true);
+      expect(isStarvedPicture(4, 3_000, 'hevc')).toBe(false);
+      expect(isStarvedPicture(-1, 10, 'h264')).toBe(false);
     });
 
     it("replaces the device's limits with the viewer's, keeping the ones they did not set", () => {

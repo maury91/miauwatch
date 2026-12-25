@@ -106,7 +106,7 @@ export function preferredAudioLanguageOfUnknownTitle(
  * Whether a track names no language: none, or `und` (undetermined). A tag that names one this
  * can't read (`chinese`) still names it.
  */
-function untagged(language: string | null): boolean {
+export function untagged(language: string | null): boolean {
   const tag = language?.trim();
   return !tag || tag.toLowerCase().split(/[-_]/)[0] === 'und';
 }

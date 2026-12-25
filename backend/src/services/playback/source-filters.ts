@@ -169,6 +169,44 @@ export function preferWithinQuality(
   return [...sources.filter(fits), ...over];
 }
 
+/**
+ * The least H.264 bitrate (kbit/s) that shows each picture class (SD 0 … 8K 5) better than the one
+ * below it. Set low: only copies far outside what releases use fall under it.
+ */
+const MIN_KBPS = [0, 500, 1_000, 2_000, 4_000, 8_000];
+/** Codecs, as ffprobe names them, that need about twice the data of the newer ones. */
+const OLDER_CODECS = new Set(['h264', 'mpeg4', 'mpeg2video', 'vc1', 'vp8']);
+
+/**
+ * Whether a picture of this class has far too little data to look it: a "4K" film of 300 MB looks
+ * worse than a 720p one. Never when the class or the bitrate is unknown; an unknown codec
+ * (ffprobe's name) counts as a newer one, which needs half as much.
+ */
+export function isStarvedPicture(
+  rank: number,
+  kbps: number | null,
+  codec: string | null | undefined
+): boolean {
+  if (kbps === null) return false;
+  return kbps < (MIN_KBPS[rank] ?? 0) * (codec && OLDER_CODECS.has(codec) ? 1 : 0.5);
+}
+
+/**
+ * `isStarvedPicture` by a source's label and codec, and the length of the file it plays (null when
+ * unknown). Never by its listed size: providers list full 4K copies at a few hundred MB.
+ */
+export function isStarved(
+  source: ContentSource,
+  runtimeSeconds: number | undefined,
+  fileLength: number | null | undefined
+): boolean {
+  return isStarvedPicture(
+    qualityRank(source),
+    estimatedBitrateKbps(source, runtimeSeconds ?? 0, () => fileLength ?? null),
+    source.videoCodec && PROBE_VIDEO_CODEC[source.videoCodec]
+  );
+}
+
 /** The playback limits a source is held to: the picture class and the bitrate. */
 export interface SourceLimits {
   maxVideoQuality?: MaxVideoQuality;

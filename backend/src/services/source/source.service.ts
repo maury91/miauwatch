@@ -53,6 +53,10 @@ import { effectiveTransportOf, isHttpSource, knowsFiles, sourceAllowed } from '.
 const UNRESOLVED_RETRY_MS = 60 * 60_000;
 /** How long title levels (who watches what) are reused before being read again. */
 const TITLE_LEVELS_TTL_MS = 10 * 60_000;
+/** How often, at most, all sources are gone through for the ones missing a torrent file. */
+const METADATA_SCAN_INTERVAL_MS = 60_000;
+/** How many of them one scan picks. */
+const METADATA_SCAN_SIZE = 200;
 /**
  * Below this many seeders (or with unknown release languages), an episode's stored matches don't
  * stop another search.
@@ -209,6 +213,9 @@ export class SourceService {
   private readonly config: ConfigService;
   private readonly titleEngagement: TitleEngagementRepository;
   /** Title levels, read again after `TITLE_LEVELS_TTL_MS`: every queued source asks for them. */
+  /** Sources whose torrent file is to be fetched, from the last scan of all sources. */
+  private metadataBacklog: number[] = [];
+  private nextMetadataScanAt = 0;
   private titleLevels: { at: number; levels: Promise<TitleLevels> } | null = null;
   private readonly backgroundJobs: BackgroundJobService;
   private readonly notifications: NotificationService;
@@ -301,13 +308,14 @@ export class SourceService {
    */
   // The audio language orders the providers: a search for another one is not the same search.
   @SingleFlight(
-    (movie, _onDemand, _priority, language, audioLanguage, supplemental) =>
+    (movie, _onDemand, _priority, language, audioLanguage, supplemental, only) =>
       movie.id +
       ':' +
       movie.contentDirectoriesSearched?.join(',') +
       (language ? `:${language}` : '') +
       (audioLanguage ? `|audio:${audioLanguage}` : '') +
-      (supplemental ? '|refresh' : '')
+      (supplemental ? '|refresh' : '') +
+      (only ? `|only:${only}` : '')
   )
   private async searchSourcesForMovie(
     movie: {
@@ -325,7 +333,9 @@ export class SourceService {
     language?: string,
     /** The audio language the viewer wants: the providers bringing it for movies go first. */
     audioLanguage?: string,
-    supplemental = false
+    supplemental = false,
+    /** Ask only the providers of this transport. */
+    only?: SourceTransport
   ): Promise<{ directory: string; sources: ContentSource[] } | void> {
     try {
       const previousSources = await this.contentSourceRepository.findByMovieId(movie.id);
@@ -348,7 +358,12 @@ export class SourceService {
         pending = [];
         if (batch.length) {
           write = write.then(async () => {
-            const rows = providerSourcesToEntities(batch, undefined, languageContext());
+            const rows = providerSourcesToEntities(
+              batch,
+              undefined,
+              languageContext(),
+              movie.title
+            );
             const stored = await this.contentSourceRepository.upsertForMovie(movie.id, rows);
             createdSources.push(...stored);
             if (stored.length) this.notifyStoredBatch(movie.id);
@@ -370,17 +385,22 @@ export class SourceService {
       const timer = setInterval(() => {
         void flush().catch(() => undefined);
       }, 250);
-      const localizedTitles = await this.localizedTitles(
-        'movie',
-        movie.mediaId,
-        movie.title,
-        language ?? audioLanguage
-      );
+      // Providers of direct links are asked by id and all at once: neither names nor an order
+      const localizedTitles =
+        only === 'http'
+          ? []
+          : await this.localizedTitles(
+              'movie',
+              movie.mediaId,
+              movie.title,
+              language ?? audioLanguage
+            );
       const scope = searchScope(movie.contentDirectoriesSearched ?? [], language);
-      const transport = this.effectiveTransport();
-      const plan = await this.planSearch(() =>
-        this.providerStats!.planMovie(language ?? audioLanguage)
-      );
+      const transport = only ?? this.effectiveTransport();
+      const plan =
+        only === 'http'
+          ? null
+          : await this.planSearch(() => this.providerStats!.planMovie(language ?? audioLanguage));
       try {
         for await (const item of this.sourcesClient.search(
           {
@@ -686,7 +706,9 @@ export class SourceService {
 
   private async searchEpisode(
     episode: Parameters<SourceService['getSourcesForEpisodeWithOnDemandSearch']>[0],
-    supplemental: boolean
+    supplemental: boolean,
+    /** Ask only the providers of this transport. */
+    only?: SourceTransport
   ) {
     const searched = {
       ...episode,
@@ -697,6 +719,7 @@ export class SourceService {
       {
         ...searched,
         supplemental,
+        ...(only ? { only } : {}),
         catalogSeasonNumber: episode.seasonNumber,
         catalogEpisodeNumber: episode.episodeNumber,
       },
@@ -892,7 +915,7 @@ export class SourceService {
   /**
    * Looks the title's language context up alongside a search, which doesn't wait for it: the
    * getter gives the context once it is had, else null. Sources stored without it are estimated
-   * later (`estimateMissingLanguages`).
+   * later (`estimateMissingLanguages`), except direct links that name their languages.
    */
   private languageContextWhenReady(
     kind: 'movie' | 'show',
@@ -974,6 +997,7 @@ export class SourceService {
       catalogSeasonNumber?: number;
       catalogEpisodeNumber?: number;
       supplemental?: boolean;
+      only?: SourceTransport;
       /** The audio language the viewer wants: its best providers are asked first. */
       audioLanguage?: string;
     },
@@ -983,7 +1007,7 @@ export class SourceService {
   ): Promise<TVRelease[]> {
     // The audio language orders the providers: a search for another one is not the same search.
     // Neither is a search for another transport: its releases are another mode's to offer.
-    const transport = this.effectiveTransport();
+    const transport = episode.only ?? this.effectiveTransport();
     const key = `${episode.showImdbId ?? episode.showTmdbId}:${episode.seasonNumber}:${episode.episodeNumber}${language ? `:${language}` : episode.audioLanguage ? `|audio:${episode.audioLanguage}` : ''}${transport ? `|transport:${transport}` : ''}${this.preferHttp() ? '|prefer-http' : ''}${episode.supplemental ? '|refresh' : ''}`;
     const cached = this.tvReleaseSearches.get(key);
     currentJourney()?.event('lookup', {
@@ -1073,7 +1097,7 @@ export class SourceService {
             this.providerStats!.planEpisode(episode.showTmdbId!, language ?? episode.audioLanguage)
           )
         : null;
-      const transport = this.effectiveTransport();
+      const transport = episode.only ?? this.effectiveTransport();
       for await (const item of this.sourcesClient.search(
         {
           media: {
@@ -1107,7 +1131,12 @@ export class SourceService {
           : [item.candidate.provider])
           answered.add(providerId);
         const metadata = fromCandidate(item.candidate);
-        const row = providerSourcesToEntities([metadata], undefined, languageContext())[0];
+        const row = providerSourcesToEntities(
+          [metadata],
+          undefined,
+          languageContext(),
+          episode.showTitle ?? undefined
+        )[0];
         const source = await this.contentSourceRepository.upsertByHash(row);
         for (const providerId of await this.creditProviders(
           source.id,
@@ -1181,7 +1210,7 @@ export class SourceService {
       const name = (await storedReleaseName(source)) ?? '';
       await this.contentSourceRepository.updateLanguageEstimate(
         source.id,
-        releaseLanguages.estimateColumns(name, context)
+        releaseLanguages.estimateColumns(name, context, source.transport === 'http')
       );
       estimated++;
     }
@@ -1207,15 +1236,26 @@ export class SourceService {
   public async seedSourceMetadataJobs(): Promise<void> {
     // Torrent metadata fetches are torrent traffic: http-only seeds none.
     if (this.effectiveTransport() === 'http') return;
-    const sources = await this.contentSourceRepository.getNextSourcesToProcess(
-      Math.max(2, this.magnetService.getAvailableConcurrency()),
-      await this.fileQuota()
+    // Picking them ranks every source, which takes seconds on a large library, and this runs every
+    // second: one scan serves many runs. A source found meanwhile is queued when it is stored.
+    if (!this.metadataBacklog.length && Date.now() >= this.nextMetadataScanAt) {
+      this.nextMetadataScanAt = Date.now() + METADATA_SCAN_INTERVAL_MS;
+      const next = await this.contentSourceRepository.getNextSourcesToProcess(
+        METADATA_SCAN_SIZE,
+        await this.fileQuota()
+      );
+      this.metadataBacklog = next.map(source => source.id);
+    }
+    const batch = this.metadataBacklog.splice(
+      0,
+      Math.max(2, this.magnetService.getAvailableConcurrency())
     );
+    if (!batch.length) return;
     await this.backgroundJobs.enqueueBulk(
-      sources.map(source => ({
+      batch.map(sourceId => ({
         type: 'source.metadata',
-        dedupeKey: String(source.id),
-        payload: { sourceId: source.id },
+        dedupeKey: String(sourceId),
+        payload: { sourceId },
         options: { priority: 40 },
       }))
     );
@@ -1363,6 +1403,62 @@ export class SourceService {
       if (!this.searchLifetime.signal.aborted)
         logger.warn('SourceService', 'Background source refresh failed', error);
     });
+  }
+
+  /**
+   * Ask the providers of direct links alone for a title whose torrents don't deliver. The usual
+   * search stops at enough healthy torrents, before those providers' turn. One asked lately is
+   * not asked again (`supplemental`); nothing is asked when only torrents are allowed.
+   */
+  public async searchDirectLinks(
+    title:
+      | { episode: Parameters<SourceService['lookUpEpisodeSources']>[0] }
+      | { movie: Parameters<SourceService['lookUpMovieSources']>[0] },
+    audioLanguage?: string
+  ): Promise<void> {
+    if (this.effectiveTransport() === 'torrent') return;
+    if ('movie' in title)
+      await this.searchSourcesForMovie(
+        title.movie,
+        true,
+        30,
+        undefined,
+        audioLanguage,
+        true,
+        'http'
+      );
+    else await this.searchEpisode(title.episode, true, 'http');
+  }
+
+  /**
+   * Fetch and keep the torrent files of sources about to be tried, all at once. With its file a
+   * torrent starts right away; without, it first has to find a peer that sends it.
+   */
+  public async fetchTorrentFiles(sources: readonly ContentSource[]): Promise<void> {
+    if (!(await this.canRunPeerJobs())) return;
+    await Promise.all(
+      sources.map(async source => {
+        if (isHttpSource(source) || source.file || !source.magnetLink || !this.offers(source))
+          return;
+        try {
+          const file =
+            (await this.sourcesClient
+              .torrentFile(source.hash, source.url ?? undefined)
+              .catch(() => null)) ??
+            (await this.magnetService.getPlaybackTorrentMetadataFile(
+              source.magnetLink,
+              source.hash
+            ));
+          if (!file) return;
+          const parsed = await parseTorrent(file);
+          if (parsed.infoHash?.toLowerCase() !== source.hash.toLowerCase()) return;
+          await this.contentSourceRepository.updateSourceFile(source.id, file);
+          await this.availability.recordTorrentFile(source.id, file);
+        } catch (error) {
+          logger.debug('SourceService', `Torrent file of source ${source.id} unavailable`, error);
+        }
+      })
+    );
   }
 
   /** Whether a source may be offered under the server's transport setting. */

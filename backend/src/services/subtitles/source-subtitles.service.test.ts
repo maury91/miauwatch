@@ -131,11 +131,14 @@ describe('torrent subtitle matching', () => {
         streams: [
           { index: 2, codec_name: 'ass', tags: { language: 'eng', title: 'English' } },
           { index: 3, codec_name: 'hdmv_pgs_subtitle' },
+          { index: 4, codec_name: 'subrip', tags: { LANGUAGE: 'ita', TITLE: 'Italiano' } },
         ],
       })
     );
     expect(await service.discover(target())).toMatchObject([
       { provider: 'embedded', streamIndex: 2, language: 'eng', release: 'English' },
+      // Some files spell their tag names in capitals
+      { provider: 'embedded', streamIndex: 4, language: 'ita', release: 'Italiano' },
     ]);
     service.close();
   });

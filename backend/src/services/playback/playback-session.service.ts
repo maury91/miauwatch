@@ -1,7 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { logger } from '@logger';
-import type { PlaybackHealth, RemuxStatus } from '@miauwatch/service-contracts';
+import {
+  type PlaybackHealth,
+  type RemuxStatus,
+  UPGRADE_CLAIM_PREFIX,
+} from '@miauwatch/service-contracts';
 import { type Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
 import type { Database } from '@database/database';
@@ -9,11 +13,17 @@ import type { ContentSource } from '@entities/content-source.entity';
 import type { PlaybackGrant } from '@entities/playback-grant.entity';
 import type { ConfigService } from '@mytypes/configuration';
 import type { PlayableRef } from '@mytypes/playable.types';
+import type { ProgressUpdateRequest } from '@mytypes/progress.types';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { PlaybackGrantRepository } from '@repositories/playback-grant.repository';
 import type { ProgressRepository } from '@repositories/progress.repository';
 import type { UserRepository } from '@repositories/user.repository';
-import type { BetterVideoService } from '@services/av-sync/better-video.service';
+import {
+  AHEAD_SECONDS,
+  type BetterVideoFind,
+  type BetterVideoRequest,
+  type BetterVideoService,
+} from '@services/av-sync/better-video.service';
 import type { SyncPairingService } from '@services/av-sync/sync-pairing.service';
 import {
   type DualSourceOffer,
@@ -32,12 +42,17 @@ import type {
   PlayablePreparationService,
   PlaybackPreferences,
   SourceAttempt,
+  SourceUpgrade,
 } from '@services/preload/playable-preparation.service';
 import type { SourceWarmupController } from '@services/preload/source-warmup.controller';
 import { findResumeFraction } from '@services/progress/resume-fraction';
 import type { SourceHealthService } from '@services/source/source-health.service';
 import type { SourcesClientService } from '@services/sources-client/sources-client.service';
-import { likelyHasAudio, viewerLanguages } from '@utils/release-language.util';
+import {
+  expectedAudioLanguage,
+  likelyHasAudio,
+  viewerLanguages,
+} from '@utils/release-language.util';
 import { probedLanguages, streamLanguageCode } from '@utils/stream-language.util';
 
 import {
@@ -53,11 +68,20 @@ import {
   type AudioPlaybackService,
   type AudioStreamStage,
   type ExternalSkip,
+  mergeExternalSkip,
   type PlaybackDelivery,
   type ProbeResult,
+  type SkipTimes,
 } from './audio-playback.service';
 import { ClamAvUnavailableError } from './clamav.service';
-import { namedStandIn, standsIn, type VideoSize } from './conversion-alternatives';
+import {
+  namedForConversion,
+  namedStandIn,
+  standsIn,
+  type VideoSize,
+} from './conversion-alternatives';
+import { SourceRecovery } from './source-recovery';
+import { supplyOutlook, viewerReader } from './starvation';
 import { assessSwarm, type SwarmSample } from './swarm-health';
 import {
   codecsPlayable,
@@ -95,6 +119,36 @@ const PROVEN_PLAY_MS = 180_000;
 const PROVEN_PLAY_DELIVERY_MS = 30_000;
 /** The primary must deliver this long before its backup torrent is released. */
 const HEDGE_RELEASE_MS = 10_000;
+/** Stored video that shows a playback was fine: only its loss is a warning, not a slow start. */
+const COMFORTABLE_SECONDS = 60;
+/** Running out within this: another source gets ready. The hedge goes once it is twice as far. */
+const PREPARE_WITHIN_SECONDS = 5 * 60;
+/** Running out within this: the viewer moves to their standby, which has the same picture. */
+const STANDBY_WITHIN_SECONDS = 2 * 60;
+/** Running out within this: they move to whatever is ready. */
+const LEAVE_WITHIN_SECONDS = 45;
+/** How long the outlook must stay bad: one slow moment is not a source going away. */
+const RISK_CONFIRM_MS = 10_000;
+/** Speed samples (one a second) an outlook needs. */
+const MIN_SUPPLY_SAMPLES = 10;
+/** The viewer moved this far from where they were expected: they seeked. */
+const SEEK_SECONDS = 30;
+/** What was checked for a viewer holds while they are this near to where they were. */
+const CHECK_DRIFT_SECONDS = 5;
+/** A backup's opening follows the viewer this often. */
+const HEDGE_REWARM_MS = 30_000;
+/** A standby is looked for once playback has gone well for this long, and again after a failure. */
+const STANDBY_AFTER_MS = 60_000;
+const STANDBY_RETRY_MS = 10 * 60_000;
+/** How much of the standby is kept past the viewer, and how often it follows them. */
+const STANDBY_SECONDS = 150;
+const STANDBY_REWARM_MS = 15_000;
+/** It must have this much past the viewer to take over. */
+const STANDBY_READY_SECONDS = 45;
+/** Found short this many times in a row while playback was fine, it is no standby. */
+const STANDBY_MISSES = 4;
+/** A player that did not take the standby by now won't. */
+const STANDBY_OFFER_MS = 15_000;
 /** Bitrate assumed before a file's size is known. */
 const DEFAULT_REQUIRED_BYTES_PER_SECOND = 512 * 1024;
 const DEFAULT_DURATION_SECONDS = { movie: 7_200, episode: 2_700 } as const;
@@ -122,14 +176,17 @@ export interface PlaybackDeliveryUpdate {
    * `audio-found`: another source has audio in the viewer's language, which this one lacks.
    * `recreate` with `sourceFailed`: the session's source stopped delivering data, so a new session
    * should not ask for it again, even when the viewer chose it.
+   * `skip-times`: the playing file's intro and credits, known after its delivery was sent.
    * `better-video`: a source with a better picture plays this audio synced (found by the
-   * background search the viewer's setting asks for): the player switches to it.
+   * background search the viewer's setting asks for), or, as its `standby`, one as good takes over
+   * from a source running out: the player switches to it.
    */
   update:
     | { type: 'audio-found'; sourceId: number; language: string }
     | { type: 'better-video'; offer: DualSourceOffer }
     | { type: 'delivery'; delivery: PlaybackDelivery; streamUrl: string }
     | { type: 'recreate'; reason: string; sourceFailed?: boolean }
+    | { type: 'skip-times'; times: SkipTimes }
     | { type: 'unprobed' };
 }
 
@@ -177,9 +234,12 @@ export interface CreateSessionOptions {
   sessionId?: string;
 }
 
+const RUNNING_OUT = 'The source is too slow and its stored video runs out.';
+
 /** A fixed code for why a viewer was told to start a new session, from the message they get. */
 function recreateReason(message: string): string {
   if (message === 'The source stopped delivering data.') return 'source_failed';
+  if (message === RUNNING_OUT) return 'running_out';
   if (message === 'A TV version of this file is ready.') return 'remux_ready';
   if (message.startsWith('The source needs')) return 'needs_conversion';
   return 'other';
@@ -203,15 +263,40 @@ const INSPECTION_RETRY_DELAYS_MS = [5_000, 15_000];
 
 /** Other sources checked for one that plays without converting audio, before converting. */
 const MAX_CONVERSION_ALTERNATIVES = 3;
+/** Those whose file can't be opened (a dead link) don't count as checked, up to this many. */
+const MAX_UNRESOLVED_ALTERNATIVES = 8;
+/** Sources a start tries when this client can't play the ones picked, even converted. */
+const MAX_DELIVERY_ATTEMPTS = 4;
 /** How long a stand-in's file may take to probe before its name alone decides. */
 const STAND_IN_PROBE_MS = 10_000;
 /** How long the whole look for a stand-in may take before the source is converted instead. */
 const STAND_IN_SEARCH_MS = 20_000;
 /**
- * How long resolving provider skip times may stall session creation. The normal resolve is an
- * in-memory unseal in the sources service; past this, chapters stand and playback proceeds.
+ * How long a viewer waiting for playback to start is kept for a source that needs no conversion.
+ * Past it the file plays converted, and the search goes on behind it.
  */
-const SKIP_RESOLVE_TIMEOUT_MS = 2_000;
+const STARTING_STAND_IN_SEARCH_MS = 2_000;
+/** A file whose search behind playback ended is not searched for again this soon. */
+const STAND_IN_RETRY_MS = 10 * 60_000;
+/** How long provider skip times may take. Playback never waits for them: late ones follow it. */
+const SKIP_RESOLVE_TIMEOUT_MS = 10_000;
+
+/** Searches for a better picture per session: one whose viewer moved away meanwhile may run again. */
+const MAX_BETTER_VIDEO_SEARCHES = 3;
+/** Wait before searching again, longer than a switch the viewer's player takes up needs. */
+const BETTER_VIDEO_RETRY_MS = 60_000;
+/** Players report every ten seconds while playing: one silent for longer is gone. */
+const PLAYING_REPORT_MS = 30_000;
+/** A paused player reports nothing more: its viewer is expected back for this long. */
+const PAUSED_REPORT_MS = 10 * 60_000;
+/** A playing viewer is taken to have moved on since their last report, by no more than this. */
+const MAX_PLAYHEAD_LEAD_SECONDS = 15;
+
+/** Provider skip times being looked up, and what they are once `times` settled. */
+interface PendingSkip {
+  times: Promise<ExternalSkip | undefined>;
+  known?: ExternalSkip;
+}
 
 interface LiveSession {
   /** Hash of the session's streaming key, to tell which playback a stream request serves. */
@@ -221,7 +306,64 @@ interface LiveSession {
    * The viewer wants a better picture looked for (their setting): the playing file, until the
    * search starts once the file's delivery is known.
    */
-  betterVideo?: { target: PlaybackTarget; preferences: AudioPlaybackPreferences };
+  betterVideo?: {
+    target: PlaybackTarget;
+    preferences: AudioPlaybackPreferences;
+    /** Sources the viewer's player already failed to play. */
+    avoidSourceIds: readonly number[];
+    searches: number;
+    /** The race behind the link the session started on: its winner is tried first. */
+    upgrade?: SourceUpgrade;
+    /** No search before this time (ms). */
+    notBefore: number;
+  };
+  upgradeDelivery?: PlaybackDelivery;
+  /**
+   * What the session plays, for viewers whose setting lets the player change source by itself: a
+   * standby or a recovered source is checked against it.
+   */
+  playing?: Pick<
+    NonNullable<LiveSession['betterVideo']>,
+    'avoidSourceIds' | 'preferences' | 'target'
+  >;
+  /** Searches for another picture under way. */
+  searching?: number;
+  /** How the stored video ahead of the viewer develops. */
+  supply?: {
+    fraction: number;
+    speeds: number[];
+    /** It once had COMFORTABLE_SECONDS since the viewer last seeked. */
+    comfortable: boolean;
+    riskSince?: number;
+  };
+  /** Seconds of video stored ahead at the worst moment after it was comfortable. */
+  lowestBufferSeconds?: number;
+  /** A source as good as the playing one, checked and kept ahead of the viewer to take over. */
+  standby?: {
+    target: PlaybackTarget;
+    language: string;
+    ownerKey: string;
+    warmedAt: number;
+    misses: number;
+    offeredAt?: number;
+  };
+  /** No standby is looked for before this time (ms). */
+  standbyNotBefore?: number;
+  /** Being moved off its source before the stored video runs out. */
+  leaving?: boolean;
+  /** The delivery the client was given, which late skip times are merged into. */
+  delivery?: PlaybackDelivery;
+  /** Provider skip times that came before the delivery did. */
+  externalSkip?: ExternalSkip;
+  playhead?: {
+    fraction: number;
+    positionSeconds: number;
+    at: number;
+    playing: boolean;
+    advancing: boolean;
+    durationSeconds: number;
+    language?: string;
+  };
   /** Where the viewer last read the file (0–1), from health checks. */
   readFraction?: number;
   transfer?: PlaybackHealth['transfer'];
@@ -233,6 +375,9 @@ interface LiveSession {
     speedSum: number;
     maxPeers: number;
     weakVerdicts: number;
+    /** Sum of the speeds left without the fastest peer, and how many samples told it. */
+    reliableSpeedSum?: number;
+    reliableSamples?: number;
     firstByteAt?: number;
     lastByteAt?: number;
     deliveringSince?: number;
@@ -271,8 +416,20 @@ interface LiveSession {
   provenSince?: number;
   /** The source was recorded as proven playable for this session. */
   provenRecorded?: boolean;
+  /** Its file started reaching the viewer. */
+  started?: boolean;
+  /** Ends the race behind the link the session started on. */
+  stopUpgrade?: () => void;
   /** A second source warming in case this one fails; `sourceId` once its claim exists. */
-  hedge?: { ownerKey: string; sourceId?: number };
+  hedge?: {
+    ownerKey: string;
+    sourceId?: number;
+    target?: PlaybackTarget;
+    range?: { firstPiece: number; lastPiece: number };
+    /** Where in the file `range` starts (0–1): it says nothing of the rest. */
+    fraction?: number;
+    warmedAt?: number;
+  };
   /**
    * Plays converted audio while its file's TV remux is built; recreated once the remux is ready
    * where the viewer is.
@@ -363,11 +520,13 @@ export interface PlaybackSessionServiceOptions {
   warmup?: SourceWarmupController;
   storage?: Pick<MediaLoadClientService, 'getStorageState'>;
   audioPlaybackService?: AudioPlaybackService;
-  sourceHealth?: Pick<SourceHealthService, 'hasFailed' | 'markFailed' | 'onFailed'>;
-  downloads?: Pick<
-    MediaLoadClientService,
-    'getPlaybackHealth' | 'getWarmupTargetBytes' | 'releaseClaims' | 'warmSource'
-  >;
+  sourceHealth?: Partial<Pick<SourceHealthService, 'forgive'>> &
+    Pick<SourceHealthService, 'hasFailed' | 'markFailed' | 'onFailed'>;
+  downloads?: Partial<Pick<MediaLoadClientService, 'getRangeProgress' | 'getTimeCoverage'>> &
+    Pick<
+      MediaLoadClientService,
+      'getPlaybackHealth' | 'getWarmupTargetBytes' | 'releaseClaims' | 'warmSource'
+    >;
   progress?: Pick<ProgressRepository, 'findByKey'>;
   playedSources?: Pick<ContentSourceRepository, 'recordPlayed'>;
   remux?: Pick<TvRemuxService, 'existing' | 'onChange' | 'request' | 'status' | 'usable'>;
@@ -434,6 +593,19 @@ export class PlaybackSessionService {
   private readonly attemptListeners = new Set<(event: PlaybackSourceAttempt) => void>();
   private readonly stageListeners = new Set<(event: PlaybackStreamStage) => void>();
   /** Sessions that may still be streaming, so a failed source can move them elsewhere. */
+  /**
+   * When a viewer's title may be searched for a stand-in behind playback again (ms), and what the
+   * search found for the source that was converted: the session it moves them to plays that.
+   */
+  private readonly searchedBehind = new Map<
+    string,
+    {
+      until: number;
+      found?: { sourceId: number; avoided: number[]; from: number; preferences: object };
+    }
+  >();
+  /** Until when a viewer is not moved again from a source to a direct link. */
+  private readonly movedToDirect = new Map<string, { sourceId: number; until: number }>();
   private readonly liveSessions = new Map<string, LiveSession>();
   /**
    * The source each viewer's next episode is downloading on, by `userId` and playable key, so
@@ -452,14 +624,23 @@ export class PlaybackSessionService {
   private readonly warmup?: SourceWarmupController;
   private readonly storage?: Pick<MediaLoadClientService, 'getStorageState'>;
   private readonly audioPlaybackService?: AudioPlaybackService;
-  private readonly sourceHealth?: Pick<
-    SourceHealthService,
-    'hasFailed' | 'markFailed' | 'onFailed'
-  >;
-  private readonly downloads?: Pick<
-    MediaLoadClientService,
-    'getPlaybackHealth' | 'getWarmupTargetBytes' | 'releaseClaims' | 'warmSource'
-  >;
+  private readonly sourceHealth?: PlaybackSessionServiceOptions['sourceHealth'];
+  private readonly downloads?: PlaybackSessionServiceOptions['downloads'];
+  /** Torrents viewers were moved off, given a chance to catch up. */
+  private readonly recovery?: SourceRecovery;
+  /**
+   * Watched claims to release once `recovery` has its own on the source, by source and owner.
+   * Forgotten once the viewer plays the source again: the claim is that session's then.
+   */
+  private readonly handingOver = new Map<string, symbol>();
+  /**
+   * Session starts promoted to a source and not over yet, by source and owner. They share the
+   * watched claim, so its release waits for them (`release`): it goes if none plays the source.
+   */
+  private readonly admitting = new Map<
+    string,
+    { sourceId: number; admissions: Set<symbol>; release: boolean }
+  >();
   private readonly progress?: Pick<ProgressRepository, 'findByKey'>;
   private readonly playedSources?: Pick<ContentSourceRepository, 'recordPlayed'>;
   private readonly remux?: Pick<
@@ -506,6 +687,16 @@ export class PlaybackSessionService {
     this.audioPlaybackService = audioPlaybackService;
     this.sourceHealth = sourceHealth;
     this.downloads = downloads;
+    if (downloads?.getRangeProgress)
+      this.recovery = new SourceRecovery(
+        {
+          getPlaybackHealth: (...args) => downloads.getPlaybackHealth(...args),
+          getRangeProgress: (...args) => downloads.getRangeProgress!(...args),
+          releaseClaims: (...args) => downloads.releaseClaims(...args),
+          warmSource: (...args) => downloads.warmSource(...args),
+        },
+        (viewer, target) => this.searchRecovered(viewer, target)
+      );
     this.progress = progress;
     this.playedSources = playedSources;
     this.remux = remux;
@@ -684,7 +875,7 @@ export class PlaybackSessionService {
     const journey = options.deferDownload
       ? undefined
       : this.journeys?.beginPlay(userId, playable, options.previousPlaybackId, options.sessionId);
-    if (!journey) return this.createSession(userId, playable, preferences, options);
+    if (!journey) return this.admitSession(userId, playable, preferences, options);
     const span = journey.span('session', {
       status: 'creating',
       data: {
@@ -705,7 +896,7 @@ export class PlaybackSessionService {
     };
     try {
       const session = await withJourney(journey, () =>
-        this.createSession(userId, playable, preferences, { ...options, onStage })
+        this.admitSession(userId, playable, preferences, { ...options, onStage })
       );
       if (!session) {
         span.end({ status: 'failed', reason: 'no_source', data: { stages } });
@@ -744,11 +935,26 @@ export class PlaybackSessionService {
     }
   }
 
-  private async createSession(
+  private async admitSession(
     userId: string,
     playable: PlayableRef,
     preferences: AudioPlaybackPreferences & PlaybackPreferences,
     options: CreateSessionOptions
+  ): Promise<PlaybackSession | null> {
+    const admission = Symbol();
+    try {
+      return await this.createSession(userId, playable, preferences, options, admission);
+    } finally {
+      this.admissionOver(admission, this.watchOwnerKey(userId, playable));
+    }
+  }
+
+  private async createSession(
+    userId: string,
+    playable: PlayableRef,
+    preferences: AudioPlaybackPreferences & PlaybackPreferences,
+    options: CreateSessionOptions,
+    admission: symbol
   ): Promise<PlaybackSession | null> {
     // Prefetches never download or download-verify a file, so watch-once does not apply to them.
     const [user, resumeFraction] = await Promise.all([
@@ -772,26 +978,42 @@ export class PlaybackSessionService {
       ? undefined
       : this.prefetchedSource(userId, playable, avoidSourceIds, preferences.audioLanguage);
     const prefetched = prefetchedEntry?.sourceId;
+    // The links found to work for this viewer instead of sources that did not start
+    const provenLinks = avoidSourceIds.flatMap(id => {
+      const moved = this.movedToDirect.get(`${userId}:${id}`);
+      return moved && moved.until > Date.now() ? [moved.sourceId] : [];
+    });
     // `sourceId` pins a source validated as a stand-in, which the plain ranking may not pick.
-    const prepare = (
+    // An upgrade needs the viewer's setting, and a watch-once file is verified whole first
+    const playFirstLink =
+      !!options.dualSourceOffer && !!this.betterVideo && !watchOnce && !options.deferDownload;
+    /** The race going on behind the link chosen, until its session takes it over. */
+    let upgrade: SourceUpgrade | undefined;
+    const prepare = async (
       allowHevc: boolean,
       avoid: readonly number[] = avoidSourceIds,
       sourceId = options.sourceId
-    ) =>
-      this.preparation.prepare(playable, {
+    ) => {
+      upgrade?.stop();
+      upgrade = undefined;
+      const preferred = [...(prefetched !== undefined ? [prefetched] : []), ...provenLinks].filter(
+        id => !avoid.includes(id)
+      );
+      const result = await this.preparation.prepare(playable, {
         through: options.deferDownload ? 'sources' : 'warm',
+        ...(!sourceId && !options.deferDownload ? { selection: 'immediate' as const } : {}),
         userId,
         onProfileAudio: audioLanguage => {
           preferences = { ...preferences, audioLanguage };
         },
         ...(resumeFraction ? { resumeFraction } : {}),
         ...(avoid.length ? { avoidSourceIds: avoid } : {}),
-        ...(sourceId ? { sourceId } : {}),
-        ...(prefetched !== undefined && !avoid.includes(prefetched)
-          ? {
-              preferSourceIds: [prefetched],
-              ...(prefetchedEntry?.audioLanguage ? { languagePrefetchSourceId: prefetched } : {}),
-            }
+        ...(sourceId ? { sourceId } : playFirstLink ? { playFirstLink } : {}),
+        ...(preferred.length ? { preferSourceIds: preferred } : {}),
+        ...(prefetched !== undefined &&
+        !avoid.includes(prefetched) &&
+        prefetchedEntry?.audioLanguage
+          ? { languagePrefetchSourceId: prefetched }
           : {}),
         ...(acceptSource ? { acceptSource } : {}),
         preferences: { ...preferences, allowHevc, decodesHevc },
@@ -804,6 +1026,9 @@ export class PlaybackSessionService {
             listener({ userId, sessionId: options.sessionId, playable, attempt });
         },
       });
+      upgrade = result.upgrade;
+      return result;
+    };
     const decodesHevc =
       preferences.allowHevc || preferences.supportedMseVideoCodecs?.includes('hevc') === true;
     let allowHevc = decodesHevc || (this.audioPlaybackService?.canConvertHevc?.() ?? false);
@@ -959,20 +1184,23 @@ export class PlaybackSessionService {
         }
       }
     };
-    // Provider skip times are resolved per selected source, once per create: retries and
-    // stand-ins re-resolve for their own source, the pending delivery reuses the cached one.
-    const skipCache = new Map<number, Promise<ExternalSkip | undefined>>();
-    const withSkip = async (
+    // Provider skip times are resolved per selected source, once per create, beside everything
+    // else: a delivery carries them when they are there by then, else they follow it.
+    const skips = new Map<number, PendingSkip>();
+    const skipOf = (source: ContentSource) => {
+      let skip = skips.get(source.id);
+      if (!skip) {
+        const started: PendingSkip = { times: this.resolveExternalSkip(source) };
+        void started.times.then(times => (started.known = times));
+        skips.set(source.id, (skip = started));
+      }
+      return skip;
+    };
+    const withSkip = (
       source: ContentSource | null | undefined,
       prefs: AudioPlaybackPreferences & PlaybackPreferences
     ) => {
-      if (!source) return prefs;
-      let cached = skipCache.get(source.id);
-      if (!cached) {
-        cached = this.resolveExternalSkip(source);
-        skipCache.set(source.id, cached);
-      }
-      const externalSkip = await cached;
+      const externalSkip = source ? skipOf(source).known : undefined;
       return externalSkip ? { ...prefs, externalSkip } : prefs;
     };
     let prepared: Awaited<ReturnType<typeof prepare>>;
@@ -982,21 +1210,23 @@ export class PlaybackSessionService {
     let delivery: PlaybackDelivery | undefined;
     let pendingTarget: PlaybackTarget | undefined;
     let awaitingRemux = false;
+    let searchBehind: ConversionReference | undefined;
     try {
       prepared = await prepare(allowHevc);
       options.onStage?.('prepare');
       if (prepared.exhausted) throw new PlaybackUnavailableError('exhausted');
       if (prepared.noRoom) throw new PlaybackUnavailableError('insufficient_storage');
       if (!prepared.source) return null;
+      skipOf(prepared.source);
       prepared = await admit(prepared, allowHevc);
       options.onStage?.('admit');
       // Each viewer keeps what they started watching; another viewer's claim is independent.
       const ownerKey = watchOwner;
       if (prepared.target && (prepared.state === 'ready' || prepared.state === 'warming')) {
-        await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+        await this.keepWatched(prepared.target, ownerKey, admission);
       }
       options.onStage?.('promote');
-      for (let attempt = 0; !options.deferDownload && attempt < 2; attempt++) {
+      for (let attempt = 0; !options.deferDownload && attempt < MAX_DELIVERY_ATTEMPTS; attempt++) {
         const { source, target } = prepared;
         if (!source) return null;
         // Without a resolved file the stream route resolves it later; deliver directly.
@@ -1006,7 +1236,7 @@ export class PlaybackSessionService {
           // is probed in the background (see deliverWhenProbed).
           const known = await this.audioPlaybackService?.knownDelivery(
             target,
-            await withSkip(source, preferences)
+            withSkip(source, preferences)
           );
           if (known === null) pendingTarget = target;
           else delivery = known;
@@ -1033,7 +1263,7 @@ export class PlaybackSessionService {
                 allowHevc = false;
                 prepared = await admit(fallback, false);
                 if (prepared.target && prepared.state !== 'cold') {
-                  await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+                  await this.keepWatched(prepared.target, ownerKey, admission);
                 }
                 continue;
               }
@@ -1054,10 +1284,12 @@ export class PlaybackSessionService {
                       decodesHevc,
                       target: prepared.target ?? undefined,
                       ...(chosenForLanguage ? { audioLanguage: preferences.audioLanguage } : {}),
-                    }
+                    },
+                    // Otherwise any other source plays, below: no need to look for long
+                    chosenForLanguage ? STAND_IN_SEARCH_MS : STARTING_STAND_IN_SEARCH_MS
                   )
                 : null;
-            if (alternative) await this.releaseWatched(source.id, ownerKey);
+            if (alternative) await this.releaseWatched(source.id, ownerKey, { admission });
             const switched =
               alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
             currentJourney()?.event('delivery', {
@@ -1073,8 +1305,27 @@ export class PlaybackSessionService {
               );
               prepared = await admit(switched, allowHevc);
               if (prepared.target && prepared.state !== 'cold')
-                await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+                await this.keepWatched(prepared.target, ownerKey, admission);
               continue;
+            }
+            // Start as if the source weren't there: one that needs converting beats none. It
+            // stays left out, or a stored copy would be picked again on every try.
+            if (!options.sourceId && attempt < MAX_DELIVERY_ATTEMPTS - 1) {
+              if (!avoidSourceIds.includes(source.id)) avoidSourceIds.push(source.id);
+              const other = await prepare(allowHevc);
+              if (other.source && other.source.id !== source.id) {
+                currentJourney()?.event('delivery', {
+                  status: 'switched',
+                  reason: 'conversion_unavailable',
+                  sourceId: other.source.id,
+                  data: { from: source.id, error: error.message },
+                });
+                await this.releaseWatched(source.id, ownerKey, { admission });
+                prepared = await admit(other, allowHevc);
+                if (prepared.target && prepared.state !== 'cold')
+                  await this.keepWatched(prepared.target, ownerKey, admission);
+                continue;
+              }
             }
             throw new AudioPlaybackError(error.message, 422);
           }
@@ -1119,21 +1370,34 @@ export class PlaybackSessionService {
         !(await this.hasUsableRemux(prepared.target, delivery, preferences))
       ) {
         const converting = prepared.source.id;
-        const alternative = await this.conversionFreeCandidate(
-          playable,
-          { ...preferences, allowHevc },
-          [...avoidSourceIds, converting],
-          'interactive',
-          {
-            source: prepared.source,
-            avoid,
-            decodesHevc,
-            target: prepared.target ?? undefined,
-          }
-        );
+        const reference: ConversionReference = {
+          source: prepared.source,
+          avoid,
+          decodesHevc,
+          target: prepared.target ?? undefined,
+        };
+        const found =
+          this.foundBehind(
+            userId,
+            playable,
+            converting,
+            { ...preferences, allowHevc, decodesHevc },
+            avoidSourceIds
+          ) ??
+          (await this.conversionFreeSearch(
+            playable,
+            { ...preferences, allowHevc },
+            [...avoidSourceIds, converting],
+            'interactive',
+            reference,
+            STARTING_STAND_IN_SEARCH_MS
+          ));
+        const alternative = found && 'sourceId' in found ? found : null;
+        if (found && !alternative) searchBehind = reference;
         // Candidate lookup does not warm the file. Release our old claim before the replacement
         // asks for space, so its admission can reclaim the abandoned source.
-        const released = alternative && (await this.releaseWatched(converting, ownerKey));
+        const released =
+          alternative && (await this.releaseWatched(converting, ownerKey, { admission }));
         const switched =
           alternative && (await prepare(allowHevc, alternative.avoided, alternative.sourceId));
         currentJourney()?.event('delivery', {
@@ -1153,9 +1417,9 @@ export class PlaybackSessionService {
           );
           const target = prepared.target!;
           if (prepared.state === 'ready' || prepared.state === 'warming')
-            await this.warmup?.promote(target, this.playableKey(playable), ownerKey);
+            await this.keepWatched(target, ownerKey, admission);
           const known = await this.audioPlaybackService
-            .knownDelivery(target, await withSkip(prepared.source, preferences))
+            .knownDelivery(target, withSkip(prepared.source, preferences))
             .catch(() => null);
           delivery = known ?? undefined;
           pendingTarget = known ? undefined : target;
@@ -1164,7 +1428,7 @@ export class PlaybackSessionService {
           prepared.target &&
           (prepared.state === 'ready' || prepared.state === 'warming')
         ) {
-          await this.warmup?.promote(prepared.target, this.playableKey(playable), ownerKey);
+          await this.keepWatched(prepared.target, ownerKey, admission);
         }
       }
       if (remuxReplaces(delivery) && preferences.playsRemux && prepared.target) {
@@ -1230,6 +1494,7 @@ export class PlaybackSessionService {
         verifiedTarget = undefined;
         await dropClaim(claimed);
       }
+      upgrade?.stop();
       throw error;
     }
     if (verifiedTarget) watchOnce?.claimSettled(verifiedTarget, watchOwner);
@@ -1239,10 +1504,34 @@ export class PlaybackSessionService {
     this.rememberSession(playbackId, {
       keyHash: this.hash(streamingKey),
       showSourceStats: options.showSourceStats,
-      ...(options.dualSourceOffer && prepared.target?.matchKind === 'movie'
-        ? { betterVideo: { target: prepared.target, preferences: { ...preferences, allowHevc } } }
+      ...(options.dualSourceOffer &&
+      !options.sourceId &&
+      prepared.target &&
+      (prepared.target.matchKind === 'movie' || prepared.target.matchKind === 'single')
+        ? {
+            betterVideo: {
+              target: prepared.target,
+              preferences: { ...preferences, allowHevc },
+              avoidSourceIds: options.avoidSourceIds ?? [],
+              searches: 0,
+              ...(upgrade ? { upgrade } : {}),
+              notBefore: 0,
+            },
+          }
+        : {}),
+      ...(options.dualSourceOffer &&
+      prepared.target &&
+      (prepared.target.matchKind === 'movie' || prepared.target.matchKind === 'single')
+        ? {
+            playing: {
+              target: prepared.target,
+              preferences: { ...preferences, allowHevc },
+              avoidSourceIds: options.avoidSourceIds ?? [],
+            },
+          }
         : {}),
       ...(journey ? { journey } : {}),
+      ...(upgrade ? { stopUpgrade: upgrade.stop } : {}),
       sourceId: prepared.source.id,
       userId,
       sessionId: options.sessionId,
@@ -1254,6 +1543,7 @@ export class PlaybackSessionService {
       ...(options.sourceId ? { chosenSource: true } : {}),
       ...(options.deferDownload ? { deferred: true } : {}),
       durationSeconds: delivery?.durationSeconds,
+      ...(delivery ? { delivery } : {}),
       samples: [],
       ...(awaitingRemux ? { awaitingRemux } : {}),
     });
@@ -1270,13 +1560,20 @@ export class PlaybackSessionService {
       this.searchBetterVideo(playbackId, delivery);
     }
     if (pendingTarget) {
-      this.deliverWhenProbed(pendingTarget, await withSkip(pendingTarget.source, preferences), {
+      const target = pendingTarget;
+      this.deliverWhenProbed(target, withSkip(target.source, preferences), {
         userId,
         sessionId: options.sessionId,
         playbackId,
         streamingKey,
       });
     }
+    if (!options.deferDownload && prepared.target) {
+      void skipOf(prepared.source).times.then(times => {
+        if (times) this.noteSkipTimes(playbackId, times);
+      });
+    }
+    if (searchBehind) void this.standInBehind(playbackId, searchBehind);
 
     return {
       playbackId,
@@ -1323,7 +1620,11 @@ export class PlaybackSessionService {
     const live = this.liveSessions.get(playbackId);
     if (!live || live.userId !== userId || !live.filePath || !this.syncReports) return false;
     const outcome = await this.syncReports.report(
-      { sourceId: live.sourceId, filePath: live.filePath, matchKind: 'movie' },
+      {
+        sourceId: live.sourceId,
+        filePath: live.filePath,
+        matchKind: live.playable.kind === 'movie' ? 'movie' : 'single',
+      },
       fromSourceId,
       language
     );
@@ -1331,54 +1632,175 @@ export class PlaybackSessionService {
   }
 
   /**
-   * The viewer watches a movie in a language other than its original one and wants a better
-   * picture looked for: search in the background, and switch them once one plays their audio
-   * synced. Once per session.
+   * The viewer wants a better picture looked for: once they watch, search in the background, and
+   * switch them once one plays in their language. Once per session, unless the viewer moved away
+   * (or their player did not take the switch): then again as they watch on, a few times.
    */
   private searchBetterVideo(playbackId: string, delivery: PlaybackDelivery): void {
     const live = this.liveSessions.get(playbackId);
+    if (live) live.upgradeDelivery = delivery;
     const wanted = live?.betterVideo;
     if (!this.betterVideo || !live || !wanted || live.retiring) return;
+    if (!live.playhead?.advancing || Date.now() < wanted.notBefore) return;
+    // Asked again with every progress report: the race knows which source arrives fast
+    if (wanted.upgrade && !wanted.upgrade.over) return;
     live.betterVideo = undefined;
-    const playing = delivery.audioTracks?.find(
+    const language = this.playingLanguage(live, wanted.target);
+    if (!language) return;
+    const again = () => {
+      if (wanted.searches + 1 < MAX_BETTER_VIDEO_SEARCHES)
+        live.betterVideo = {
+          ...wanted,
+          searches: wanted.searches + 1,
+          notBefore: Date.now() + BETTER_VIDEO_RETRY_MS,
+        };
+    };
+    void this.switchToBetterVideo(
+      playbackId,
+      live,
+      wanted,
+      language,
+      wanted.upgrade?.sourceId ? { firstSourceId: wanted.upgrade.sourceId } : {},
+      again
+    );
+  }
+
+  /**
+   * The language the session's audio plays in, when a copy in it could take over: null for a
+   * synced track, or an untagged one its release doesn't tell.
+   */
+  private playingLanguage(live: LiveSession, target: PlaybackTarget): string | null {
+    const delivery = live.upgradeDelivery;
+    const playing = delivery?.audioTracks?.find(
       track => track.index === delivery.defaultAudioTrackIndex
     );
-    if (!playing?.language || playing.synced) return;
-    const current = () => this.liveSessions.get(playbackId) === live && !live.retiring;
-    void this.betterVideo
-      .search({
-        key: `${wanted.target.source.id}:${wanted.target.filePath}:${streamLanguageCode(playing.language)}`,
+    if (!playing || playing.synced) return null;
+    if (streamLanguageCode(playing.language ?? undefined) !== 'und') return playing.language!;
+    // An untagged track can only be told by its release, and only when it is the file's one track
+    const alone = delivery!.audioTracks!.filter(track => !track.synced).length === 1;
+    return alone ? expectedAudioLanguage(target.source, live.preferences.audioLanguage) : null;
+  }
+
+  /** Whether the viewer still watches the session, in `language`. */
+  private isWatching(playbackId: string, live: LiveSession, language: string): boolean {
+    return (
+      this.liveSessions.get(playbackId) === live &&
+      !live.retiring &&
+      !!live.playhead &&
+      Date.now() - live.playhead.at <=
+        (live.playhead.playing ? PLAYING_REPORT_MS : PAUSED_REPORT_MS) &&
+      (!live.playhead.language ||
+        streamLanguageCode(live.playhead.language) === streamLanguageCode(language))
+    );
+  }
+
+  /** One search for another source to play instead of the session's, as `options` narrow it. */
+  private async findSource(
+    playbackId: string,
+    live: LiveSession,
+    playing: NonNullable<LiveSession['playing']>,
+    language: string,
+    options: Partial<
+      Pick<BetterVideoRequest, 'firstSourceId' | 'recoveredSourceId' | 'standby'>
+    > = {}
+  ): Promise<BetterVideoFind | null> {
+    if (!this.betterVideo) return null;
+    const { source, filePath } = playing.target;
+    const current = () => this.isWatching(playbackId, live, language);
+    const purpose = options.standby
+      ? ':standby'
+      : options.recoveredSourceId
+        ? `:recovered-${options.recoveredSourceId}`
+        : '';
+    live.searching = (live.searching ?? 0) + 1;
+    try {
+      return await this.betterVideo.search({
+        key: `${playbackId}:${source.id}:${filePath}:${streamLanguageCode(language)}${purpose}`,
         viewer: live.userId,
         playable: live.playable,
-        b: wanted.target,
-        language: playing.language,
+        b: playing.target,
+        language,
         preferences: live.preferences,
-        // Their last progress report, which the switch's new session resumes from too
-        position: async () =>
-          (await findResumeFraction(this.progress, live.userId, live.playable)) ??
-          live.readFraction ??
-          0,
+        avoidSourceIds: playing.avoidSourceIds,
+        ...options,
+        position: async () => (current() ? this.playheadOf(live) : Number.NaN),
         wanted: current,
-      })
-      .then(async found => {
-        if (!found || !current()) return;
-        const offer = found.native
-          ? await this.nativeOffer(found.target, playing.language!, wanted.preferences)
-          : await this.dualSourceOffer(wanted.target, delivery, wanted.preferences, found.target);
-        if (!offer || !current()) return;
-        for (const listener of this.deliveryListeners)
-          listener({
-            userId: live.userId,
-            ...(live.sessionId ? { sessionId: live.sessionId } : {}),
-            playbackId,
-            update: { type: 'better-video', offer },
-          });
       });
+    } finally {
+      live.searching--;
+    }
+  }
+
+  /** Look for a better picture and move the viewer to it; `again` when they were elsewhere. */
+  private async switchToBetterVideo(
+    playbackId: string,
+    live: LiveSession,
+    playing: NonNullable<LiveSession['playing']>,
+    language: string,
+    options: Pick<BetterVideoRequest, 'firstSourceId' | 'recoveredSourceId'>,
+    again: () => void = () => {}
+  ): Promise<void> {
+    const found = await this.findSource(playbackId, live, playing, language, options);
+    if (!found) {
+      if (!this.isWatching(playbackId, live, language)) again();
+      return;
+    }
+    const inside = () => {
+      if (!this.isWatching(playbackId, live, language) || !live.playhead?.playing) return false;
+      const at = this.playheadOf(live) * live.playhead.durationSeconds;
+      return at >= found.window.startSeconds - 1 && at <= found.window.endSeconds - AHEAD_SECONDS;
+    };
+    if (!inside()) return again();
+    const offer = found.native
+      ? await this.nativeOffer(found.target, language, playing.preferences)
+      : await this.dualSourceOffer(playing.target, language, playing.preferences, found.target);
+    if (!offer) return;
+    again();
+    if (!inside()) return;
+    this.offerSource(playbackId, live, {
+      ...offer,
+      window: found.window,
+      ...(found.pieces ? { timeline: found.pieces } : {}),
+    });
+  }
+
+  private offerSource(playbackId: string, live: LiveSession, offer: DualSourceOffer): void {
+    for (const listener of this.deliveryListeners)
+      listener({
+        userId: live.userId,
+        ...(live.sessionId ? { sessionId: live.sessionId } : {}),
+        playbackId,
+        update: { type: 'better-video', offer },
+      });
+  }
+
+  /** A source the viewer was moved off downloads well again: check it, and move them back. */
+  private searchRecovered(viewer: string, target: PlaybackTarget): void {
+    this.sourceHealth?.forgive?.(target.source.id);
+    for (const [playbackId, live] of this.liveSessions) {
+      if (this.watchOwnerKey(live.userId, live.playable) !== viewer || !live.playing) continue;
+      if (live.sourceId === target.source.id) continue;
+      const language = this.playingLanguage(live, live.playing.target);
+      if (!language || !this.isWatching(playbackId, live, language)) continue;
+      void this.switchToBetterVideo(playbackId, live, live.playing, language, {
+        recoveredSourceId: target.source.id,
+      });
+      return;
+    }
+  }
+
+  /** Where the viewer is by now (0–1): their last report, moved on while they play. */
+  private playheadOf(live: LiveSession): number {
+    const { playing, fraction, positionSeconds, durationSeconds, at } = live.playhead!;
+    if (!playing) return fraction;
+    const lead = Math.min((Date.now() - at) / 1000, MAX_PLAYHEAD_LEAD_SECONDS);
+    return Math.min(1, (positionSeconds + lead) / durationSeconds);
   }
 
   /**
    * A better picture that has this session's audio language itself: its own track in that
-   * language, as this client's delivery of the file lists it. Never throws.
+   * language, as this client's delivery of the file lists it, or its only one, untagged, when its
+   * release is in that language (as the search takes it). Never throws.
    */
   private async nativeOffer(
     target: PlaybackTarget,
@@ -1388,9 +1810,12 @@ export class PlaybackSessionService {
     try {
       const code = streamLanguageCode(language);
       const delivery = await this.audioPlaybackService?.knownDelivery(target, preferences);
-      const tracks = (delivery?.audioTracks ?? []).filter(
-        track => !track.synced && streamLanguageCode(track.language ?? undefined) === code
-      );
+      const own = (delivery?.audioTracks ?? []).filter(track => !track.synced);
+      const expected = own.length === 1 ? expectedAudioLanguage(target.source) : null;
+      const tracks = own.filter(track => {
+        const tagged = streamLanguageCode(track.language ?? undefined);
+        return (tagged === 'und' ? expected : tagged) === code;
+      });
       const track = tracks.find(item => item.isDefault) ?? tracks[0];
       if (!track) return null;
       const probe = (await this.audioPlaybackService?.knownProbe(target)) ?? null;
@@ -1399,6 +1824,7 @@ export class PlaybackSessionService {
         sourceId: target.source.id,
         filePath: target.filePath,
         audioTrackIndex: track.index,
+        ownAudio: true,
         video: { quality, language: code },
         audio: { quality, language: code },
       };
@@ -1416,15 +1842,12 @@ export class PlaybackSessionService {
    */
   private async dualSourceOffer(
     target: PlaybackTarget,
-    delivery: PlaybackDelivery,
+    language: string,
     preferences: AudioPlaybackPreferences,
     a: PlaybackTarget
   ): Promise<DualSourceOffer | null> {
     try {
-      const playing = delivery.audioTracks?.find(
-        track => track.index === delivery.defaultAudioTrackIndex
-      );
-      const offer = await this.dualSource?.offerFor(target, playing?.language ?? undefined, {
+      const offer = await this.dualSource?.offerFor(target, language, {
         sourceId: a.source.id,
         filePath: a.filePath,
       });
@@ -1433,7 +1856,7 @@ export class PlaybackSessionService {
         {
           source: { id: offer.sourceId } as ContentSource,
           filePath: offer.filePath,
-          matchKind: 'movie',
+          matchKind: target.matchKind,
         },
         preferences
       );
@@ -1461,7 +1884,9 @@ export class PlaybackSessionService {
 
   private forget(playbackId: string, live: LiveSession): void {
     this.liveSessions.delete(playbackId);
+    live.stopUpgrade?.();
     this.releaseHedge(live);
+    this.releaseStandby(live);
     this.endJourneySession(playbackId, live, 'expired');
   }
 
@@ -1484,6 +1909,16 @@ export class PlaybackSessionService {
               averageSpeed: observed.samples ? Math.round(observed.speedSum / observed.samples) : 0,
               maxPeers: observed.maxPeers,
               weakVerdicts: observed.weakVerdicts,
+              ...(observed.reliableSamples
+                ? {
+                    averageSpeedWithoutFastestPeer: Math.round(
+                      observed.reliableSpeedSum! / observed.reliableSamples
+                    ),
+                  }
+                : {}),
+              ...(live.lowestBufferSeconds !== undefined
+                ? { lowestBufferSeconds: Math.round(live.lowestBufferSeconds) }
+                : {}),
             }
           : {}),
       },
@@ -1552,9 +1987,10 @@ export class PlaybackSessionService {
           }
         }
       });
+      await this.recovery?.check((viewer, sourceId) => this.positionOf(viewer, sourceId), now);
     } finally {
       this.checkingHealth = false;
-      if (!this.liveSessions.size && this.healthTimer) {
+      if (!this.liveSessions.size && !this.recovery?.size && this.healthTimer) {
         clearInterval(this.healthTimer);
         this.healthTimer = undefined;
       }
@@ -1606,6 +2042,12 @@ export class PlaybackSessionService {
       observed.samples++;
       observed.speedSum += health.downloadSpeed;
       observed.maxPeers = Math.max(observed.maxPeers, health.peers);
+      if (health.fastestPeerSpeed !== undefined && health.downloadSpeed > 0) {
+        observed.reliableSpeedSum =
+          (observed.reliableSpeedSum ?? 0) +
+          Math.max(0, health.downloadSpeed - health.fastestPeerSpeed);
+        observed.reliableSamples = (observed.reliableSamples ?? 0) + 1;
+      }
     }
     live.samples.push({ at: now, peers: health.peers, downloadSpeed: health.downloadSpeed });
     if (health.readFraction !== null) live.readFraction = health.readFraction;
@@ -1615,10 +2057,13 @@ export class PlaybackSessionService {
         ? null
         : Math.max(health.blockedSince, live.networkRestoredAt ?? 0);
     const starvedSince = startup ? live.watchedSince : blockedSince;
+    if (!startup) live.started = true;
     if (starvedSince === null) {
       live.healthySince ??= now;
       this.trackProvenPlay(live, health.lastDeliveryAt, now);
-      if (live.hedge && now - live.healthySince >= HEDGE_RELEASE_MS) this.releaseHedge(live);
+      const runningOut = this.assessSupply(playbackId, live, health, now);
+      if (!runningOut && live.hedge && now - live.healthySince >= HEDGE_RELEASE_MS)
+        this.releaseHedge(live);
       return;
     }
     live.healthySince = undefined;
@@ -1643,14 +2088,347 @@ export class PlaybackSessionService {
           hasMetadata: health.hasMetadata,
         },
       });
-    if (verdict === 'weak' && !live.hedge) this.startHedge(playbackId, live, health.readFraction);
-    else if (verdict === 'failed' && this.sourceHealth) {
+    if (verdict !== 'healthy' && !startup) this.offerStandby(playbackId, live, now);
+    if (verdict === 'weak' && !live.hedge) {
+      this.startHedge(playbackId, live, health.readFraction);
+      if (startup && !live.chosenSource) void this.directInstead(playbackId, live);
+    } else if (verdict === 'failed' && this.sourceHealth) {
       // A failure is announced once while remembered: a session started on the source again (the
       // viewer chose it) would starve on, so it is moved here instead.
       const announced = this.sourceHealth.hasFailed(live.sourceId);
       this.sourceHealth.markFailed(live.sourceId);
       if (announced) this.failOver(live.sourceId);
     }
+  }
+
+  /**
+   * Foresee a stall while playback is still fine: how long the stored video lasts at the speed the
+   * source downloads now. Well before it runs out another source gets ready; shortly before, the
+   * viewer moves to it. True while the source is running out, so its backup is kept.
+   */
+  private assessSupply(
+    playbackId: string,
+    live: LiveSession,
+    health: PlaybackHealth,
+    now: number
+  ): boolean {
+    const { playhead } = live;
+    // Whether its backup is ready is being checked
+    if (live.leaving) return true;
+    // Nobody is moved on a guess: a paused viewer, or one not heard of, uses up nothing
+    if (!playhead?.playing || now - playhead.at > PLAYING_REPORT_MS || live.retiring) {
+      live.supply = undefined;
+      return false;
+    }
+    const fraction = this.playheadOf(live);
+    const reader = viewerReader(health.readers ?? [], fraction);
+    if (!reader) return false;
+    const { durationSeconds } = playhead;
+    let supply = live.supply;
+    if (!supply || Math.abs(fraction - supply.fraction) * durationSeconds > SEEK_SECONDS)
+      supply = live.supply = { fraction, speeds: [], comfortable: false };
+    supply.fraction = fraction;
+    // With nothing to fetch, or held back, its speed is no measure of it
+    if (!reader.fetching || health.paused) supply.speeds = [];
+    else supply.speeds = [...supply.speeds, health.downloadSpeed].slice(-SAMPLE_HISTORY);
+    const { speeds } = supply;
+    const required = this.requiredRate(live, health.fileLength);
+    const downloadSpeed = speeds.length
+      ? speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length
+      : 0;
+    const { bufferedSeconds, starvesInSeconds } = supplyOutlook({
+      reader,
+      downloadSpeed,
+      requiredBytesPerSecond: required,
+      // A direct file is read as it plays, give or take its bitrate; a converter runs ahead
+      ...(live.delivery && live.delivery.mode !== 'direct'
+        ? { convertedSeconds: (reader.fraction - fraction) * durationSeconds }
+        : {}),
+    });
+    supply.comfortable ||= bufferedSeconds >= COMFORTABLE_SECONDS || reader.toEnd;
+    if (supply.comfortable)
+      live.lowestBufferSeconds = Math.min(live.lowestBufferSeconds ?? Infinity, bufferedSeconds);
+    const known = supply.comfortable && (speeds.length >= MIN_SUPPLY_SAMPLES || !reader.fetching);
+    if (!known || starvesInSeconds > PREPARE_WITHIN_SECONDS) {
+      supply.riskSince = undefined;
+      if (known && !reader.toEnd) this.keepStandby(playbackId, live, now);
+      return known && starvesInSeconds <= 2 * PREPARE_WITHIN_SECONDS;
+    }
+    supply.riskSince ??= now;
+    if (now - supply.riskSince < RISK_CONFIRM_MS) return true;
+    if (starvesInSeconds <= STANDBY_WITHIN_SECONDS) this.offerStandby(playbackId, live, now);
+    const { standby } = live;
+    if (standby && (!standby.offeredAt || now - standby.offeredAt < STANDBY_OFFER_MS)) {
+      this.followWithStandby(live, now);
+      return true;
+    }
+    if (!live.hedge) {
+      logger.info(
+        'PlaybackSessionService',
+        `Source ${live.sourceId} runs out in ${Math.round(starvesInSeconds)} s (${Math.round(bufferedSeconds)} s stored, ${Math.round(downloadSpeed / 1024)} of ${Math.round(required / 1024)} KB/s from ${health.peers} peers)`
+      );
+      live.journey?.event('hedge', {
+        status: 'weak',
+        reason: 'running_out',
+        sourceId: live.sourceId,
+        data: {
+          bufferedSeconds: Math.round(bufferedSeconds),
+          starvesInSeconds: Math.round(starvesInSeconds),
+          downloadSpeed: Math.round(downloadSpeed),
+          requiredBytesPerSecond: Math.round(required),
+          peers: health.peers,
+          ...(health.fastestPeerSpeed !== undefined
+            ? { fastestPeerSpeed: Math.round(health.fastestPeerSpeed) }
+            : {}),
+        },
+      });
+      this.startHedge(playbackId, live, fraction);
+    } else if (starvesInSeconds <= LEAVE_WITHIN_SECONDS) void this.leaveEarly(playbackId, live);
+    else this.followWithHedge(live, fraction, now);
+    return true;
+  }
+
+  /** Where the viewer is by now, in seconds. */
+  private secondsOf(live: LiveSession): number {
+    return live.playhead ? this.playheadOf(live) * live.playhead.durationSeconds : 0;
+  }
+
+  /** Whether the viewer is no longer where something was checked for them. */
+  private movedFrom(live: LiveSession, seconds: number): boolean {
+    return Math.abs(this.secondsOf(live) - seconds) > CHECK_DRIFT_SECONDS;
+  }
+
+  /** Move the viewer to their backup while there is still video to play, if it is ready. */
+  private async leaveEarly(playbackId: string, live: LiveSession): Promise<void> {
+    const { hedge } = live;
+    if (!hedge?.target || live.leaving || !live.playhead) return;
+    const { source, filePath } = hedge.target;
+    const from = this.secondsOf(live);
+    live.leaving = true;
+    try {
+      const warmedFor = (hedge.fraction ?? 0) * live.playhead.durationSeconds;
+      if (source.transport !== 'http' && Math.abs(from - warmedFor) > SEEK_SECONDS) {
+        await this.warmHedge(live, hedge, hedge.target, this.playheadOf(live));
+        hedge.warmedAt = Date.now();
+      }
+      const ready =
+        // A direct link starts at once
+        source.transport === 'http' ||
+        (!!hedge.range &&
+          !!(
+            await this.downloads
+              ?.getRangeProgress?.(
+                source.id,
+                filePath,
+                hedge.range.firstPiece,
+                hedge.range.lastPiece
+              )
+              .catch(() => null)
+          )?.isComplete);
+      if (!ready || this.liveSessions.get(playbackId) !== live || live.retiring) return;
+      // Its next check judges a viewer who paused, or went elsewhere meanwhile, anew
+      if (live.hedge !== hedge || !live.playhead.playing || this.movedFrom(live, from)) return;
+      this.moveAway(playbackId, live, RUNNING_OUT, 'running_out');
+    } catch (error) {
+      logger.debug('PlaybackSessionService', 'Backup could not take over', error);
+    } finally {
+      live.leaving = false;
+    }
+  }
+
+  /** Keep the backup's opening where the viewer will be when they need it. */
+  private followWithHedge(live: LiveSession, readFraction: number, now: number): void {
+    const { hedge } = live;
+    if (!hedge?.target || !hedge.warmedAt || now - hedge.warmedAt < HEDGE_REWARM_MS) return;
+    hedge.warmedAt = now;
+    void this.warmHedge(live, hedge, hedge.target, readFraction).catch(error =>
+      logger.debug('PlaybackSessionService', 'Backup could not follow its viewer', error)
+    );
+  }
+
+  private async warmHedge(
+    live: LiveSession,
+    hedge: NonNullable<LiveSession['hedge']>,
+    target: PlaybackTarget,
+    readFraction: number
+  ): Promise<void> {
+    const downloads = this.downloads!;
+    const range = await downloads.warmSource(
+      target,
+      downloads.getWarmupTargetBytes(),
+      hedge.ownerKey,
+      readFraction
+    );
+    hedge.sourceId = target.source.id;
+    hedge.target = target;
+    hedge.range = range;
+    hedge.fraction = readFraction;
+    // Released while it was starting: drop the claim it just made.
+    if (live.hedge !== hedge) this.releaseClaim(hedge);
+  }
+
+  /** Where the viewer's playback of another source than `sourceId` is, in seconds. */
+  private positionOf(viewer: string, sourceId: number): number | undefined {
+    for (const live of this.liveSessions.values())
+      if (
+        live.playhead &&
+        live.sourceId !== sourceId &&
+        !live.retiring &&
+        Date.now() - live.playhead.at <=
+          (live.playhead.playing ? PLAYING_REPORT_MS : PAUSED_REPORT_MS) &&
+        this.watchOwnerKey(live.userId, live.playable) === viewer
+      )
+        return this.playheadOf(live) * live.playhead.durationSeconds;
+    return undefined;
+  }
+
+  /**
+   * While a torrent plays well, have another as good ready to take over: looked for once nothing
+   * better is, then kept a little ahead of the viewer. Its download waits for the playback's.
+   */
+  private keepStandby(playbackId: string, live: LiveSession, now: number): void {
+    const { playing, standby } = live;
+    if (standby) {
+      if (!standby.offeredAt) this.followWithStandby(live, now, true);
+      // The player stayed, and its source keeps up again: another may be looked for later
+      else if (now - standby.offeredAt >= STANDBY_OFFER_MS) this.releaseStandby(live);
+      return;
+    }
+    if (
+      !playing ||
+      !this.betterVideo ||
+      !this.downloads?.getTimeCoverage ||
+      playing.target.source.transport === 'http' ||
+      live.betterVideo ||
+      live.searching ||
+      !live.playhead?.advancing ||
+      now < (live.standbyNotBefore ?? 0) ||
+      now - (live.healthySince ?? now) < STANDBY_AFTER_MS
+    )
+      return;
+    const language = this.playingLanguage(live, playing.target);
+    if (!language) return;
+    live.standbyNotBefore = now + STANDBY_RETRY_MS;
+    void this.findSource(playbackId, live, playing, language, { standby: true })
+      .then(found => {
+        if (!found || !this.isWatching(playbackId, live, language) || live.standby) return;
+        live.standby = {
+          target: found.target,
+          language,
+          ownerKey: `${UPGRADE_CLAIM_PREFIX}standby:${playbackId}`,
+          warmedAt: 0,
+          misses: 0,
+        };
+        live.journey?.event('hedge', {
+          status: 'ready',
+          reason: 'standby',
+          sourceId: found.target.source.id,
+        });
+        this.followWithStandby(live, Date.now());
+      })
+      .catch(error => logger.warn('PlaybackSessionService', 'No standby could be found', error));
+  }
+
+  /** What the standby has stored from the viewer on; null when too little to take over. */
+  private async standbyWindow(
+    live: LiveSession,
+    target: PlaybackTarget
+  ): Promise<{ startSeconds: number; endSeconds: number } | null> {
+    if (!live.playhead) return null;
+    const seconds = this.secondsOf(live);
+    const coverage = await this.downloads
+      ?.getTimeCoverage?.(target.source.id, target.filePath, { seconds }, STANDBY_READY_SECONDS)
+      .catch(() => null);
+    if (!coverage) return null;
+    const through = coverage.verifiedThroughSeconds ?? 0;
+    if (!coverage.covered && through - seconds < STANDBY_READY_SECONDS) return null;
+    return { startSeconds: seconds, endSeconds: through };
+  }
+
+  /** Claim the standby's next stretch; with `judge`, let go of one that can't keep it filled. */
+  private followWithStandby(live: LiveSession, now: number, judge = false): void {
+    const { standby, playhead, downloads } = { ...live, downloads: this.downloads };
+    if (!standby || !playhead || !downloads || now - standby.warmedAt < STANDBY_REWARM_MS) return;
+    const first = standby.warmedAt === 0;
+    standby.warmedAt = now;
+    const { source, filePath } = standby.target;
+    void (async () => {
+      if (judge && !first) {
+        const enough = await this.standbyWindow(live, standby.target);
+        standby.misses = enough ? 0 : standby.misses + 1;
+        if (standby.misses >= STANDBY_MISSES) {
+          logger.info(
+            'PlaybackSessionService',
+            `Source ${source.id} can't keep up as the standby of source ${live.sourceId}`
+          );
+          if (live.standby === standby) this.releaseStandby(live);
+          return;
+        }
+      }
+      const health = await downloads.getPlaybackHealth(source.id, filePath).catch(() => null);
+      const rate =
+        ((health?.fileLength ?? source.size) || DEFAULT_REQUIRED_BYTES_PER_SECOND * 7_200) /
+        playhead.durationSeconds;
+      await downloads.warmSource(
+        standby.target,
+        // The claim starts a little before the viewer, by this much at most
+        Math.ceil(rate * STANDBY_SECONDS) + downloads.getWarmupTargetBytes(),
+        standby.ownerKey,
+        this.playheadOf(live)
+      );
+      if (live.standby !== standby) this.releaseStandbyClaim(standby);
+    })().catch(error =>
+      logger.debug('PlaybackSessionService', 'Standby could not follow its viewer', error)
+    );
+  }
+
+  /** Move the viewer to their standby, once, if it has enough stored; else it is let go. */
+  private offerStandby(playbackId: string, live: LiveSession, now: number): void {
+    const { standby, playing } = live;
+    if (!standby || !playing || standby.offeredAt) return;
+    standby.offeredAt = now;
+    const from = this.secondsOf(live);
+    void (async () => {
+      const window = await this.standbyWindow(live, standby.target);
+      const offer =
+        window && (await this.nativeOffer(standby.target, standby.language, playing.preferences));
+      if (live.standby !== standby) return;
+      if (this.movedFrom(live, from)) {
+        // It was checked where they no longer are: fetched there first, then checked again
+        standby.offeredAt = undefined;
+        standby.warmedAt = 0;
+        this.followWithStandby(live, Date.now());
+        return;
+      }
+      if (!offer || !this.isWatching(playbackId, live, standby.language))
+        return this.releaseStandby(live);
+      logger.info(
+        'PlaybackSessionService',
+        `Source ${live.sourceId} runs out; moving to its standby ${offer.sourceId}`
+      );
+      live.journey?.event('failover', {
+        status: 'standby',
+        reason: 'running_out',
+        sourceId: live.sourceId,
+        data: { to: offer.sourceId },
+      });
+      this.offerSource(playbackId, live, { ...offer, window, standby: true });
+    })().catch(error => {
+      logger.warn('PlaybackSessionService', 'Standby could not take over', error);
+      if (live.standby === standby) this.releaseStandby(live);
+    });
+  }
+
+  private releaseStandby(live: LiveSession): void {
+    const { standby } = live;
+    live.standby = undefined;
+    if (standby) this.releaseStandbyClaim(standby);
+  }
+
+  private releaseStandbyClaim(standby: NonNullable<LiveSession['standby']>): void {
+    void this.downloads
+      ?.releaseClaims(standby.target.source.id, standby.ownerKey, 'warmup')
+      .catch(error => logger.warn('PlaybackSessionService', 'Failed to release standby', error));
   }
 
   /**
@@ -1711,23 +2489,81 @@ export class PlaybackSessionService {
     )
       .then(async prepared => {
         if (!prepared.target || live.hedge !== hedge) return;
-        await downloads.warmSource(
-          prepared.target,
-          downloads.getWarmupTargetBytes(),
-          hedge.ownerKey,
-          readFraction ?? 0
-        );
-        hedge.sourceId = prepared.target.source.id;
+        await this.warmHedge(live, hedge, prepared.target, readFraction ?? 0);
+        hedge.warmedAt = Date.now();
         logger.info(
           'PlaybackSessionService',
           `Source ${live.sourceId} is weak; warming source ${hedge.sourceId} as a backup`
         );
-        // Released while it was starting: drop the claim it just made.
-        if (live.hedge !== hedge) this.releaseClaim(hedge);
       })
       .catch(error =>
         logger.warn('PlaybackSessionService', `Backup for ${playbackId} could not start`, error)
       );
+  }
+
+  /**
+   * Look for a direct link while a torrent fails to start, and move the viewer to it if they are
+   * still waiting: trying one dead swarm after another takes far longer. Once in a while per
+   * source, should the new session end up on it again.
+   */
+  private async directInstead(playbackId: string, live: LiveSession): Promise<void> {
+    const key = `${live.userId}:${live.sourceId}`;
+    const now = Date.now();
+    for (const [moved, { until }] of this.movedToDirect)
+      if (until <= now) this.movedToDirect.delete(moved);
+    if (this.movedToDirect.has(key)) return;
+    // Its own: others prepare the title too, under a claim they share
+    const ownerKey = `direct:${playbackId}`;
+    try {
+      const direct = await withJourney(live.journey, () =>
+        this.preparation.prepare(live.playable, {
+          through: 'warm',
+          resolveOnly: true,
+          selection: 'immediate',
+          directOnly: true,
+          playFirstLink: true,
+          avoidSourceIds: [live.sourceId],
+          preferences: live.preferences,
+          workClass: 'interactive',
+          ownerKey,
+        })
+      );
+      if (!direct.target) return;
+      if (
+        this.liveSessions.get(playbackId) !== live ||
+        live.retiring ||
+        live.networkDown ||
+        // A torrent that has just sped up still has a piece to finish; the link plays at once
+        live.started
+      ) {
+        this.releaseClaim({ ownerKey, sourceId: direct.target.source.id });
+        return;
+      }
+      // Kept as a backup's is: the new session most likely starts on it
+      this.movedToDirect.set(key, {
+        sourceId: direct.target.source.id,
+        until: now + STAND_IN_RETRY_MS,
+      });
+      live.retiring = true;
+      logger.info(
+        'PlaybackSessionService',
+        `Source ${live.sourceId} does not start; moving to direct source ${direct.target.source.id}`
+      );
+      live.journey?.event('recreate', { reason: 'direct_link', sourceId: live.sourceId });
+      for (const listener of this.deliveryListeners)
+        listener({
+          userId: live.userId,
+          ...(live.sessionId ? { sessionId: live.sessionId } : {}),
+          playbackId,
+          update: {
+            type: 'recreate',
+            reason: 'A direct link plays instead of a source that does not start.',
+            sourceFailed: true,
+          },
+        });
+    } catch (error) {
+      logger.warn('PlaybackSessionService', `No direct link for ${playbackId}`, error);
+    }
   }
 
   private releaseHedge(live: LiveSession): void {
@@ -1757,15 +2593,54 @@ export class PlaybackSessionService {
     return false;
   }
 
+  /** Keep the source a viewer is about to play for them. */
+  private async keepWatched(
+    target: PlaybackTarget,
+    ownerKey: string,
+    admission: symbol
+  ): Promise<void> {
+    if (!this.warmup) return;
+    const sourceId = target.source.id;
+    const key = `${sourceId}|${ownerKey}`;
+    const entry = this.admitting.get(key) ?? { sourceId, admissions: new Set(), release: false };
+    entry.admissions.add(admission);
+    this.admitting.set(key, entry);
+    await this.warmup.promote(target, ownerKey);
+  }
+
+  /** A session start is over, its session live or not: do the releases that waited for it. */
+  private admissionOver(admission: symbol, ownerKey: string): void {
+    for (const [key, entry] of this.admitting) {
+      if (!entry.admissions.delete(admission)) continue;
+      if (this.ownerPlays(entry.sourceId, ownerKey)) {
+        entry.release = false;
+        this.handingOver.delete(key);
+      }
+      if (entry.admissions.size) continue;
+      this.admitting.delete(key);
+      if (entry.release) void this.releaseWatched(entry.sourceId, ownerKey);
+    }
+  }
+
   /**
    * Stop keeping a source this viewer was promoted to and no longer plays, so it does not take
-   * room from the source played instead. Kept while another of their sessions still plays it.
+   * room from the source played instead. Kept while another of their sessions still plays it
+   * (unless it `failed`, which moves them all), or is starting on it: `admission` is the caller's.
    */
-  private async releaseWatched(sourceId: number, ownerKey: string): Promise<boolean> {
+  private async releaseWatched(
+    sourceId: number,
+    ownerKey: string,
+    { admission, failed = false }: { admission?: symbol; failed?: boolean } = {}
+  ): Promise<boolean> {
     if (!this.downloads) return false;
-    // An admission of theirs between its claim and its grant shares the claim too.
-    if (this.ownerPlays(sourceId, ownerKey) || this.watchOnce?.ownerInFlight(sourceId, ownerKey))
+    if (!failed && this.ownerPlays(sourceId, ownerKey)) return false;
+    const starting = this.admitting.get(`${sourceId}|${ownerKey}`);
+    if (starting && [...starting.admissions].some(other => other !== admission)) {
+      starting.release = true;
       return false;
+    }
+    // A watch-once admission between its claim and its grant; it drops the claim if it fails
+    if (this.watchOnce?.ownerInFlight(sourceId, ownerKey)) return false;
     try {
       await this.downloads.releaseClaims(sourceId, ownerKey, 'watched');
       return true;
@@ -1776,48 +2651,83 @@ export class PlaybackSessionService {
   }
 
   /**
-   * A failed source will not recover quickly: move its viewers to a new session and source, and
-   * stop keeping the failed source for them, so it stops downloading next to the replacement.
+   * A failed source: move its viewers to a new session and source, and stop keeping it for them.
+   * What it can still download may serve them later (see `SourceRecovery`).
    */
   private failOver(sourceId: number): void {
-    const now = Date.now();
     const released = new Set<string>();
     for (const [playbackId, live] of this.liveSessions) {
       if (live.sourceId !== sourceId) continue;
-      // The backup's claim is kept: the new session most likely starts on it.
-      this.liveSessions.delete(playbackId);
-      // The session is gone before its viewer is told: its journey hears of the recreate here.
-      const journey = live.journey;
-      this.endJourneySession(playbackId, live, 'source_failed');
       const ownerKey = this.watchOwnerKey(live.userId, live.playable);
-      if (!released.has(ownerKey)) {
-        released.add(ownerKey);
-        void this.downloads
-          ?.releaseClaims(sourceId, ownerKey, 'watched')
-          .catch(error =>
-            logger.warn(
-              'PlaybackSessionService',
-              `Failed to release failed source ${sourceId}`,
-              error
-            )
-          );
-      }
-      if (live.expiresAt <= now) continue;
-      logger.warn('PlaybackSessionService', `Source ${sourceId} failed; recreating ${playbackId}`);
-      journey?.event('recreate', { reason: 'source_failed', sourceId });
-      for (const listener of this.deliveryListeners) {
-        listener({
-          userId: live.userId,
-          sessionId: live.sessionId,
-          playbackId,
-          update: {
-            type: 'recreate',
-            reason: 'The source stopped delivering data.',
-            sourceFailed: true,
-          },
-        });
-      }
+      this.moveAway(
+        playbackId,
+        live,
+        'The source stopped delivering data.',
+        'source_failed',
+        !released.has(ownerKey)
+      );
+      released.add(ownerKey);
     }
+  }
+
+  /** End a session on a source that lets its viewer down, and have their player start another. */
+  private moveAway(
+    playbackId: string,
+    live: LiveSession,
+    message: string,
+    reason: 'running_out' | 'source_failed',
+    release = true
+  ): void {
+    const { sourceId } = live;
+    const now = Date.now();
+    // The backup's claim is kept: the new session most likely starts on it.
+    this.liveSessions.delete(playbackId);
+    live.stopUpgrade?.();
+    this.releaseStandby(live);
+    // The session is gone before its viewer is told: its journey hears of the recreate here.
+    const journey = live.journey;
+    this.endJourneySession(playbackId, live, reason);
+    const expired = live.expiresAt <= now;
+    const ownerKey = this.watchOwnerKey(live.userId, live.playable);
+    if (release) {
+      const { playing, playhead } = live;
+      const chance =
+        this.recovery && playing && playhead && !expired
+          ? this.recovery.begin(
+              ownerKey,
+              playing.target,
+              this.playheadOf(live) * playhead.durationSeconds,
+              playhead.durationSeconds
+            )
+          : null;
+      const letGo = async () => {
+        // Their other sessions on a failed source are being moved off it as well
+        if (!chance)
+          return this.releaseWatched(sourceId, ownerKey, { failed: reason === 'source_failed' });
+        const key = `${sourceId}|${ownerKey}`;
+        const handing = Symbol();
+        this.handingOver.set(key, handing);
+        await chance.catch(() => undefined);
+        // Their next session may have played this source since: the claim is its own
+        if (this.handingOver.get(key) !== handing) return;
+        this.handingOver.delete(key);
+        await this.releaseWatched(sourceId, ownerKey);
+      };
+      void letGo();
+    }
+    if (expired) return;
+    logger.warn(
+      'PlaybackSessionService',
+      `Source ${sourceId} ${reason === 'running_out' ? 'runs out' : 'failed'}; recreating ${playbackId}`
+    );
+    journey?.event('recreate', { reason, sourceId });
+    for (const listener of this.deliveryListeners)
+      listener({
+        userId: live.userId,
+        sessionId: live.sessionId,
+        playbackId,
+        update: { type: 'recreate', reason: message, sourceFailed: true },
+      });
   }
 
   /** Unexpired sessions: who watches which file of which source. */
@@ -1895,11 +2805,13 @@ export class PlaybackSessionService {
           data: { sinceSessionMs: Date.now() - live.createdAt },
         });
       }
-      if (!observed || observed.proven) return;
+      if (observed ? observed.proven : live.started) return;
       // Only bytes from this grant count, including local files and remux segments.
       return () => {
+        // Known at once, not at the next health check: a link found meanwhile must not move them
+        live.started = true;
         const journey = live.journey;
-        if (!journey || observed.proven) return;
+        if (!journey || !observed || observed.proven) return;
         const now = Date.now();
         if (observed.firstByteAt === undefined) {
           observed.firstByteAt = now;
@@ -1940,6 +2852,35 @@ export class PlaybackSessionService {
     for (const live of this.liveSessions.values()) {
       if (live.keyHash !== keyHash) continue;
       live.filePath ??= filePath;
+      return;
+    }
+  }
+
+  /** Progress is keyed by the authenticated stream, even when two tabs watch the same title. */
+  noteProgress(userId: string, update: ProgressUpdateRequest): void {
+    if (!update.streamingKey) return;
+    const keyHash = this.hash(update.streamingKey);
+    for (const [playbackId, live] of this.liveSessions) {
+      if (
+        live.keyHash !== keyHash ||
+        live.userId !== userId ||
+        this.playableKey(live.playable) !== this.playableKey(update.playable)
+      )
+        continue;
+      const previous = live.playhead;
+      live.playhead = {
+        fraction: update.positionSeconds / update.durationSeconds,
+        positionSeconds: update.positionSeconds,
+        durationSeconds: update.durationSeconds,
+        at: Date.now(),
+        playing: update.state === 'playing',
+        advancing:
+          update.state === 'playing' &&
+          previous !== undefined &&
+          update.positionSeconds > previous.positionSeconds,
+        language: update.audioLanguage,
+      };
+      if (live.upgradeDelivery) this.searchBetterVideo(playbackId, live.upgradeDelivery);
       return;
     }
   }
@@ -2006,14 +2947,16 @@ export class PlaybackSessionService {
     preferences: AudioPlaybackPreferences & PlaybackPreferences,
     avoid: readonly number[],
     workClass: 'background' | 'interactive',
-    reference: ConversionReference
+    reference: ConversionReference,
+    searchMs = STAND_IN_SEARCH_MS
   ): Promise<{ sourceId: number; avoided: number[] } | null> {
     const found = await this.conversionFreeSearch(
       playable,
       preferences,
       avoid,
       workClass,
-      reference
+      reference,
+      searchMs
     );
     return found && 'sourceId' in found ? found : null;
   }
@@ -2027,7 +2970,8 @@ export class PlaybackSessionService {
     preferences: AudioPlaybackPreferences & PlaybackPreferences,
     avoid: readonly number[],
     workClass: 'background' | 'interactive',
-    reference: ConversionReference
+    reference: ConversionReference,
+    searchMs = STAND_IN_SEARCH_MS
   ): Promise<ConversionFreeSearch> {
     const incomplete = { incomplete: true } as const;
     const avoided = [...avoid];
@@ -2035,8 +2979,9 @@ export class PlaybackSessionService {
       const referenceSize = reference.target
         ? videoSize(await this.standInProbe(reference.target))
         : null;
-      const deadline = Date.now() + STAND_IN_SEARCH_MS;
+      const deadline = Date.now() + searchMs;
       const languages = viewerLanguages(preferences);
+      let unresolved = 0;
       for (let tries = 0; tries < MAX_CONVERSION_ALTERNATIVES; tries++) {
         const left = deadline - Date.now();
         if (left <= 0) return incomplete;
@@ -2050,6 +2995,7 @@ export class PlaybackSessionService {
             // The converted file's probed size, when known, is its quality ("1080p" at 704×480).
             acceptSource: source =>
               namedStandIn(source, reference.source, languages, referenceSize) &&
+              !namedForConversion(source, reference.decodesHevc) &&
               (!reference.audioLanguage || likelyHasAudio(source, reference.audioLanguage)),
             // Ranked by what the client decodes: H.265 the server would convert is no stand-in.
             preferences: { ...preferences, decodesHevc: reference.decodesHevc },
@@ -2064,6 +3010,7 @@ export class PlaybackSessionService {
         // Its file could not be resolved: the next source may still play as it is.
         if (!candidate.target) {
           avoided.push(candidate.source.id);
+          if (++unresolved <= MAX_UNRESOLVED_ALTERNATIVES) tries--;
           continue;
         }
         // Compared by frame size, the candidate is probed first, unless that takes too long.
@@ -2206,6 +3153,99 @@ export class PlaybackSessionService {
     return `${this.playableKey(playable)}:${language}:${preferences.allowHevc ? 'hevc' : 'avc'}`;
   }
 
+  /** Provider skip times that came after the session was created: told apart from its stream. */
+  private noteSkipTimes(playbackId: string, external: ExternalSkip): void {
+    const live = this.liveSessions.get(playbackId);
+    if (!live || live.retiring) return;
+    live.externalSkip = external;
+    // Not delivered yet: the delivery carries them
+    if (!live.delivery) return;
+    const {
+      creditsEndSeconds,
+      creditsStartSeconds,
+      durationSeconds,
+      introEndSeconds,
+      introStartSeconds,
+    } = live.delivery;
+    const times = mergeExternalSkip(
+      { creditsEndSeconds, creditsStartSeconds, introEndSeconds, introStartSeconds },
+      external,
+      durationSeconds
+    );
+    if (
+      times.introStartSeconds === introStartSeconds &&
+      times.introEndSeconds === introEndSeconds &&
+      times.creditsStartSeconds === creditsStartSeconds &&
+      times.creditsEndSeconds === creditsEndSeconds
+    )
+      return;
+    for (const listener of this.deliveryListeners)
+      listener({
+        userId: live.userId,
+        ...(live.sessionId ? { sessionId: live.sessionId } : {}),
+        playbackId,
+        update: { type: 'skip-times', times },
+      });
+  }
+
+  /**
+   * Finish, while the file plays converted, the search for a source that plays as it is, and move
+   * the viewer to one if it is found. Once in a while per file: the new session must not end up
+   * here again.
+   */
+  private async standInBehind(playbackId: string, reference: ConversionReference): Promise<void> {
+    const live = this.liveSessions.get(playbackId);
+    if (!live) return;
+    const now = Date.now();
+    for (const [key, { until }] of this.searchedBehind)
+      if (until <= now) this.searchedBehind.delete(key);
+    const key = `${live.userId}:${this.playableKey(live.playable)}`;
+    if (this.searchedBehind.has(key)) return;
+    const until = now + STAND_IN_RETRY_MS;
+    this.searchedBehind.set(key, { until });
+    const found = await this.conversionFreeCandidate(
+      live.playable,
+      live.preferences,
+      [live.sourceId],
+      'background',
+      reference
+    );
+    if (!found || this.liveSessions.get(playbackId) !== live || live.retiring) return;
+    this.searchedBehind.set(key, {
+      until,
+      found: { ...found, from: live.sourceId, preferences: live.preferences },
+    });
+    live.retiring = true;
+    for (const listener of this.deliveryListeners)
+      listener({
+        userId: live.userId,
+        ...(live.sessionId ? { sessionId: live.sessionId } : {}),
+        playbackId,
+        update: { type: 'recreate', reason: 'Another source plays without conversion.' },
+      });
+  }
+
+  /** The stand-in a search behind playback found for a source, unless it failed the viewer since. */
+  private foundBehind(
+    userId: string,
+    playable: PlayableRef,
+    from: number,
+    preferences: object,
+    avoid: readonly number[]
+  ): { sourceId: number; avoided: number[] } | null {
+    const searched = this.searchedBehind.get(`${userId}:${this.playableKey(playable)}`);
+    const found = searched?.found;
+    if (
+      !found ||
+      searched.until <= Date.now() ||
+      found.from !== from ||
+      avoid.includes(found.sourceId) ||
+      !samePreferences(found.preferences, preferences)
+    )
+      return null;
+    return { sourceId: found.sourceId, avoided: [...new Set([...avoid, ...found.avoided])] };
+  }
+
   private deliverWhenProbed(
     target: PlaybackTarget,
     preferences: AudioPlaybackPreferences,
@@ -2267,6 +3307,12 @@ export class PlaybackSessionService {
           }
           if (fits) live.awaitingRemux = true;
         }
+        if (live?.externalSkip)
+          delivery = {
+            ...delivery,
+            ...mergeExternalSkip(delivery, live.externalSkip, delivery.durationSeconds),
+          };
+        if (live) live.delivery = delivery;
         emit({ type: 'delivery', delivery, streamUrl: this.streamUrl(streamingKey, delivery) });
         this.huntAudio(address.playbackId, delivery);
         this.searchBetterVideo(address.playbackId, delivery);

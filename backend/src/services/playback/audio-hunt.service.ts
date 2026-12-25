@@ -77,6 +77,7 @@ export interface AudioHuntRequest {
   acceptSource?: (source: ContentSource) => boolean;
   /** A prepared episode gets the first probe. */
   preparedSourceId?: number;
+  selection?: 'quality';
   /** Remove storage created solely to inspect losing candidates. */
   discardRejected?: boolean;
   budget: AudioHuntBudget;
@@ -217,6 +218,7 @@ export class AudioHuntService {
       budget,
       preparedSourceId,
       discardRejected,
+      selection,
     }: AudioHuntRequest,
     wanted: () => boolean
   ): Promise<HuntResult> {
@@ -287,8 +289,9 @@ export class AudioHuntService {
           preferences,
           taken,
           stop.signal,
-          preparedSourceId,
-          acceptSource
+          selection ? undefined : preparedSourceId,
+          acceptSource,
+          selection
         );
         return candidate && { ...candidate, order: taken.size - 1 };
       });
@@ -433,7 +436,8 @@ export class AudioHuntService {
     taken: Set<number>,
     signal: AbortSignal,
     preparedSourceId?: number,
-    acceptSource?: (source: ContentSource) => boolean
+    acceptSource?: (source: ContentSource) => boolean,
+    selection?: 'quality'
   ): Promise<
     | { noRoom: true }
     | { source: ContentSource; target: PlaybackTarget | null; unresolved: boolean }
@@ -441,6 +445,7 @@ export class AudioHuntService {
   > {
     const prepared = await this.deps.preparation.prepare(playable, {
       through: 'warm',
+      ...(selection ? { selection } : {}),
       resolveOnly: true,
       avoidSourceIds: [...taken],
       ...(acceptSource ? { acceptSource } : {}),

@@ -33,11 +33,11 @@ import type { PlaybackTarget } from './playback-target';
 import type { TvRemuxService } from './tv-remux.service';
 
 /**
- * Looking for the next episode in the viewer's language: up to three sources at a time, until
+ * Looking for the next episode in the viewer's language in quality order, until
  * one is confirmed to have it. The hour bounds a search nobody is waiting on any more.
  */
 export const NEXT_EPISODE_HUNT: AudioHuntBudget = {
-  concurrency: 3,
+  concurrency: 1,
   maxSources: Number.POSITIVE_INFINITY,
   timeoutMs: 60 * 60_000,
 };
@@ -71,7 +71,7 @@ export interface NextEpisodePrefetchRequest {
   sessionId?: string;
   playable: Extract<PlayableRef, { kind: 'episode' }>;
   preferences: PrefetchPreferences;
-  /** The source the viewer's prepared session of the episode was given: tried first. */
+  /** The source the viewer's prepared session of the episode was given, for the journey. */
   preparedSourceId?: number;
   /** The TV plays the episode's remux once built (AVPlay). */
   remux: boolean;
@@ -158,7 +158,6 @@ interface PrefetchJob {
   playable: PlayableRef;
   playableKey: string;
   preferences: PrefetchPreferences;
-  preparedSourceId?: number;
   /** The TV asked for the episode's remux once downloaded. */
   remux: boolean;
   expiresAt: number;
@@ -234,9 +233,6 @@ export class NextEpisodePrefetchService {
       playable,
       playableKey,
       preferences,
-      ...(request.preparedSourceId !== undefined
-        ? { preparedSourceId: request.preparedSourceId }
-        : {}),
       remux: request.remux,
       expiresAt: now + this.deps.ttlMs,
       slot,
@@ -298,9 +294,7 @@ export class NextEpisodePrefetchService {
         sourceId: selection.target?.source.id ?? null,
         data: { audioLanguage: language },
       });
-    let target = selection
-      ? selection.target
-      : await this.firstPlayable(job, [], job.preparedSourceId);
+    let target = selection ? selection.target : await this.firstPlayable(job, []);
     if (!this.current(job)) return this.stopped(job);
     if (!target) {
       this.emit(job, { state: 'exhausted' });
@@ -376,7 +370,7 @@ export class NextEpisodePrefetchService {
         key: `next:${job.key}:${language}:${job.preferences.allowHevc ? 'hevc' : 'avc'}`,
         playable: job.playable,
         preferences: { ...job.preferences, audioLanguage: language },
-        preparedSourceId: job.preparedSourceId,
+        selection: 'quality',
         discardRejected: true,
         budget: NEXT_EPISODE_HUNT,
         wanted: () => this.current(job),
@@ -551,19 +545,14 @@ export class NextEpisodePrefetchService {
    * The best source that plays, after `avoid`; null once every source was ruled out. Throws when
    * none played but one could not be checked now, so asking again checks it again.
    */
-  private async firstPlayable(
-    job: PrefetchJob,
-    avoid: number[],
-    sourceId?: number
-  ): Promise<PlaybackTarget | null> {
+  private async firstPlayable(job: PrefetchJob, avoid: number[]): Promise<PlaybackTarget | null> {
     let unresolved = false;
     while (this.current(job)) {
       const prepared = await this.deps.preparation.prepare(job.playable, {
         through: 'warm',
+        selection: 'quality',
         resolveOnly: true,
         avoidSourceIds: avoid,
-        // Only the first round: once ruled out, it is avoided.
-        ...(sourceId !== undefined && !avoid.length ? { sourceId } : {}),
         preferences: job.preferences,
         workClass: 'background',
       });

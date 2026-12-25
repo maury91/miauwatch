@@ -3,6 +3,7 @@ import type { SourceMetadata } from '@services/sources-client/source-candidate';
 import {
   estimateReleaseLanguages,
   type ReleaseLanguageContext,
+  titleSpans,
 } from '@utils/release-language-estimate.util';
 import { calculateStreamingScore } from '@utils/streaming-score.util';
 
@@ -23,20 +24,45 @@ const NEVER = new Date(253402214400000);
 export const normalizeInfoHash = (hash: string): string => hash.trim().toLowerCase();
 
 /**
+ * The languages a direct link names, or null when it names none. It has just those, whatever the
+ * title's own language is, so a start needn't wait for what the catalog knows of the title.
+ * "Dual" and "Multi" stand for the original language too, which isn't known here.
+ */
+const namedByLink = (releaseName: string, title?: string) => {
+  const titles = title ? [{ language: 'en', title }] : [];
+  // Not in the title itself ("Multiverse")
+  const spans = titleSpans(releaseName, titles);
+  const several = [...releaseName.matchAll(/\b(?:dual|multi)/gi)].some(
+    ({ index }) => !spans.some(([from, to]) => index >= from && index < to)
+  );
+  if (several) return null;
+  const named = estimateReleaseLanguages(
+    releaseName,
+    { anime: false, originalLanguage: null, titles },
+    true
+  );
+  return named.audio.length ? named : null;
+};
+
+/**
  * Transform a provider source to a database entity format. With the title's language context, its
  * audio and subtitle languages are estimated from the release name; without, they're left as they
- * are.
+ * are, except those a direct link names itself.
  */
 export const providerSourceToEntity = (
   providerSource: SourceMetadata,
   providerName?: string,
-  languageContext?: ReleaseLanguageContext | null
+  languageContext?: ReleaseLanguageContext | null,
+  /** The title searched for, whose words are no languages. */
+  title?: string
 ): ProviderSourceRow => {
+  const http = providerSource.transport === 'http';
   const estimate =
     languageContext && providerSource.releaseName
-      ? estimateReleaseLanguages(providerSource.releaseName, languageContext)
-      : null;
-  const http = providerSource.transport === 'http';
+      ? estimateReleaseLanguages(providerSource.releaseName, languageContext, http)
+      : http && providerSource.releaseName
+        ? namedByLink(providerSource.releaseName, title)
+        : null;
   const row = {
     hash: providerSource.hash,
     magnetLink: http ? '' : providerSource.magnetLink,
@@ -69,7 +95,10 @@ export const providerSourceToEntity = (
 export const providerSourcesToEntities = (
   sources: SourceMetadata[],
   providerName?: string,
-  languageContext?: ReleaseLanguageContext | null
+  languageContext?: ReleaseLanguageContext | null,
+  title?: string
 ): ProviderSourceRow[] => {
-  return sources.map(source => providerSourceToEntity(source, providerName, languageContext));
+  return sources.map(source =>
+    providerSourceToEntity(source, providerName, languageContext, title)
+  );
 };

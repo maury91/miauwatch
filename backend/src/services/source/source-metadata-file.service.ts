@@ -19,6 +19,8 @@ const generateRequestId = (): string => {
 };
 
 const webTorrentMetadataTimeoutMs = 15_000;
+/** Playback lookups at once: as many as a start tries sources by default. */
+const PLAYBACK_LOOKUPS = 5;
 
 export interface SourceMetadataFileServiceOptions {
   /** Resolves background metadata from the sources service's cache of metadata files. */
@@ -128,28 +130,17 @@ export class SourceMetadataFileService {
   }
 
   /** Resolve one explicitly requested playback torrent without enabling background resolution. */
-  public getPlaybackTorrentMetadataFile(
-    sourceLink: string,
-    hash: string,
-    retry = true
-  ): Promise<Buffer | null> {
+  public getPlaybackTorrentMetadataFile(sourceLink: string, hash: string): Promise<Buffer | null> {
     const normalizedHash = hash.toLowerCase();
     const existing = this.playbackMetadataResolutions.get(normalizedHash);
     if (existing) return existing;
-    // Keep interactive work bounded: at most two lookups at once, side by side, so a slow swarm
-    // costs one timeout rather than one per candidate. A lookup refused because another caller
-    // holds the slots waits for one to free and tries once more, instead of resolving nothing.
-    if (this.playbackMetadataResolutions.size >= 2) {
-      if (!retry) {
-        logger.warn(
-          'SourceMetadataFileService',
-          'Metadata lookup skipped: both lookup slots are busy'
-        );
-        return Promise.resolve(null);
-      }
+    // Keep interactive work bounded: a few lookups at once, side by side, so a slow swarm
+    // costs one timeout rather than one per candidate. Others wait for a slot, again if another
+    // caller takes it first: a source without its file is given up. Every lookup ends in time.
+    if (this.playbackMetadataResolutions.size >= PLAYBACK_LOOKUPS) {
       return Promise.race(
         [...this.playbackMetadataResolutions.values()].map(lookup => lookup.catch(() => null))
-      ).then(() => this.getPlaybackTorrentMetadataFile(sourceLink, hash, false));
+      ).then(() => this.getPlaybackTorrentMetadataFile(sourceLink, hash));
     }
 
     const resolution = this.mediaLoad.getSourceMetadataFile(

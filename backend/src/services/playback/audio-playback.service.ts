@@ -9,7 +9,7 @@ import type { ConfigService } from '@mytypes/configuration';
 import type { MediaProbeRepository } from '@repositories/media-probe.repository';
 import type { SyncedTracksService } from '@services/av-sync/synced-tracks.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
-import { streamLanguageCode } from '@utils/stream-language.util';
+import { lowerCaseTags, streamLanguageCode } from '@utils/stream-language.util';
 
 import { FragmentedMp4Timeline } from './fragmented-mp4';
 import type { PlaybackTarget } from './playback-target';
@@ -194,7 +194,8 @@ export interface ExternalSkip {
   creditsEndSeconds?: number;
 }
 
-type SkipFields = Pick<
+/** Where a file's intro and credits are. */
+export type SkipTimes = Pick<
   PlaybackDelivery,
   'creditsEndSeconds' | 'creditsStartSeconds' | 'introEndSeconds' | 'introStartSeconds'
 >;
@@ -207,10 +208,10 @@ type SkipFields = Pick<
  * be start-only: only `creditsStartSeconds` is set, as for chapters without a resume point.
  */
 export function mergeExternalSkip(
-  chapter: SkipFields,
+  chapter: SkipTimes,
   external: ExternalSkip | undefined,
   durationSeconds: number
-): SkipFields {
+): SkipTimes {
   const result = { ...chapter };
   if (!external) return result;
   const knownDuration =
@@ -323,7 +324,7 @@ export function explicitIntro(
   return { start, end };
 }
 
-function chapterFields(probe: ProbeResult, durationSeconds: number): SkipFields {
+function chapterFields(probe: ProbeResult, durationSeconds: number): SkipTimes {
   const credits = explicitCredits(probe, durationSeconds);
   const intro = explicitIntro(probe, durationSeconds);
   return {
@@ -1136,7 +1137,9 @@ export class AudioPlaybackService {
               )
         );
       });
-      return JSON.parse(body);
+      const result: unknown = JSON.parse(body);
+      lowerCaseTags(result);
+      return result;
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', cancel);

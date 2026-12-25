@@ -66,13 +66,23 @@ export interface SourceWarmupDriver {
 
 const DEFAULT_TARGET_BYTES = 64 * 1024 * 1024;
 
+const fileKey = ({ source, filePath }: PlaybackTarget) => `${source.id}:${filePath}`;
+
 /**
  * Serializes only slot transitions. The torrent itself downloads outside the
  * mutex, so a slow peer cannot block a Watch request or a later replacement.
  */
 export class SourceWarmupController {
   private slot: WarmSlot | null = null;
-  private preparationAbort: AbortController | null = null;
+  private preparation: { abort: AbortController; key: string } | null = null;
+  /**
+   * Files being promoted, by how many viewers. The slot leaves their inspections alone meanwhile:
+   * one it would have ended is `deferred`, and ended if no viewer `adopted` the file after all.
+   */
+  private readonly promoting = new Map<
+    string,
+    { viewers: number; adopted: boolean; deferred: AbortController[] }
+  >();
   private generation = 0;
   /** The latest `warm` call's claim; see `WarmSlot.claim`. */
   private claim = 0;
@@ -200,12 +210,13 @@ export class SourceWarmupController {
           options.startFraction ?? 0
         );
         // Metadata is available now. Share inspection with Watch without holding the slot lock.
-        this.preparationAbort = new AbortController();
+        const abort = new AbortController();
+        this.preparation = { abort, key: fileKey(target) };
         void this.prepareTarget?.(
           target,
           playableKey,
           options.subtitleLanguage,
-          this.preparationAbort.signal
+          abort.signal
         ).catch(error => {
           logger.debug('SourceWarmupController', 'Speculative playback inspection failed', error);
         });
@@ -269,26 +280,50 @@ export class SourceWarmupController {
     });
   }
 
-  /** Promote the exact source file currently selected for this playable, for one viewer. */
-  async promote(target: PlaybackTarget, playableKey: string, ownerKey: string): Promise<boolean> {
+  /** Keep the source file a viewer is about to play, taking it out of the slot if it is there. */
+  async promote(target: PlaybackTarget, ownerKey: string): Promise<boolean> {
     const { source, filePath } = target;
+    const inSlot = () => this.slot?.sourceId === source.id && this.slot.filePath === filePath;
+    const adopt = () => {
+      if (!inSlot()) return;
+      // Watch adopts the in-flight probe; losing speculative focus must not cancel it.
+      this.preparation = null;
+      this.cancelReadinessCheck();
+      this.setSlot(null);
+    };
+    // From now on, and until the file is out of the slot: a warmup of it can fail meanwhile
+    const key = fileKey(target);
+    const promotion = this.promoting.get(key) ?? { viewers: 0, adopted: false, deferred: [] };
+    promotion.viewers++;
+    this.promoting.set(key, promotion);
+    const settled = () => {
+      if (--promotion.viewers) return;
+      this.promoting.delete(key);
+      if (!promotion.adopted) for (const abort of promotion.deferred) abort.abort();
+    };
+    // Only the slot's own file waits for its attachment. Any other file, one of the same title
+    // included, has nothing to do with what is being warmed.
+    if (!inSlot()) {
+      const promoted = await this.driver.promoteSource(target, ownerKey).catch(error => {
+        settled();
+        throw error;
+      });
+      // A warmup of it may have been on its way to the slot: taken out once it is there, or the
+      // next one would pause what the viewer plays. The viewer doesn't wait for that.
+      if (promoted) {
+        promotion.adopted = true;
+        void this.withTransition(async () => adopt()).finally(settled);
+      } else settled();
+      return promoted;
+    }
     return this.withTransition(async () => {
-      if (
-        this.slot &&
-        this.slot.playableKey === playableKey &&
-        (this.slot.sourceId !== source.id || this.slot.filePath !== filePath)
-      ) {
-        return false;
-      }
       const promoted = await this.driver.promoteSource(target, ownerKey);
-      if (promoted && this.slot?.sourceId === source.id && this.slot.filePath === filePath) {
-        // Watch adopts the in-flight probe; losing speculative focus must not cancel it.
-        this.preparationAbort = null;
-        this.cancelReadinessCheck();
-        this.setSlot(null);
+      if (promoted) {
+        promotion.adopted = true;
+        adopt();
       }
       return promoted;
-    });
+    }).finally(settled);
   }
 
   close(): void {
@@ -394,8 +429,13 @@ export class SourceWarmupController {
   }
 
   private cancelPreparation(): void {
-    this.preparationAbort?.abort();
-    this.preparationAbort = null;
+    const { preparation } = this;
+    if (!preparation) return;
+    this.preparation = null;
+    // Left to the viewer about to play the file, who shares it
+    const promotion = this.promoting.get(preparation.key);
+    if (promotion) promotion.deferred.push(preparation.abort);
+    else preparation.abort.abort();
   }
 
   private cancelReadinessCheck(): void {

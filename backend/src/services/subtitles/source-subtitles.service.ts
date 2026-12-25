@@ -12,6 +12,7 @@ import { withFile } from '@services/playback/playback-target';
 import { openSourceInput, PROBE_SIZE_BYTES } from '@services/playback/source-input';
 import { collectStderr } from '@services/playback/stderr-tail';
 import { isVideoFile } from '@services/source/video-files';
+import { lowerCaseTags } from '@utils/stream-language.util';
 
 import type { FontAttachment, FontNames } from './subtitle-fonts';
 import {
@@ -270,6 +271,7 @@ export class SourceSubtitlesService {
         disposition?: { hearing_impaired?: number };
       }>;
     };
+    lowerCaseTags(probe);
     const streams = (probe.streams ?? []).filter(
       stream => Number.isSafeInteger(stream.index) && stream.index >= 0
     );

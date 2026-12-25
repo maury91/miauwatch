@@ -18,4 +18,11 @@ describe('SourceHealthService', () => {
     health.markFailed(7, 12_000);
     expect(listener).toHaveBeenCalledTimes(2);
   });
+
+  it('takes a source that recovered back', () => {
+    const health = new SourceHealthService(1_000);
+    health.markFailed(7, 10_000);
+    health.forgive(7);
+    expect(health.hasFailed(7, 10_001)).toBe(false);
+  });
 });

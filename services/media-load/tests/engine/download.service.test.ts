@@ -2066,6 +2066,58 @@ describe('DownloadService', () => {
       expect(delivered?.lastDeliveryAt).toEqual(expect.any(Number));
     });
 
+    it('reports what a stream has stored ahead, whether more is coming, and its fastest peer', async () => {
+      const { service, mockStorageService } = setupTest();
+      const webtorrent = service.client as unknown as { torrents: Torrent[] };
+      const storage = createMockStorage({
+        location: '/tmp/test-downloads/movie',
+        localOnly: false,
+        encryptedLayout: {
+          storeName: 'movie',
+          filenameSalt: 'salt',
+          pieceLength: 10,
+          files: [{ path: 'movie.mkv', offset: 5, length: 90 }],
+        },
+      });
+      mockStorageService.getStorageBySource.mockResolvedValue(storage);
+      const stored = new Set([2, 3, 4]);
+      webtorrent.torrents = [
+        {
+          path: storage.location,
+          ready: true,
+          bitfield: { get: (piece: number) => stored.has(piece) },
+          downloadSpeed: 100,
+          numPeers: 2,
+          wires: [{ downloadSpeed: () => 90 }, { downloadSpeed: () => 10 }, {}],
+        },
+      ] as unknown as Torrent[];
+      const { playback } = units(service) as unknown as { playback: PlaybackState };
+      const id = Symbol('stream');
+      playback.addReader(id, storage.sourceId, 'movie.mkv', 2);
+      const readers = async () =>
+        (await service.getPlaybackHealth(storage.sourceId, 'movie.mkv'))?.readers;
+      expect(await readers()).toEqual([]);
+
+      // At byte 20 of the file, 25 of the torrent: pieces 2 to 4 are here, piece 5 is not
+      playback.moveReader(id, 20 / 90);
+      const health = await service.getPlaybackHealth(storage.sourceId, 'movie.mkv');
+      expect(health?.fastestPeerSpeed).toBe(90);
+      const reader = { fraction: 20 / 90, bufferedBytes: 25, toEnd: false };
+      // Its read-ahead is stored and nobody claims more
+      expect(health?.readers).toEqual([{ ...reader, fetching: false }]);
+      const claim = { path: 'movie.mkv', rangeStart: 0, rangeEnd: 45 };
+      mockStorageService.getLiveClaims.mockResolvedValue([claim] as never);
+      expect(await readers()).toEqual([{ ...reader, fetching: false }]);
+      mockStorageService.getLiveClaims.mockResolvedValue([{ ...claim, rangeEnd: null }] as never);
+      expect(await readers()).toEqual([{ ...reader, fetching: true }]);
+
+      for (let piece = 5; piece < 10; piece++) stored.add(piece);
+      expect(await readers()).toEqual([
+        { ...reader, bufferedBytes: 70, toEnd: true, fetching: false },
+      ]);
+      playback.removeReader(id);
+    });
+
     it('logs a playback read that waits for a piece, and when the piece arrives', async () => {
       const { service, mockStorageService } = setupTest();
       const webtorrent = service.client as unknown as { ready: boolean; torrents: Torrent[] };

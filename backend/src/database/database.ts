@@ -114,6 +114,9 @@ const repositoryWrites = new Set<PropertyKey>([
   'deleteAll',
 ]);
 
+/** SQLite's flag for a connection that can't write. */
+const SQLITE_OPEN_READONLY = 1;
+
 export class Database {
   private readonly dataSource: DataSource;
   private readonly dataDir: string;
@@ -139,6 +142,10 @@ export class Database {
   private providerStatsRepository: ProviderStatsRepository;
   private syncMapRepository: SyncMapRepository;
 
+  /** Reads only, beside the main connection; opened on the first scan. */
+  private scanSource: Promise<DataSource> | undefined;
+  private readonly databasePath: string;
+
   constructor(configurationService: ConfigurationService) {
     const encryptionService = new EncryptionService(
       configurationService.getOrThrow('SOURCE_SECURITY_KEY')
@@ -146,6 +153,7 @@ export class Database {
     const dataDir = configurationService.getOrThrow('DATA_DIR');
     this.dataDir = dataDir;
     const databasePath = path.resolve(dataDir, 'database.sqlite');
+    this.databasePath = databasePath;
     // Set up static encryption services for entities
     Movie.encryptionService = encryptionService;
     ContentSource.encryptionService = encryptionService;
@@ -205,7 +213,32 @@ export class Database {
     );
   }
 
+  /**
+   * Read with a query that goes through a whole table. The main connection runs one statement at
+   * a time, so there it would hold up every other read, a viewer's Watch included, for seconds.
+   * It sees what is committed, not the caller's open transaction.
+   */
+  public async scan<T>(sql: string, parameters: unknown[] = []): Promise<T[]> {
+    this.scanSource ??= new DataSource({
+      type: 'sqlite',
+      database: this.databasePath,
+      flags: SQLITE_OPEN_READONLY,
+      logger: new DatabaseLogger('all'),
+      logging: true,
+    }).initialize();
+    try {
+      return await (await this.scanSource).query(sql, parameters);
+    } catch (error) {
+      // One that could not be opened is tried again by the next scan
+      if (!(await this.scanSource?.catch(() => null))) this.scanSource = undefined;
+      throw error;
+    }
+  }
+
   public async close(): Promise<void> {
+    const scanSource = await this.scanSource?.catch(() => undefined);
+    this.scanSource = undefined;
+    await scanSource?.destroy();
     if (this.dataSource.isInitialized) {
       await this.dataSource.destroy();
     }

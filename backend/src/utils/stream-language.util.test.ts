@@ -1,4 +1,9 @@
-import { mergeLanguages, probedLanguages, streamLanguageCode } from './stream-language.util';
+import {
+  lowerCaseTags,
+  mergeLanguages,
+  probedLanguages,
+  streamLanguageCode,
+} from './stream-language.util';
 
 describe('streamLanguageCode', () => {
   it.each([
@@ -32,6 +37,38 @@ describe('streamLanguageCode', () => {
 
   it("keeps tags named like Object's own properties as written", () => {
     expect(streamLanguageCode('constructor')).toBe('constructor');
+  });
+});
+
+describe('lowerCaseTags', () => {
+  it('reads tags however the file spells their names', () => {
+    const probe = {
+      streams: [
+        { codec_type: 'video' },
+        { codec_type: 'audio', tags: { title: 'Stereo', LANGUAGE: 'hin' } },
+        { codec_type: 'audio', tags: { LANGUAGE: 'und', language: 'eng' } },
+      ],
+      chapters: [{ tags: { TITLE: 'Intro' } }],
+    };
+    expect(lowerCaseTags(probe)).toBe(true);
+    expect(probe.streams[1]!.tags as unknown).toEqual({ title: 'Stereo', language: 'hin' });
+    expect(probedLanguages(probe).audio).toEqual(['hi', 'en']);
+    expect(probe.chapters[0]!.tags as unknown).toEqual({ title: 'Intro' });
+    expect(lowerCaseTags(probe)).toBe(false);
+  });
+
+  it('keeps a tag named as something every object has', () => {
+    const tags = JSON.parse('{"CONSTRUCTOR":"x","__PROTO__":"y","LANGUAGE":"ita"}') as object;
+    const probe = { streams: [{ codec_type: 'audio', tags }] };
+    expect(lowerCaseTags(probe)).toBe(true);
+    expect(JSON.parse(JSON.stringify(probe.streams[0]!.tags)) as unknown).toEqual(
+      JSON.parse('{"constructor":"x","__proto__":"y","language":"ita"}')
+    );
+  });
+
+  it('leaves alone what is no probe', () => {
+    expect(lowerCaseTags(null)).toBe(false);
+    expect(lowerCaseTags({})).toBe(false);
   });
 });
 

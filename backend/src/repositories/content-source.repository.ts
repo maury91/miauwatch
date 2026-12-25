@@ -1,5 +1,6 @@
 import type { Source } from '@miauwatch/source-metadata-extractor';
-import { In, IsNull, LessThan, MoreThan, type Repository } from 'typeorm';
+import { In, IsNull, MoreThan, type Repository } from 'typeorm';
+import { DateUtils } from 'typeorm/util/DateUtils.js';
 
 import type { Database } from '@database/database';
 import { ContentSource, QUALITIES } from '@entities/content-source.entity';
@@ -302,6 +303,22 @@ export class ContentSourceRepository {
     );
   }
 
+  /** Take the English assumed after a direct link's named languages out of its estimate. */
+  async dropAssumedDirectAudio(): Promise<number> {
+    const result = await this.db.write(() =>
+      this.repository
+        .createQueryBuilder()
+        .update(ContentSource)
+        .set({
+          audioLangEstimate: () => `json_remove(audio_lang_estimate, '$[#-1]')`,
+        })
+        .where("transport = 'http' AND json_array_length(audio_lang_estimate) > 1")
+        .andWhere("json_extract(audio_lang_estimate, '$[#-1]') = 'en'")
+        .execute()
+    );
+    return result.affected ?? 0;
+  }
+
   /** Sources with their linked movies, for labelling stored downloads. */
   /** Sources with the movies and episodes (their season and show) they belong to. */
   findWithMedia(sourceIds: number[]): Promise<ContentSource[]> {
@@ -417,7 +434,7 @@ LIMIT 1`,
    * downloads, which only it knows of.
    */
   async findSurplusFileIds(quota: SourceFileQuota, stored: number[] = []): Promise<number[]> {
-    const rows: Array<{ id: number }> = await this.repository.query(
+    const rows = await this.db.scan<{ id: number }>(
       `
 WITH kept AS (
   SELECT id FROM (${TITLE_RANKS}) WHERE title_rank <= ${filesForTitle('kind', 'title')}
@@ -516,17 +533,16 @@ ORDER BY cs.id`,
     });
   }
 
-  findSourceThatNeedsStatsUpdate(batchSize: number): Promise<ContentSource[]> {
+  async findSourceThatNeedsStatsUpdate(batchSize: number): Promise<ContentSource[]> {
+    // Swarm counts mean nothing for an http source.
+    const due = await this.db.scan<{ id: number }>(
+      `SELECT id FROM content_source WHERE nextStatsCheckAt < ? AND transport = 'torrent'
+ORDER BY nextStatsCheckAt ASC LIMIT ?`,
+      [DateUtils.mixedDateToUtcDatetimeString(new Date()), batchSize]
+    );
     return this.repository.find({
-      where: {
-        nextStatsCheckAt: LessThan(new Date(Date.now())),
-        // Swarm counts mean nothing for an http source.
-        transport: 'torrent',
-      },
-      order: {
-        nextStatsCheckAt: 'ASC',
-      },
-      take: batchSize,
+      where: { id: In(due.map(({ id }) => id)) },
+      order: { nextStatsCheckAt: 'ASC' },
     });
   }
 
@@ -546,7 +562,7 @@ ORDER BY cs.id`,
     minBrPerGb = 20,
     minBcWcRatio = 1.0
   ): Promise<SourceProcessingResult[]> {
-    const rawRows: SourceToProcessMetadata[] = await this.repository.query(
+    const rawRows = await this.db.scan<SourceToProcessMetadata>(
       `
 WITH params(min_broadcasters_per_gb , min_bc_wc_ratio) AS (VALUES (?, ?)),
 -- Only the sources that keep a torrent file are worth fetching one for.

@@ -1,5 +1,6 @@
 import { logger } from '@logger';
 import type {
+  SyncMapPiece,
   SyncMeasurement,
   SyncPriority,
   SyncRequest,
@@ -96,7 +97,9 @@ export interface Candidate {
 export function choosePair(
   b: Candidate,
   others: readonly Candidate[],
-  language: string
+  language: string,
+  /** Both files are the same movie, or each a file of the same single episode. */
+  matchKind: TargetRef['matchKind'] = 'movie'
 ): SyncRequest | null {
   const dubIndex = trackIn(b.file, language);
   if (dubIndex < 0) return null;
@@ -124,17 +127,37 @@ export function choosePair(
   if (!best) return null;
   return {
     a: {
-      target: { sourceId: best.a.source.id, filePath: best.a.filePath, matchKind: 'movie' },
+      target: { sourceId: best.a.source.id, filePath: best.a.filePath, matchKind },
       audioIndex: best.aIndex,
     },
     b: {
-      target: { sourceId: b.source.id, filePath: b.filePath, matchKind: 'movie' },
+      target: { sourceId: b.source.id, filePath: b.filePath, matchKind },
       audioIndex: best.bIndex,
       // The map moves onto the dub only when the bridge isn't the dub itself
       ...(best.bIndex !== dubIndex ? { dubIndex } : {}),
     },
     video: true,
   };
+}
+
+/**
+ * The pair to measure for a better picture (A) that has the playing file's (B) audio language
+ * itself: its track against the same language's, to know where the viewer is in it.
+ */
+export function sameAudioPair(
+  a: Candidate,
+  b: Candidate,
+  language: string,
+  matchKind: TargetRef['matchKind']
+): SyncRequest | null {
+  const aIndex = trackIn(a.file, language);
+  const bIndex = trackIn(b.file, language);
+  if (aIndex < 0 || bIndex < 0) return null;
+  const track = ({ source, filePath }: Candidate, audioIndex: number) => ({
+    target: { sourceId: source.id, filePath, matchKind },
+    audioIndex,
+  });
+  return { a: track(a, aIndex), b: track(b, bIndex), video: true };
 }
 
 export interface SyncPairingDeps {
@@ -185,7 +208,7 @@ export function playableRow(row: Pick<SyncMap, 'confidence' | 'rejected' | 'resu
 }
 
 /**
- * Measures pairs of a movie's files (a better picture from one source, the viewer's language
+ * Measures pairs of a title's files (a better picture from one source, the viewer's language
  * from another) through media-load, and stores the maps it reports.
  */
 export class SyncPairingService {
@@ -259,6 +282,13 @@ export class SyncPairingService {
     return outcome;
   }
 
+  /** The pieces of a measured map that is good enough to play, else null. */
+  async pieces(request: SyncRequest): Promise<SyncMapPiece[] | null> {
+    const row = await this.deps.maps.find(syncKeyHash(request));
+    if (row?.state !== 'complete' || !row.result || !playableRow(row)) return null;
+    return (JSON.parse(row.result) as SyncMeasurement).pieces;
+  }
+
   private settle(keyHash: string, outcome: SyncOutcome): void {
     for (const settle of this.waiting.get(keyHash) ?? []) settle(outcome);
   }
@@ -310,7 +340,7 @@ export class SyncPairingService {
     await this.deps.onMapsChanged?.({
       sourceId: row.aSourceId,
       filePath: row.aFilePath,
-      matchKind: 'movie',
+      matchKind: row.matchKind,
     });
     return remeasure ? 'remeasuring' : 'rejected';
   }

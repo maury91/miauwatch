@@ -22,6 +22,7 @@ import {
   type SyncRequest,
   type SyncStatus,
   type TargetRef,
+  type TimeCoverage,
   type TransferBucket,
   type TransferSample,
   type VpnHour,
@@ -86,6 +87,13 @@ const isExpiredLink = (error: unknown) =>
  * refused it, and the stored link (the one it had) would be refused again.
  */
 export type LinkResolver = (source: ContentSource, renew: boolean) => Promise<HttpLink>;
+export interface LinkOptions {
+  /**
+   * Whether a refused link is asked for again from its provider, which takes seconds (default).
+   * Otherwise the call fails with `source_link_expired` at once.
+   */
+  renewLink?: boolean;
+}
 /** Sources a link was handed over for, remembered for this many sources. */
 const MAX_LINKED_SOURCES = 1000;
 
@@ -277,7 +285,11 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
    * Run a call that names `source`, describing it first (and again if the service forgot it). An
    * HTTP source may need both its stored link and, if already expired, one provider renewal.
    */
-  private async withSource<T>(source: ContentSource, run: () => Promise<T>): Promise<T> {
+  private async withSource<T>(
+    source: ContentSource,
+    run: () => Promise<T>,
+    { renewLink = true }: LinkOptions = {}
+  ): Promise<T> {
     let nextLink: 'renew' | 'stored' | undefined = this.linked.has(source.id) ? 'renew' : 'stored';
     // An http source the service has no link for gets its stored one first. A call that is
     // served from stored bytes doesn't fail without it, but the download it starts in the
@@ -297,6 +309,7 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
           return await this.withDescribed(source, run);
         } catch (error) {
           if (source.transport !== 'http' || !nextLink || !isExpiredLink(error)) throw error;
+          if (nextLink === 'renew' && !renewLink) throw error;
           await this.sendLink(source, nextLink === 'renew');
           nextLink = nextLink === 'stored' ? 'renew' : undefined;
         }
@@ -368,12 +381,15 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     return this.engine(() => this.client.isFileComplete({ sourceId, filePath }));
   }
 
-  resolveLayout(source: ContentSource): Promise<EncryptedStorageLayout> {
-    return this.withSource(source, () =>
-      this.client.resolveLayout(
-        { sourceId: source.id },
-        source.transport === 'http' ? { timeoutMs: HTTP_LAYOUT_TIMEOUT_MS } : undefined
-      )
+  resolveLayout(source: ContentSource, options?: LinkOptions): Promise<EncryptedStorageLayout> {
+    return this.withSource(
+      source,
+      () =>
+        this.client.resolveLayout(
+          { sourceId: source.id },
+          source.transport === 'http' ? { timeoutMs: HTTP_LAYOUT_TIMEOUT_MS } : undefined
+        ),
+      options
     );
   }
 
@@ -420,15 +436,19 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     target: PlaybackTarget,
     targetBytes: number,
     leaseKey: string,
-    startFraction?: number
+    startFraction?: number,
+    options?: LinkOptions
   ): Promise<WarmupResult> {
-    return this.withSource(target.source, () =>
-      this.client.warmSource({
-        target: targetRef(target),
-        targetBytes,
-        leaseKey,
-        ...(startFraction !== undefined ? { startFraction } : {}),
-      })
+    return this.withSource(
+      target.source,
+      () =>
+        this.client.warmSource({
+          target: targetRef(target),
+          targetBytes,
+          leaseKey,
+          ...(startFraction !== undefined ? { startFraction } : {}),
+        }),
+      options
     );
   }
 
@@ -462,6 +482,19 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     return this.engine(() =>
       this.client.rangeProgress({ sourceId, filePath, firstPiece, lastPiece })
     );
+  }
+
+  /**
+   * How much playback time from `start` a file's verified bytes hold, by its own index. Rejects
+   * `unsupported` before 1.7.
+   */
+  getTimeCoverage(
+    sourceId: number,
+    filePath: string,
+    start: { fraction: number } | { seconds: number },
+    seconds: number
+  ): Promise<TimeCoverage> {
+    return this.engine(() => this.client.timeCoverage({ sourceId, filePath, start, seconds }));
   }
 
   hasActivePlayback(): boolean {

@@ -15,11 +15,13 @@ import type { MediaService } from '@services/media/media.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import type { NotificationService } from '@services/notifications/notification.service';
 import type { PlaybackTargetService } from '@services/playback/playback-target.service';
+import { qualityRank } from '@services/playback/source-filters';
 import type { WatchOnceCleanupService } from '@services/playback/watch-once-cleanup.service';
 import type { ProgressService } from '@services/progress/progress.service';
 import type { SourceMetadataFileService } from '@services/source';
 import type { SourceService } from '@services/source/source.service';
-import { knowsFiles } from '@services/source/source-transport';
+import { isUsableSource } from '@services/source/source-availability.service';
+import { isHttpSource, knowsFiles } from '@services/source/source-transport';
 import type { StorageCleanupService } from '@services/storage/storage-cleanup.service';
 import { byPlaybackRank } from '@utils/streaming-score.util';
 
@@ -505,7 +507,7 @@ export function registerBackgroundJobHandlers({
             });
             const rank = byPlaybackRank(now);
             const allUsable = matches
-              .filter(match => match.videoFilePath)
+              .filter(match => match.videoFilePath && isUsableSource(match.source))
               .sort((left, right) => rank(left.source, right.source));
             const exactMatches = allUsable.filter(match => match.matchKind === 'single');
             const usable = exactMatches.length ? exactMatches : allUsable;
@@ -537,8 +539,15 @@ export function registerBackgroundJobHandlers({
               return { status: 'ready', reason: 'complete', sourceId: completeMatch.source.id };
             }
 
-            const selected = usable[0]!;
+            const viable = usable.filter(
+              match => isHttpSource(match.source) || match.source.broadcasters !== 0
+            );
+            const selected = [...(viable.length ? viable : usable)].sort(
+              (a, b) => qualityRank(b.source) - qualityRank(a.source)
+            )[0]!;
             try {
+              if (!(await listService.hasAnyTVWatchlistInterest(showMediaId)))
+                return { status: 'skipped', reason: 'no_interest' };
               // Each scan renews the claim; it lapses once the show leaves every watchlist.
               if (!(await sourceService.canRunPeerJobs()))
                 return { status: 'skipped', reason: 'peers_unavailable' };

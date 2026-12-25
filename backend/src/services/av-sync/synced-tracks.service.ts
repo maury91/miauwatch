@@ -6,6 +6,7 @@ import type { SyncMap } from '@entities/sync-map.entity';
 import type { SyncMapRepository } from '@repositories/sync-map.repository';
 import type { ProbeResult } from '@services/playback/audio-playback.service';
 import type { PlaybackTarget } from '@services/playback/playback-target';
+import { expectedAudioLanguage } from '@utils/release-language.util';
 import { probedLanguages, streamLanguageCode } from '@utils/stream-language.util';
 
 import { pictureRank } from './picture';
@@ -41,6 +42,20 @@ export interface DualSourceOffer {
   /** What the viewer would see and hear: quality labels (`4K`, `1080p`) and ISO 639-1 languages. */
   video: { quality: string | null; language: string | null };
   audio: { quality: string | null; language: string };
+  /**
+   * The seconds of the playing file the switch holds good for: the source has what follows
+   * downloaded from there. A viewer who moved elsewhere is not switched.
+   */
+  window?: { startSeconds: number; endSeconds: number };
+  /**
+   * Where this source's time (A) is in the playing file's (B), so the switch opens on the same
+   * moment: with synced audio, or when a source with its own differs in length.
+   */
+  timeline?: SyncMapPiece[];
+  /** The audio is the source's own track, even with a timeline; else it is synced from B. */
+  ownAudio?: boolean;
+  /** As good as the playing source, not better: it takes over because that one is running out. */
+  standby?: boolean;
 }
 
 /**
@@ -92,7 +107,15 @@ export class SyncedTracksService {
     if (remux && !this.deps.supported()) return [];
     try {
       const own = new Set(probedLanguages(probe).audio);
-      const rows = (await this.deps.maps.forSource(target.source.id)).filter(
+      const maps = await this.deps.maps.forSource(target.source.id);
+      // Its only track, untagged, is in the language of its release: it doesn't lack that one
+      const audio = (probe.streams ?? []).filter(stream => stream.codec_type === 'audio');
+      if (maps.length && audio.length === 1 && own.has('und')) {
+        const source = await this.deps.sources?.findById(target.source.id);
+        const expected = source && expectedAudioLanguage(source);
+        if (expected) own.add(expected);
+      }
+      const rows = maps.filter(
         row =>
           row.aSourceId === target.source.id &&
           row.aFilePath === target.filePath &&
@@ -130,13 +153,14 @@ export class SyncedTracksService {
     a?: { sourceId: number; filePath: string }
   ): Promise<DualSourceOffer | null> {
     const code = streamLanguageCode(language);
-    if (code === 'und' || b.matchKind !== 'movie') return null;
+    if (code === 'und' || b.matchKind === 'combined') return null;
     try {
       const rows = (await this.deps.maps.forSource(b.source.id))
         .filter(
           row =>
             row.bSourceId === b.source.id &&
             row.bFilePath === b.filePath &&
+            row.matchKind === b.matchKind &&
             (!a || (row.aSourceId === a.sourceId && row.aFilePath === a.filePath)) &&
             row.state === 'complete' &&
             row.rejected === null &&
@@ -204,12 +228,14 @@ export class SyncedTracksService {
           item => item.codec_type === 'audio'
         )[audioIndex]
       : undefined;
+    const tag = stream?.tags?.language;
     const track: RemuxSyncedTrack = {
-      source: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: 'movie' },
+      source: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: row.matchKind },
       audioIndex,
       pieces: measurement.pieces,
       channels: stream?.channels ?? null,
-      language: stream?.tags?.language ?? row.language,
+      // An untagged dub was measured as the language its release is expected to have
+      language: tag && streamLanguageCode(tag) !== 'und' ? tag : row.language,
       title: stream?.tags?.title ?? null,
     };
     const already = built.find(

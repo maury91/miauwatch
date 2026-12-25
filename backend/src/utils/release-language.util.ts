@@ -93,6 +93,21 @@ export function likelyHasAudio(
 }
 
 /**
+ * The language of a file's only audio track when the file doesn't name it: the one its release is
+ * estimated to have. When the estimate names several, the viewer's chosen language if it is one of
+ * them, else null: which one is meant can't be told.
+ */
+export function expectedAudioLanguage(
+  source: Pick<ContentSource, 'audioLangEstimate'>,
+  chosen?: string
+): string | null {
+  const expected = (source.audioLangEstimate ?? []).filter(language => language !== 'und');
+  if (expected.length === 1) return expected[0]!;
+  const wanted = streamLanguageCode(chosen);
+  return expected.includes(wanted) ? wanted : null;
+}
+
+/**
  * The sources in the same order, those likely to have audio in the viewer's chosen language first:
  * finding that language outranks quality and bitrate. Unchanged without a chosen language.
  */

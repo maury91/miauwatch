@@ -28,6 +28,11 @@ export class SourceHealthService {
     return false;
   }
 
+  /** The source downloads well again: it may be picked like any other. */
+  forgive(sourceId: number): void {
+    this.failedUntil.delete(sourceId);
+  }
+
   /** Subscribe to newly failed sources; returns the unsubscribe function. */
   onFailed(listener: (sourceId: number) => void): () => void {
     this.listeners.add(listener);

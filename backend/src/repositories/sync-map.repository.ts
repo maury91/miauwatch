@@ -20,11 +20,11 @@ export const syncKeyHash = (request: SyncRequest) =>
 export function syncRequestOf(row: SyncMap): SyncRequest {
   return {
     a: {
-      target: { sourceId: row.aSourceId, filePath: row.aFilePath, matchKind: 'movie' },
+      target: { sourceId: row.aSourceId, filePath: row.aFilePath, matchKind: row.matchKind },
       audioIndex: row.aAudio,
     },
     b: {
-      target: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: 'movie' },
+      target: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: row.matchKind },
       audioIndex: row.bAudio,
       ...(row.bDub !== null ? { dubIndex: row.bDub } : {}),
     },
@@ -83,6 +83,8 @@ export class SyncMapRepository {
         bFilePath: request.b.target.filePath,
         bAudio: request.b.audioIndex,
         bDub: request.b.dubIndex ?? null,
+        // Only files of one movie, or of one single episode, are measured
+        matchKind: request.a.target.matchKind === 'single' ? 'single' : 'movie',
         language,
         state: 'pending',
         confidence: null,

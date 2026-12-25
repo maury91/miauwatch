@@ -106,7 +106,9 @@ export function providerFacts(
       // Earlier timelines only included the top 30 candidates.
       const provider =
         data?.pickedProvider ??
-        data?.candidates?.find(candidate => candidate.id === step.sourceId)?.provider;
+        (Array.isArray(data?.candidates)
+          ? data.candidates.find(candidate => candidate.id === step.sourceId)?.provider
+          : undefined);
       if (!provider || step.sourceId === null) continue;
       of(provider).picked++;
       sourceProvider.set(step.sourceId, provider);
