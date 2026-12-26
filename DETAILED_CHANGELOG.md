@@ -2,7 +2,7 @@
 
 Implementation and upgrade notes. For a shorter overview, see the [release notes](CHANGELOG.md).
 
-## Unreleased
+## 2026-12-26 v0.6.1 Bun 1.5 and AI subs for all EU langs
 
 ### Installation
 
