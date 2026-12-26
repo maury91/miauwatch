@@ -4,12 +4,32 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 ## Unreleased
 
+**Upgrading from 0.5 or older?** Back up the sources database first and read the [0.6.0 notes](https://github.com/maury91/miauwatch/releases/tag/v0.6.0). They left out one big change: Stremio addons that return direct links or HLS streams now play, not just torrents.
+
 ### Installation
 
-- You can run Miauwatch with two Docker images instead of four containers, or build it as a single executable for your computer. The executable offers to install FFmpeg and the other programs it needs. See [Running Miauwatch with fewer containers](docs/setup/compact.md).
-- The server now runs on Bun 1.5.
+- You can run Miauwatch in two Docker containers instead of four. Your current setup keeps working if you don't switch. See [Running Miauwatch with fewer containers](docs/setup/compact.md).
+- You can also build Miauwatch as a single executable and run it without Docker. You finish the setup in your browser. It offers to install FFmpeg and the other programs it needs. We've tested it on Apple silicon Macs and 64-bit Intel/AMD Linux.
+- The server now runs on Bun 1.5, which needs less memory for downloads. In our test transfer, peak memory use fell by about half.
 
-## 2026-12-25 v0.6.0 3. Smarter Streaming and More Ways to Watch
+### Playback
+
+- Switching to a sharper copy or another source in a browser no longer restarts the film from the beginning.
+
+### Browsing
+
+- The label under the watch button now says "Preparing source" instead of "Preparing torrent", as sources can be direct links as well as torrents.
+- Miauwatch no longer opens to a blank page in browsers that return a new language list each time it's read.
+
+### Sources
+
+- Source catalogs now tell you how to add a Nuvio scraper: add its repository in Settings → Sources → Advanced setup.
+
+### Audio and subtitles
+
+- AI subtitles can now be translated into 35 European languages, including Spanish, French, German, Dutch, Greek and Ukrainian.
+
+## 2026-12-25 v0.6.0 Smarter Streaming and More Ways to Watch
 
 **Back up the sources database before upgrading.** The upgrade turns existing repositories into catalogs. If you go back to an older version, you'll need to restore that backup.
 

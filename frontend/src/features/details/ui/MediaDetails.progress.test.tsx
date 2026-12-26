@@ -105,7 +105,7 @@ describe('Details watch progress', () => {
 
   it('says how far torrent preparation got in words, not as a bar under the button', () => {
     const { container, rerender } = setupTest(warming('paused', 65));
-    expect(screen.getByText('Torrent preparation paused')).toBeVisible();
+    expect(screen.getByText('Source preparation paused')).toBeVisible();
     expect(watchedBar(container)).toBeNull();
     rerender(
       <Provider
@@ -126,9 +126,9 @@ describe('Details watch progress', () => {
         />
       </Provider>
     );
-    expect(screen.getByText('Preparing torrent (65%)')).toBeVisible();
+    expect(screen.getByText('Preparing source (65%)')).toBeVisible();
     expect(screen.getByRole('button', { name: /Watch now/ })).toHaveAccessibleDescription(
-      'Preparing torrent (65%)'
+      'Preparing source (65%)'
     );
   });
 });

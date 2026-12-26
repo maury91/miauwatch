@@ -97,7 +97,9 @@ try {
     process.exitCode = 128 + constants.signals[stoppedBy];
   } else {
     if (failed) throw new Error('Failed to extract Miauwatch');
-    app = Bun.spawn([process.execPath, 'scripts/app/host.mjs', '--standalone'], {
+    // With the user's own options, such as --config
+    const command = ['scripts/app/host.mjs', '--standalone', ...process.argv.slice(2)];
+    app = Bun.spawn([process.execPath, ...command], {
       cwd,
       env: {
         ...process.env,

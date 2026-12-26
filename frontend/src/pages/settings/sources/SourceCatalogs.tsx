@@ -320,7 +320,7 @@ export function SourceCatalogs({
                       })}
                     </span>
                   )}
-                  {!entry.available && entry.unavailableReason && (
+                  {!entry.available && !entry.installed && entry.unavailableReason && (
                     <span>{t('sources.notAvailable', { reason: entry.unavailableReason })}</span>
                   )}
                 </span>

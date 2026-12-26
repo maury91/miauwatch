@@ -357,6 +357,29 @@ describe('usePlaybackProgress', () => {
     expect(element.currentTime).toBe(0);
   });
 
+  it('resumes the source switched to, not the one still playing when its position is saved', () => {
+    const playing = media(20, 100);
+    const { result, rerender } = renderProgress(playing);
+    result.current.handleLoadedMetadata(playing);
+    expect(result.current.resume.resumeApplied.current).toBe(true);
+
+    // Another source is requested: the first plays on, and its position is saved
+    result.current.resetForRequest();
+    resumeEntry.current = {
+      playable,
+      positionSeconds: 20,
+      durationSeconds: 100,
+      state: 'paused',
+    } as ProgressEntry;
+    playing.currentTime = 21;
+    rerender();
+    expect(playing.currentTime).toBe(21);
+
+    const next = media(0, 100);
+    result.current.handleLoadedMetadata(next);
+    expect(next.currentTime).toBe(20);
+  });
+
   it('resumes once the duration is known when progress loads after loadedmetadata', () => {
     progressLoaded.current = false;
     resumeEntry.current = undefined;

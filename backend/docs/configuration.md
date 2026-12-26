@@ -36,7 +36,7 @@ Implementation: [configuration routes](../src/routes/config.routes.ts) and [conf
 
 ### `--config`
 
-Force the terminal wizard to offer all configuration groups, even if settings already exist, then continue startup. Interactive prompts require a terminal; the flag does not make a non-interactive container prompt for input.
+Force the terminal wizard to offer all configuration groups, even if settings already exist, then continue startup. This also works with the standalone executable, which otherwise leaves setup to the browser. Interactive prompts require a terminal; the flag does not make a non-interactive container prompt for input.
 
 ### `--only-config`
 

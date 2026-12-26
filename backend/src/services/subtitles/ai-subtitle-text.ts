@@ -10,7 +10,48 @@ export const CONTEXT_CUES = 10;
 const MAX_CPS = 17;
 const MAX_LINE = 42;
 
-export const TARGET_LANGUAGES = { it: 'Italian', lt: 'Lithuanian' } as const;
+/**
+ * The languages a translation can be written in, as the prompt names them: every European one the
+ * app offers for subtitles (`MEDIA_LANGUAGES` in the frontend). The name settles the variety or
+ * script where a language has several.
+ */
+export const TARGET_LANGUAGES = {
+  bg: 'Bulgarian',
+  bs: 'Bosnian (Latin script)',
+  ca: 'Catalan',
+  cs: 'Czech',
+  da: 'Danish',
+  de: 'German',
+  el: 'Greek',
+  es: 'European Spanish',
+  et: 'Estonian',
+  eu: 'Basque',
+  fi: 'Finnish',
+  fr: 'French',
+  ga: 'Irish',
+  gl: 'Galician',
+  hr: 'Croatian',
+  hu: 'Hungarian',
+  is: 'Icelandic',
+  it: 'Italian',
+  lt: 'Lithuanian',
+  lv: 'Latvian',
+  mk: 'Macedonian',
+  mt: 'Maltese',
+  nl: 'Dutch',
+  no: 'Norwegian Bokmål',
+  pl: 'Polish',
+  pt: 'European Portuguese',
+  ro: 'Romanian',
+  ru: 'Russian',
+  sk: 'Slovak',
+  sl: 'Slovenian',
+  sq: 'Albanian',
+  sr: 'Serbian (Latin script)',
+  sv: 'Swedish',
+  tr: 'Turkish',
+  uk: 'Ukrainian',
+} as const;
 export type TargetLanguage = keyof typeof TARGET_LANGUAGES;
 
 export const isTargetLanguage = (language: string): language is TargetLanguage =>
@@ -175,8 +216,18 @@ export function restoreTurns(source: string, text: string): string {
   const inline = text
     .split(/\s+/)
     .join(' ')
-    .split(/(?<=[.!?…"”»])\s*[-–—]\s+|(?<=[.!?…"”»])\s+[-–—](?=\S)/);
-  for (const candidate of [inline, text.split('\n')]) {
+    // `;` ends a Greek question, and “ closes a quote in German and others. A dash between a quote
+    // and a lowercase word continues the sentence: „Labas“ – tarė jis.
+    .split(
+      /(?<=[.!?…;\u037e])\s*[-–—]\s+|(?<=[.!?…;\u037e])\s+[-–—](?=\S)|(?<=["”“»])\s*[-–—]\s+(?!\p{Ll})|(?<=["”“»])\s+[-–—](?=[^\s\p{Ll}])/u
+    );
+  const lines = text.split('\n');
+  // Nor does a quote that ends no sentence say much („Titanikas“ – Camerono filmas): the model's
+  // own lines come first when they do.
+  const linesFirst =
+    inline.slice(0, -1).some(part => /[^.!?…;\u037e]["”“»]$/.test(part)) &&
+    lines.slice(0, -1).every(line => /[.!?…;\u037e]["”“»]?$/.test(line));
+  for (const candidate of linesFirst ? [lines, inline] : [inline, lines]) {
     const parts = candidate.map(part =>
       part
         .trim()

@@ -45,7 +45,7 @@ The automatic selection behavior and planned manual quality picker are described
 
 ## Source catalogs
 
-A **source catalog** is one community collection of sources: an administrator adds it once — by its web address or by pasting its JSON — previews where it will fetch from, and confirms. Miauwatch then keeps a snapshot of what the catalog offers, and the administrator browses one list (search, type filters with counts, attribution shown where the publisher requires it) and adds the sources they choose. A catalog can mix indexer definitions (Cardigann), Stremio addons, Miauwatch-format sources, and Nuvio script listings; Nuvio scripts are shown but cannot be installed yet, because Miauwatch has no runner for them.
+A **source catalog** is one community collection of sources: an administrator adds it once — by its web address or by pasting its JSON — previews where it will fetch from, and confirms. Miauwatch then keeps a snapshot of what the catalog offers, and the administrator browses one list (search, type filters with counts, attribution shown where the publisher requires it) and adds the sources they choose. A catalog can mix indexer definitions (Cardigann), Stremio addons, Miauwatch-format sources, and Nuvio scrapers. Nuvio scrapers can't be added from a catalog yet: [add their repository](#adding-nuvio-scrapers) instead.
 
 Refreshing a catalog updates the snapshot only: it never installs a provider, runs a script, or moves credentials. If a refresh fails, the last good snapshot stays and shows its age and error. Removing a catalog removes the listing only — sources already added keep working, with the definitions they were installed from. Adding a catalog entry always starts switched off (whatever the catalog suggests), and a Stremio addon is re-checked live before it is installed.
 
@@ -64,6 +64,12 @@ Compatibility is partial: Miauwatch does not implement every Cardigann instructi
 If you already run Jackett or Prowlarr, you can connect its Torznab endpoint by supplying a name and address, plus an API key when the endpoint requires authentication. Torznab is a shared search format that lets these applications communicate.
 
 This is a working integration. An arbitrary website address is not enough to create a provider, and the declared generic HTTP provider type does not currently have a working implementation.
+
+## Adding Nuvio scrapers
+
+Add the web address of a Nuvio repository's manifest under Sources → Advanced setup. Its scrapers then appear in the list of sources, switched off.
+
+Each scraper runs in a sandbox and can contact only the HTTPS hosts an administrator approves in its settings. Once a scraper is switched on, use Test to see which hosts it still needs.
 
 ## Adding Stremio addons
 

@@ -23,14 +23,14 @@ import { getDefaultValue, isServiceName } from './configuration.utils';
   configuration, prompts for each affected group, and tests the result.
  */
 
-function isNonInteractiveEnvironment() {
-  return !isatty(process.stdout.fd);
-}
-
 const err = console.error;
 
-export function isNonInteractiveMode() {
-  return isNonInteractiveEnvironment();
+/**
+ * Setup is left to the web app without a terminal, and with `SETUP_IN_BROWSER` (the standalone
+ * executable) even with one, unless the terminal setup was `requested` on the command line.
+ */
+export function isNonInteractiveMode(requested = false): boolean {
+  return !isatty(process.stdout.fd) || (!requested && process.env.SETUP_IN_BROWSER === 'true');
 }
 
 type ServiceHandler = {
@@ -406,7 +406,7 @@ async function diagnoseConfiguration(
     const serviceList = invalidResults.map(r => r.serviceKey).join(', ');
     console.log(
       chalk.red(
-        `❌ Validation test failed for: ${serviceList}. You will be prompted to reconfigure them.`
+        `❌ Validation test failed for: ${serviceList}.${isNonInteractiveMode() ? '' : ' You will be prompted to reconfigure them.'}`
       )
     );
     for (const { serviceKey } of invalidResults) {
@@ -421,7 +421,7 @@ async function diagnoseConfiguration(
 const formatValidationErrors = (errors: SetupDiagnosis['validationErrorsByService']) =>
   errors.map(({ serviceKey, error }) => `${serviceKey}: ${error}`).join('; ');
 
-/** Without a TTY nothing can be prompted: report what is missing and start degraded. */
+/** Nothing is prompted in non-interactive mode: report what is missing and start degraded. */
 function warnDegradedStart(diagnosis: SetupDiagnosis): void {
   const { missingVarsByService, validationErrorsByService } = diagnosis;
   if (missingVarsByService.size > 0) {
@@ -429,7 +429,7 @@ function warnDegradedStart(diagnosis: SetupDiagnosis): void {
       .map(([svc, vars]) => `${svc} (${vars.join(', ')})`)
       .join('; ');
     console.warn(
-      `[Config] Starting in degraded mode — missing required environment variables for: ${missingByService}. Configure via the admin API or set these in your environment.`
+      `[Config] Starting in degraded mode — missing required environment variables for: ${missingByService}. Open the web app to finish setup, or set these in your environment.`
     );
   }
   if (validationErrorsByService.length > 0) {
@@ -524,7 +524,7 @@ export async function runSetupWizard(
   const changedVarKeys = new Set<VariableName>();
   /** Groups configured interactively whose service is still not ready afterwards. */
   const leftFailing = new Set<string>();
-  const interactive = !isNonInteractiveMode();
+  const interactive = !isNonInteractiveMode(forceReconfigure || configOnly);
 
   if (servicesNeedingConfiguration.size > 0 || forceReconfigure) {
     if (!interactive) {

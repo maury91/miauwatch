@@ -1576,7 +1576,7 @@ describe('AI translation candidates', () => {
       return {
         ok: true,
         body: {
-          data: online[query.get('languages')!].filter(
+          data: (online[query.get('languages')!] ?? []).filter(
             result =>
               ((result as { attributes: { hearing_impaired?: boolean } }).attributes
                 .hearing_impaired ===
@@ -1622,6 +1622,14 @@ describe('AI translation candidates', () => {
     expect(candidates.map(candidate => candidate.provider)).toEqual(['opensubtitles', 'ai']);
     expect(candidates[1]).toMatchObject({ fileId: 'ai:it:opensubtitles:3', language: 'it' });
     expect(candidates[1].id).toMatch(/^ai_it_[A-Za-z0-9_-]{8,}$/);
+  });
+
+  it('offers a translation into other European languages, not into the rest', async () => {
+    const { service, online } = withAi();
+    online['en'] = [entry(3, video)];
+    const greek = await service.search('streaming-key', 'user', 'el');
+    expect(aiTracks(greek)[0]).toMatchObject({ fileId: 'ai:el:opensubtitles:3', language: 'el' });
+    expect(aiTracks(await service.search('streaming-key', 'user', 'ja'))).toEqual([]);
   });
 
   it('prefers a whole English file that came with the source', async () => {
@@ -1782,7 +1790,7 @@ describe('AI translation candidates', () => {
       'unavailable'
     );
     await expect(
-      service.translate(made(3, 'fr'), 'streaming-key', 'user', 0, true)
+      service.translate(made(3, 'ja'), 'streaming-key', 'user', 0, true)
     ).rejects.toThrow('unavailable');
     expect(translate).not.toHaveBeenCalled();
     await service.translate(made(3), 'streaming-key', 'user', 0, false);

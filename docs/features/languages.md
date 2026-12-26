@@ -16,7 +16,7 @@ Some language behavior already exists: playback can match audio to browser langu
 
 ## Automatic subtitle translation
 
-Miauwatch can translate English subtitles of movies and TV episodes into Italian or Lithuanian while you watch, when the administrator sets an OpenRouter key. See [AI translation](audio-subtitles.md#ai-translation). Other languages are not supported yet.
+Miauwatch can translate English subtitles of movies and TV episodes into 35 European languages while you watch, when the administrator sets an OpenRouter key. See [AI translation](audio-subtitles.md#ai-translation). Japanese, Korean and Chinese are not supported yet.
 
 ## Subtitles for language learning — planned
 

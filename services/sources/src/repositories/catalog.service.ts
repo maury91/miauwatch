@@ -98,9 +98,9 @@ function identity(entry: CatalogEntry): { id: string; name: string } {
   }
 }
 
-/** Why an entry can't run on this version, or null when it can. */
+/** Why an entry can't be added from a catalog, or null when it can. */
 function unavailableReason(type: CatalogType, kind: string | null): string | null {
-  if (type === 'nuvio') return 'Nuvio scripts are not runnable yet';
+  if (type === 'nuvio') return 'Add its repository in Advanced setup instead';
   if (type === 'miauwatch' && kind === 'http') return 'HTTP providers are not runnable yet';
   return null;
 }

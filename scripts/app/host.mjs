@@ -22,6 +22,9 @@ if (standalone) {
   env.MEDIA_LOAD_DEFAULT_DOWNLOAD_PATH = env.DOWNLOAD_PATH;
   env.FRONTEND_DIR = resolve('public');
   env.ALLOW_CREATE_ADMIN_ON_FIRST_RUN ??= 'true';
+  // It runs in a terminal, where the backend would otherwise ask for each setting before it serves
+  // the web app and its first-run wizard.
+  env.SETUP_IN_BROWSER ??= 'true';
 }
 
 // app.ts shuts down gracefully once it has started; until then a signal just ends the process

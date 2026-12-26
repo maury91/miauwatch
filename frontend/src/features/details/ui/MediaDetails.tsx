@@ -708,7 +708,7 @@ function DetailsScreen({
                   <ProgressBar decorative size="sm" value={watchedShare} />
                 </div>
               )}
-              {/* Torrent preparation is said in words: as a bar it read as watch progress */}
+              {/* Source preparation is said in words: as a bar it read as watch progress */}
               {(warmupState === 'warming' || warmupState === 'paused') &&
               movieAvailability !== 'unavailable' ? (
                 <div className={styles.warmup} data-warmup-state={warmupState} id={warmupId}>

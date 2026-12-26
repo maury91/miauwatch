@@ -231,6 +231,11 @@ export function usePlaybackProgress({
   const completedRef = useRef(false);
   /** Removes a resume still waiting for a usable duration (see handleLoadedMetadata). */
   const cancelPendingResume = useRef<(() => void) | null>(null);
+  /**
+   * The requested stream's metadata has loaded. Until then the element may still play the source
+   * being left, whose leave save changes `resume`: resuming on it would use up the new one's.
+   */
+  const metadataLoaded = useRef(false);
 
   const readProgressSnapshot = useCallback(() => {
     if (audioPreparing.current) return latestProgress.current;
@@ -270,6 +275,7 @@ export function usePlaybackProgress({
     cancelPendingResume.current?.();
     cancelPendingResume.current = null;
     resumeApplied.current = false;
+    metadataLoaded.current = false;
     completedRef.current = false;
     latestProgress.current = null;
   }, [resumeApplied]);
@@ -364,8 +370,8 @@ export function usePlaybackProgress({
   // Progress that loads after `loadedmetadata` resumes here.
   useEffect(() => {
     const video = videoRef.current;
-    if (audioDelivery || !video || resumeApplied.current || !resume || resume.state === 'completed')
-      return;
+    if (audioDelivery || !video || !metadataLoaded.current || resumeApplied.current) return;
+    if (!resume || resume.state === 'completed') return;
     if (resume.positionSeconds <= 5) return;
     resumeWhenDurationKnown(video, resume);
   }, [resume, audioDelivery, resumeApplied, videoRef, resumeWhenDurationKnown]);
@@ -378,6 +384,7 @@ export function usePlaybackProgress({
     completeOnce,
     /** Media `loadedmetadata`: resume a direct stream once the saved progress is known. */
     handleLoadedMetadata(media: PlayerMedia) {
+      metadataLoaded.current = true;
       if (audioDelivery) return;
       if (!resumeApplied.current && hasProgress) {
         if (!resume || resume.state === 'completed' || resume.positionSeconds <= 5) {
