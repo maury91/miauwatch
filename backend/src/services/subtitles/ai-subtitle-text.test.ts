@@ -64,6 +64,23 @@ describe('AI subtitle text', () => {
     // A Greek question ends in `;`, and German closes a quote with “
     expect(restoreTurns('- Coming?\n- Yes.', 'Έρχεσαι; - Ναι.')).toBe('- Έρχεσαι;\n- Ναι.');
     expect(restoreTurns('- "Hi."\n- Bye.', '„Hallo.“ - Tschüss.')).toBe('- „Hallo.“\n- Tschüss.');
+    expect(restoreTurns('- "Hi"?\n- Bye.', '„Hallo“ - Tschüss.')).toBe('- „Hallo“\n- Tschüss.');
+  });
+
+  it('does not take a dash after a quote for a new speaker when the lines tell otherwise', () => {
+    const source = '- "Hi," he said.\n- Fine.';
+    expect(restoreTurns(source, '„Labas“ – tarė jis.\nGerai.')).toBe(
+      '- „Labas“ – tarė jis.\n- Gerai.'
+    );
+    expect(restoreTurns(source, '„Eik!“ – sušuko jis.\nGerai.')).toBe(
+      '- „Eik!“ – sušuko jis.\n- Gerai.'
+    );
+    expect(restoreTurns(source, '„Titanikas“ – Camerono filmas.\nSutinku.')).toBe(
+      '- „Titanikas“ – Camerono filmas.\n- Sutinku.'
+    );
+    // A line break inside a sentence is only wrapping
+    expect(restoreTurns(source, 'Jis sakė\n„Labas“ - Gerai.')).toBe('- Jis sakė „Labas“\n- Gerai.');
+    expect(restoreTurns(source, '„Labas“ – tarė jis.')).toBe('„Labas“ – tarė jis.');
   });
 
   it('translates into every European language the app offers, and only those', () => {

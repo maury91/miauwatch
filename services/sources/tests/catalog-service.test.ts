@@ -128,7 +128,7 @@ it('adds a pasted mixed catalog and browses one list with per-type counts', asyn
   expect(all.entries.map(e => e.upstreamId)).toContain('example-http');
   const nuvio = all.entries.find(e => e.type === 'nuvio')!;
   expect(nuvio.available).toBe(false);
-  expect(nuvio.unavailableReason).toContain('not runnable');
+  expect(nuvio.unavailableReason).toContain('Advanced setup');
 
   const searched = await catalogs.browse({ query: 'example http', offset: 0, limit: 10 });
   expect(searched.entries.map(e => e.upstreamId)).toEqual(['example-http']);
@@ -155,7 +155,7 @@ it('installs inline cardigann YAML and a stremio entry through the live-addon fl
     'example-addon'
   );
 
-  await expect(install('scraper-a')).rejects.toThrow('not runnable');
+  await expect(install('scraper-a')).rejects.toThrow('Advanced setup');
 });
 
 it('keeps the last snapshot when a refresh fails and records the error on that reference only', async () => {

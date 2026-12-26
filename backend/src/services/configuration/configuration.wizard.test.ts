@@ -37,7 +37,16 @@ const makeMockService = (isReady: boolean): ConfigurableService => ({
   reload: jest.fn().mockResolvedValue(undefined),
 });
 
+// A value inherited from the shell would decide which tests prompt
+const inheritedSetupInBrowser = process.env.SETUP_IN_BROWSER;
+
+afterAll(() => {
+  if (inheritedSetupInBrowser === undefined) delete process.env.SETUP_IN_BROWSER;
+  else process.env.SETUP_IN_BROWSER = inheritedSetupInBrowser;
+});
+
 beforeEach(() => {
+  delete process.env.SETUP_IN_BROWSER;
   jest.clearAllMocks();
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -63,14 +72,16 @@ describe('isNonInteractiveMode', () => {
 
   it('leaves setup to the browser in the standalone executable, even in a terminal', () => {
     mockIsatty.mockReturnValue(true);
-    const previous = process.env.SETUP_IN_BROWSER;
     process.env.SETUP_IN_BROWSER = 'true';
-    try {
-      expect(isNonInteractiveMode()).toBe(true);
-    } finally {
-      if (previous === undefined) delete process.env.SETUP_IN_BROWSER;
-      else process.env.SETUP_IN_BROWSER = previous;
-    }
+    expect(isNonInteractiveMode()).toBe(true);
+  });
+
+  it('asks in the terminal when that was requested, but only if there is one', () => {
+    process.env.SETUP_IN_BROWSER = 'true';
+    mockIsatty.mockReturnValue(true);
+    expect(isNonInteractiveMode(true)).toBe(false);
+    mockIsatty.mockReturnValue(false);
+    expect(isNonInteractiveMode(true)).toBe(true);
   });
 });
 
@@ -399,6 +410,28 @@ describe('runSetupWizard', () => {
     );
     expect(host.setValue).toHaveBeenCalledTimes(1);
     expect(host.setValue).toHaveBeenCalledWith('SOURCES_SERVICE_URL', 'http://sources:3000');
+  });
+
+  it.each([
+    ['--config', { forceReconfigure: true }, true, true],
+    ['--only-config', { forceReconfigure: true, configOnly: true }, true, true],
+    ['--config without a terminal', { forceReconfigure: true }, false, false],
+    ['a normal start', {}, true, false],
+  ])('with setup left to the browser, %s', async (_name, options, terminal, prompts) => {
+    process.env.SETUP_IN_BROWSER = 'true';
+    mockIsatty.mockReturnValue(terminal);
+    mockInput.mockImplementation(
+      (async ({ default: current }: { default?: string }) => current || 'x') as never
+    );
+    mockPassword.mockResolvedValue('');
+    jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const host = makeHost(['SOURCES_SERVICE_URL']);
+
+    await runSetupWizard(host, options);
+
+    expect(mockInput.mock.calls.length > 0).toBe(prompts);
+    // The prompt offers the default address
+    expect(Boolean(host.values.get('SOURCES_SERVICE_URL'))).toBe(prompts);
   });
 
   it('does not persist values of remote groups locally', async () => {

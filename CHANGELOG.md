@@ -21,6 +21,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - The label under the watch button now says "Preparing source" instead of "Preparing torrent", as sources can be direct links as well as torrents.
 - Miauwatch no longer opens to a blank page in browsers that return a new language list each time it's read.
 
+### Sources
+
+- Source catalogs now tell you how to add a Nuvio scraper: add its repository in Settings → Sources → Advanced setup.
+
 ### Audio and subtitles
 
 - AI subtitles can now be translated into 35 European languages, including Spanish, French, German, Dutch, Greek and Ukrainian.

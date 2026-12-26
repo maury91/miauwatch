@@ -117,6 +117,7 @@ Avoid introducing lookalikes or near-synonyms together.
 | Word shown while playing    | Weak: it was seen                         |
 | Viewer asks for the meaning | Not known yet; show it sooner             |
 | Right answer in the recap   | Strong: wait longer before the next check |
+| Viewer says "I know this"   | Known                                     |
 | Wrong answer                | Back to active                            |
 
 - **Show meaning:** one button repeats the last line fully in the understood language. It must work
@@ -165,7 +166,8 @@ meaning, which needs human spot checks.
 **Mixer.** Plain code, so it is testable, instant and free. A viewer learning new words never
 triggers another AI request.
 
-**Language pairs.** Translation today goes only from English to Italian or Lithuanian. That covers:
+**Language pairs.** Translation today goes only from English, into 35 European languages including
+French and German. The first version stays with Italian and Lithuanian:
 
 | Understands         | Learns                   |                                                      |
 | ------------------- | ------------------------ | ---------------------------------------------------- |
@@ -235,13 +237,13 @@ needs it.
 
 ## Phases
 
-| Phase            | Build                                                                                  | Move on when                                                             |
-| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 0. Try it        | A script that makes stage 1 and 2 subtitles for one episode, at 5%, 15% and 30%        | It is pleasant to watch, and at least 95% of 200 checked words are right |
-| 1. First version | Preference, menu entry, word matching, mixer with stage 1, word database, Show meaning | People keep it on after three episodes                                   |
-| 2. Learning loop | Recap, intervals, words chosen by recurrence across a series                           | Recap words beat the held-back ones                                      |
-| 3. Growth        | Phrases, turned-around lines, ordinary captions                                        |                                                                          |
-| 4. Reach         | File pairs, more languages, pronunciation, Anki export                                 |                                                                          |
+| Phase            | Build                                                                                                 | Move on when                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 0. Try it        | A script that makes stage 1 and 2 subtitles for one episode, at 5%, 15% and 30%                       | It is pleasant to watch, and at least 95% of 200 checked words are right |
+| 1. First version | Preference, menu entry, word matching, mixer with stage 1, word database, Show meaning, "I know this" | People keep it on after three episodes                                   |
+| 2. Learning loop | Recap, intervals, words chosen by recurrence across a series                                          | Recap words beat the held-back ones                                      |
+| 3. Growth        | Phrases, turned-around lines, ordinary captions                                                       |                                                                          |
+| 4. Reach         | File pairs, more languages, pronunciation, Anki export                                                |                                                                          |
 
 Phase 0 decides the most: whether mixed lines are fun or tiring can't be settled by reading studies.
 
@@ -270,5 +272,6 @@ guesses, not research results. Keep them in one place and tune them.
 ## Open decisions
 
 1. Which pair to try first. Suggested: English → Italian, because a wrong word is easiest to spot.
-2. Whether the recap belongs in the first version. Suggested: phase 2, but without it N rests only on
-   exposure and help requests.
+2. Whether the recap belongs in the first version. Suggested: phase 2. Until then N grows only when the
+   viewer says "I know this", so phase 1 needs that action. Seeing a word never raises N; a help
+   request can lower it.

@@ -23,15 +23,14 @@ import { getDefaultValue, isServiceName } from './configuration.utils';
   configuration, prompts for each affected group, and tests the result.
  */
 
-/** Setup is left to the web app without a terminal, and in the standalone executable even with one. */
-function isNonInteractiveEnvironment() {
-  return process.env.SETUP_IN_BROWSER === 'true' || !isatty(process.stdout.fd);
-}
-
 const err = console.error;
 
-export function isNonInteractiveMode() {
-  return isNonInteractiveEnvironment();
+/**
+ * Setup is left to the web app without a terminal, and with `SETUP_IN_BROWSER` (the standalone
+ * executable) even with one, unless the terminal setup was `requested` on the command line.
+ */
+export function isNonInteractiveMode(requested = false): boolean {
+  return !isatty(process.stdout.fd) || (!requested && process.env.SETUP_IN_BROWSER === 'true');
 }
 
 type ServiceHandler = {
@@ -525,7 +524,7 @@ export async function runSetupWizard(
   const changedVarKeys = new Set<VariableName>();
   /** Groups configured interactively whose service is still not ready afterwards. */
   const leftFailing = new Set<string>();
-  const interactive = !isNonInteractiveMode();
+  const interactive = !isNonInteractiveMode(forceReconfigure || configOnly);
 
   if (servicesNeedingConfiguration.size > 0 || forceReconfigure) {
     if (!interactive) {

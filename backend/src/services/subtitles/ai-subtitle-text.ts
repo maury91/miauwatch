@@ -216,9 +216,18 @@ export function restoreTurns(source: string, text: string): string {
   const inline = text
     .split(/\s+/)
     .join(' ')
-    // `;` ends a Greek question, and “ closes a quote in German and others
-    .split(/(?<=[.!?…;\u037e"”“»])\s*[-–—]\s+|(?<=[.!?…;\u037e"”“»])\s+[-–—](?=\S)/);
-  for (const candidate of [inline, text.split('\n')]) {
+    // `;` ends a Greek question, and “ closes a quote in German and others. A dash between a quote
+    // and a lowercase word continues the sentence: „Labas“ – tarė jis.
+    .split(
+      /(?<=[.!?…;\u037e])\s*[-–—]\s+|(?<=[.!?…;\u037e])\s+[-–—](?=\S)|(?<=["”“»])\s*[-–—]\s+(?!\p{Ll})|(?<=["”“»])\s+[-–—](?=[^\s\p{Ll}])/u
+    );
+  const lines = text.split('\n');
+  // Nor does a quote that ends no sentence say much („Titanikas“ – Camerono filmas): the model's
+  // own lines come first when they do.
+  const linesFirst =
+    inline.slice(0, -1).some(part => /[^.!?…;\u037e]["”“»]$/.test(part)) &&
+    lines.slice(0, -1).every(line => /[.!?…;\u037e]["”“»]?$/.test(line));
+  for (const candidate of linesFirst ? [lines, inline] : [inline, lines]) {
     const parts = candidate.map(part =>
       part
         .trim()
