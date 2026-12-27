@@ -123,6 +123,7 @@ const createMockUser = (overrides: Partial<User> = {}): User => {
     statusChangedAt: null,
     purgeAfter: null,
     statusBeforeDeletion: null,
+    lastActiveAt: null,
     isEmailVerified: false,
     displayName: null,
     avatar: null,
@@ -180,16 +181,10 @@ const createMockRefreshTokenRepository = (): jest.Mocked<RefreshTokenRepository>
     findByToken: jest.fn(() => Promise.resolve(null)),
     findByPreviousToken: jest.fn(() => Promise.resolve(null)),
     replaceRotatedToken: jest.fn(() => Promise.resolve(false)),
-    create: jest.fn((tokenData: Partial<RefreshToken> & { token?: string }) => {
-      const { token: _omit, ...rest } = tokenData;
-      void _omit; // Raw token is hashed in real impl; omitted in mock
-      return Promise.resolve(createMockRefreshToken({ ...rest, id: 'token-123' }));
-    }),
+    startSession: jest.fn(() => Promise.resolve({ status: 'active', evicted: null })),
     updateToken: jest.fn(() => Promise.resolve(false)),
     isChainExpired: jest.fn(() => Promise.resolve(false)),
     delete: jest.fn(() => Promise.resolve(false)),
-    countByUser: jest.fn(() => Promise.resolve(0)),
-    deleteOldestByUser: jest.fn(() => Promise.resolve(null)),
     deleteByUserAndSession: jest.fn(() => Promise.resolve(false)),
     findById: jest.fn(() => Promise.resolve(null)),
     findByUser: jest.fn(() => Promise.resolve([])),

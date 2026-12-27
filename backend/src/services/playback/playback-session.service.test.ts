@@ -3,6 +3,7 @@ import { Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 
 import type { Database } from '@database/database';
 import type { SourceJourney } from '@entities/source-journey.entity';
+import { AuthError } from '@errors/auth.errors';
 import { SourceJourneyRecorder } from '@services/diagnostics/source-journey.recorder';
 
 import {
@@ -3285,7 +3286,7 @@ describe('PlaybackSessionService', () => {
       const grants = { create: jest.fn() };
       const users = {
         findById: jest.fn().mockResolvedValue({ watchOnce }),
-        findWatchOnceById: jest.fn().mockResolvedValue({ watchOnce }),
+        findPlaybackAccess: jest.fn().mockResolvedValue({ status: 'active', watchOnce }),
       };
       const verify = jest.fn(async (_target: { source: { id: number } }) => undefined);
       const claim = jest.fn(async () => undefined);
@@ -3333,7 +3334,7 @@ describe('PlaybackSessionService', () => {
       const { service, grants, users, claim, verify, release } = setup(true, prepare);
       verify.mockImplementation(async () => {
         expect(claim).toHaveBeenCalledWith(target, 'user:user:m:1');
-        expect(users.findWatchOnceById).toHaveBeenCalledWith('user');
+        expect(users.findPlaybackAccess).toHaveBeenCalledWith('user');
         expect(grants.create).not.toHaveBeenCalled();
       });
 
@@ -3716,7 +3717,7 @@ describe('PlaybackSessionService', () => {
 
       await service.create('user', playable, preferences);
 
-      expect(users.findWatchOnceById).toHaveBeenCalledWith('user');
+      expect(users.findPlaybackAccess).toHaveBeenCalledWith('user');
       expect(users.findById).not.toHaveBeenCalled();
     });
 
@@ -3744,7 +3745,7 @@ describe('PlaybackSessionService', () => {
       const session = await service.create('user', playable, preferences, { deferDownload: true });
 
       expect(session?.source.id).toBe(4);
-      expect(users.findWatchOnceById).not.toHaveBeenCalled();
+      expect(users.findPlaybackAccess).not.toHaveBeenCalled();
       expect(verify).not.toHaveBeenCalled();
       expect(release).not.toHaveBeenCalled();
       expect(grants.create).toHaveBeenCalledWith(expect.objectContaining({ watchOnce: false }));
@@ -3959,7 +3960,7 @@ describe('PlaybackSessionService audio language hunt', () => {
       } as never,
       config: { getOrThrow: () => 60000 } as never,
       users: {
-        findWatchOnceById: jest.fn().mockResolvedValue({ watchOnce: false }),
+        findPlaybackAccess: jest.fn().mockResolvedValue({ status: 'active', watchOnce: false }),
       } as never,
       audioPlaybackService: {
         knownDelivery: jest.fn().mockResolvedValue(delivery),
@@ -4087,7 +4088,7 @@ describe('PlaybackSessionService next-episode prefetch', () => {
     matchKind: 'single' as const,
   });
   const setupTest = (candidates: number[]) => {
-    const grants = { create: jest.fn(), findActiveByHash: jest.fn() };
+    const grants = { create: jest.fn(), expire: jest.fn(), findActiveByHash: jest.fn() };
     const preparation = {
       prepare: jest.fn(
         async (
@@ -4158,6 +4159,52 @@ describe('PlaybackSessionService next-episode prefetch', () => {
     expect(service.accessSignal('viewer').aborted).toBe(false);
   });
 
+  it('gives with a valid grant what ends it', async () => {
+    const { service, grants } = setupTest([2200579]);
+    grants.findActiveByHash.mockResolvedValueOnce({ userId: 'viewer' });
+    const grant = await service.verify('key');
+    expect(grant!.access.aborted).toBe(false);
+    service.endUser('viewer');
+    expect(grant!.access.aborted).toBe(true);
+  });
+
+  it('starts no session for a user whose access ends meanwhile', async () => {
+    const { service, grants } = setupTest([2200579]);
+    grants.create.mockImplementationOnce(async () => service.endUser('viewer'));
+    await expect(
+      service.create('viewer', episode, preferences, { sessionId: 'tv' })
+    ).rejects.toThrow(AuthError);
+    const { keyHash } = grants.create.mock.calls[0]![0];
+    expect(grants.expire).toHaveBeenCalledWith(keyHash);
+    // Let in again, they can play
+    expect(await service.create('viewer', episode, preferences, { sessionId: 'tv' })).toBeTruthy();
+  });
+
+  it('releases the source of a refused session even when its key fails to expire', async () => {
+    const source = { id: 42 };
+    const downloads = { releaseClaims: jest.fn(async () => undefined) };
+    const promote = jest.fn().mockResolvedValue(true);
+    const service: PlaybackSessionService = new PlaybackSessionService({
+      db: {
+        getPlaybackGrantRepository: () => ({
+          create: jest.fn(async () => service.endUser('viewer')),
+          expire: jest.fn().mockRejectedValue(new Error('database is locked')),
+        }),
+      } as never,
+      preparation: {
+        prepare: jest.fn().mockResolvedValue({ source, target: target(source), state: 'ready' }),
+      } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      warmup: { promote } as never,
+      downloads: downloads as never,
+    });
+    await expect(service.create('viewer', episode, preferences)).rejects.toThrow(
+      'database is locked'
+    );
+    const owner = promote.mock.calls[0]![1];
+    expect(downloads.releaseClaims).toHaveBeenCalledWith(42, owner, 'watched');
+  });
+
   it('learns the file of a stream created before its file was known', async () => {
     const { service, preparation } = setupTest([2200579]);
     // A season pack whose file list was still being fetched
@@ -4194,6 +4241,11 @@ describe('PlaybackSessionService next-episode prefetch', () => {
     });
     const prefs = { ...preferences, nativeAudioTracks: true };
     prepare.mockResolvedValueOnce({ ...prepared, localStart: undefined });
+    expect(await service.prebuffer('viewer', 'tv', episode, prefs)).toBeNull();
+    prepare.mockImplementationOnce(async () => {
+      service.endUser('viewer');
+      return prepared;
+    });
     expect(await service.prebuffer('viewer', 'tv', episode, prefs)).toBeNull();
     const older = await service.prebuffer('viewer', 'tv', episode, prefs);
     const buffer = await service.prebuffer('viewer', 'tv', episode, prefs);

@@ -212,6 +212,8 @@ function Activity() {
             {entries.map(entry => (
               <ListItem
                 key={entry.id}
+                navId={`manage-profiles-activity:${entry.id}`}
+                readable
                 title={t(ACTION_KEYS[entry.action], {
                   actor: entry.actor?.name ?? t('manageProfiles.someone'),
                   target: entry.target?.name ?? t('manageProfiles.deletedProfile'),

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createTestDatabase } from '@__test-utils__/database.helpers';
 
 import type { Database } from '@database/database';
+import { AuditEventType } from '@entities/audit-log.entity';
 import { MediaRating } from '@entities/media-rating.entity';
 import { Progress } from '@entities/progress.entity';
 import { QrLoginRequest } from '@entities/qr-login-request.entity';
@@ -84,14 +85,18 @@ describe('ProfilePurgeService', () => {
   const fill = async (user: User, profiles: ProfileService, audit: AuditLogService) => {
     const now = new Date();
     const later = new Date(now.getTime() + 86_400_000);
-    await database.getRefreshTokenRepository().create({
-      token: `token-${user.id}`,
-      userId: user.id,
-      session: `session-${user.id}`,
-      expiresAt: later,
-      lastAccessedAt: now,
-      accessCount: 1,
-    });
+    await database.getRefreshTokenRepository().startSession(
+      {
+        token: `token-${user.id}`,
+        userId: user.id,
+        session: `session-${user.id}`,
+        expiresAt: later,
+        lastAccessedAt: now,
+        accessCount: 1,
+      },
+      user.passwordHash,
+      5
+    );
     await database.getPlaybackGrantRepository().create({
       keyHash: `hash-${user.id}`,
       userId: user.id,
@@ -203,6 +208,23 @@ describe('ProfilePurgeService', () => {
     expect(await users.findByEmail(gone.email)).toBeNull();
   });
 
+  it("erases a profile's earlier addresses from the log, but not whoever uses one now", async () => {
+    const { purge, lifecycle, users, gone, actor } = await setupTest();
+    const log = (userEmail: string) => database.getAuditLogRepository().findByUserId(userEmail);
+    await lifecycle.update(gone.id, { email: 'renamed@example.com' }, actor);
+    const heir = await users.create({ email: 'gone@example.com', passwordHash: 'x' });
+    await database
+      .getAuditLogRepository()
+      .insertMany([{ eventType: AuditEventType.LOGIN, userEmail: heir.email }]);
+    expect(await log('renamed@example.com')).toHaveLength(1);
+
+    await lifecycle.requestDeletion(gone.id, actor, { immediately: true });
+    await purge.purge(gone.id);
+
+    expect(await log('renamed@example.com')).toEqual([]);
+    expect(await log(heir.email)).toHaveLength(1);
+  });
+
   it('waits for the recovery period, and for a service that is away', async () => {
     const { purge, lifecycle, lists, users, gone, actor } = await setupTest();
     await lifecycle.requestDeletion(gone.id, actor);
@@ -245,7 +267,8 @@ describe('ProfilePurgeService', () => {
     lists.getTraktAssociation.mockRejectedValueOnce(new Error('away'));
     expect(await managed.deletionPreview(gone.id)).toMatchObject({ traktConnected: null });
 
-    // Signed out, the last use is still known from the progress
+    // Signed out and without progress, the last use is still known
+    await database.getRepository(Progress).delete({ userId: kept.id });
     await lifecycle.signOut(kept.id, actor);
     expect(of(await managed.list(), kept.email).lastActiveAt).not.toBeNull();
 
@@ -262,14 +285,17 @@ describe('ProfilePurgeService', () => {
 
     for (let count = 0; count < 12; count++) {
       await lifecycle.block(kept.id, actor);
-      await new Promise(resolve => setTimeout(resolve, 2));
       await lifecycle.unblock(kept.id, actor);
-      await new Promise(resolve => setTimeout(resolve, 2));
     }
+    await managed.activity();
+    // Events at the same time, across the page's end, are neither skipped nor repeated
+    await query(`UPDATE audit_logs SET createdAt = '2026-12-27 10:00:00.000'`);
     const first = await managed.activity();
     expect(first.items).toHaveLength(20);
-    const second = await managed.activity(new Date(first.next!));
+    const [at, id] = first.next!.split('_');
+    const second = await managed.activity({ at: new Date(at), id });
     expect(second.items).toHaveLength(7);
     expect(second.next).toBeNull();
+    expect(new Set([...first.items, ...second.items].map(item => item.id)).size).toBe(27);
   });
 });

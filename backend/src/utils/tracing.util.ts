@@ -7,6 +7,8 @@ import {
   ATTR_URL_FULL,
 } from '@opentelemetry/semantic-conventions';
 
+import { REDACTED } from './redact.util';
+
 // Module-level tracing toggle — set once via initTracing() after ConfigurationService initializes.
 // Defaults to false so all tracing no-ops in tests and early bootstrap.
 let _tracingEnabled = false;
@@ -308,15 +310,28 @@ export class TracingUtil {
   }
 }
 
+/** Fields that hold a secret, wherever they are in an argument (`passwordHash`, `refreshTokens`). */
+const SECRET_FIELD = /password|token|secret|cookie|authorization/i;
+
+/** The arguments as a span records them. Plain strings can't be told apart: see `recordArgs`. */
+function describeArgs(args: unknown[]): string {
+  try {
+    return JSON.stringify(args, (key, value) => (SECRET_FIELD.test(key) ? REDACTED : value));
+  } catch {
+    return '[Serialization Error]';
+  }
+}
+
 /**
- * Decorator to automatically add tracing to class methods
+ * Decorator to automatically add tracing to class methods. The span records the arguments: a
+ * method given a password, token or other secret must set `recordArgs: false`.
  */
 export function traced<
   This,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   Args extends any[],
   Return,
->(serviceName: string) {
+>(serviceName: string, { recordArgs = true }: { recordArgs?: boolean } = {}) {
   return function (
     _target: This,
     propertyName: string,
@@ -326,13 +341,7 @@ export function traced<
 
     descriptor.value = async function (this: This, ...args: Args): Promise<Return> {
       const span = TracingUtil.createServiceSpan(serviceName, propertyName, {
-        'method.args': (() => {
-          try {
-            return JSON.stringify(args);
-          } catch {
-            return '[Serialization Error]';
-          }
-        })(),
+        ...(recordArgs && { 'method.args': describeArgs(args) }),
       });
 
       if (span) {
@@ -365,13 +374,7 @@ export function tracedDb<
         propertyName,
         entity,
         {
-          'method.args': (() => {
-            try {
-              return JSON.stringify(args);
-            } catch {
-              return '[Serialization Error]';
-            }
-          })(),
+          'method.args': describeArgs(args),
         },
         peerService
       );
@@ -406,13 +409,7 @@ export function tracedApi<
         service,
         propertyName,
         {
-          'method.args': (() => {
-            try {
-              return JSON.stringify(args);
-            } catch {
-              return '[Serialization Error]';
-            }
-          })(),
+          'method.args': describeArgs(args),
         },
         peerService
       );

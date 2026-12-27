@@ -110,7 +110,14 @@ function DetailsDialog({
   const state = profileState(profile);
 
   const action = (label: string, onClick: () => void, loading = false) => (
-    <Button navId={`manage-profile:${label}`} fullWidth loading={loading} onClick={onClick}>
+    <Button
+      navId={`manage-profile:${label}`}
+      fullWidth
+      loading={loading}
+      // Finishing closes the open dialog: it must still be this one
+      disabled={busy && !loading}
+      onClick={onClick}
+    >
       {label}
     </Button>
   );
@@ -175,7 +182,7 @@ function DetailsDialog({
       description={profile.email}
       size="sm"
       actionsLayout="column"
-      onDismiss={onClose}
+      onDismiss={busy ? undefined : onClose}
       actions={
         <>
           {actions}
@@ -405,7 +412,13 @@ function SignOutDialog({ profile, onView, onDone }: ProfileDialogProps) {
 function DeleteDialog({ profile, onView, onDone }: ProfileDialogProps) {
   const t = useT();
   const [remove] = useDeleteProfileMutation();
-  const { data: preview, isLoading } = useGetDeletionPreviewQuery(profile.id);
+  const {
+    data: preview,
+    error,
+    isLoading,
+    isFetching,
+    refetch,
+  } = useGetDeletionPreviewQuery(profile.id);
   const name = profileName(profile);
   return (
     <ConfirmDialog
@@ -419,7 +432,25 @@ function DeleteDialog({ profile, onView, onDone }: ProfileDialogProps) {
       }}
     >
       {isLoading && <ProgressSpinner label={t('common.loading')} />}
-      {preview && (
+      {!isLoading && error && (
+        <Message
+          tone="danger"
+          toneLabel={t('common.error')}
+          live="polite"
+          actions={
+            <Button
+              navId="manage-profile-retry-preview"
+              loading={isFetching}
+              onClick={() => void refetch()}
+            >
+              {t('common.tryAgain')}
+            </Button>
+          }
+        >
+          {t('manageProfiles.previewFailed')}
+        </Message>
+      )}
+      {preview && !error && (
         <Stack as="ul" gap="2xs">
           <li>{t('manageProfiles.preview.devices', { count: preview.devices })}</li>
           <li>{t('manageProfiles.preview.watchlist', { count: preview.watchlist })}</li>

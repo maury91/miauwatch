@@ -30,7 +30,7 @@ interface ListItemContentProps {
   /** The current item (the active server, the playing episode): a quiet fill and `aria-current`. */
   selected?: boolean;
   /**
-   * See NavigableProps: registers the primary part (rows with `onClick` or `href`). With trailing
+   * See NavigableProps: registers the primary part (rows with `onClick`, `href` or `readable`). With trailing
    * actions (given their own `navId`), the row is a horizontal group entered at the primary part.
    */
   navId?: string;
@@ -41,12 +41,14 @@ type ListItemSemanticsProps =
       /** Makes the primary part a button. */
       onClick: (event: MouseEvent<HTMLButtonElement>) => void;
       href?: undefined;
+      readable?: undefined;
       disabled?: boolean;
     }
   | {
       /** Makes the primary part a link. */
       href: string;
       onClick?: undefined;
+      readable?: undefined;
       disabled?: undefined;
     }
   | {
@@ -54,6 +56,11 @@ type ListItemSemanticsProps =
       onClick?: undefined;
       href?: undefined;
       disabled?: undefined;
+      /**
+       * Keys stop on the passive row (with `navId`), so a remote can scroll a list longer than the
+       * screen to read it. The pointer and Confirm still do nothing.
+       */
+      readable?: boolean;
     };
 
 export type ListItemProps = ListItemContentProps & ListItemSemanticsProps;
@@ -90,12 +97,13 @@ function ListRow({
   onClick,
   href,
   disabled = false,
+  readable = false,
   navId,
 }: ListItemProps) {
   const role = useListItemRole();
   const interactive = Boolean(onClick) || href !== undefined;
-  // A passive row is not a focus target: only its trailing actions act
-  const nav = useNavFocus<HTMLElement>(interactive ? navId : undefined, {
+  // A passive row is not a focus target, unless it is there to be read
+  const nav = useNavFocus<HTMLElement>(interactive || readable ? navId : undefined, {
     focused,
     disabled,
     selected,
@@ -165,7 +173,7 @@ function ListRow({
     );
   } else {
     primaryPart = (
-      <div className={styles.primary} aria-current={selected || undefined}>
+      <div ref={nav.ref} className={styles.primary} aria-current={selected || undefined}>
         {content}
       </div>
     );
@@ -183,7 +191,7 @@ function ListRow({
       onMouseMove={event => {
         // Trailing actions focus themselves
         if (isInTrailing(event)) return;
-        nav.onPointerFocus();
+        if (!readable) nav.onPointerFocus();
         onPointerFocus?.();
       }}
     >

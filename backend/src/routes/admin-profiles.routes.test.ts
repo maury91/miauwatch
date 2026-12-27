@@ -119,6 +119,15 @@ describe('admin profile routes', () => {
     expect(await (await erase()).json()).toMatchObject({ state: 'pending', profile: { id: ID } });
   });
 
+  it('continues the activity after the time and id of the last event', async () => {
+    const { app, managedProfilesService } = setupTest();
+    const at = '2026-12-27T10:00:00.000Z';
+    expect((await app.request(`/activity?before=${at}_${ID}`)).status).toBe(200);
+    expect(managedProfilesService.activity).toHaveBeenCalledWith({ at: new Date(at), id: ID });
+    for (const before of [at, `x_${ID}`, `${at}_x`])
+      expect((await app.request(`/activity?before=${before}`)).status).toBe(400);
+  });
+
   it('starts the recovery period on DELETE without erasing anything', async () => {
     const { app, profilePurgeService } = setupTest();
     const response = await app.request(`/${ID}`, { method: 'DELETE' });

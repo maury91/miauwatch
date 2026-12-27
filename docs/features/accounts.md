@@ -16,12 +16,12 @@ Administrators find **Manage profiles** in Home's settings menu. It lists every 
 
 - **Edit** its name, email address and whether it is an administrator.
 - **Sign out everywhere**, for example after a lost phone. It can sign in again.
-- **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in.
-- **Delete** it. The page first shows what will be erased. The profile loses access at once, and you can restore it for 7 days. **Delete now** skips the wait, can't be undone, and asks you to type the profile's email address.
+- **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in. The Trakt pause needs an up-to-date list service; if that service is unavailable, it starts once the service is back.
+- **Delete** it. The page first shows what will be erased. The profile loses access at once, and you can restore it for 7 days. **Delete now** skips the wait, can't be undone, and asks you to type the profile's email address. If another Miauwatch service is unavailable at that moment, the profile shows as being deleted until a daily cleanup finishes.
 
 You can't block or delete your own profile here, and Miauwatch always keeps at least one active administrator. **Recent activity** shows what administrators changed in the last 90 days.
 
-Deleting a profile doesn't change backups already made: until they are deleted, they still contain it. Downloads it started stay on the server until their space is needed or you delete them.
+Deleting a profile doesn't change backups already made: until they are deleted, they still contain it, and restoring one brings back the profile and undoes later blocks. Downloads it started stay on the server until their space is needed or you delete them.
 
 The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles) offers the same controls.
 

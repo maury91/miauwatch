@@ -11,6 +11,7 @@ import { type Quality, VideoCodec } from '@miauwatch/source-metadata-extractor';
 import type { Database } from '@database/database';
 import type { ContentSource } from '@entities/content-source.entity';
 import type { PlaybackGrant } from '@entities/playback-grant.entity';
+import { AuthError } from '@errors/auth.errors';
 import type { ConfigService } from '@mytypes/configuration';
 import type { PlayableRef } from '@mytypes/playable.types';
 import type { ProgressUpdateRequest } from '@mytypes/progress.types';
@@ -531,7 +532,7 @@ export interface PlaybackSessionServiceOptions {
   playedSources?: Pick<ContentSourceRepository, 'recordPlayed'>;
   remux?: Pick<TvRemuxService, 'existing' | 'onChange' | 'request' | 'status' | 'usable'>;
   watchOnce?: WatchOnceService;
-  users?: Pick<UserRepository, 'findWatchOnceById'>;
+  users?: Pick<UserRepository, 'findPlaybackAccess'>;
   /** Looks for a source with the viewer's audio language when the chosen one lacks it. */
   audioHunt?: Pick<AudioHuntService, 'hunt'>;
   /** Records each Watch as a source journey, for diagnosing slow or failed starts. */
@@ -652,7 +653,7 @@ export class PlaybackSessionService {
     'existing' | 'onChange' | 'request' | 'status' | 'usable'
   >;
   private readonly watchOnce?: WatchOnceService;
-  private readonly users?: Pick<UserRepository, 'findWatchOnceById'>;
+  private readonly users?: Pick<UserRepository, 'findPlaybackAccess'>;
   private readonly audioHunt?: Pick<AudioHuntService, 'hunt'>;
   private readonly journeys?: Pick<SourceJourneyRecorder, 'beginPlay' | 'forPlayback'>;
   private readonly sourcesClient?: Pick<SourcesClientService, 'resolveHttp'>;
@@ -767,11 +768,12 @@ export class PlaybackSessionService {
     preferences: AudioPlaybackPreferences & PlaybackPreferences
   ) {
     if (!sessionId || !preferences.nativeAudioTracks) return null;
+    const access = this.accessSignal(userId);
     const [user, resumeFraction] = await Promise.all([
-      this.users?.findWatchOnceById(userId),
+      this.users?.findPlaybackAccess(userId),
       findResumeFraction(this.progress, userId, playable),
     ]);
-    if (user?.watchOnce) return null;
+    if (user?.watchOnce || (user && user.status !== 'active')) return null;
     const ahead = this.prefetchedSource(userId, playable, [], preferences.audioLanguage);
     const prepared = await this.preparation.prepare(playable, {
       through: 'local',
@@ -788,6 +790,8 @@ export class PlaybackSessionService {
       ?.inspect(target, preferences, true)
       .catch(() => null);
     if (delivery?.mode !== 'direct' || !(delivery.durationSeconds > 0)) return null;
+    // Access ended while the file was prepared: a key made now would outlive it
+    if (access.aborted) return null;
     const now = Date.now();
     // Focus requests can finish out of order. Keep the last two keys per TV
     // and never interrupt a grant being written for an admitted player.
@@ -960,11 +964,13 @@ export class PlaybackSessionService {
     options: CreateSessionOptions,
     admission: symbol
   ): Promise<PlaybackSession | null> {
+    const access = this.accessSignal(userId);
     // Prefetches never download or download-verify a file, so watch-once does not apply to them.
     const [user, resumeFraction] = await Promise.all([
-      options.deferDownload ? undefined : this.users?.findWatchOnceById(userId),
+      options.deferDownload ? undefined : this.users?.findPlaybackAccess(userId),
       options.deferDownload ? undefined : findResumeFraction(this.progress, userId, playable),
     ]);
+    if (user && user.status !== 'active') throw new AuthError();
     options.onStage?.('profile');
     const watchOnce = user?.watchOnce === true ? this.watchOnce : undefined;
     const watchOwner = this.watchOwnerKey(userId, playable);
@@ -1490,6 +1496,15 @@ export class PlaybackSessionService {
       }
       options.onStage?.('grant');
       storage = await storageState;
+      // Access ended while the session was prepared, maybe before its grant could be expired too
+      if (access.aborted) {
+        try {
+          await this.grants.expire(keyHash);
+        } finally {
+          await this.releaseWatched(prepared.source.id, watchOwner, { admission });
+        }
+        throw new AuthError();
+      }
       options.onStage?.('storage');
     } catch (error) {
       // The admitted source never got its grant: its non-expiring watched claim would pin it.
@@ -3554,12 +3569,15 @@ export class PlaybackSessionService {
     return latest?.sourceId;
   }
 
-  async verify(streamingKey: string): Promise<PlaybackGrant | null> {
+  /** The grant of a valid streaming key, with what aborts when its user's access ends. */
+  async verify(streamingKey: string): Promise<(PlaybackGrant & { access: AbortSignal }) | null> {
     for (;;) {
       const ended = this.endedUsers;
       const grant = await this.grants.findActiveByHash(this.hash(streamingKey));
       // A user's access ended while the grant was read: it may have been read before that
-      if (!grant || ended === this.endedUsers) return grant;
+      if (!grant) return null;
+      // Taken in the same step as that check, so access ending from now on aborts it
+      if (ended === this.endedUsers) return { ...grant, access: this.accessSignal(grant.userId) };
     }
   }
 

@@ -9,6 +9,7 @@ import type {
   ProfileActivityPage,
   ProfileDeletionPreview,
 } from '@mytypes/managed-profile.types';
+import type { AuditLogCursor } from '@repositories/audit-log.repository';
 import { toUserDto } from '@services/auth/user-dto.util';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { AuditLogService } from '@services/security/audit-log.service';
@@ -66,7 +67,7 @@ export class ManagedProfilesService {
   }
 
   /** What administrators did to profiles, latest first. */
-  async activity(before?: Date): Promise<ProfileActivityPage> {
+  async activity(before?: AuditLogCursor): Promise<ProfileActivityPage> {
     // Events are written in batches: include the ones just queued
     await this.auditLogService.flush();
     const [logs, profiles] = await Promise.all([
@@ -80,6 +81,7 @@ export class ManagedProfilesService {
       return typeof id === 'string' && name !== undefined ? { id, name } : null;
     };
     const page = logs.slice(0, ACTIVITY_PAGE_SIZE);
+    const last = page.at(-1);
     return {
       items: page.map(log => ({
         id: log.id,
@@ -88,7 +90,7 @@ export class ManagedProfilesService {
         actor: named(log, 'actorUserId'),
         target: named(log, 'targetUserId'),
       })),
-      next: logs.length > page.length ? page.at(-1)!.createdAt.toISOString() : null,
+      next: last && logs.length > page.length ? `${last.createdAt.toISOString()}_${last.id}` : null,
     };
   }
 }

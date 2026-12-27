@@ -245,7 +245,7 @@ Foreign keys remove only part of a user. `purge` must also handle what has none:
 
 | Data                                              | Where                  | Action                                                              |
 | ------------------------------------------------- | ---------------------- | ------------------------------------------------------------------- |
-| Trakt tokens, outbox, snapshot, cached list pages | List service           | `purgeSubject`: revoke at Trakt, then delete                        |
+| Trakt tokens, outbox, snapshot, cached list pages | List service           | `purgeSubject`: delete, then revoke at Trakt as a best effort       |
 | Library claims                                    | media-load             | Release by `library:<id>`, before the rows go                       |
 | Watched claims                                    | media-load             | Release those owned by `user:<id>:…`, found with `listClaims`       |
 | `playback_grant`, `source_journey`                | Backend                | Delete by `userId`                                                  |
@@ -545,7 +545,7 @@ Unit tests sit next to their modules; flows across services go in `backend-e2e`,
 - Two administrators who demote each other at the same time leave exactly one.
 - A password change keeps the current session and ends the others.
 - Purging with the list service down leaves the profile pending, and the next run finishes it.
-- After a purge, no table, service database or avatar folder holds the user's id. Look for it in every table, so a table added later is covered.
+- After a purge, no table, service database or avatar folder holds the user's id, except `actorUserId` and `targetUserId` in the metadata of `audit_logs`, which are kept on purpose. Look for it in every table, so a table added later is covered. Check separately that the profile's email address is gone from `audit_logs` too.
 
 **Links (Phase 3)**
 

@@ -5,6 +5,12 @@ import type { Database } from '@database/database';
 import type { AuditEventSeverity } from '@entities/audit-log.entity';
 import { AuditEventType, AuditLog } from '@entities/audit-log.entity';
 
+/** Where a page of the administrative log ended; events can share a time, hence the id. */
+export interface AuditLogCursor {
+  at: Date;
+  id: string;
+}
+
 export class AuditLogRepository {
   private readonly repository: Repository<AuditLog>;
 
@@ -64,7 +70,7 @@ export class AuditLogRepository {
    * What administrators did to profiles, latest first: the events that carry an `action`. `before`
    * continues after the last one of the previous page.
    */
-  async findAdministrative(limit: number, before?: Date): Promise<AuditLog[]> {
+  async findAdministrative(limit: number, before?: AuditLogCursor): Promise<AuditLog[]> {
     const query = this.repository
       .createQueryBuilder('log')
       .where('log.eventType IN (:...types)', {
@@ -77,8 +83,10 @@ export class AuditLogRepository {
       })
       .andWhere(`json_extract(log.metadata, '$.action') IS NOT NULL`)
       .orderBy('log.createdAt', 'DESC')
+      .addOrderBy('log.id', 'DESC')
       .take(limit);
-    if (before) query.andWhere('log.createdAt < :before', { before });
+    if (before)
+      query.andWhere('(log.createdAt < :at OR (log.createdAt = :at AND log.id < :id))', before);
     return query.getMany();
   }
 

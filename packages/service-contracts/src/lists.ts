@@ -116,8 +116,9 @@ export const lists = contract('lists', '2.1', {
   setSuspendedSubjects: call<{ subjectIds: string[] }, void>({ since: 1, ungated: true }),
 
   /**
-   * Erases everything kept for a user, revoking their provider connection. Works before the
-   * service is configured, and is safe to repeat. Since 2.1.
+   * Erases everything kept for a user, their provider tokens included. The provider is also asked to
+   * revoke those tokens, as a best effort: this succeeds even when it refuses or is unavailable.
+   * Works before the service is configured, and is safe to repeat. Since 2.1.
    */
   purgeSubject: call<{ subjectId: string }, void>({ since: 1, ungated: true }),
 

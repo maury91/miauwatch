@@ -119,7 +119,7 @@ Administrators manage access with the routes under `/api/admin/profiles`. The ap
 | `DELETE /:id/sessions`                                | Signs it out everywhere                                                                                 |
 | `GET /:id/deletion`                                   | Counts what deleting it erases                                                                          |
 | `DELETE /:id`, `POST /:id/restore`, `POST /:id/erase` | See [deleting a profile](#deleting-a-profile)                                                           |
-| `GET /activity?before=`                               | What administrators did, latest first, 20 a page                                                        |
+| `GET /activity?before=`                               | What administrators did, latest first, 20 a page; `before` is the previous page's `next`                |
 
 Blocking, deleting or demoting the last active administrator, including oneself, is refused with 409 `last_administrator`. The check and the change share one transaction, and write transactions run one at a time, so two administrators demoting each other can't both succeed.
 
@@ -127,9 +127,9 @@ Blocking, deleting or demoting the last active administrator, including oneself,
 
 1. In one transaction, sets the status, deletes the refresh sessions and expires the playback grants.
 2. Closes the realtime sockets, clears the session cache and cuts video and audio responses in progress.
-3. Sends the blocked profiles to the list service, which stops exchanging with Trakt for them.
+3. Sends the blocked profiles to the list service, which stops exchanging with Trakt for them. While that service is unavailable this waits and is retried every minute; one older than contract 2.1 doesn't pause.
 
-Signing in with the right password then answers 403 `profile_blocked`; a wrong password gets the usual answer, so nobody else learns that the account is blocked. Refresh, QR claims, session checks and streaming keys are refused too. The profile's watchlist no longer causes downloads, but downloads already started for it continue. Its media, settings and history are kept.
+Signing in with the right password then answers 403 `profile_blocked`; a wrong password gets the usual answer, so nobody else learns that the account is blocked. The status is read again in the transaction that stores a new session, so a sign-in under way when the profile is blocked is refused as well. So is one checked against a password that was changed meanwhile. Refresh, QR claims, session checks and streaming keys are refused too. The profile's watchlist no longer causes downloads, but downloads already started for it continue. Its media, settings and history are kept.
 
 Signing out a device or changing a password does not cut a stream that device already opened: its streaming key works until it expires (`STREAM_TOKEN_EXPIRATION`). Only a block, a deletion or `DELETE /:id/sessions` does.
 
@@ -143,17 +143,17 @@ Changes are audited with `action`, `actorUserId` and `targetUserId` in the metad
 
 [ProfilePurgeService](../src/services/auth/profile-purge.service.ts) erases a profile in this order, and every step can be repeated:
 
-1. Its data in the list service (`purgeSubject`; an older service only disconnects Trakt).
+1. Its data in the list service (`purgeSubject`; an older service only disconnects Trakt). Revoking the access at Trakt is a best effort: the tokens stored here go even when Trakt refuses or is unavailable.
 2. Its claims on downloads in media-load, found through its playback grants. The files then age out like any other cache.
 3. Its avatar picture.
-4. In one transaction, its rows in the backend, the `users` row included. Its audit entries stay for the usual 90 days with the email address replaced.
+4. In one transaction, its rows in the backend, the `users` row included. Its audit entries stay for the usual 90 days with the email address replaced. A change of address moves the earlier entries to the new one, so they are all found here, and those of whoever uses the old address are left alone.
 
 The daily `security.cleanup` job, which also runs at startup, erases the profiles past `purgeAfter` and retries those that failed.
 
 Limits:
 
 - Backups in `DATA_DIR/backups` made before the deletion still contain the profile. Delete them on the Storage page if that matters.
-- An address the profile used before an email change stays in its audit entries until they expire.
+- Restoring a backup from before a block or deletion undoes it: see [going back to an older version](../../docs/setup/docker-setup.md#going-back-to-an-older-version).
 
 ## QR login
 

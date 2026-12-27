@@ -35,7 +35,9 @@ function adminRequest<T>(
     session,
     errorContext,
     onInvalidSession: () => {
-      dispatch({ type: 'auth/clearAuth' });
+      // Another profile may be watching since: it isn't the one refused
+      if (selectCurrentSessionId(getState() as RootState) === session)
+        dispatch({ type: 'auth/clearAuth' });
       relistSessions({ dispatch });
     },
   });

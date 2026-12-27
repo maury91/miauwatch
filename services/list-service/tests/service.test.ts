@@ -217,4 +217,211 @@ describe('list service', () => {
       expect(database.query(`SELECT subject_id FROM ${name}`).values()).toEqual([['kept']]);
     database.close();
   });
+
+  const deviceCode = {
+    device_code: 'device',
+    user_code: 'USER',
+    verification_url: 'https://trakt.tv/activate',
+    expires_in: 600,
+    interval: 5,
+  };
+  /** Trakt answering from `answer` by path and request body; the paths asked for are recorded. */
+  const withTrakt = async (
+    answer: (path: string, body: string) => Promise<unknown> | unknown,
+    run: (paths: string[]) => Promise<void>
+  ) => {
+    const realFetch = globalThis.fetch;
+    const paths: string[] = [];
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      paths.push(path);
+      return Response.json((await answer(path, String(init?.body ?? ''))) ?? {});
+    }) as unknown as typeof fetch;
+    try {
+      await run(paths);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  const traktAnswers = (path: string) =>
+    ({
+      '/oauth/device/code': deviceCode,
+      '/oauth/device/token': { access_token: 'a', refresh_token: 'r', expires_in: 86_400 },
+      '/users/me': { username: 'User', ids: { slug: 'user' } },
+    })[path];
+
+  it('does not connect a user erased while Trakt answered', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    await withTrakt(
+      async path => {
+        if (path === '/users/me') await client.purgeSubject({ subjectId: 'user' });
+        return traktAnswers(path);
+      },
+      async paths => {
+        const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+        expect(await client.checkTraktConnection({ subjectId: 'user', authorizationId })).toEqual({
+          state: 'expired',
+        });
+        expect(paths).toContain('/oauth/revoke');
+      }
+    );
+    const database = new Database(join(dataDir, 'list-service.sqlite'), { readonly: true });
+    for (const table of ['associations', 'authorizations'])
+      expect(database.query(`SELECT * FROM ${table}`).all()).toEqual([]);
+    database.close();
+  });
+
+  it('stores no authorization for a user erased while Trakt answered', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    await withTrakt(
+      async path => {
+        await client.purgeSubject({ subjectId: 'user' });
+        return traktAnswers(path);
+      },
+      async () => {
+        await expect(client.beginTraktConnection({ subjectId: 'user' })).rejects.toThrow();
+      }
+    );
+    const database = new Database(join(dataDir, 'list-service.sqlite'), { readonly: true });
+    expect(database.query('SELECT * FROM authorizations').all()).toEqual([]);
+    database.close();
+  });
+
+  it('starts no connection for a suspended user, and leaves one under way for later', async () => {
+    const { client, admin } = setup();
+    await makeReady(admin);
+    await withTrakt(traktAnswers, async paths => {
+      const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+      await client.setSuspendedSubjects({ subjectIds: ['user'] });
+      paths.length = 0;
+      await expect(client.beginTraktConnection({ subjectId: 'user' })).rejects.toThrow();
+      const check = () => client.checkTraktConnection({ subjectId: 'user', authorizationId });
+      expect(await check()).toEqual({ state: 'pending' });
+      expect(paths).toEqual([]);
+
+      await client.setSuspendedSubjects({ subjectIds: [] });
+      expect(await check()).toMatchObject({ state: 'connected' });
+    });
+  });
+
+  it.each(['/oauth/device/token', '/users/me'])(
+    'gives back the access Trakt granted a user suspended during %s',
+    async during => {
+      const { client, admin, dataDir } = setup();
+      await makeReady(admin);
+      await withTrakt(
+        async path => {
+          if (path === during) await client.setSuspendedSubjects({ subjectIds: ['user'] });
+          return traktAnswers(path);
+        },
+        async paths => {
+          const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+          expect(await client.checkTraktConnection({ subjectId: 'user', authorizationId })).toEqual(
+            { state: 'expired' }
+          );
+          expect(paths).toContain('/oauth/revoke');
+        }
+      );
+      const database = new Database(join(dataDir, 'list-service.sqlite'), { readonly: true });
+      for (const table of ['associations', 'authorizations'])
+        expect(database.query(`SELECT * FROM ${table}`).all()).toEqual([]);
+      database.close();
+    }
+  );
+
+  it('refreshes no token of a suspended user, but keeps one already asked for', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    const add = () =>
+      client.syncWatchlist({
+        subjectId: 'user',
+        mediaType: 'movie',
+        mediaId: 1,
+        operation: 'add',
+      });
+    const database = new Database(join(dataDir, 'list-service.sqlite'));
+    const stored = () =>
+      database.query('SELECT refresh_token, expires_at FROM associations').get() as {
+        refresh_token: string;
+        expires_at: number;
+      };
+    let suspendDuringRefresh = false;
+    const refreshedWith: string[] = [];
+    await withTrakt(
+      async (path, body) => {
+        if (path !== '/oauth/token') return traktAnswers(path);
+        refreshedWith.push(JSON.parse(body).refresh_token);
+        if (suspendDuringRefresh) await client.setSuspendedSubjects({ subjectIds: ['user'] });
+        return { access_token: 'a2', refresh_token: 'r2', expires_in: 86_400 };
+      },
+      async paths => {
+        const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+        await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+        database.run('UPDATE associations SET expires_at = 0');
+        const before = stored();
+
+        // Suspended while the refresh waits for its turn: it is never sent
+        const waiting = add();
+        await new Promise(resolve => setTimeout(resolve, 5));
+        await client.setSuspendedSubjects({ subjectIds: ['user'] });
+        expect(await waiting).toBe(false);
+        expect(paths).not.toContain('/oauth/token');
+        expect(stored()).toEqual(before);
+
+        // Once sent, the old refresh token is spent: the new one must be kept
+        await client.setSuspendedSubjects({ subjectIds: [] });
+        suspendDuringRefresh = true;
+        expect(await add()).toBe(false);
+        expect(stored().expires_at).toBeGreaterThan(Date.now());
+        expect(paths).not.toContain('/sync/watchlist');
+
+        // Let in again, the next refresh spends the one that was kept
+        await client.setSuspendedSubjects({ subjectIds: [] });
+        suspendDuringRefresh = false;
+        database.run('UPDATE associations SET expires_at = 0');
+        expect(await add()).toBe(true);
+        expect(refreshedWith).toEqual(['r', 'r2']);
+      }
+    );
+    database.close();
+  }, 15_000);
+
+  it('drops a watchlist change still waiting for Trakt when the user is suspended', async () => {
+    const { client, admin } = setup();
+    await makeReady(admin);
+    await withTrakt(traktAnswers, async paths => {
+      const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+      await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+      // The lane spaces requests out, so this one waits behind the last
+      const change = client.syncWatchlist({
+        subjectId: 'user',
+        mediaType: 'movie',
+        mediaId: 1,
+        operation: 'add',
+      });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await client.setSuspendedSubjects({ subjectIds: ['user'] });
+      expect(await change).toBe(false);
+      expect(paths).not.toContain('/sync/watchlist');
+      expect(await client.traktAssociation({ subjectId: 'user' })).toMatchObject({
+        connected: true,
+      });
+    });
+  });
+
+  it('forgets expired authorizations when it starts', async () => {
+    const { dataDir } = setup();
+    const database = new Database(join(dataDir, 'list-service.sqlite'));
+    const add = database.query(
+      "INSERT INTO authorizations VALUES (?1, 'user', 'x', 'x', 'x', 5, ?2)"
+    );
+    add.run('expired', Date.now() - 1);
+    add.run('waiting', Date.now() + 60_000);
+    await stops.splice(0)[0]!();
+    setup(dataDir);
+    expect(database.query('SELECT id FROM authorizations').values()).toEqual([['waiting']]);
+    database.close();
+  });
 });

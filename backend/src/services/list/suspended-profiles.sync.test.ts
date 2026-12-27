@@ -64,9 +64,11 @@ describe('SuspendedProfilesSync', () => {
       lists.setSuspendedSubjects.mockClear();
       lists.setSuspendedSubjects.mockRejectedValueOnce(new Error('down'));
       await sync.sync();
+      expect(lists.setSuspendedSubjects).toHaveBeenCalledTimes(1);
+      // The retry is its own: nothing else asks for one
       jest.advanceTimersByTime(60_000);
-      await sync.sync();
-      expect(lists.setSuspendedSubjects.mock.calls.length).toBeGreaterThanOrEqual(2);
+      for (let step = 0; step < 10; step++) await Promise.resolve();
+      expect(lists.setSuspendedSubjects).toHaveBeenCalledTimes(2);
 
       lists.setSuspendedSubjects.mockClear();
       lists.setSuspendedSubjects.mockRejectedValueOnce(new ContractError('unsupported', 'old'));

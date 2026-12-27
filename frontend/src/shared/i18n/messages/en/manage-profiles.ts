@@ -47,6 +47,7 @@ export const manageProfiles = {
   'manageProfiles.deleteTitle': 'Delete {name}?',
   'manageProfiles.deleteDescription':
     'They lose access now. You can restore the profile for 7 days; then this is erased for good:',
+  'manageProfiles.previewFailed': "Couldn't check what will be deleted.",
   'manageProfiles.preview.devices': {
     one: '{count} signed-in device',
     other: '{count} signed-in devices',

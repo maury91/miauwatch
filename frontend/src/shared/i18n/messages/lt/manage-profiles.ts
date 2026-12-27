@@ -52,6 +52,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.deleteTitle': 'Ištrinti „{name}“?',
   'manageProfiles.deleteDescription':
     'Prieiga prarandama iš karto. Profilį galėsite atkurti 7 dienas; po to negrįžtamai ištrinama:',
+  'manageProfiles.previewFailed': 'Nepavyko patikrinti, kas bus ištrinta.',
   'manageProfiles.preview.devices': {
     one: '{count} prijungtas įrenginys',
     few: '{count} prijungti įrenginiai',

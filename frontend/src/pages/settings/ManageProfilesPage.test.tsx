@@ -3,7 +3,7 @@ import { managedProfilesApi } from '@features/profiles/api/managed-profiles.api'
 import type { ManagedProfileListItem } from '@miauwatch/backend';
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,7 +21,7 @@ interface Call {
   body: unknown;
   session: string | null;
 }
-type Reply = { status?: number; body: unknown };
+type Reply = { status?: number; body: unknown; wait?: Promise<void> };
 
 let profiles: ManagedProfileListItem[];
 let calls: Call[];
@@ -57,7 +57,8 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
     session: new Headers(init.headers).get('X-Session-Id'),
   };
   calls.push(call);
-  const { status = 200, body } = answer(call);
+  const { status = 200, body, wait } = answer(call);
+  await wait;
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
@@ -91,7 +92,7 @@ const setupTest = async () => {
     return screen.getByRole('dialog');
   };
   const sent = (method: string) => calls.filter(call => call.method === method);
-  return { open, press, sent };
+  return { open, press, sent, store };
 };
 
 const buttonsOf = (dialog: HTMLElement) =>
@@ -157,6 +158,65 @@ describe('ManageProfilesPage', () => {
     });
   });
 
+  it.each([
+    ['Robin', 'Unblock', 'Robin can sign in again.'],
+    ['Kim', 'Restore', 'Kim is restored.'],
+  ])('keeps the dialog of %s open until %s is done', async (name, label, notice) => {
+    const { open, press } = await setupTest();
+    let finish = () => undefined as void;
+    replies[`POST /api/admin/profiles/${byName(name).id}/${label.toLowerCase()}`] = {
+      body: byName('Alex'),
+      wait: new Promise(resolve => (finish = resolve)),
+    };
+    const dialog = open(name);
+    press(label);
+    for (const button of within(dialog).getAllByRole('button')) {
+      if (!button.textContent?.includes(label)) expect(button).toBeDisabled();
+    }
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name })).toBeInTheDocument();
+    finish();
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it("doesn't sign out a profile chosen while another one's request was refused", async () => {
+    const { open, press, store } = await setupTest();
+    let finish = () => undefined as void;
+    replies[`POST /api/admin/profiles/${byName('Robin').id}/unblock`] = {
+      ...failure(401, 'invalid_session'),
+      wait: new Promise(resolve => (finish = resolve)),
+    };
+    for (const { session } of profilesFixture)
+      replies[`POST /api/auth/refresh/${session}`] = failure(401, 'invalid_session');
+    open('Robin');
+    press('Unblock');
+    const other = profilesFixture[1]!;
+    act(() => void store.dispatch(authSlice.actions.setSession(other.session)));
+    finish();
+    await waitFor(() =>
+      expect(calls.some(({ path }) => path.endsWith('/auth/sessions'))).toBe(true)
+    );
+    expect(store.getState().auth.currentSessionId).toBe(other.session);
+  });
+
+  it('lets a remote reach every activity entry', async () => {
+    // jsdom lays nothing out: without rectangles nothing could take focus
+    const rects = vi
+      .spyOn(Element.prototype, 'getClientRects')
+      .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
+    await setupTest();
+    const list = await screen.findByRole('list', { name: 'Recent activity' });
+    const rows = within(list).getAllByRole('listitem');
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    for (let step = 0; step < 40 && !rows.at(-1)!.hasAttribute('data-focused'); step++) {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown' });
+      fireEvent.keyUp(document.activeElement ?? document.body, { key: 'ArrowDown' });
+    }
+    expect(rows.at(-1)).toHaveAttribute('data-focused');
+    rects.mockRestore();
+  });
+
   it('shows what deleting erases, and starts the recovery period', async () => {
     const { open, press, sent } = await setupTest();
     const { id } = byName('Alex');
@@ -173,6 +233,23 @@ describe('ManageProfilesPage', () => {
     press('Delete');
     expect(await screen.findByText('Alex will be deleted in 7 days.')).toBeInTheDocument();
     expect(sent('DELETE').map(({ path }) => path)).toEqual([`/api/admin/profiles/${id}`]);
+  });
+
+  it('says when what deleting erases is unknown, and asks again', async () => {
+    const { open, press } = await setupTest();
+    const preview = `GET /api/admin/profiles/${byName('Alex').id}/deletion`;
+    replies[preview] = failure(500, 'internal');
+    open('Alex');
+    press('Delete');
+    const dialog = screen.getByRole('dialog');
+    expect(
+      await within(dialog).findByText("Couldn't check what will be deleted.")
+    ).toBeInTheDocument();
+
+    delete replies[preview];
+    press('Try again');
+    expect(await within(dialog).findByText('34 watchlist titles')).toBeInTheDocument();
+    expect(within(dialog).queryByText("Couldn't check what will be deleted.")).toBeNull();
   });
 
   it('erases for good only with the email address typed', async () => {

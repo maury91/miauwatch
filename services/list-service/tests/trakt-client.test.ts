@@ -37,6 +37,34 @@ describe('TraktClient', () => {
     }
   });
 
+  it('stops paging, even in the middle of a request, when its signal aborts', async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    globalThis.fetch = (async (
+      _input: Parameters<typeof fetch>[0],
+      init: Parameters<typeof fetch>[1]
+    ) => {
+      if (++requests === 1)
+        return Response.json([], {
+          headers: { 'X-Pagination-Page-Count': '5', 'X-Pagination-Item-Count': '500' },
+        });
+      setTimeout(() => controller.abort(new Error('suspended')));
+      return new Promise<Response>((_resolve, reject) =>
+        init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))
+      );
+    }) as unknown as typeof fetch;
+
+    await expect(
+      new TraktClient(
+        'client',
+        'https://trakt.example',
+        'https://auth.trakt.example',
+        'https://app.example/trakt/callback'
+      ).watchedHistory('token', undefined, controller.signal)
+    ).rejects.toThrow('suspended');
+    expect(requests).toBe(2);
+  });
+
   it('preserves upstream HTTP status errors', async () => {
     globalThis.fetch = (async () =>
       new Response('unauthorized', { status: 401 })) as unknown as typeof fetch;

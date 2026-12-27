@@ -82,8 +82,8 @@ export const createStreamRoutes = ({
         const { start } = c.req.valid('query');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        // Taken now: access ending while the media is being opened must cut it too
-        const access = playbackSessionService.accessSignal(grant.userId);
+        // Access ending while the media is being opened cuts it too
+        const { access } = grant;
         const delivered = playbackSessionService.noteStreamRequested(token);
         const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
@@ -99,17 +99,22 @@ export const createStreamRoutes = ({
             cutting ? undefined : c.req.header('range'),
             grant.expiresAt.getTime()
           );
-          if (name.endsWith('.ts')) return observeMedia(response, access, delivered);
-          if (!cutting || start === undefined) return response;
+          const media = observeMedia(
+            response,
+            access,
+            name.endsWith('.ts') ? delivered : undefined
+          );
+          if (!cutting || start === undefined) return media;
           // A shorter body: its length and range are recomputed, not the upstream ones.
           const headers = new Headers(response.headers);
           for (const name of ['content-length', 'content-range', 'content-encoding', 'etag'])
             headers.delete(name);
-          return new Response(playlistStartingAt(await response.text(), start), {
+          return new Response(playlistStartingAt(await media.text(), start), {
             status: response.status === 206 ? 200 : response.status,
             headers,
           });
         } catch (error) {
+          if (access.aborted) throw new HttpError(401, 'Invalid or expired streaming key');
           if (error instanceof ContractError && error.code === 'remux_not_found')
             throw new HttpError(404, 'This file has no TV version');
           throw error;
@@ -133,8 +138,8 @@ export const createStreamRoutes = ({
         const { token } = c.req.valid('param');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
-        // Taken now: access ending while the media is being opened must cut it too
-        const access = playbackSessionService.accessSignal(grant.userId);
+        // Access ending while the media is being opened cuts it too
+        const { access } = grant;
         const delivered = playbackSessionService.noteStreamRequested(token);
         const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
@@ -148,7 +153,7 @@ export const createStreamRoutes = ({
               token,
               c.req.valid('query').start,
               grant.expiresAt,
-              c.req.raw.signal,
+              AbortSignal.any([c.req.raw.signal, access]),
               c.req.valid('query').audioTrack,
               c.req.valid('query').audioCopy === 'true',
               c.req.valid('query').transcodeVideo === 'true',
@@ -158,6 +163,7 @@ export const createStreamRoutes = ({
             delivered
           );
         } catch (error) {
+          if (access.aborted) throw new HttpError(401, 'Invalid or expired streaming key');
           if (error instanceof AudioPlaybackError) throw new HttpError(error.status, error.message);
           throw new HttpError(503, 'Audio conversion could not start. Retry playback.', {
             cause: error,
@@ -225,7 +231,7 @@ export const createStreamRoutes = ({
           }
           const playbackGrant = await playbackSessionService.verify(token);
           if (!playbackGrant) throw new HttpError(401, 'Invalid or expired streaming key');
-          const access = playbackSessionService.accessSignal(playbackGrant.userId);
+          const { access } = playbackGrant;
           const delivered = playbackSessionService.noteStreamRequested(token);
           const resolved = await streamService.resolvePlaybackTarget(playbackGrant);
           if (!resolved) {

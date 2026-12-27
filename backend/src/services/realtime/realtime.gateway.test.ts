@@ -5,6 +5,7 @@ import type { PlaybackDeliveryUpdate } from '@services/playback/playback-session
 import type { SourceLimits } from '@services/playback/source-filters';
 
 import { RealtimeGateway, type RealtimeSocketData } from './realtime.gateway';
+import type { SearchClient } from './realtime.search';
 
 /** A Bun `ServerWebSocket` stand-in opened on the gateway; `emit` delivers a message or a close. */
 const openSocket = (gateway: RealtimeGateway, cookie = '') => {
@@ -25,7 +26,9 @@ const openSocket = (gateway: RealtimeGateway, cookie = '') => {
 /** An AuthService stand-in: every token is valid for the session it is sent for. */
 const authStub = () => {
   const listeners = new Set<(revocation: { userId: string; session: string }) => void>();
+  const changeListeners = new Set<(userId: string) => void>();
   const sessions = new Map<string, boolean>();
+  let role = 'user';
   return {
     authenticateAccessToken: jest.fn(async (_token: string, sessionId: string) => ({
       userId: 'user',
@@ -36,8 +39,17 @@ const authStub = () => {
     resolveSession: jest.fn(async (userId: string, sessionId: string) =>
       sessions.get(sessionId) === false
         ? null
-        : { userId, sessionId, email: 'user@example.com', role: 'user' }
+        : { userId, sessionId, email: 'user@example.com', role }
     ),
+    onSessionsChanged: jest.fn((listener: (userId: string) => void) => {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    }),
+    /** Gives the user another role and tells the gateway, as an administrator's change does. */
+    changeRole(userId: string, next: string) {
+      role = next;
+      for (const listener of changeListeners) listener(userId);
+    },
     onSessionRevoked: jest.fn(
       (listener: (revocation: { userId: string; session: string }) => void) => {
         listeners.add(listener);
@@ -480,8 +492,9 @@ describe('RealtimeGateway TV app authentication', () => {
 });
 
 describe('RealtimeGateway session revocation', () => {
-  it('closes only the sockets of a revoked session', async () => {
+  const setupSessions = () => {
     const auth = authStub();
+    const clients: SearchClient[] = [];
     const gateway = new RealtimeGateway({
       authService: auth as never,
       config: { get: jest.fn().mockReturnValue('__at') } as never,
@@ -492,7 +505,10 @@ describe('RealtimeGateway session revocation', () => {
         onArtworkStreamReady: jest.fn(() => jest.fn()),
       } as never,
       playback: null,
-      search: { handles: () => false } as never,
+      search: {
+        handles: (type: string) => type === 'search',
+        handle: (client: SearchClient) => clients.push(client),
+      } as never,
       availability: { onChange: () => () => undefined } as never,
     });
     const connect = async (session: string) => {
@@ -501,6 +517,11 @@ describe('RealtimeGateway session revocation', () => {
       await new Promise(resolve => setImmediate(resolve));
       return socket;
     };
+    return { auth, clients, gateway, connect };
+  };
+
+  it('closes only the sockets of a revoked session', async () => {
+    const { auth, gateway, connect } = setupSessions();
     try {
       const loggedOut = await connect('session');
       const otherDevice = await connect('other-session');
@@ -508,6 +529,22 @@ describe('RealtimeGateway session revocation', () => {
       await new Promise(resolve => setImmediate(resolve));
       expect(loggedOut.close).toHaveBeenCalledWith(1008, 'Session ended');
       expect(otherDevice.close).not.toHaveBeenCalled();
+    } finally {
+      gateway.close();
+    }
+  });
+
+  it('applies a role change to open sockets at once', async () => {
+    const { auth, clients, gateway, connect } = setupSessions();
+    try {
+      auth.changeRole('user', 'admin');
+      const socket = await connect('session');
+      socket.emit('message', JSON.stringify({ type: 'search' }));
+      expect(clients[0].isAdmin).toBe(true);
+      auth.changeRole('user', 'user');
+      await new Promise(resolve => setImmediate(resolve));
+      expect(clients[0].isAdmin).toBe(false);
+      expect(socket.close).not.toHaveBeenCalled();
     } finally {
       gateway.close();
     }

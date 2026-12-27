@@ -15,6 +15,7 @@ import { UserRole } from '@entities/user.entity';
 import {
   AdminAlreadyExistsError,
   InvalidTokenError,
+  LoginError,
   ProfileInactiveError,
   ProfilePendingDeletionError,
   UserAlreadyExistsError,
@@ -63,12 +64,16 @@ export interface SessionRevocation {
   session: string;
 }
 
-/** A session lookup, cached for `SESSION_CHECK_TTL_MS`; `revoked` is set if its session goes meanwhile. */
+/** A session lookup, cached for `SESSION_CHECK_TTL_MS`; `revoked` is set if its session goes meanwhile, `stale` if the user changes. */
 interface SessionCheck {
   until: number;
   session: Promise<ActiveSession | null>;
   revoked?: boolean;
+  stale?: boolean;
 }
+
+/** Passwords, tokens and users with their hashes are passed around here: no trace records them. */
+const NO_ARGS = { recordArgs: false };
 
 /** bcrypt only reads this many bytes of a password. */
 const BCRYPT_MAX_PASSWORD_BYTES = 72;
@@ -133,6 +138,7 @@ export class AuthService {
    */
   private readonly pendingSessionChecks = new Map<string, Set<SessionCheck>>();
   private readonly revocationListeners = new Set<(revocation: SessionRevocation) => void>();
+  private readonly changeListeners = new Set<(userId: string) => void>();
 
   // Configuration
   private allowCreateAdminOnFirstRun: boolean;
@@ -193,7 +199,7 @@ export class AuthService {
    * Configures initial admin user if none exists.
    * Skipped when ALLOW_CREATE_ADMIN_ON_FIRST_RUN is enabled — admin is created via POST /auth/setup.
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async configureUsers(): Promise<void> {
     if (this.allowCreateAdminOnFirstRun) {
       return;
@@ -228,7 +234,7 @@ export class AuthService {
    * Throws when an admin already exists (caller should return 404).
    * The check and insert are atomic (single transaction) to prevent race conditions.
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async setupAdmin(email: string, password: string, context: Context): Promise<User | null> {
     if (!this.allowCreateAdminOnFirstRun) {
       return null;
@@ -260,7 +266,7 @@ export class AuthService {
     return admins.length === 0;
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async createUser(
     email: string,
     password: string,
@@ -305,7 +311,7 @@ export class AuthService {
     return newUser;
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async validateUser(email: string, password: string): Promise<User | null> {
     const user = await this.userRepository.findByEmail(email);
     if (!user) {
@@ -317,13 +323,13 @@ export class AuthService {
     return isValid ? user : null;
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   private async generateSession(): Promise<string> {
     // Always generate cryptographically secure random session ID
     return randomBytes(16).toString('base64url'); // Length is 22 characters (16 bytes * 4/3)
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async generateTokens(user: User, context: Context): Promise<AuthResult> {
     if (user.status !== 'active') throw new ProfileInactiveError(user.status);
     const ipAddress =
@@ -365,6 +371,10 @@ export class AuthService {
   forgetSessionChecks(userId: string): void {
     for (const key of this.sessionChecks.keys())
       if (key.startsWith(`${userId}:`)) this.sessionChecks.delete(key);
+    // Lookups in flight may have read the user before the change: they look again
+    for (const [key, checks] of this.pendingSessionChecks)
+      if (key.startsWith(`${userId}:`)) for (const check of checks) check.stale = true;
+    for (const listener of this.changeListeners) listener(userId);
   }
 
   /** The devices the user is signed in on, last used first. */
@@ -398,7 +408,7 @@ export class AuthService {
    * Replace the user's password and sign them out everywhere but the session asking. False when
    * `currentPassword` is wrong.
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async changePassword(
     userId: string,
     currentSession: string,
@@ -422,6 +432,12 @@ export class AuthService {
     return () => this.revocationListeners.delete(listener);
   }
 
+  /** Called when a user's role or status changed, for whoever holds on to a resolved session. */
+  onSessionsChanged(listener: (userId: string) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
   private sessionRevoked(revocation: SessionRevocation): void {
     const key = `${revocation.userId}:${revocation.session}`;
     const cached = this.sessionChecks.get(key);
@@ -442,7 +458,7 @@ export class AuthService {
     const key = `${userId}:${sessionId}`;
     const now = Date.now();
     const cached = this.sessionChecks.get(key);
-    if (cached && cached.until > now) return this.unlessRevoked(cached);
+    if (cached && cached.until > now) return this.settled(cached, userId, sessionId);
     if (this.sessionChecks.size > 10_000) {
       for (const [entry, check] of this.sessionChecks)
         if (check.until <= now) this.sessionChecks.delete(entry);
@@ -464,7 +480,7 @@ export class AuthService {
     const pending = this.pendingSessionChecks.get(key) ?? new Set<SessionCheck>();
     pending.add(check);
     this.pendingSessionChecks.set(key, pending);
-    return this.unlessRevoked(check)
+    return this.settled(check, userId, sessionId)
       .catch(error => {
         if (this.sessionChecks.get(key) === check) this.sessionChecks.delete(key);
         throw error;
@@ -476,10 +492,15 @@ export class AuthService {
       });
   }
 
-  /** A lookup's result, or null when its session was revoked while it was in flight. */
-  private async unlessRevoked(check: SessionCheck): Promise<ActiveSession | null> {
+  /** A lookup's result as of now: null when its session was revoked while it was in flight. */
+  private async settled(
+    check: SessionCheck,
+    userId: string,
+    sessionId: string
+  ): Promise<ActiveSession | null> {
     const session = await check.session;
-    return check.revoked ? null : session;
+    if (check.revoked) return null;
+    return check.stale ? this.resolveSession(userId, sessionId) : session;
   }
 
   /** An access token that is valid, names the session it is sent for, and whose session still exists. */
@@ -491,7 +512,7 @@ export class AuthService {
     return session;
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   private async generateAccessToken(user: User, session: string): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
     // Calculate expiration time in seconds (accessTokenTTL is in milliseconds)
@@ -511,7 +532,7 @@ export class AuthService {
       .sign(this.secretKey);
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   private async generateOpaqueRefreshToken(
     user: User,
     session: string,
@@ -524,31 +545,31 @@ export class AuthService {
     const expiresAt = new Date();
     expiresAt.setTime(expiresAt.getTime() + this.refreshTokenTTL);
 
-    // Check if user has reached max token limit
-    const userTokenCount = await this.refreshTokenRepository.countByUser(user.id);
-    if (userTokenCount >= this.maxDeviceSlotsPerUser) {
-      // Remove oldest token to make room
-      const evicted = await this.refreshTokenRepository.deleteOldestByUser(user.id);
-      if (evicted) this.sessionRevoked({ userId: user.id, session: evicted });
-    }
-
     // Create new refresh token (starts new chain)
-    await this.refreshTokenRepository.create({
-      token: opaqueToken,
-      userId: user.id,
-      session,
-      userAgent,
-      lastIpAddress: ipAddress,
-      lastAccessedAt: new Date(),
-      accessCount: 1,
-      expiresAt,
-      issueIpAddress: ipAddress,
-    });
+    const { status, evicted } = await this.refreshTokenRepository.startSession(
+      {
+        token: opaqueToken,
+        userId: user.id,
+        session,
+        userAgent,
+        lastIpAddress: ipAddress,
+        lastAccessedAt: new Date(),
+        accessCount: 1,
+        expiresAt,
+        issueIpAddress: ipAddress,
+      },
+      user.passwordHash,
+      this.maxDeviceSlotsPerUser
+    );
+    if (status === 'password_changed') throw new LoginError(user.email);
+    // Blocked or deleted since its password was checked; a missing profile was erased
+    if (status !== 'active') throw new ProfileInactiveError(status ?? 'pending_deletion');
+    if (evicted) this.sessionRevoked({ userId: user.id, session: evicted });
 
     return opaqueToken;
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async verifyAccessToken(token: string) {
     try {
       const { payload } = await jwtVerify<JWTPayload & { userId: string }>(token, this.secretKey, {
@@ -581,7 +602,7 @@ export class AuthService {
    * clients only, see REFRESH_REUSE_GRACE_MS), also the token the last rotation replaced, within
    * the grace: the client lost that rotation's response.
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async verifyOpaqueRefreshToken(
     opaqueToken: string,
     session: string,
@@ -673,7 +694,7 @@ export class AuthService {
     });
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async refreshTokens(
     opaqueToken: string,
     session: string,
@@ -745,7 +766,7 @@ export class AuthService {
     }
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async getUserFromRefreshToken(opaqueToken: string, session: string): Promise<User | null> {
     try {
       const refreshToken = await this.verifyOpaqueRefreshToken(opaqueToken, session);
@@ -755,7 +776,7 @@ export class AuthService {
     }
   }
 
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async logout(opaqueToken: string, session: string): Promise<User | null> {
     // Verify the refresh token before deleting it. The one the last rotation replaced counts too: a
     // TV that lost that rotation's response still holds it, and ending a session grants nothing
@@ -774,7 +795,7 @@ export class AuthService {
   /**
    * Get user by ID
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async getUserById(userId: string): Promise<User | null> {
     return this.userRepository.findById(userId);
   }
@@ -783,7 +804,7 @@ export class AuthService {
    * Get session info from access token
    * Verifies the access token and returns session and user information
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async getSessionInfo(
     sessionId: string,
     accessToken: string
@@ -812,7 +833,7 @@ export class AuthService {
    * Discover and validate sessions from refresh token cookies in the request
    * Returns valid sessions found in the request cookies
    */
-  @traced('AuthService')
+  @traced('AuthService', NO_ARGS)
   async getSessionsFromCookies(context: Context): Promise<UserSession[]> {
     const cookieHeader = context.req.raw.headers.get('cookie');
     // Token-transport clients (the TV app) send their refresh tokens instead of cookies

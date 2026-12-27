@@ -204,14 +204,12 @@ describe('AuthService', () => {
       const mockUser = {
         id: 'user-123',
         email: 'test@example.com',
+        passwordHash: 'hashed',
         status: 'active' as const,
         role: UserRole.USER,
       } as User;
 
       const userAgent = 'Mozilla/5.0...';
-
-      mockRefreshTokenRepository.countByUser.mockResolvedValue(0);
-      mockRefreshTokenRepository.create.mockResolvedValue({} as RefreshToken);
 
       // Mock user-agent header before calling generateTokens
       (mockContext.req.header as jest.Mock).mockImplementation((name: string) => {
@@ -232,7 +230,7 @@ describe('AuthService', () => {
         role: mockUser.role,
       });
 
-      expect(mockRefreshTokenRepository.create).toHaveBeenCalledWith(
+      expect(mockRefreshTokenRepository.startSession).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: mockUser.id,
           session: result.session,
@@ -241,7 +239,9 @@ describe('AuthService', () => {
           issueIpAddress: '192.168.1.1',
           lastAccessedAt: expect.any(Date),
           accessCount: 1,
-        })
+        }),
+        mockUser.passwordHash,
+        5
       );
     });
   });
@@ -871,6 +871,22 @@ describe('AuthService', () => {
       settle(liveSession());
 
       await expect(pending).rejects.toThrow(InvalidTokenError);
+    });
+
+    it('looks again when the user changes while a lookup is in flight', async () => {
+      let settle!: (token: ReturnType<typeof liveSession>) => void;
+      mockRefreshTokenRepository.findByUserAndSession.mockReturnValueOnce(
+        new Promise(resolve => (settle = resolve))
+      );
+      const pending = authService.resolveSession('user-123', 'session-1');
+
+      const changed = liveSession();
+      changed.user.role = UserRole.USER;
+      mockRefreshTokenRepository.findByUserAndSession.mockResolvedValue(changed);
+      authService.forgetSessionChecks('user-123');
+      settle(liveSession());
+
+      expect((await pending)?.role).toBe(UserRole.USER);
     });
 
     it('refuses an in-flight lookup whose cache entry was replaced before the revocation', async () => {

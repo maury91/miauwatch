@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { Not } from 'typeorm';
 
 import type { Database } from '@database/database';
-import { AuditEventSeverity, AuditEventType } from '@entities/audit-log.entity';
+import { AuditEventSeverity, AuditEventType, AuditLog } from '@entities/audit-log.entity';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
 import { RefreshToken } from '@entities/refresh-token.entity';
 import { User, UserRole, type UserStatus } from '@entities/user.entity';
@@ -29,7 +29,7 @@ export interface AccountLifecycleServiceOptions {
   db: Pick<Database, 'transaction'>;
   authService: Pick<AuthService, 'forgetSessionChecks' | 'sessionsRevoked'>;
   playback: Pick<PlaybackSessionService, 'endUser'>;
-  auditLogService: Pick<AuditLogService, 'logSecurityEvent'>;
+  auditLogService: Pick<AuditLogService, 'flush' | 'logSecurityEvent'>;
   /** Called after a profile's access ended or came back, to pause or resume what runs for it. */
   onStatusChanged: () => void;
 }
@@ -175,6 +175,8 @@ export class AccountLifecycleService {
     { displayName, email, role }: ProfileChanges,
     actor: LifecycleActor
   ): Promise<User | null> {
+    // Written now, so queued events with the old address follow the change below too
+    if (email !== undefined) await this.options.auditLogService.flush();
     const result = await this.options.db.transaction(async em => {
       const user = await em.findOneBy(User, { id: userId });
       if (!user) return null;
@@ -185,6 +187,9 @@ export class AccountLifecycleService {
       if (email !== undefined && email !== user.email) {
         if (await em.existsBy(User, { email })) throw new EmailTakenError();
         changes.email = email;
+        // The log knows profiles by address: its entries follow the profile, so erasing it finds
+        // them all, and whoever takes the old address next has none of them
+        await em.update(AuditLog, { userEmail: user.email }, { userEmail: email });
       }
       if (role !== undefined && role !== user.role) {
         if (user.role === UserRole.ADMIN) await this.keepAnAdministrator(em, user);
@@ -266,7 +271,8 @@ export class AccountLifecycleService {
       eventType,
       severity: AuditEventSeverity.WARNING,
       description,
-      userEmail: actor.email,
+      // Their own new address, after changing it
+      userEmail: actor.id === user.id ? user.email : actor.email,
       metadata: { ...metadata, action, actorUserId: actor.id, targetUserId: user.id },
     });
   }

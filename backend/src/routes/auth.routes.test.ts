@@ -2,7 +2,8 @@ const mockUser = { id: 'user-1', email: 'user@example.com', role: 'user' as User
 jest.mock('@middleware/auth.middleware', () => ({
   // Every request counts as an admin's: these tests are about the routes' own checks
   authGuard: () => async (context: Context, next: () => Promise<void>) => {
-    context.set('sessionInfo', { sessionId: 'session-1', user: mockUser });
+    if (!context.get('sessionInfo'))
+      context.set('sessionInfo', { sessionId: 'session-1', user: mockUser });
     await next();
   },
 }));
@@ -212,7 +213,7 @@ describe('auth routes account creation', () => {
       'long-enough',
       UserRole.USER,
       { displayName: 'Alex', avatar: created.avatar },
-      expect.objectContaining({ id: expect.any(String) })
+      expect.objectContaining({ id: 'admin-1' })
     );
     expect(await response.json()).toEqual({
       id: 'user-2',

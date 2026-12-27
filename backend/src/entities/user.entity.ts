@@ -57,6 +57,10 @@ export class User {
   @Column({ type: 'varchar', length: 24, nullable: true })
   statusBeforeDeletion: Exclude<UserStatus, 'pending_deletion'> | null;
 
+  /** The last sign-in or session refresh; unlike the sessions, it outlives signing out. */
+  @Column({ type: 'datetime', nullable: true })
+  lastActiveAt: Date | null;
+
   @Column({ default: false })
   isEmailVerified: boolean;
 

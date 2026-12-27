@@ -9,6 +9,7 @@ import { UserRole } from '@entities/user.entity';
 import {
   InvalidTokenError,
   LastAdministratorError,
+  LoginError,
   ProfileInactiveError,
 } from '@errors/auth.errors';
 
@@ -47,7 +48,10 @@ describe('AccountLifecycleService', () => {
   afterEach(() => helper.cleanup());
 
   const setupTest = async () => {
-    const auditLogService = { logSecurityEvent: jest.fn().mockResolvedValue(undefined) };
+    const auditLogService = {
+      flush: jest.fn().mockResolvedValue(undefined),
+      logSecurityEvent: jest.fn().mockResolvedValue(undefined),
+    };
     const authService = new AuthService(database, auditLogService as never, config as never);
     const playback = { endUser: jest.fn() };
     const onStatusChanged = jest.fn();
@@ -123,6 +127,21 @@ describe('AccountLifecycleService', () => {
     expect((await authService.generateTokens(again!, context)).user.id).toBe(user.id);
   });
 
+  it('starts no session when the profile is blocked after its password was checked', async () => {
+    const { service, authService, user, actor } = await setupTest();
+    const checked = await authService.validateUser('user@example.com', 'password');
+    await service.block(user.id, actor);
+    await expect(authService.generateTokens(checked!, context)).rejects.toThrow(
+      ProfileInactiveError
+    );
+    expect(await database.getRefreshTokenRepository().findActiveByUser(user.id)).toEqual([]);
+
+    await service.requestDeletion(user.id, actor);
+    await expect(authService.generateTokens(checked!, context)).rejects.toMatchObject({
+      code: 'profile_pending_deletion',
+    });
+  });
+
   it('keeps an active administrator', async () => {
     const { service, admin, user, actor } = await setupTest();
     await expect(service.block(admin.id, actor)).rejects.toThrow(LastAdministratorError);
@@ -154,7 +173,10 @@ describe('AccountLifecycleService', () => {
     const { service, authService, user, actor } = await setupTest();
     const { session } = await authService.generateTokens(user, context);
     expect((await authService.resolveSession(user.id, session))?.role).toBe(UserRole.USER);
+    const changed = jest.fn();
+    authService.onSessionsChanged(changed);
     await service.update(user.id, { role: UserRole.ADMIN }, actor);
+    expect(changed).toHaveBeenCalledWith(user.id);
     expect((await authService.resolveSession(user.id, session))?.role).toBe(UserRole.ADMIN);
   });
 
@@ -244,6 +266,14 @@ describe('AccountLifecycleService', () => {
     ).toMatchObject({ displayName: 'Sam', email: 'sam@example.com' });
   });
 
+  it('audits an administrator changing their own email under the new one', async () => {
+    const { service, auditLogService, admin, actor } = await setupTest();
+    await service.update(admin.id, { email: 'new@example.com' }, actor);
+    expect(auditLogService.logSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ userEmail: 'new@example.com' })
+    );
+  });
+
   it('signs a profile out everywhere without blocking it', async () => {
     const { service, authService, user, actor } = await setupTest();
     const { session } = await authService.generateTokens(user, context);
@@ -269,6 +299,16 @@ describe('AccountLifecycleService', () => {
     expect(await authService.resolveSession(user.id, there.session)).toBeNull();
     expect(await authService.validateUser('user@example.com', 'password')).toBeNull();
     expect(await authService.validateUser('user@example.com', 'new-password')).not.toBeNull();
+  });
+
+  it('refuses a sign-in checked against a password changed since', async () => {
+    const { authService, user } = await setupTest();
+    const here = await authService.generateTokens(user, context);
+    const checked = await authService.validateUser('user@example.com', 'password');
+    await authService.changePassword(user.id, here.session, 'password', 'new-password');
+
+    await expect(authService.generateTokens(checked!, context)).rejects.toThrow(LoginError);
+    expect(await database.getRefreshTokenRepository().findActiveByUser(user.id)).toHaveLength(1);
   });
 
   it("lists a profile's devices and signs out only its own", async () => {

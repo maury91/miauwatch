@@ -20,7 +20,7 @@ With tracing disabled, the SDK is not started and there is no overhead.
 
 ## Adding spans and events in code
 
-- **Service methods**: Use the `@traced('ServiceName')` decorator from `@utils/tracing.util` so each method gets a span.
+- **Service methods**: Use the `@traced('ServiceName')` decorator from `@utils/tracing.util` so each method gets a span. The span records the arguments; fields named like a secret (`password`, `token`, …) are masked, but a plain string isn't recognised. A method that is given a password, token or other secret must use `@traced('ServiceName', { recordArgs: false })`, as all of `AuthService` does.
 - **Ad-hoc spans**: Use `withSpan('spanName', async () => { ... }, { 'attr.key': value })` for a child span with attributes.
 - **Events on the current span**: Call `TracingUtil.addEvent('eventName', { key: value })` from `@utils/tracing.util` (e.g. “page_fetched” with page number). Only primitive attribute values are supported.
 

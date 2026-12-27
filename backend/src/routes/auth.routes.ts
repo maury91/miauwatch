@@ -7,6 +7,7 @@ import { AuditEventType } from '@entities/audit-log.entity';
 import { UserRole } from '@entities/user.entity';
 import {
   InvalidTokenError,
+  LoginError,
   ProfileInactiveError,
   UserAlreadyExistsError,
 } from '@errors/auth.errors';
@@ -132,7 +133,7 @@ export const createAuthRoutes = ({
 
         // Generate tokens
         const authResult = await authService.generateTokens(user, c).catch(async error => {
-          if (error instanceof ProfileInactiveError)
+          if (error instanceof ProfileInactiveError || error instanceof LoginError)
             await auditLogService.logLoginAttempt({ success: false, userEmail: email, context: c });
           throw error;
         });

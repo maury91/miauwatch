@@ -50,6 +50,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.deleteTitle': 'Eliminare {name}?',
   'manageProfiles.deleteDescription':
     'Perde subito l’accesso. Puoi ripristinare il profilo per 7 giorni; poi questi dati vengono cancellati per sempre:',
+  'manageProfiles.previewFailed': 'Impossibile verificare cosa verrà eliminato.',
   'manageProfiles.preview.devices': {
     one: '{count} dispositivo connesso',
     other: '{count} dispositivi connessi',

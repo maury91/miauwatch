@@ -53,15 +53,22 @@ the exact local position.
 The backend sends the List Service the full list of blocked profiles, including those waiting to be deleted
 (`setSuspendedSubjects`) after each block or unblock and whenever the service becomes
 ready, retrying after a minute on failure. The service stores the list, so a restart
-does not resume their sync. The worker skips those profiles, and an import that finishes
-after the block is discarded. Their connection and pending exports are kept and
-sent after an unblock. A watchlist change not yet sent when the profile is blocked is dropped.
+does not resume their sync. The worker skips those profiles. Their Trakt requests under way
+or queued are cancelled, so an import stops at the page it was on and nothing of it is kept. A token
+refresh already sent is the exception: it finishes and its credentials are kept, because Trakt's refresh
+tokens work once. Their connection is kept, and pending exports are sent after an unblock. A watchlist
+change not yet sent when the profile is blocked is dropped.
+
+A blocked profile can't start connecting a Trakt account. If it is blocked while Trakt answers, the
+connection isn't stored and the access Trakt gave is revoked.
 
 A List Service older than contract 2.1 does not know the call: it keeps importing and
 sending what was already queued until it is updated.
 
 Erasing a deleted profile calls `purgeSubject`, which removes everything the service holds
-for it. On an older service the backend only disconnects its Trakt account.
+for it and then asks Trakt to revoke its tokens; they are gone here even if Trakt refuses or is
+unavailable. A Trakt sign-in the profile was finishing meanwhile doesn't connect. On an older service the backend only disconnects its Trakt account;
+a sign-in it never finished is cleared when the updated service starts.
 
 ## Implementation references
 

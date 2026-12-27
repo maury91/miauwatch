@@ -29,9 +29,9 @@ export class UserRepository {
     return user?.languagePreferences?.audio;
   }
 
-  /** Only the watch-once flag, for the session-creation path (no relations loaded). */
-  async findWatchOnceById(id: string): Promise<Pick<User, 'watchOnce'> | null> {
-    return this.repository.findOne({ select: { watchOnce: true }, where: { id } });
+  /** Whether the profile may play, and only once, for the session-creation path (no relations loaded). */
+  async findPlaybackAccess(id: string): Promise<Pick<User, 'status' | 'watchOnce'> | null> {
+    return this.repository.findOne({ select: { status: true, watchOnce: true }, where: { id } });
   }
 
   async findByEmail(email: string): Promise<User | null> {
@@ -79,13 +79,13 @@ export class UserRepository {
   }
 
   /**
-   * When each profile last used the server, as epoch ms: its sessions' last access, or its latest
-   * progress, since signing out deletes the session. Profiles that never did are left out.
+   * When each profile last used the server, as epoch ms: its last sign-in or session
+   * refresh, or its latest progress. Profiles that never did are left out.
    */
   async findLastActive(): Promise<Map<string, number>> {
     const rows: Array<{ userId: string; at: string }> = await this.repository.query(
       `SELECT userId, MAX(at) AS at FROM (
-         SELECT userId, MAX(lastAccessedAt) AS at FROM refresh_tokens GROUP BY userId
+         SELECT id AS userId, lastActiveAt AS at FROM users
          UNION ALL SELECT userId, MAX(updatedAt) AS at FROM progress GROUP BY userId
        ) WHERE at IS NOT NULL GROUP BY userId`
     );

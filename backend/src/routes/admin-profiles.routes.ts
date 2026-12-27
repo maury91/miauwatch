@@ -20,6 +20,15 @@ import { displayNameSchema } from './profile.schema';
 
 const profileParam = z.object({ id: z.uuid() });
 
+/** `next` of the previous activity page: the time and id of its last event. */
+const activityCursor = z
+  .string()
+  .transform(value => {
+    const [at, id] = value.split('_');
+    return { at: new Date(at), id };
+  })
+  .pipe(z.object({ at: z.date(), id: z.uuid() }));
+
 function found<T>(profile: T | null): T {
   if (!profile) throw new HttpError(404, 'Profile not found');
   return profile;
@@ -46,15 +55,13 @@ export const createAdminProfileRoutes = ({
       // A change reloads every page shown
       rateLimitGuard(20),
       authGuard(UserRole.ADMIN),
-      zValidator('query', z.object({ before: z.iso.datetime().optional() })),
-      async c => {
-        const { before } = c.req.valid('query');
-        return c.json(
+      zValidator('query', z.object({ before: activityCursor.optional() })),
+      async c =>
+        c.json(
           (await managedProfilesService.activity(
-            before ? new Date(before) : undefined
+            c.req.valid('query').before
           )) satisfies ProfileActivityPage
-        );
-      }
+        )
     )
     .patch(
       '/:id',
