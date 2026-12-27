@@ -159,7 +159,9 @@ export class AuditLogService {
     if (this.waitingForRetry && !this.closed) return this.running ?? Promise.resolve(false);
     if (this.running) {
       this.flushAgain = true;
-      return this.running;
+      // An event queued just as that write ended is left to the pass that follows it, which may
+      // have failed already
+      return this.running.then(drained => drained && (this.running ?? !this.waitingForRetry));
     }
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);

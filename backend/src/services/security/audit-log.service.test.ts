@@ -154,6 +154,36 @@ describe('AuditLogService', () => {
     expect(repository.insertMany).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [
+      'at once',
+      () => {
+        throw new Error('locked');
+      },
+    ],
+    ['later', () => Promise.reject(new Error('locked'))],
+  ])(
+    'answers for an event queued just as the write it joins ends, its own failing %s',
+    async (_when, fail) => {
+      jest.useFakeTimers();
+      // One of these moments falls between the last write and the end of the flush
+      for (let ticks = 0; ticks < 10; ticks++) {
+        const { service, repository } = setup();
+        repository.insertMany.mockResolvedValueOnce(undefined).mockImplementationOnce(fail);
+        await service.logSecurityEvent(event);
+        void service.flush();
+        for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+        void service.logSecurityEvent(event);
+        expect(await service.flush()).toBe(false);
+        await jest.advanceTimersByTimeAsync(4_999);
+        expect(repository.insertMany).toHaveBeenCalledTimes(2);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(repository.insertMany).toHaveBeenCalledTimes(3);
+        await service.close();
+      }
+    }
+  );
+
   it('does not return from close() while a replacement write is still running', async () => {
     jest.useFakeTimers();
     const { service, repository } = setup();
