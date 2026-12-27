@@ -84,7 +84,9 @@ export function HomeBrowse({
   // Read once: where focus starts
   const settingsAreas = useMemo<SettingsArea[]>(
     () => [
-      ...(isAdmin ? (['configuration', 'storage', 'sources', 'diagnostics'] as const) : []),
+      ...(isAdmin
+        ? (['configuration', 'manageProfiles', 'storage', 'sources', 'diagnostics'] as const)
+        : []),
       ...(builtForTizen ? (['server'] as const) : []),
     ],
     [isAdmin]

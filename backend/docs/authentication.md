@@ -80,19 +80,23 @@ Implementation: [transport readers](../src/utils/auth-transport.util.ts), [TV au
 
 All routes below are mounted under `/api/auth`. `UserDto` contains `id`, `email`, nullable `displayName`, `role`, `avatar` (the profile's Plushie look; generated with the editor's Surprise me generator when an account is created without one, and for older accounts by a data migration, so it is only `null` for a record the migration has not reached yet) and nullable `avatarVersion` (changes when a new avatar picture is saved; `null` when there is none, or after a look change until its new picture is saved).
 
-| Method and path          | Authentication/input                                                                                              | Successful behavior                                                                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /setup`             | No existing session required                                                                                      | Returns `{ available }` for first-admin setup                                                                                                            |
-| `POST /setup`            | `{ email, password }`; password minimum eight characters                                                          | Creates the initial admin only while setup is available, then returns login data                                                                         |
-| `POST /login`            | `{ email, password }`; 429 with `Retry-After` after 10 failures in 15 minutes                                     | Returns `{ session, user }` and delivers tokens using the selected transport                                                                             |
-| `POST /refresh/:session` | Session refresh cookie or `X-Refresh-Token`                                                                       | Rotates refresh token, issues a new access token, returns `{ user }` plus TV tokens when requested                                                       |
-| `POST /logout/:session`  | Session refresh cookie or `X-Refresh-Token`                                                                       | Revokes that refresh session, clears both browser cookies, returns `{ message }`                                                                         |
-| `GET /sessions`          | Refresh cookies or `X-Refresh-Tokens`                                                                             | Returns valid presented sessions as `{ session, user }[]`                                                                                                |
-| `GET /session`           | Valid access token and `X-Session-Id`                                                                             | Returns `{ id: sessionId, user }`                                                                                                                        |
-| `POST /users`            | Admin access token/session; `{ email, password, role, displayName?, avatar? }`, password minimum eight characters | Creates a `user` or `admin` account and returns its user data; 409 when the email is taken                                                               |
-| `PATCH /session/profile` | Valid access token and `X-Session-Id`; `{ displayName?, avatar? }`                                                | Updates the session's own profile name and look (a look can be replaced, not removed: `null` is a 400) and returns its user data                         |
-| `PUT /session/avatar`    | Valid access token and `X-Session-Id`; `image/png` body, at most 1 MB                                             | Stores the profile's pre-rendered avatar picture (`DATA_DIR/avatars/<userId>.png`)                                                                       |
-| `GET /avatars/:userId`   | Valid access token and `X-Session-Id`                                                                             | Returns a profile's avatar picture, or 404 when it has none. With `?v=<avatarVersion>` it may be cached for good; without it the browser must revalidate |
+| Method and path          | Authentication/input                                                                                              | Successful behavior                                                                                                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /setup`             | No existing session required                                                                                      | Returns `{ available }` for first-admin setup                                                                                                                              |
+| `POST /setup`            | `{ email, password }`; password minimum eight characters                                                          | Creates the initial admin only while setup is available, then returns login data                                                                                           |
+| `POST /login`            | `{ email, password }`; 429 with `Retry-After` after 10 failures in 15 minutes                                     | Returns `{ session, user }` and delivers tokens using the selected transport                                                                                               |
+| `POST /refresh/:session` | Session refresh cookie or `X-Refresh-Token`                                                                       | Rotates refresh token, issues a new access token, returns `{ user }` plus TV tokens when requested                                                                         |
+| `POST /logout/:session`  | Session refresh cookie or `X-Refresh-Token`                                                                       | Revokes that refresh session, clears both browser cookies, returns `{ message }`                                                                                           |
+| `GET /sessions`          | Refresh cookies or `X-Refresh-Tokens`                                                                             | Returns valid presented sessions as `{ session, user }[]`                                                                                                                  |
+| `GET /session`           | Valid access token and `X-Session-Id`                                                                             | Returns `{ id: sessionId, user }`                                                                                                                                          |
+| `POST /users`            | Admin access token/session; `{ email, password, role, displayName?, avatar? }`, password minimum eight characters | Creates a `user` or `admin` account and returns its user data; 409 when the email is taken                                                                                 |
+| `PATCH /session/profile` | Valid access token and `X-Session-Id`; `{ displayName?, avatar? }`                                                | Updates the session's own profile name and look (a look can be replaced, not removed: `null` is a 400) and returns its user data                                           |
+| `PUT /session/avatar`    | Valid access token and `X-Session-Id`; `image/png` body, at most 1 MB                                             | Stores the profile's pre-rendered avatar picture (`DATA_DIR/avatars/<userId>.png`)                                                                                         |
+| `GET /devices`           | Valid access token and `X-Session-Id`                                                                             | The devices the account is signed in on: `{ id, current, userAgent, lastIpAddress, lastAccessedAt, createdAt }[]`. Never the session identifier                            |
+| `DELETE /devices/:id`    | Valid access token and `X-Session-Id`                                                                             | Signs the account out of that device; 404 when it isn't one of its own                                                                                                     |
+| `DELETE /devices`        | Valid access token and `X-Session-Id`                                                                             | Signs the account out of every other device; returns `{ revoked }`                                                                                                         |
+| `PUT /session/password`  | Valid access token and `X-Session-Id`; `{ currentPassword, newPassword }`, new password minimum eight characters  | Changes the password and ends every other session. 403 `wrong_password` when the current one is wrong; 429 after 10 failures in 15 minutes, counted apart from the login's |
+| `GET /avatars/:userId`   | Valid access token and `X-Session-Id`                                                                             | Returns a profile's avatar picture, or 404 when it has none. With `?v=<avatarVersion>` it may be cached for good; without it the browser must revalidate                   |
 
 The refresh route performs token rotation. Use `/session` to validate the access token or `/sessions` to discover the refresh sessions presented by the client. Session discovery checks at most eight presented tokens (one per profile on a shared TV), rather than listing every device ever used by the account.
 
@@ -101,6 +105,55 @@ Authentication routes have endpoint-specific rate limits. User creation is guard
 Logout revokes the refresh session and removes browser cookies. Access tokens of that session stop working with it (see Tokens and sessions), and realtime sockets of the session are closed (`1008 Session ended`). Sockets also recheck their session every minute, which catches revocations made by another server process and follows role changes.
 
 Login is also limited per account: after 10 failed attempts within 15 minutes (counted from the first), the account refuses logins, even with the right password, until those 15 minutes are over. A successful login clears the count. This is kept in memory, on top of the per-IP limit of one attempt per second. An unknown email costs the same bcrypt check as a wrong password, so response times do not tell which accounts exist. Every request body under `/api` is capped at 256 KiB, except the avatar upload (1 MB).
+
+## Blocked profiles and roles
+
+Administrators manage access with the routes under `/api/admin/profiles`. The app's page for them is **Manage profiles** (`/settings/profiles`). They return account data only, never what a profile watches; see [managed-profile.types.ts](../src/types/managed-profile.types.ts).
+
+| Method and path                                       | Behavior                                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /`                                               | Every profile, with when it was last active                                                             |
+| `PATCH /:id` with `{ displayName, email, role }`      | Changes the fields given. A taken address answers 409 `email_taken`; sessions follow a new role at once |
+| `POST /:id/block`                                     | Ends the profile's access. Repeating it is harmless                                                     |
+| `POST /:id/unblock`                                   | Lets it sign in again. Its earlier sessions and streaming keys stay ended                               |
+| `DELETE /:id/sessions`                                | Signs it out everywhere                                                                                 |
+| `GET /:id/deletion`                                   | Counts what deleting it erases                                                                          |
+| `DELETE /:id`, `POST /:id/restore`, `POST /:id/erase` | See [deleting a profile](#deleting-a-profile)                                                           |
+| `GET /activity?before=`                               | What administrators did, latest first, 20 a page                                                        |
+
+Blocking, deleting or demoting the last active administrator, including oneself, is refused with 409 `last_administrator`. The check and the change share one transaction, and write transactions run one at a time, so two administrators demoting each other can't both succeed.
+
+[AccountLifecycleService](../src/services/auth/account-lifecycle.service.ts) is the only code that changes `users.status`, or the role of an existing account. A block:
+
+1. In one transaction, sets the status, deletes the refresh sessions and expires the playback grants.
+2. Closes the realtime sockets, clears the session cache and cuts video and audio responses in progress.
+3. Sends the blocked profiles to the list service, which stops exchanging with Trakt for them.
+
+Signing in with the right password then answers 403 `profile_blocked`; a wrong password gets the usual answer, so nobody else learns that the account is blocked. Refresh, QR claims, session checks and streaming keys are refused too. The profile's watchlist no longer causes downloads, but downloads already started for it continue. Its media, settings and history are kept.
+
+Signing out a device or changing a password does not cut a stream that device already opened: its streaming key works until it expires (`STREAM_TOKEN_EXPIRATION`). Only a block, a deletion or `DELETE /:id/sessions` does.
+
+Changes are audited with `action`, `actorUserId` and `targetUserId` in the metadata; `GET /activity` reads those entries.
+
+## Deleting a profile
+
+`DELETE /:id` ends access as a block does, sets the status to `pending_deletion` and `purgeAfter` to 7 days ahead. Signing in then answers 403 `profile_pending_deletion`. Until `purgeAfter`, `POST /:id/restore` puts back the earlier status, so a blocked profile returns blocked. The email address stays reserved: creating an account with it answers 409 `profile_pending_deletion`.
+
+`POST /:id/erase` with `{ email }` skips the wait. A wrong address answers 400 `email_mismatch`. The response is `{ state: "deleted" }`, or `{ state: "pending", profile }` when a service was unavailable.
+
+[ProfilePurgeService](../src/services/auth/profile-purge.service.ts) erases a profile in this order, and every step can be repeated:
+
+1. Its data in the list service (`purgeSubject`; an older service only disconnects Trakt).
+2. Its claims on downloads in media-load, found through its playback grants. The files then age out like any other cache.
+3. Its avatar picture.
+4. In one transaction, its rows in the backend, the `users` row included. Its audit entries stay for the usual 90 days with the email address replaced.
+
+The daily `security.cleanup` job, which also runs at startup, erases the profiles past `purgeAfter` and retries those that failed.
+
+Limits:
+
+- Backups in `DATA_DIR/backups` made before the deletion still contain the profile. Delete them on the Storage page if that matters.
+- An address the profile used before an email change stays in its audit entries until they expire.
 
 ## QR login
 

@@ -19,6 +19,12 @@ export enum UserRole {
   ADMIN = 'admin',
 }
 
+/**
+ * Only an active profile can sign in or play anything. A blocked one keeps its data; one waiting to
+ * be deleted keeps it until `purgeAfter`.
+ */
+export type UserStatus = 'active' | 'blocked' | 'pending_deletion';
+
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -36,6 +42,20 @@ export class User {
     default: UserRole.USER,
   })
   role: UserRole;
+
+  @Column({ type: 'varchar', length: 24, default: 'active' })
+  status: UserStatus;
+
+  @Column({ type: 'datetime', nullable: true })
+  statusChangedAt: Date | null;
+
+  /** When a profile waiting to be deleted is erased; null for every other. */
+  @Column({ type: 'datetime', nullable: true })
+  purgeAfter: Date | null;
+
+  /** What a profile waiting to be deleted was, which restoring it brings back. */
+  @Column({ type: 'varchar', length: 24, nullable: true })
+  statusBeforeDeletion: Exclude<UserStatus, 'pending_deletion'> | null;
 
   @Column({ default: false })
   isEmailVerified: boolean;

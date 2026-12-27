@@ -12,6 +12,7 @@ const routes: Record<string, AppRoute> = {
   configuration: { type: 'configuration' },
   storage: { type: 'storage' },
   diagnostics: { type: 'diagnostics' },
+  manageProfiles: { type: 'manageProfiles' },
   sources: { type: 'sources' },
   qr: { type: 'qrApproval', approvalToken: 'abc' },
   missing: { type: 'notFound', pathname: '/nope' },
@@ -86,7 +87,7 @@ describe('resolveScreen', () => {
       expect(resolve('qr', appState)).toEqual({ kind: 'qrApproval', approvalToken: 'abc' });
   });
 
-  it.each(['configuration', 'storage', 'sources', 'diagnostics'])(
+  it.each(['configuration', 'manageProfiles', 'storage', 'sources', 'diagnostics'])(
     'sends non-admins from %s to Home',
     route => {
       expect(resolve(route, 'home', { isAdmin: false })).toEqual({

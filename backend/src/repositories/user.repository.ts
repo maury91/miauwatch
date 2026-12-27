@@ -1,9 +1,11 @@
-import { type EntityManager, IsNull, Not, type Repository } from 'typeorm';
+import { type EntityManager, IsNull, LessThanOrEqual, Not, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
+import { RefreshToken } from '@entities/refresh-token.entity';
 import type { UserRole } from '@entities/user.entity';
 import { User } from '@entities/user.entity';
 import type { LanguagePreferences } from '@mytypes/language-preferences.types';
+import { sqliteTime } from '@utils/sqlite-time.util';
 
 export class UserRepository {
   private readonly repository: Repository<User>;
@@ -52,6 +54,77 @@ export class UserRepository {
   async delete(id: string): Promise<boolean> {
     const result = await this.repository.delete(id);
     return result.affected ? result.affected > 0 : false;
+  }
+
+  /** The profiles nothing may run for: blocked ones and those waiting to be deleted. */
+  async findInactiveIds(): Promise<string[]> {
+    const users = await this.repository.find({
+      select: { id: true },
+      where: { status: Not('active') },
+    });
+    return users.map(user => user.id);
+  }
+
+  /** The profiles whose time to be erased has come. */
+  async findDueForPurge(now = new Date()): Promise<Pick<User, 'id'>[]> {
+    return this.repository.find({
+      select: { id: true },
+      where: { status: 'pending_deletion', purgeAfter: LessThanOrEqual(now) },
+    });
+  }
+
+  /** Every profile, oldest first. */
+  async findAll(): Promise<User[]> {
+    return this.repository.find({ order: { createdAt: 'ASC', id: 'ASC' } });
+  }
+
+  /**
+   * When each profile last used the server, as epoch ms: its sessions' last access, or its latest
+   * progress, since signing out deletes the session. Profiles that never did are left out.
+   */
+  async findLastActive(): Promise<Map<string, number>> {
+    const rows: Array<{ userId: string; at: string }> = await this.repository.query(
+      `SELECT userId, MAX(at) AS at FROM (
+         SELECT userId, MAX(lastAccessedAt) AS at FROM refresh_tokens GROUP BY userId
+         UNION ALL SELECT userId, MAX(updatedAt) AS at FROM progress GROUP BY userId
+       ) WHERE at IS NOT NULL GROUP BY userId`
+    );
+    return new Map(rows.map(({ userId, at }) => [userId, sqliteTime(at)]));
+  }
+
+  /** How much a profile holds, as counts only: never which titles. */
+  async countData(
+    id: string
+  ): Promise<{ devices: number; watchlist: number; progress: number; ratings: number }> {
+    const [row] = await this.repository.query(
+      `SELECT
+         (SELECT COUNT(*) FROM refresh_tokens WHERE userId = ?1 AND expiresAt > ?2) AS devices,
+         (SELECT COUNT(DISTINCT i.mediaType || i.tmdbId) FROM media_list l
+            JOIN media_list_item i ON i.listId = l.id
+            WHERE l.ownerKey = ?1 AND l.slug = 'my-watchlist' AND i.generation = 'local') AS watchlist,
+         (SELECT COUNT(*) FROM progress WHERE userId = ?1) AS progress,
+         (SELECT COUNT(*) FROM media_ratings WHERE userId = ?1) AS ratings`,
+      [id, new Date().toISOString().replace('T', ' ').replace('Z', '')]
+    );
+    return row;
+  }
+
+  /**
+   * Save a new password and end every session of the user but `keepSession`, together; returns the
+   * sessions that ended.
+   */
+  async replacePassword(
+    userId: string,
+    passwordHash: string,
+    keepSession: string
+  ): Promise<string[]> {
+    return this.database.transaction(async em => {
+      await em.update(User, userId, { passwordHash });
+      const others = { userId, session: Not(keepSession) };
+      const tokens = await em.find(RefreshToken, { where: others });
+      await em.delete(RefreshToken, others);
+      return tokens.map(token => token.session);
+    });
   }
 
   /** Accounts that never had a Plushie look (created before profiles). */

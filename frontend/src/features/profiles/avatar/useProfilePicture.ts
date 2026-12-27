@@ -17,7 +17,11 @@ export interface ProfilePicture {
 }
 
 /** Which of a profile's pictures to show: the live Plushie, the pre-rendered picture or none yet. */
-export function useProfilePicture(user: UserDto, session: string, live: boolean): ProfilePicture {
+export function useProfilePicture(
+  user: Pick<UserDto, 'avatar' | 'avatarVersion' | 'id'>,
+  session: string,
+  live: boolean
+): ProfilePicture {
   const look = useMemo(() => lookFor(user.avatar, user.id), [user.avatar, user.id]);
   const [liveFailed, setLiveFailed] = useState(false);
   // Whoever asks for live has already decided about TVs; this only checks the device can draw.

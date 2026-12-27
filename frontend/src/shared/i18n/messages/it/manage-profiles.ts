@@ -1,0 +1,101 @@
+import type { manageProfiles as english } from '../en/manage-profiles';
+import type { Translation } from '../types';
+
+export const manageProfiles: Translation<typeof english> = {
+  'manageProfiles.title': 'Gestisci profili',
+  'manageProfiles.description':
+    'Tutti gli account di questo server. Qui vedi i dati degli account, non cosa guarda ciascuno.',
+  'manageProfiles.list': 'Profili',
+  'manageProfiles.loading': 'Caricamento dei profili…',
+  'manageProfiles.loadFailed': 'Impossibile caricare i profili.',
+  'manageProfiles.actionFailed': 'Operazione non riuscita. Riprova.',
+  'manageProfiles.create': 'Crea profilo',
+  'manageProfiles.createDescription':
+    'Accederà con questo indirizzo email e questa password. Su questo dispositivo resti tu.',
+  'manageProfiles.created': '{name} ora può accedere.',
+  'manageProfiles.you': 'Tu',
+  'manageProfiles.administrator': 'Amministratore',
+  'manageProfiles.administratorHint': 'Può gestire il server, le fonti, lo spazio e i profili.',
+  'manageProfiles.blocked': 'Bloccato',
+  'manageProfiles.beingDeleted': 'In eliminazione',
+  'manageProfiles.deletedIn': {
+    one: 'Eliminato tra {count} giorno',
+    other: 'Eliminato tra {count} giorni',
+  },
+  'manageProfiles.lastActive': 'Ultima attività: {when}',
+  'manageProfiles.neverActive': 'Mai entrato',
+  'manageProfiles.since': 'Creato: {date}',
+  'manageProfiles.ownNotice':
+    'Questo è il tuo profilo. Solo un altro amministratore può bloccarlo, eliminarlo o cambiarne il ruolo.',
+  'manageProfiles.blockedNotice': 'Non può accedere né guardare. I suoi dati sono conservati.',
+  'manageProfiles.pendingNotice': 'Non può accedere. Puoi ripristinarlo fino al {date}.',
+  'manageProfiles.erasingNotice':
+    'I suoi dati vengono cancellati. Se un servizio non è disponibile, il server riprova ogni giorno.',
+  'manageProfiles.edit': 'Modifica',
+  'manageProfiles.editTitle': 'Modifica {name}',
+  'manageProfiles.saved': 'Salvato.',
+  'manageProfiles.signOut': 'Disconnetti ovunque',
+  'manageProfiles.signOutTitle': 'Disconnettere {name} ovunque?',
+  'manageProfiles.signOutDescription':
+    'Tutti i dispositivi vengono disconnessi e la riproduzione si ferma. Potrà accedere di nuovo.',
+  'manageProfiles.signedOut': '{name}: disconnesso ovunque.',
+  'manageProfiles.block': 'Blocca',
+  'manageProfiles.blockTitle': 'Bloccare {name}?',
+  'manageProfiles.blockDescription':
+    'Viene disconnesso ovunque, la riproduzione si ferma e la sincronizzazione con Trakt va in pausa. Non viene eliminato nulla.',
+  'manageProfiles.blockedDone': '{name}: profilo bloccato.',
+  'manageProfiles.unblock': 'Sblocca',
+  'manageProfiles.unblockedDone': '{name} può accedere di nuovo.',
+  'manageProfiles.delete': 'Elimina',
+  'manageProfiles.deleteTitle': 'Eliminare {name}?',
+  'manageProfiles.deleteDescription':
+    'Perde subito l’accesso. Puoi ripristinare il profilo per 7 giorni; poi questi dati vengono cancellati per sempre:',
+  'manageProfiles.preview.devices': {
+    one: '{count} dispositivo connesso',
+    other: '{count} dispositivi connessi',
+  },
+  'manageProfiles.preview.watchlist': {
+    one: '{count} titolo nella watchlist',
+    other: '{count} titoli nella watchlist',
+  },
+  'manageProfiles.preview.progress': {
+    one: 'I progressi di {count} film o episodio',
+    other: 'I progressi di {count} film ed episodi',
+  },
+  'manageProfiles.preview.ratings': { one: '{count} valutazione', other: '{count} valutazioni' },
+  'manageProfiles.preview.trakt': 'Il collegamento a Trakt',
+  'manageProfiles.deletedDone': '{name} verrà eliminato tra 7 giorni.',
+  'manageProfiles.restore': 'Ripristina',
+  'manageProfiles.restoredDone': '{name}: profilo ripristinato.',
+  'manageProfiles.erase': 'Elimina ora',
+  'manageProfiles.eraseTitle': 'Eliminare {name} per sempre?',
+  'manageProfiles.eraseDescription': 'Non si può annullare. Scrivi {email} per confermare.',
+  'manageProfiles.eraseEmail': 'Indirizzo email del profilo',
+  'manageProfiles.erasedDone': '{name}: profilo eliminato.',
+  'manageProfiles.eraseWaiting':
+    '{name}: eliminazione in corso. Un servizio non è disponibile, quindi il server finirà più tardi.',
+  'manageProfiles.error.last_administrator':
+    'Questo è l’unico amministratore attivo. Prima rendi amministratore un altro profilo.',
+  'manageProfiles.error.email_taken': 'Un altro profilo usa già questo indirizzo email.',
+  'manageProfiles.error.profile_pending_deletion':
+    'Appartiene a un profilo in attesa di eliminazione. Ripristinalo o eliminalo ora.',
+  'manageProfiles.error.profile_being_deleted': 'Questo profilo è già in eliminazione.',
+  'manageProfiles.error.email_mismatch': 'Non è l’indirizzo email di questo profilo.',
+  'manageProfiles.activity': 'Attività recente',
+  'manageProfiles.activityDescription': 'Le modifiche degli amministratori negli ultimi 90 giorni.',
+  'manageProfiles.activityEmpty': 'Ancora niente.',
+  'manageProfiles.activityFailed': 'Impossibile caricare l’attività.',
+  'manageProfiles.showMore': 'Mostra altro',
+  'manageProfiles.someone': 'Un amministratore',
+  'manageProfiles.deletedProfile': 'un profilo eliminato',
+  'manageProfiles.action.created': '{actor} ha creato {target}',
+  'manageProfiles.action.blocked': '{actor} ha bloccato {target}',
+  'manageProfiles.action.unblocked': '{actor} ha sbloccato {target}',
+  'manageProfiles.action.signed_out': '{actor} ha disconnesso ovunque {target}',
+  'manageProfiles.action.renamed': '{actor} ha rinominato {target}',
+  'manageProfiles.action.email_changed': '{actor} ha cambiato l’indirizzo email di {target}',
+  'manageProfiles.action.role_changed': '{actor} ha cambiato il ruolo di {target}',
+  'manageProfiles.action.deletion_requested': '{actor} ha eliminato {target}',
+  'manageProfiles.action.restored': '{actor} ha ripristinato {target}',
+  'manageProfiles.action.deleted': 'I dati di un profilo eliminato sono stati cancellati',
+};

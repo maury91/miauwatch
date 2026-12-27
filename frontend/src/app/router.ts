@@ -12,6 +12,7 @@ export type AppRoute =
   | { type: 'storage' }
   | { type: 'diagnostics' }
   | { type: 'sources' }
+  | { type: 'manageProfiles' }
   | { type: 'profiles' }
   | { type: 'newProfile' }
   | { type: 'signInProfile' }
@@ -39,6 +40,7 @@ export function parseRoute(pathname: string): AppRoute {
   if (path === '/settings/storage') return { type: 'storage' };
   if (path === '/settings/diagnostics') return { type: 'diagnostics' };
   if (path === '/settings/sources') return { type: 'sources' };
+  if (path === '/settings/profiles') return { type: 'manageProfiles' };
   if (path === '/profiles') return { type: 'profiles' };
   if (path === '/profiles/new') return { type: 'newProfile' };
   if (path === '/profiles/sign-in') return { type: 'signInProfile' };
@@ -102,6 +104,8 @@ export function routePath(route: AppRoute): string {
       return '/settings/diagnostics';
     case 'sources':
       return '/settings/sources';
+    case 'manageProfiles':
+      return '/settings/profiles';
     case 'profiles':
       return '/profiles';
     case 'newProfile':

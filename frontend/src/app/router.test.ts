@@ -30,6 +30,7 @@ describe('application routes', () => {
     [{ type: 'storage' }, '/settings/storage'],
     [{ type: 'diagnostics' }, '/settings/diagnostics'],
     [{ type: 'sources' }, '/settings/sources'],
+    [{ type: 'manageProfiles' }, '/settings/profiles'],
     [{ type: 'qrApproval', approvalToken: 'approval token' }, '/auth/qr/approval%20token'],
     [{ type: 'profiles' }, '/profiles'],
     [{ type: 'newProfile' }, '/profiles/new'],

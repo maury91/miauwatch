@@ -6,7 +6,7 @@ import { PlushieLive } from './PlushieLive';
 import { useProfilePicture } from './useProfilePicture';
 
 export interface ProfileAvatarProps {
-  user: UserDto;
+  user: Pick<UserDto, 'avatar' | 'avatarVersion' | 'id'>;
   /** A session of this device allowed to read the pre-rendered picture. */
   session: string;
   /** Draw the live Plushie when the device can; otherwise the pre-rendered picture. */

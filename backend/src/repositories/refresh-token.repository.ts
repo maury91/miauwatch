@@ -1,4 +1,4 @@
-import type { Repository } from 'typeorm';
+import { MoreThan, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { RefreshToken } from '@entities/refresh-token.entity';
@@ -210,6 +210,19 @@ export class RefreshTokenRepository {
       where: { userId, session },
       relations: { user: true },
     });
+  }
+
+  /** The user's sessions that can still be renewed, last used first. */
+  async findActiveByUser(userId: string): Promise<RefreshToken[]> {
+    return this.repository.find({
+      where: { userId, expiresAt: MoreThan(new Date()) },
+      order: { lastAccessedAt: 'DESC' },
+    });
+  }
+
+  /** The user's own token row, by its id. */
+  async findByIdForUser(id: string, userId: string): Promise<RefreshToken | null> {
+    return this.repository.findOneBy({ id, userId });
   }
 
   async deleteByUserAndSession(userId: string, session: string): Promise<boolean> {

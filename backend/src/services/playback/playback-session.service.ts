@@ -607,6 +607,10 @@ export class PlaybackSessionService {
   /** Until when a viewer is not moved again from a source to a direct link. */
   private readonly movedToDirect = new Map<string, { sourceId: number; until: number }>();
   private readonly liveSessions = new Map<string, LiveSession>();
+  /** Aborted by `endUser`, by user. */
+  private readonly access = new Map<string, AbortController>();
+  /** How many times a user's access ended, to notice one that did during a read. */
+  private endedUsers = 0;
   /**
    * The source each viewer's next episode is downloading on, by `userId` and playable key, so
    * the session started when it plays opens on that download rather than ranking afresh.
@@ -3551,7 +3555,28 @@ export class PlaybackSessionService {
   }
 
   async verify(streamingKey: string): Promise<PlaybackGrant | null> {
-    return this.grants.findActiveByHash(this.hash(streamingKey));
+    for (;;) {
+      const ended = this.endedUsers;
+      const grant = await this.grants.findActiveByHash(this.hash(streamingKey));
+      // A user's access ended while the grant was read: it may have been read before that
+      if (!grant || ended === this.endedUsers) return grant;
+    }
+  }
+
+  /** Aborts when the user's access ends, to cut the responses they are being sent. */
+  accessSignal(userId: string): AbortSignal {
+    let access = this.access.get(userId);
+    if (!access) this.access.set(userId, (access = new AbortController()));
+    return access.signal;
+  }
+
+  /** The user lost access: stop their streams and forget what they were playing. */
+  endUser(userId: string): void {
+    this.endedUsers++;
+    this.access.get(userId)?.abort();
+    this.access.delete(userId);
+    for (const [hash, item] of this.buffers) if (item.userId === userId) this.buffers.delete(hash);
+    for (const [id, live] of this.liveSessions) if (live.userId === userId) this.forget(id, live);
   }
 
   private hash(value: string): string {

@@ -108,6 +108,16 @@ type AssociationRow = {
  * the `lists` contract. `stop` (also run when the service is stopped by its server) halts the
  * playback timer and closes the database.
  */
+/** Every table that holds a user's data, by `subject_id`. */
+const SUBJECT_TABLES = [
+  'associations',
+  'authorizations',
+  'list_pages',
+  'playback_outbox',
+  'playback_snapshots',
+  'suspended_subjects',
+] as const;
+
 export const createListService = (
   options: ListServiceOptions
 ): { service: Service; stop: () => Promise<void> } => {
@@ -262,7 +272,20 @@ export const createListService = (
     return flight;
   };
 
-  const playbackSync = new PlaybackSync(database, client, association, accessToken, seal, open);
+  // Persisted, so a restart doesn't resume a blocked user's sync before the backend reconnects
+  database.run('CREATE TABLE IF NOT EXISTS suspended_subjects (subject_id TEXT PRIMARY KEY)');
+  const suspended = (subjectId: string): boolean =>
+    !!database.query('SELECT 1 FROM suspended_subjects WHERE subject_id = ?1').get(subjectId);
+
+  const playbackSync = new PlaybackSync(
+    database,
+    client,
+    association,
+    accessToken,
+    seal,
+    open,
+    suspended
+  );
 
   const count = (table: 'associations' | 'list_pages'): number =>
     Number(
@@ -512,6 +535,30 @@ export const createListService = (
       service.notifyStatus();
     },
 
+    setSuspendedSubjects: ({ subjectIds }) => {
+      database.transaction(() => {
+        database.run('DELETE FROM suspended_subjects');
+        const insert = database.query('INSERT OR IGNORE INTO suspended_subjects VALUES (?1)');
+        for (const subjectId of subjectIds) insert.run(subjectId);
+      })();
+    },
+
+    purgeSubject: async ({ subjectId }) => {
+      const record = association(subjectId);
+      if (record) {
+        try {
+          await client().revoke(open(record.access_token));
+        } catch {
+          // Trakt refused, is away or was never configured: the tokens go either way
+        }
+      }
+      database.transaction(() => {
+        for (const table of SUBJECT_TABLES)
+          database.query(`DELETE FROM ${table} WHERE subject_id = ?1`).run(subjectId);
+      })();
+      service.notifyStatus();
+    },
+
     syncPlayback: ({ subjectId, progress }, ctx) => {
       if (progress.positionSeconds > progress.durationSeconds)
         return ctx.fail('bad_request', 'positionSeconds must not exceed durationSeconds');
@@ -522,7 +569,7 @@ export const createListService = (
 
     syncWatchlist: async ({ subjectId, mediaType, mediaId, operation }) => {
       const record = association(subjectId);
-      if (!record) return false;
+      if (!record || suspended(subjectId)) return false;
       const token = await accessToken(subjectId, record.connection_id);
       const media = { mediaType, tmdbId: mediaId };
       if (operation === 'add') await client().addToWatchlist(media, token);

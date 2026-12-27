@@ -16,12 +16,14 @@ const setupTest = () => {
     playableKey: 'm:123',
     expiresAt: new Date(Date.now() + 60_000),
   };
+  const access = new AbortController();
   const playbackSessionService = {
     prebufferTarget: jest.fn(),
     verify: jest.fn().mockResolvedValue(grant),
     reportStreamStage: jest.fn(),
     noteStreamRequested: jest.fn(),
     noteStreamFile: jest.fn(),
+    accessSignal: jest.fn(() => access.signal),
   };
   const streamService = {
     getSourceById: jest.fn(),
@@ -47,6 +49,7 @@ const setupTest = () => {
     tvRemuxService,
   } as never).onError(handleError);
   return {
+    access,
     seekThumbnailService,
     tvRemuxService,
     app,
@@ -58,6 +61,36 @@ const setupTest = () => {
     grant,
   };
 };
+
+it('cuts a response in progress when the profile loses access', async () => {
+  const { app, access, mediaLoadClient } = setupTest();
+  const cancelled = jest.fn();
+  mediaLoadClient.streamFile.mockResolvedValueOnce(
+    new Response(
+      new ReadableStream({
+        start: controller => controller.enqueue(new Uint8Array([1])),
+        cancel: cancelled,
+      })
+    )
+  );
+  const reader = (await app.request('/' + token)).body!.getReader();
+  expect((await reader.read()).value).toEqual(new Uint8Array([1]));
+  access.abort();
+  await expect(reader.read()).rejects.toThrow();
+  expect(cancelled).toHaveBeenCalled();
+});
+
+it('sends nothing when the profile loses access while the media is being opened', async () => {
+  const { app, access, mediaLoadClient, playbackSessionService } = setupTest();
+  mediaLoadClient.streamFile.mockImplementationOnce(async () => {
+    access.abort();
+    // Access given again since, by an unblock
+    playbackSessionService.accessSignal.mockReturnValue(new AbortController().signal);
+    return new Response(new Uint8Array([1]));
+  });
+  const response = await app.request('/' + token);
+  await expect(response.arrayBuffer()).rejects.toThrow();
+});
 
 it('observes nonempty media chunks on successful responses only and preserves range headers', async () => {
   const { app, mediaLoadClient, playbackSessionService } = setupTest();

@@ -8,7 +8,22 @@ Each person can have their own Miauwatch account. Your account keeps your watchl
 
 Miauwatch has regular users and administrators. Regular users can browse and watch. Administrators also manage server configuration, sources, and storage.
 
-The first administrator account can be created in the browser during initial setup. Administrators create additional accounts with **Add profile** on Who's watching (or through the server API).
+The first administrator account can be created in the browser during initial setup. Administrators create additional accounts with **Add profile** on Who's watching, or in **Manage profiles**.
+
+## Manage profiles
+
+Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state and when it was last active, but not what anyone watches. Choose a profile to:
+
+- **Edit** its name, email address and whether it is an administrator.
+- **Sign out everywhere**, for example after a lost phone. It can sign in again.
+- **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in.
+- **Delete** it. The page first shows what will be erased. The profile loses access at once, and you can restore it for 7 days. **Delete now** skips the wait, can't be undone, and asks you to type the profile's email address.
+
+You can't block or delete your own profile here, and Miauwatch always keeps at least one active administrator. **Recent activity** shows what administrators changed in the last 90 days.
+
+Deleting a profile doesn't change backups already made: until they are deleted, they still contain it. Downloads it started stay on the server until their space is needed or you delete them.
+
+The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles) offers the same controls.
 
 ## Profiles and Who's watching
 
@@ -23,6 +38,8 @@ Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colou
 You can sign in with your email address and password. On a TV, you can scan the sign-in QR code with your phone and approve the request from an account that is already signed in. This avoids typing a password with a TV remote.
 
 Miauwatch renews signed-in sessions in the background. QR sign-in creates a session on the new device; it is not a profile-switching menu.
+
+The server API also lets you see the devices you're signed in on, sign them out, and change your password, which signs out your other devices. The app has no screen for these yet.
 
 ## Watchlists and personal ratings
 
@@ -56,6 +73,7 @@ The [UI task list](../../ToDo.md#ui) also proposes using the same form controls 
 
 - [Account roles](../../backend/src/entities/user.entity.ts)
 - [Sign-in, QR approval, account creation, and logout](../../backend/src/routes/auth.routes.ts)
+- [Manage profiles](../../frontend/src/pages/settings/ManageProfilesPage.tsx), [blocking, roles and deletion](../../backend/src/services/auth/account-lifecycle.service.ts), and [erasing a profile](../../backend/src/services/auth/profile-purge.service.ts)
 - [Profile name and avatar routes](../../backend/src/routes/profile.routes.ts)
 - [Who's watching](../../frontend/src/pages/profiles/WhosWatchingPage.tsx) and [the profile editor](../../frontend/src/pages/profiles/ProfileEditorPage.tsx)
 - [Personal ratings and watchlist controls](../../frontend/src/features/details/ui/MediaDetails.tsx)

@@ -15,6 +15,8 @@ import { UserRole } from '@entities/user.entity';
 import {
   AdminAlreadyExistsError,
   InvalidTokenError,
+  ProfileInactiveError,
+  ProfilePendingDeletionError,
   UserAlreadyExistsError,
 } from '@errors/auth.errors';
 import type { ConfigService, ServiceInstanceStatus } from '@mytypes/configuration';
@@ -28,6 +30,7 @@ import { generateSecurePassword } from '@utils/password.util';
 import { getRealClientIp } from '@utils/proxy.util';
 import { traced } from '@utils/tracing.util';
 
+import type { DeviceSession } from './auth.types';
 import { validateTokenPayload } from './auth.util';
 import { toUserDto } from './user-dto.util';
 
@@ -262,9 +265,14 @@ export class AuthService {
     email: string,
     password: string,
     role: UserRole = UserRole.USER,
-    profile: Pick<Partial<User>, 'avatar' | 'displayName'> = {}
+    profile: Pick<Partial<User>, 'avatar' | 'displayName'> = {},
+    actor?: { id: string }
   ): Promise<User> {
     const existingUser = await this.userRepository.findByEmail(email);
+    if (existingUser?.status === 'pending_deletion')
+      throw new ProfilePendingDeletionError(
+        'This email belongs to a profile waiting to be deleted. Restore that profile, or delete it now.'
+      );
     if (existingUser) {
       throw new UserAlreadyExistsError();
     }
@@ -289,6 +297,8 @@ export class AuthService {
       metadata: {
         role,
         isEmailVerified: false,
+        targetUserId: newUser.id,
+        ...(actor && { action: 'created', actorUserId: actor.id }),
       },
     });
 
@@ -315,6 +325,7 @@ export class AuthService {
 
   @traced('AuthService')
   async generateTokens(user: User, context: Context): Promise<AuthResult> {
+    if (user.status !== 'active') throw new ProfileInactiveError(user.status);
     const ipAddress =
       getRealClientIp(context, this.config.get('REVERSE_PROXY_SECRET') ?? '') || 'unknown';
     const userAgent = context.req.header('user-agent');
@@ -343,6 +354,66 @@ export class AuthService {
     const revoked = await this.refreshTokenRepository.deleteByUserAndSession(userId, session);
     this.sessionRevoked({ userId, session });
     return revoked;
+  }
+
+  /** Tell everyone that sessions already deleted from the database have ended. */
+  sessionsRevoked(userId: string, sessions: string[]): void {
+    for (const session of sessions) this.sessionRevoked({ userId, session });
+  }
+
+  /** Read the user's sessions from the database again: their role or status changed. */
+  forgetSessionChecks(userId: string): void {
+    for (const key of this.sessionChecks.keys())
+      if (key.startsWith(`${userId}:`)) this.sessionChecks.delete(key);
+  }
+
+  /** The devices the user is signed in on, last used first. */
+  async getDevices(userId: string, currentSession: string): Promise<DeviceSession[]> {
+    const tokens = await this.refreshTokenRepository.findActiveByUser(userId);
+    return tokens.map(token => ({
+      id: token.id,
+      current: token.session === currentSession,
+      userAgent: token.userAgent,
+      lastIpAddress: token.lastIpAddress,
+      lastAccessedAt: token.lastAccessedAt.toISOString(),
+      createdAt: token.createdAt.toISOString(),
+    }));
+  }
+
+  /** Sign the user out of one of their devices; false when it isn't theirs. */
+  async revokeDevice(userId: string, deviceId: string): Promise<boolean> {
+    const token = await this.refreshTokenRepository.findByIdForUser(deviceId, userId);
+    return token ? this.revokeSession(userId, token.session) : false;
+  }
+
+  /** Sign the user out of every device but the one asking. */
+  async revokeOtherDevices(userId: string, currentSession: string): Promise<number> {
+    const tokens = await this.refreshTokenRepository.findActiveByUser(userId);
+    const others = tokens.filter(token => token.session !== currentSession);
+    for (const { session } of others) await this.revokeSession(userId, session);
+    return others.length;
+  }
+
+  /**
+   * Replace the user's password and sign them out everywhere but the session asking. False when
+   * `currentPassword` is wrong.
+   */
+  @traced('AuthService')
+  async changePassword(
+    userId: string,
+    currentSession: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<boolean> {
+    const user = await this.userRepository.findById(userId);
+    if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) return false;
+    const ended = await this.userRepository.replacePassword(
+      userId,
+      await hashPassword(newPassword),
+      currentSession
+    );
+    this.sessionsRevoked(userId, ended);
+    return true;
   }
 
   /** Called when a session is revoked. */
@@ -379,7 +450,7 @@ export class AuthService {
     const session = this.refreshTokenRepository
       .findByUserAndSession(userId, sessionId)
       .then(token =>
-        token?.user && token.expiresAt > new Date()
+        token?.user && token.user.status === 'active' && token.expiresAt > new Date()
           ? {
               userId,
               sessionId,
@@ -535,6 +606,8 @@ export class AuthService {
         justRotated = true;
       }
     }
+
+    if (refreshToken && refreshToken.user?.status !== 'active') throw new InvalidTokenError();
 
     if (!refreshToken) {
       await this.detectRefreshTokenReuse(opaqueToken, session);

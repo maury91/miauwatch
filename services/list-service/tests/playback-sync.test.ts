@@ -28,6 +28,7 @@ const setupTest = () => {
       writes.push(value);
     },
   } as unknown as TraktClient;
+  const suspended = new Set<string>();
   const create = () =>
     new PlaybackSync(
       database,
@@ -38,7 +39,8 @@ const setupTest = () => {
           .get(subjectId) as { connection_id: string } | null,
       async () => 'token',
       value => `sealed:${value}`,
-      value => value.slice(7)
+      value => value.slice(7),
+      subjectId => suspended.has(subjectId)
     );
   return {
     database,
@@ -46,6 +48,7 @@ const setupTest = () => {
     create,
     client,
     writes,
+    suspended,
     reads: () => reads,
     setConnection: (id: string | null) => {
       database.run('DELETE FROM associations');
@@ -148,5 +151,27 @@ describe('background playback sync', () => {
     ];
     await sync.tick();
     expect(sync.read('user')[0].state).toBe('completed');
+  });
+
+  it('exchanges nothing for a suspended user and sends what waited once resumed', async () => {
+    const { sync, suspended, writes, reads } = setupTest();
+    sync.write('user', { ...update, state: 'completed' });
+    suspended.add('user');
+    await sync.tick();
+    expect(writes).toEqual([]);
+    expect(reads()).toBe(0);
+    suspended.clear();
+    await sync.tick();
+    expect(writes.length).toBe(1);
+  });
+
+  it('drops an import that was under way when the user was suspended', async () => {
+    const { sync, client, suspended } = setupTest();
+    client.playback = async () => {
+      suspended.add('user');
+      return [{ ...update, state: 'paused', updatedAt: '2026-10-04T10:00:00Z' }];
+    };
+    await sync.tick();
+    expect(sync.read('user')).toEqual([]);
   });
 });

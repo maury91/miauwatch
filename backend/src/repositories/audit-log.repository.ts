@@ -2,8 +2,8 @@ import type { QueryDeepPartialEntity, Repository } from 'typeorm';
 import { And, Between, In, LessThan, Not } from 'typeorm';
 
 import type { Database } from '@database/database';
-import type { AuditEventSeverity, AuditEventType } from '@entities/audit-log.entity';
-import { AuditLog } from '@entities/audit-log.entity';
+import type { AuditEventSeverity } from '@entities/audit-log.entity';
+import { AuditEventType, AuditLog } from '@entities/audit-log.entity';
 
 export class AuditLogRepository {
   private readonly repository: Repository<AuditLog>;
@@ -58,6 +58,28 @@ export class AuditLogRepository {
       order: { createdAt: 'DESC' },
       take: limit,
     });
+  }
+
+  /**
+   * What administrators did to profiles, latest first: the events that carry an `action`. `before`
+   * continues after the last one of the previous page.
+   */
+  async findAdministrative(limit: number, before?: Date): Promise<AuditLog[]> {
+    const query = this.repository
+      .createQueryBuilder('log')
+      .where('log.eventType IN (:...types)', {
+        types: [
+          AuditEventType.USER_CREATION,
+          AuditEventType.USER_UPDATE,
+          AuditEventType.USER_DELETION,
+          AuditEventType.ROLE_CHANGE,
+        ],
+      })
+      .andWhere(`json_extract(log.metadata, '$.action') IS NOT NULL`)
+      .orderBy('log.createdAt', 'DESC')
+      .take(limit);
+    if (before) query.andWhere('log.createdAt < :before', { before });
+    return query.getMany();
   }
 
   /** One multi-row INSERT, so a burst of events takes a single turn in the write lane. */

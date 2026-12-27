@@ -4135,6 +4135,29 @@ describe('PlaybackSessionService next-episode prefetch', () => {
     expect(service.preparedSourceFor('someone else', episode)).toBeUndefined();
   });
 
+  it("ends a user's streams, and nobody else's", async () => {
+    const { service, grants } = setupTest([2200579]);
+    const playing = await service.create('viewer', episode, preferences, { sessionId: 'tv' });
+    const other = await service.create('other', episode, preferences, { sessionId: 'tv' });
+    const signal = service.accessSignal('viewer');
+    const otherSignal = service.accessSignal('other');
+
+    // Read while valid, but access ends before the read answers: the second read decides
+    grants.findActiveByHash.mockImplementationOnce(async () => {
+      service.endUser('viewer');
+      return { userId: 'viewer' };
+    });
+    grants.findActiveByHash.mockResolvedValueOnce(null);
+    expect(await service.verify(playing!.streamingKey)).toBeNull();
+
+    expect(signal.aborted).toBe(true);
+    expect(service.liveStream(playing!.streamingKey)).toBeNull();
+    expect(otherSignal.aborted).toBe(false);
+    expect(service.liveStream(other!.streamingKey)).not.toBeNull();
+    // Let in again, the user's next streams play
+    expect(service.accessSignal('viewer').aborted).toBe(false);
+  });
+
   it('learns the file of a stream created before its file was known', async () => {
     const { service, preparation } = setupTest([2200579]);
     // A season pack whose file list was still being fetched

@@ -495,6 +495,7 @@ describe('HomePage focus transitions', () => {
         .map(button => button.textContent)
     ).toEqual([
       expect.stringMatching(/^Configuration/),
+      expect.stringMatching(/^Manage profiles/),
       expect.stringMatching(/^Storage/),
       expect.stringMatching(/^Sources/),
       expect.stringMatching(/^Diagnostics/),
@@ -505,6 +506,8 @@ describe('HomePage focus transitions', () => {
     expect(settings).toHaveFocus();
 
     press('ArrowRight');
+    press('ArrowDown');
+    expect(within(panel).getByRole('button', { name: 'Manage profiles' })).toHaveFocus();
     press('ArrowDown');
     expect(within(panel).getByRole('button', { name: 'Storage' })).toHaveFocus();
     press('Enter');

@@ -1,0 +1,66 @@
+import type { UserDto, UserRole, UserStatus } from './user.types';
+
+/** A profile as an administrator manages it: account data only, never what it watches. */
+export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'> {
+  id: string;
+  email: string;
+  displayName: string | null;
+  role: UserRole;
+  status: UserStatus;
+  statusChangedAt: string | null;
+  /** When a deleted profile is erased; past while that is still being done. Null for the others. */
+  purgeAfter: string | null;
+  createdAt: string;
+}
+
+export interface ManagedProfileListItem extends ManagedProfile {
+  /** When the profile last used the server; null when it never did. */
+  lastActiveAt: string | null;
+}
+
+/** What deleting a profile erases, as totals. */
+export interface ProfileDeletionPreview {
+  /** Devices signed in. */
+  devices: number;
+  watchlist: number;
+  /** Movies and episodes with saved progress. */
+  progress: number;
+  ratings: number;
+  /** Null when the list service can't say. */
+  traktConnected: boolean | null;
+}
+
+/** `deleted` once the profile is erased; otherwise it waits, as `profile` says. */
+export type DeleteProfileResponse =
+  | { state: 'deleted' }
+  | { state: 'pending'; profile: ManagedProfile };
+
+export type ProfileAction =
+  | 'blocked'
+  | 'created'
+  | 'deleted'
+  | 'deletion_requested'
+  | 'email_changed'
+  | 'renamed'
+  | 'restored'
+  | 'role_changed'
+  | 'signed_out'
+  | 'unblocked';
+
+/** Someone in an activity entry; null when they no longer exist. */
+export type ActivityProfile = { id: string; name: string } | null;
+
+export interface ProfileActivity {
+  id: string;
+  action: ProfileAction;
+  at: string;
+  /** Who did it; null also for what the server did itself. */
+  actor: ActivityProfile;
+  target: ActivityProfile;
+}
+
+export interface ProfileActivityPage {
+  items: ProfileActivity[];
+  /** Pass as `before` for the next page; null on the last. */
+  next: string | null;
+}

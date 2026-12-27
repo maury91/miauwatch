@@ -11,8 +11,9 @@ import { OpenedPlaylists, playlistStartingAt } from '@services/playback/tv-remux
 
 import type { RouteDeps } from './common.types';
 
-function observeMedia(response: Response, delivered?: () => void): Response {
-  if (!delivered || !response.ok || !response.body) return response;
+/** Send a media response, telling `delivered` of its bytes, until `access` ends. */
+function observeMedia(response: Response, access: AbortSignal, delivered?: () => void): Response {
+  if (!response.ok || !response.body) return response;
   const body = response.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
@@ -25,7 +26,8 @@ function observeMedia(response: Response, delivered?: () => void): Response {
           delivered = undefined;
         }
       },
-    })
+    }),
+    { signal: access }
   );
   return new Response(body, {
     status: response.status,
@@ -80,6 +82,8 @@ export const createStreamRoutes = ({
         const { start } = c.req.valid('query');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
+        // Taken now: access ending while the media is being opened must cut it too
+        const access = playbackSessionService.accessSignal(grant.userId);
         const delivered = playbackSessionService.noteStreamRequested(token);
         const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
@@ -95,7 +99,7 @@ export const createStreamRoutes = ({
             cutting ? undefined : c.req.header('range'),
             grant.expiresAt.getTime()
           );
-          if (name.endsWith('.ts')) return observeMedia(response, delivered);
+          if (name.endsWith('.ts')) return observeMedia(response, access, delivered);
           if (!cutting || start === undefined) return response;
           // A shorter body: its length and range are recomputed, not the upstream ones.
           const headers = new Headers(response.headers);
@@ -129,6 +133,8 @@ export const createStreamRoutes = ({
         const { token } = c.req.valid('param');
         const grant = await playbackSessionService.verify(token);
         if (!grant) throw new HttpError(401, 'Invalid or expired streaming key');
+        // Taken now: access ending while the media is being opened must cut it too
+        const access = playbackSessionService.accessSignal(grant.userId);
         const delivered = playbackSessionService.noteStreamRequested(token);
         const { resolved, unavailable } = await resolveTarget(token, grant);
         if (unavailable) throw new HttpError(404, unavailable);
@@ -148,6 +154,7 @@ export const createStreamRoutes = ({
               c.req.valid('query').transcodeVideo === 'true',
               stage => playbackSessionService.reportStreamStage(token, stage)
             ),
+            access,
             delivered
           );
         } catch (error) {
@@ -207,13 +214,18 @@ export const createStreamRoutes = ({
           // they never fall back to source ranking.
           const buffer = playbackSessionService.prebufferTarget(token);
           if (buffer) {
+            const access = playbackSessionService.accessSignal(buffer.userId);
             const resolved = await streamService.resolvePlaybackTarget(buffer);
             if (!resolved || resolved.target.filePath !== buffer.filePath)
               throw new HttpError(403, 'Prebuffer file no longer matches');
-            return await mediaLoadClient.streamFile(resolved.target, c.req.header('range'), true);
+            return observeMedia(
+              await mediaLoadClient.streamFile(resolved.target, c.req.header('range'), true),
+              access
+            );
           }
           const playbackGrant = await playbackSessionService.verify(token);
           if (!playbackGrant) throw new HttpError(401, 'Invalid or expired streaming key');
+          const access = playbackSessionService.accessSignal(playbackGrant.userId);
           const delivered = playbackSessionService.noteStreamRequested(token);
           const resolved = await streamService.resolvePlaybackTarget(playbackGrant);
           if (!resolved) {
@@ -222,6 +234,7 @@ export const createStreamRoutes = ({
           playbackSessionService.noteStreamFile(token, resolved.target.filePath);
           return observeMedia(
             await mediaLoadClient.streamFile(resolved.target, c.req.header('range')),
+            access,
             delivered
           );
         } catch (error: unknown) {

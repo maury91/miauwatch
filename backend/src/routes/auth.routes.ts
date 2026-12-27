@@ -3,8 +3,13 @@ import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
+import { AuditEventType } from '@entities/audit-log.entity';
 import { UserRole } from '@entities/user.entity';
-import { InvalidTokenError, UserAlreadyExistsError } from '@errors/auth.errors';
+import {
+  InvalidTokenError,
+  ProfileInactiveError,
+  UserAlreadyExistsError,
+} from '@errors/auth.errors';
 import { HttpError } from '@errors/http.error';
 import { authGuard } from '@middleware/auth.middleware';
 import type { AuthResult, AuthService } from '@services/auth/auth.service';
@@ -43,6 +48,8 @@ export const createAuthRoutes = ({
   qrLoginService,
 }: RouteDeps) => {
   const loginThrottle = new LoginThrottle();
+  // Apart from the login's, so a stolen session guessing here can't lock its owner out of signing in
+  const passwordChangeThrottle = new LoginThrottle();
 
   return new Hono()
     .get('/setup', rateLimitGuard(0.5), async c => {
@@ -124,7 +131,11 @@ export const createAuthRoutes = ({
         loginThrottle.succeed(email);
 
         // Generate tokens
-        const authResult = await authService.generateTokens(user, c);
+        const authResult = await authService.generateTokens(user, c).catch(async error => {
+          if (error instanceof ProfileInactiveError)
+            await auditLogService.logLoginAttempt({ success: false, userEmail: email, context: c });
+          throw error;
+        });
 
         // Set authentication cookies (or return the tokens to a token-transport client)
         const delivered = deliverTokens(c, authService, authResult);
@@ -228,7 +239,13 @@ export const createAuthRoutes = ({
 
         let newUser: Awaited<ReturnType<typeof authService.createUser>>;
         try {
-          newUser = await authService.createUser(email, password, role, { displayName, avatar });
+          newUser = await authService.createUser(
+            email,
+            password,
+            role,
+            { displayName, avatar },
+            c.get('sessionInfo').user
+          );
         } catch (error) {
           if (error instanceof UserAlreadyExistsError) {
             throw new HttpError(409, 'An account with this email already exists');
@@ -317,6 +334,86 @@ export const createAuthRoutes = ({
       async c => {
         const sessions = await authService.getSessionsFromCookies(c);
         return c.json(sessions);
+      }
+    )
+    .get('/devices', rateLimitGuard(5), authGuard(), async c => {
+      const { user, sessionId } = c.get('sessionInfo');
+      return c.json(await authService.getDevices(user.id, sessionId));
+    })
+    .delete('/devices', rateLimitGuard(1), authGuard(), async c => {
+      const { user, sessionId } = c.get('sessionInfo');
+      const revoked = await authService.revokeOtherDevices(user.id, sessionId);
+      if (revoked)
+        await auditLogService.logTokenInvalidation({
+          userEmail: user.email,
+          context: c,
+          reason: 'User signed out their other devices',
+        });
+      return c.json({ revoked });
+    })
+    .delete(
+      '/devices/:id',
+      rateLimitGuard(2),
+      authGuard(),
+      zValidator('param', z.object({ id: z.uuid() })),
+      async c => {
+        const { user } = c.get('sessionInfo');
+        if (!(await authService.revokeDevice(user.id, c.req.valid('param').id)))
+          throw new HttpError(404, 'Device not found');
+        await auditLogService.logTokenInvalidation({
+          userEmail: user.email,
+          context: c,
+          reason: 'User signed out a device',
+        });
+        return c.json({ revoked: 1 });
+      }
+    )
+    .put(
+      '/session/password',
+      rateLimitGuard(1),
+      authGuard(),
+      zValidator(
+        'json',
+        z.object({ currentPassword: z.string().min(1), newPassword: z.string().min(8) }).strict()
+      ),
+      async c => {
+        const { user, sessionId } = c.get('sessionInfo');
+        const { currentPassword, newPassword } = c.req.valid('json');
+        const retryAfter = passwordChangeThrottle.begin(user.id);
+        if (retryAfter > 0) {
+          c.header('Retry-After', String(retryAfter));
+          throw new HttpError(429, 'Too many wrong passwords. Try again later.');
+        }
+        let changed: boolean;
+        try {
+          changed = await authService.changePassword(
+            user.id,
+            sessionId,
+            currentPassword,
+            newPassword
+          );
+        } catch (error) {
+          passwordChangeThrottle.release(user.id);
+          throw error;
+        }
+        if (!changed) {
+          passwordChangeThrottle.fail(user.id);
+          await auditLogService.logSuspiciousActivity({
+            userEmail: user.email,
+            context: c,
+            description: 'Password change refused: wrong current password',
+          });
+          // Not 401, which clients take for an expired session
+          throw new HttpError(403, 'The current password is wrong', { code: 'wrong_password' });
+        }
+        passwordChangeThrottle.succeed(user.id);
+        await auditLogService.logSecurityEvent({
+          eventType: AuditEventType.PASSWORD_CHANGE,
+          description: 'Password changed; other sessions ended',
+          userEmail: user.email,
+          context: c,
+        });
+        return c.json({ success: true as const });
       }
     )
     .get('/session', authGuard(), async c => {

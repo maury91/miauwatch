@@ -1,7 +1,7 @@
 import type { AvatarLook, UserDto, UserRole } from '@mytypes/user.types';
-import type { AuthTokens } from '@services/auth/auth.types';
+import type { AuthTokens, DeviceSession } from '@services/auth/auth.types';
 
-export type { AuthTokens, AvatarLook, UserDto, UserRole };
+export type { AuthTokens, AvatarLook, DeviceSession, UserDto, UserRole };
 
 export interface LoginRequest {
   email: string;

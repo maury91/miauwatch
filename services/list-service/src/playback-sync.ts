@@ -21,7 +21,9 @@ export class PlaybackSync {
     private readonly association: (subjectId: string) => { connection_id: string } | null,
     private readonly token: (subjectId: string, connectionId: string) => Promise<string>,
     private readonly seal: (value: string) => string,
-    private readonly open: (value: string) => string
+    private readonly open: (value: string) => string,
+    /** Users nothing is exchanged for; their pending exports wait. */
+    private readonly suspended: (subjectId: string) => boolean = () => false
   ) {
     database.run(`CREATE TABLE IF NOT EXISTS playback_outbox (
       id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, connection_id TEXT NOT NULL,
@@ -107,6 +109,7 @@ export class PlaybackSync {
           this.database.query('DELETE FROM playback_outbox WHERE id = ?1').run(row.id);
           continue;
         }
+        if (this.suspended(row.subject_id)) continue;
         const accountKey = `${row.subject_id}:${row.connection_id}`;
         if ((this.retries.get(accountKey) ?? 0) > Date.now()) continue;
         const update = JSON.parse(this.open(row.payload)) as QueuedProgress;
@@ -122,6 +125,7 @@ export class PlaybackSync {
         try {
           const token = await this.token(row.subject_id, row.connection_id);
           if (this.association(row.subject_id)?.connection_id !== row.connection_id) continue;
+          if (this.suspended(row.subject_id)) continue;
           await this.client().scrobble(update, token);
           this.database
             .query('DELETE FROM playback_outbox WHERE id = ?1 AND revision = ?2')
@@ -141,6 +145,7 @@ export class PlaybackSync {
         .query('SELECT subject_id, connection_id FROM associations')
         .all() as Array<{ subject_id: string; connection_id: string }>;
       for (const account of accounts) {
+        if (this.suspended(account.subject_id)) continue;
         const key = `${account.subject_id}:${account.connection_id}`;
         if (
           (this.retries.get(key) ?? 0) > Date.now() ||
@@ -179,6 +184,8 @@ export class PlaybackSync {
               latest.set(identity, entry);
           }
           const entries = [...latest.values()];
+          // Suspended while Trakt answered: what it sent is not kept
+          if (this.suspended(account.subject_id)) continue;
           if (this.association(account.subject_id)?.connection_id !== account.connection_id)
             continue;
           this.database

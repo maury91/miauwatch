@@ -8,6 +8,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 - **Add profile** is now always shown on Who's watching, so anyone can sign in with their own account on a device that already has profiles. Administrators can choose between signing in and creating a new account.
 - After you add a profile, Miauwatch opens it straight away.
+- **Manage profiles**, in an administrator's settings, lists everyone with an account on the server. You can create accounts, change names, email addresses and roles, and sign a profile out everywhere.
+- Administrators can block a profile. This signs it out everywhere, stops what it's watching and pauses its Trakt sync, but keeps its watchlist and progress.
+- Administrators can delete a profile. It loses access at once and can be restored for 7 days, or deleted for good right away. Server backups made before then still contain it.
+- The server API also lets you see and sign out your devices and change your password. Changing it signs out your other devices.
 
 ### Audio and subtitles
 

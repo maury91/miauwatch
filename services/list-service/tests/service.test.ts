@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { createClient, isContractError, localTransport, management } from '@miauwatch/contract';
 import { lists } from '@miauwatch/service-contracts';
+import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import { createListService } from '../src/service';
@@ -11,9 +12,8 @@ import { createListService } from '../src/service';
 const dirs: string[] = [];
 const stops: Array<() => Promise<void>> = [];
 
-const setup = () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'list-service-'));
-  dirs.push(dataDir);
+const setup = (dataDir = mkdtempSync(join(tmpdir(), 'list-service-'))) => {
+  if (!dirs.includes(dataDir)) dirs.push(dataDir);
   const { service, stop } = createListService({
     dataDir,
     keyFile: join(dataDir, '.key'),
@@ -22,6 +22,7 @@ const setup = () => {
   stops.push(stop);
   const transport = localTransport(service);
   return {
+    dataDir,
     service,
     client: createClient(lists, transport),
     admin: createClient(management, transport),
@@ -161,5 +162,59 @@ describe('list service', () => {
       username: null,
     });
     expect(await client.playback({ subjectId: 'nobody' })).toEqual([]);
+  });
+
+  it('accepts suspensions before it is configured, and replaces the whole set', async () => {
+    const { client, dataDir } = setup();
+    await client.setSuspendedSubjects({ subjectIds: ['a', 'b', 'a'] });
+    await client.setSuspendedSubjects({ subjectIds: ['b', 'c'] });
+
+    // Kept across a restart
+    await stops.splice(0)[0]!();
+    const database = new Database(join(dataDir, 'list-service.sqlite'), { readonly: true });
+    const rows = database.query('SELECT subject_id FROM suspended_subjects ORDER BY 1').values();
+    database.close();
+    expect(rows).toEqual([['b'], ['c']]);
+  });
+
+  it('erases everything a user has, in every table, before it is configured', async () => {
+    const { client, dataDir } = setup();
+    const database = new Database(join(dataDir, 'list-service.sqlite'));
+    const tables = (
+      database.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+        name: string;
+      }[]
+    ).flatMap(({ name }) => {
+      const columns = database.query(`PRAGMA table_info(${name})`).all() as {
+        name: string;
+        type: string;
+      }[];
+      // A table added later with a user in it is covered too
+      return columns.some(column => column.name === 'subject_id') ? [{ name, columns }] : [];
+    });
+    expect(tables.length).toBeGreaterThanOrEqual(6);
+    for (const { name, columns } of tables)
+      for (const subject of ['gone', 'kept'])
+        database
+          .query(
+            `INSERT INTO ${name} (${columns.map(column => column.name).join(', ')})
+             VALUES (${columns.map(() => '?').join(', ')})`
+          )
+          .run(
+            ...columns.map(column =>
+              column.name === 'subject_id'
+                ? subject
+                : column.type === 'INTEGER'
+                  ? 1
+                  : `${subject}-x`
+            )
+          );
+
+    await client.purgeSubject({ subjectId: 'gone' });
+    await client.purgeSubject({ subjectId: 'gone' });
+
+    for (const { name } of tables)
+      expect(database.query(`SELECT subject_id FROM ${name}`).values()).toEqual([['kept']]);
+    database.close();
   });
 });

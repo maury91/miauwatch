@@ -22,6 +22,9 @@ const compareGenerations = (left: string, right: string): number | undefined => 
   return leftTime - rightTime || (left < right ? -1 : left > right ? 1 : 0);
 };
 
+/** Nothing is downloaded for what only blocked or deleted profiles want. */
+const OWNER_ACTIVE = `NOT EXISTS (SELECT 1 FROM users u WHERE u.id = list.ownerKey AND u.status != 'active')`;
+
 export class MediaListRepository {
   private readonly repository: Repository<MediaList>;
   private readonly itemRepository: Repository<MediaListItem>;
@@ -230,6 +233,7 @@ export class MediaListRepository {
       .andWhere('item.mediaType = :mediaType', { mediaType: 'movie' })
       .andWhere('item.mediaId = :mediaId', { mediaId })
       .andWhere('list.slug = :slug', { slug: LOCAL_WATCHLIST_SLUG })
+      .andWhere(OWNER_ACTIVE)
       .getExists();
   }
 
@@ -242,6 +246,7 @@ export class MediaListRepository {
       .andWhere('item.mediaType = :mediaType', { mediaType })
       .andWhere('item.mediaId = :mediaId', { mediaId })
       .andWhere('list.slug = :slug', { slug: LOCAL_WATCHLIST_SLUG })
+      .andWhere(OWNER_ACTIVE)
       .andWhere('list.ownerKey != :publicOwner', { publicOwner: 'public' })
       .distinct(true)
       .getRawMany<{ ownerKey: string }>();
@@ -257,6 +262,7 @@ export class MediaListRepository {
       .where('item.generation = :generation', { generation: 'local' })
       .andWhere('item.mediaType = :mediaType', { mediaType: 'tv' })
       .andWhere('list.slug = :slug', { slug: LOCAL_WATCHLIST_SLUG })
+      .andWhere(OWNER_ACTIVE)
       .andWhere('list.ownerKey != :publicOwner', { publicOwner: 'public' })
       .groupBy('item.mediaId')
       .orderBy('ownerCount', 'DESC')
@@ -273,6 +279,7 @@ export class MediaListRepository {
       .andWhere('item.mediaType = :mediaType', { mediaType: 'movie' })
       .andWhere('item.mediaId = :mediaId', { mediaId })
       .andWhere('list.slug = :slug', { slug: LOCAL_WATCHLIST_SLUG })
+      .andWhere(OWNER_ACTIVE)
       .getCount();
   }
 }

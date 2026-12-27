@@ -95,7 +95,7 @@ export interface PlaybackEntry extends PlaybackProgress {
 /** Most definitions a popular-lists page returns. */
 export const MAX_POPULAR_PAGE_SIZE = 20;
 
-export const lists = contract('lists', '2.0', {
+export const lists = contract('lists', '2.1', {
   definitions: call<{ subjectId?: string }, ListServiceDefinition[]>(),
   popularDefinitions: call<
     { page: number; limit: number },
@@ -108,6 +108,18 @@ export const lists = contract('lists', '2.0', {
   checkTraktConnection: call<{ subjectId: string; authorizationId: string }, ConnectionResult>(),
   traktAssociation: call<{ subjectId: string }, ProviderAssociation>(),
   disconnectTrakt: call<{ subjectId: string }, void>(),
+
+  /**
+   * The users nothing is exchanged with the provider for (blocked profiles); replaces the
+   * previous list. Their connections and pending exports are kept. Since 2.1.
+   */
+  setSuspendedSubjects: call<{ subjectIds: string[] }, void>({ since: 1, ungated: true }),
+
+  /**
+   * Erases everything kept for a user, revoking their provider connection. Works before the
+   * service is configured, and is safe to repeat. Since 2.1.
+   */
+  purgeSubject: call<{ subjectId: string }, void>({ since: 1, ungated: true }),
 
   /** Queues the update for export; resolves whether an account is connected. */
   syncPlayback: call<{ subjectId: string; progress: PlaybackProgress }, boolean>(),

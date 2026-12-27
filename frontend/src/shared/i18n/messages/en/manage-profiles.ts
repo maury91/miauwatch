@@ -1,0 +1,98 @@
+import type { MessageSection } from '../types';
+
+/** The administrators' Manage profiles page. */
+export const manageProfiles = {
+  'manageProfiles.title': 'Manage profiles',
+  'manageProfiles.description':
+    'Every account on this server. You see account details here, not what anyone watches.',
+  'manageProfiles.list': 'Profiles',
+  'manageProfiles.loading': 'Loading profiles…',
+  'manageProfiles.loadFailed': "Couldn't load the profiles.",
+  'manageProfiles.actionFailed': "That didn't work. Try again.",
+  'manageProfiles.create': 'Create profile',
+  'manageProfiles.createDescription':
+    'They sign in with this email address and password. This device stays signed in as you.',
+  'manageProfiles.created': '{name} can sign in now.',
+  'manageProfiles.you': 'You',
+  'manageProfiles.administrator': 'Administrator',
+  'manageProfiles.administratorHint': 'Can manage the server, its sources, storage and profiles.',
+  'manageProfiles.blocked': 'Blocked',
+  'manageProfiles.beingDeleted': 'Being deleted',
+  'manageProfiles.deletedIn': { one: 'Deleted in {count} day', other: 'Deleted in {count} days' },
+  'manageProfiles.lastActive': 'Last active: {when}',
+  'manageProfiles.neverActive': 'Never signed in',
+  'manageProfiles.since': 'Created: {date}',
+  'manageProfiles.ownNotice':
+    'This is your profile. Only another administrator can block it, delete it or change its role.',
+  'manageProfiles.blockedNotice': "Can't sign in or watch. Everything it has is kept.",
+  'manageProfiles.pendingNotice': "Can't sign in. You can restore it until {date}.",
+  'manageProfiles.erasingNotice':
+    'Its data is being erased. If a service is unavailable, the server tries again every day.',
+  'manageProfiles.edit': 'Edit',
+  'manageProfiles.editTitle': 'Edit {name}',
+  'manageProfiles.saved': 'Saved.',
+  'manageProfiles.signOut': 'Sign out everywhere',
+  'manageProfiles.signOutTitle': 'Sign out {name} everywhere?',
+  'manageProfiles.signOutDescription':
+    'Every device is signed out and anything playing stops. They can sign in again.',
+  'manageProfiles.signedOut': '{name} is signed out everywhere.',
+  'manageProfiles.block': 'Block',
+  'manageProfiles.blockTitle': 'Block {name}?',
+  'manageProfiles.blockDescription':
+    'They are signed out everywhere, anything playing stops and Trakt sync pauses. Nothing is deleted.',
+  'manageProfiles.blockedDone': '{name} is blocked.',
+  'manageProfiles.unblock': 'Unblock',
+  'manageProfiles.unblockedDone': '{name} can sign in again.',
+  'manageProfiles.delete': 'Delete',
+  'manageProfiles.deleteTitle': 'Delete {name}?',
+  'manageProfiles.deleteDescription':
+    'They lose access now. You can restore the profile for 7 days; then this is erased for good:',
+  'manageProfiles.preview.devices': {
+    one: '{count} signed-in device',
+    other: '{count} signed-in devices',
+  },
+  'manageProfiles.preview.watchlist': {
+    one: '{count} watchlist title',
+    other: '{count} watchlist titles',
+  },
+  'manageProfiles.preview.progress': {
+    one: 'Progress of {count} movie or episode',
+    other: 'Progress of {count} movies and episodes',
+  },
+  'manageProfiles.preview.ratings': { one: '{count} rating', other: '{count} ratings' },
+  'manageProfiles.preview.trakt': 'The Trakt connection',
+  'manageProfiles.deletedDone': '{name} will be deleted in 7 days.',
+  'manageProfiles.restore': 'Restore',
+  'manageProfiles.restoredDone': '{name} is restored.',
+  'manageProfiles.erase': 'Delete now',
+  'manageProfiles.eraseTitle': 'Delete {name} for good?',
+  'manageProfiles.eraseDescription': "This can't be undone. Type {email} to confirm.",
+  'manageProfiles.eraseEmail': 'Email address of the profile',
+  'manageProfiles.erasedDone': '{name} was deleted.',
+  'manageProfiles.eraseWaiting':
+    '{name} is being deleted. A service is unavailable, so the server finishes later.',
+  'manageProfiles.error.last_administrator':
+    'This is the only active administrator. Make another profile one first.',
+  'manageProfiles.error.email_taken': 'Another profile already uses this email address.',
+  'manageProfiles.error.profile_pending_deletion':
+    'This belongs to a profile waiting to be deleted. Restore that profile, or delete it now.',
+  'manageProfiles.error.profile_being_deleted': 'This profile is already being deleted.',
+  'manageProfiles.error.email_mismatch': "That isn't this profile's email address.",
+  'manageProfiles.activity': 'Recent activity',
+  'manageProfiles.activityDescription': 'What administrators changed in the last 90 days.',
+  'manageProfiles.activityEmpty': 'Nothing yet.',
+  'manageProfiles.activityFailed': "Couldn't load the activity.",
+  'manageProfiles.showMore': 'Show more',
+  'manageProfiles.someone': 'An administrator',
+  'manageProfiles.deletedProfile': 'a deleted profile',
+  'manageProfiles.action.created': '{actor} created {target}',
+  'manageProfiles.action.blocked': '{actor} blocked {target}',
+  'manageProfiles.action.unblocked': '{actor} unblocked {target}',
+  'manageProfiles.action.signed_out': '{actor} signed out {target} everywhere',
+  'manageProfiles.action.renamed': '{actor} renamed {target}',
+  'manageProfiles.action.email_changed': '{actor} changed the email address of {target}',
+  'manageProfiles.action.role_changed': '{actor} changed the role of {target}',
+  'manageProfiles.action.deletion_requested': '{actor} deleted {target}',
+  'manageProfiles.action.restored': '{actor} restored {target}',
+  'manageProfiles.action.deleted': 'The data of a deleted profile was erased',
+} satisfies MessageSection;

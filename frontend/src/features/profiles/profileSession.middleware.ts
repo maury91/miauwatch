@@ -10,10 +10,13 @@ import { storageApi } from '@features/storage/api/storage.api';
 import type { Middleware } from '@reduxjs/toolkit';
 import { writeStoredSessionId } from '@store/slices/auth';
 
+import { managedProfilesApi } from './api/managed-profiles.api';
+
 /** Caches that hold one profile's data (lists, progress, notifications, ...). */
 const PROFILE_APIS = [
   configApi,
   listsApi,
+  managedProfilesApi,
   mediaApi,
   notificationsApi,
   playbackApi,
