@@ -5,6 +5,7 @@ export const LOGIN_NAV = {
   email: 'login-email',
   password: 'login-password',
   submit: 'login-continue',
+  cancel: 'login-cancel',
   qrPanel: 'login-qr',
   qrNewCode: 'login-qr-new-code',
 } as const;

@@ -69,6 +69,8 @@ describe('SyncedTracksService', () => {
         source: { sourceId: 2, filePath: 'film.ita.mkv', matchKind: 'movie' },
         audioIndex: 0,
         pieces: measurement().pieces,
+        // The file's own track the map was measured on, for scenes B lacks
+        fillIndex: 0,
         channels: 6,
         language: 'ita',
         title: 'Italiano 5.1',

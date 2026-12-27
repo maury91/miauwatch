@@ -35,6 +35,7 @@ import { useKeyboard } from '@shared/hooks/useKeyboard';
 import { useAppDispatch, useAppSelector } from '@store';
 import { dismissConfigWizard, dismissSourcesPrompt } from '@store/slices/appState';
 import {
+  selectAdminSession,
   selectIsAdmin,
   selectIsAuthenticated,
   selectProfiles,
@@ -46,11 +47,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { NotFoundScreen } from './shell/NotFoundScreen';
 import * as styles from './appShell.css';
 
-/** Replace a route that is not allowed, without mounting its page. */
-function Redirect({ to }: { to: AppRoute }) {
+/**
+ * Replace a route that is not allowed, without mounting its page. With `keepParent` the new page
+ * goes back to where the replaced one would have.
+ */
+function Redirect({ to, keepParent = false }: { to: AppRoute; keepParent?: boolean }) {
   useEffect(() => {
-    navigate(to, { replace: true });
-  }, [to]);
+    navigate(to, {
+      replace: true,
+      parent: keepParent ? getRouteParent() : undefined,
+    });
+  }, [keepParent, to]);
   return <LoadingContainer />;
 }
 
@@ -60,11 +67,13 @@ const STATIC_LOGO_SCREENS: ReadonlySet<AppScreen['kind']> = new Set([
   'qrApproval',
   'setup',
   'login',
+  'signInProfile',
   'optionalConfig',
   'requiredConfig',
   'sourcesSetup',
 ]);
 const PROFILES: AppRoute = { type: 'profiles' };
+const SIGN_IN_PROFILE: AppRoute = { type: 'signInProfile' };
 
 function LoadingContainer() {
   return <div className={styles.loading} />;
@@ -77,11 +86,12 @@ export function AppShell() {
   const isAdmin = useAppSelector(selectIsAdmin);
   const appState = useKeyboardClosedAppState(useAppState());
   const profiles = useAppSelector(selectProfiles);
+  const adminSession = useAppSelector(selectAdminSession);
   // Pictures for looks the server generated, once Home is up (not competing with the intro)
   useMissingProfilePictures(profiles, appState === 'home');
   const [configurationWizardActive, setConfigurationWizardActive] = useState(false);
   const [sourcesSetupActive, setSourcesSetupActive] = useState(false);
-  /** The profile Who's watching focuses next (one just created). */
+  /** What Who's watching focuses next: a profile (one just edited) or its `add` tile. */
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const homeEligible =
     appState === 'home' &&
@@ -124,6 +134,24 @@ export function AppShell() {
     dispatch(dismissSourcesPrompt());
   }, [dispatch]);
   const backTo = (parent: AppRoute) => () => navigateBack(parent);
+  /** Open a way to add a profile; Who's watching focuses its tile again if that is cancelled. */
+  const addProfile = (to: AppRoute) => {
+    setProfileFocus('add');
+    navigate(to);
+  };
+  // At startup Who's watching shows over any route, so that route is the parent, not `profiles`
+  const cancelAddProfile = () => navigateBack(getRouteParent() ?? PROFILES);
+  /** A profile was added: it starts watching at once, where Who's watching was about to lead. */
+  const enterAddedProfile = (session: string) => {
+    // Cancelled while the request was under way: the profile joins the list without switching
+    const { type } = getRouteSnapshot();
+    if (type !== 'signInProfile' && type !== 'newProfile') return;
+    setProfileFocus(null);
+    dispatch(setSession(session));
+    const parent = getRouteParent();
+    if (!parent || parent.type === 'profiles') navigate(HOME, { replace: true });
+    else navigateBack(parent);
+  };
 
   // The remote's Search key opens search from anywhere once signed in.
   useKeyboard({
@@ -225,19 +253,37 @@ export function AppShell() {
               setProfileFocus(profile.user.id);
               navigate({ type: 'editProfile', userId: profile.user.id });
             }}
-            onAdd={() => navigate({ type: 'newProfile' })}
-            onBack={screen.startup ? undefined : () => navigateBack(HOME)}
+            onSignIn={() => addProfile(SIGN_IN_PROFILE)}
+            onCreate={() => addProfile({ type: 'newProfile' })}
+            onBack={
+              screen.startup
+                ? undefined
+                : () => {
+                    setProfileFocus(null);
+                    navigateBack(HOME);
+                  }
+            }
           />
         );
       case 'newProfile':
+        // Only administrators create accounts. Without one (or once its session is refused),
+        // signing in is what is left
+        if (!adminSession) return <Redirect key="redirect" to={SIGN_IN_PROFILE} keepParent />;
         return (
           <ProfileEditorPage
             key="new-profile"
-            onDone={userId => {
-              setProfileFocus(userId);
-              navigateBack(PROFILES);
+            onDone={(_userId, session) => {
+              if (session) enterAddedProfile(session);
             }}
-            onCancel={() => navigateBack(PROFILES)}
+            onCancel={cancelAddProfile}
+          />
+        );
+      case 'signInProfile':
+        return (
+          <LoginPage
+            key="sign-in-profile"
+            onSignedIn={enterAddedProfile}
+            onCancel={cancelAddProfile}
           />
         );
       case 'editProfile': {

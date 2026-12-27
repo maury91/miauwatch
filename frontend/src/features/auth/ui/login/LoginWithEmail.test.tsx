@@ -1,6 +1,7 @@
 import { FocusScope, NavigationProvider } from '@shared/navigation';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LoginWithEmail } from './LoginWithEmail';
@@ -15,17 +16,17 @@ const mutationState: MutationState = {
   error: undefined,
 };
 
-const loginMock = vi.fn();
+const loginMock = vi.fn<(credentials: unknown) => Promise<unknown>>();
 
 vi.mock('@features/auth/api/auth.api', () => ({
   useLoginMutation: () => [loginMock, mutationState],
 }));
 
 /** The login form as the page renders it: one navigation scope around it. */
-const Form = ({ showTitle = true }: { showTitle?: boolean }) => (
+const Form = ({ showTitle = true, ...props }: Partial<ComponentProps<typeof LoginWithEmail>>) => (
   <NavigationProvider>
     <FocusScope>
-      <LoginWithEmail showTitle={showTitle} />
+      <LoginWithEmail showTitle={showTitle} {...props} />
     </FocusScope>
   </NavigationProvider>
 );
@@ -45,7 +46,7 @@ describe('LoginWithEmail', () => {
   beforeEach(() => {
     mutationState.isLoading = false;
     mutationState.error = undefined;
-    loginMock.mockReset();
+    loginMock.mockReset().mockResolvedValue({});
     // jsdom lays nothing out; the navigation layer only focuses elements on screen
     vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(
       () => [{}] as unknown as DOMRectList
@@ -78,6 +79,32 @@ describe('LoginWithEmail', () => {
       email: 'user@example.com',
       password: 'superSecret!',
     });
+  });
+
+  it('reports the new session once signed in, and nothing after a failure', async () => {
+    const user = userEvent.setup();
+    const onSignedIn = vi.fn();
+    render(<Form onSignedIn={onSignedIn} />);
+    await user.type(email(), 'user@example.com');
+    await user.type(password(), 'password123');
+
+    loginMock.mockResolvedValueOnce({ error: { status: 401, data: 'Invalid credentials' } });
+    await user.click(submit());
+    expect(onSignedIn).not.toHaveBeenCalled();
+
+    loginMock.mockResolvedValueOnce({ data: { session: 'new-session' } });
+    await user.click(submit());
+    expect(onSignedIn).toHaveBeenCalledWith('new-session');
+  });
+
+  it('offers Cancel only when there is somewhere to go back to', async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    const { rerender } = render(<Form />);
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    rerender(<Form onCancel={onCancel} />);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the title for assistive technology when it is not shown', () => {

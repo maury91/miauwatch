@@ -2,7 +2,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { authSlice, type SessionInfo } from '@store/slices/auth';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Provider } from 'react-redux';
-import { expect, fn, waitFor } from 'storybook/test';
+import { expect, fn, screen, waitFor, within } from 'storybook/test';
 
 import WhosWatchingPage from './WhosWatchingPage';
 
@@ -28,7 +28,8 @@ const meta = {
   args: {
     onSelect: fn(),
     onEdit: fn(),
-    onAdd: fn(),
+    onSignIn: fn(),
+    onCreate: fn(),
     onBack: fn(),
   },
   parameters: { layout: 'fullscreen' },
@@ -37,7 +38,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** An admin is signed in, so profiles can be added. */
+/** An admin is signed in: Add profile asks whether to sign in or create an account. */
 export const WithAdmin: Story = {
   decorators: [withProfiles(profilesFixture)],
   play: async ({ canvas }) => {
@@ -50,11 +51,24 @@ export const WithAdmin: Story = {
   },
 };
 
-/** Without an admin profile on the device there is no Add profile. */
+/** Without an admin profile on the device, Add profile goes straight to signing in. */
 export const WithoutAdmin: Story = {
   decorators: [withProfiles(profilesFixture.slice(1))],
-  play: async ({ canvas }) => {
-    await expect(canvas.queryByRole('button', { name: 'Add profile' })).toBeNull();
+  play: async ({ canvas, args, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Add profile' }));
+    await expect(args.onSignIn).toHaveBeenCalled();
+  },
+};
+
+/** The choice an admin gets from Add profile. */
+export const AddProfile: Story = {
+  decorators: [withProfiles(profilesFixture)],
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Add profile' }));
+    // The dialog renders outside the story's root
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add profile' }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Sign in' })).toHaveFocus());
+    await expect(dialog.getByRole('button', { name: 'Create profile' })).toBeInTheDocument();
   },
 };
 

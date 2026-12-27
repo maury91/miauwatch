@@ -641,7 +641,7 @@ export function audioConversionArgs(
    */
   synced?: {
     input: string;
-    track: Pick<RemuxSyncedTrack, 'audioIndex' | 'channels' | 'pieces'>;
+    track: Pick<RemuxSyncedTrack, 'audioIndex' | 'channels' | 'fillIndex' | 'pieces'>;
     durationSeconds: number;
   }
 ): string[] {

@@ -2,6 +2,7 @@ import { useClaimQrLoginMutation, useCreateQrLoginMutation } from '@features/aut
 import { formatTimeRemaining } from '@features/auth/lib/formatTimeRemaining';
 import { qrApprovalUrl } from '@features/auth/lib/qrApprovalUrl';
 import { Button, Message, PairingPanel } from '@shared/design-system';
+import { useStableCallback } from '@shared/hooks/useStableCallback';
 import { useT } from '@shared/i18n';
 import { useNavigation } from '@shared/navigation';
 import type { FC } from 'react';
@@ -21,8 +22,12 @@ const qrStyle = { width: '100%', height: '100%' };
 export const LoginWithQR: FC<{
   /** Where focus goes after asking for a new code, whose button then goes away. */
   focusAfterNewCode?: string;
-}> = ({ focusAfterNewCode }) => {
+  /** Signed in (the code was approved), with the new session. */
+  onSignedIn?: (session: string) => void;
+}> = ({ focusAfterNewCode, onSignedIn }) => {
   const t = useT();
+  // Stable, so a new callback doesn't restart the polling
+  const signedIn = useStableCallback((session: string) => onSignedIn?.(session));
   const [createQrLogin, { data: qrData, isLoading: isQrLoading, isError: isQrError }] =
     useCreateQrLoginMutation();
   const [claimQrLogin] = useClaimQrLoginMutation();
@@ -57,6 +62,7 @@ export const LoginWithQR: FC<{
               }).unwrap();
               if ('session' in authStatus) {
                 clearInterval(interval);
+                signedIn(authStatus.session);
               } else if (new Date(qrData.expiresAt).getTime() - Date.now() < 0) {
                 clearInterval(interval);
               }
@@ -72,7 +78,7 @@ export const LoginWithQR: FC<{
       };
     }
     return () => {};
-  }, [claimQrLogin, qrData]);
+  }, [claimQrLogin, qrData, signedIn]);
 
   const requestNewCode = () => {
     createQrLogin();

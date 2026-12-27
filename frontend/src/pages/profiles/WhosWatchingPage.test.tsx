@@ -1,6 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -78,7 +78,8 @@ const setupTest = (
   const handlers = {
     onSelect: vi.fn(),
     onEdit: vi.fn(),
-    onAdd: vi.fn(),
+    onSignIn: vi.fn(),
+    onCreate: vi.fn(),
     onBack: vi.fn(),
   };
   render(
@@ -98,15 +99,43 @@ describe('WhosWatchingPage', () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ session: 's2' }));
   });
 
-  it('offers Add profile only when an admin profile is signed in', () => {
-    const { onAdd } = setupTest();
+  it('goes straight to signing in from Add profile without an admin profile', () => {
+    const { onSignIn, onCreate } = setupTest([session('s2', 'user-2', 'Alex')]);
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
-    expect(onAdd).toHaveBeenCalled();
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('hides Add profile without an admin profile', () => {
-    setupTest([session('s2', 'user-2', 'Alex')]);
-    expect(screen.queryByRole('button', { name: 'Add profile' })).not.toBeInTheDocument();
+  it('lets an admin choose between signing in and creating, with the remote', async () => {
+    const { onSignIn, onCreate } = setupTest(undefined, { focusUserId: 'add' });
+    press('Enter');
+    const dialog = within(screen.getByRole('dialog', { name: 'Add profile' }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Sign in' })).toHaveFocus());
+    press('ArrowDown');
+    expect(dialog.getByRole('button', { name: 'Create profile' })).toHaveFocus();
+    press('Enter');
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(onSignIn).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('signs in from the choice', () => {
+    const { onSignIn, onCreate } = setupTest();
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+    expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('returns to Add profile when the choice is dismissed, without leaving the page', async () => {
+    const { onBack } = setupTest(undefined, { focusUserId: 'add' });
+    press('Enter');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toHaveFocus());
+    press('Escape');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add profile' })).toHaveFocus());
+    expect(onBack).not.toHaveBeenCalled();
   });
 
   it('focuses the requested profile and moves between profiles with the remote', () => {

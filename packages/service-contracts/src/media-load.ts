@@ -456,8 +456,8 @@ export interface RemuxSubtitleTrack {
 
 /**
  * An audio track taken from another file (B) and laid onto this one's timeline by a sync map:
- * B's audio cut into the map's pieces, each moved and re-timed (`atempo`, pitch kept), silence
- * where B has nothing. Always converted to AC-3.
+ * B's audio cut into the map's pieces, each moved and re-timed (`atempo`, pitch kept), and this
+ * file's own `fillIndex` track where B has nothing. Always converted to AC-3.
  */
 export interface RemuxSyncedTrack {
   /** The file the track comes from; it must be stored and complete when the remux runs. */
@@ -466,6 +466,11 @@ export interface RemuxSyncedTrack {
   audioIndex: number;
   /** The sync map from this file (A) to B, as measured (`SyncMeasurement.pieces`). */
   pieces: SyncMapPiece[];
+  /**
+   * Index among A's own audio streams (`0:a:N`) of the track played where B has nothing, such as a
+   * scene B lacks: the original audio. Silence when absent, and from a media-load that predates it.
+   */
+  fillIndex?: number;
   channels: number | null;
   language: string | null;
   title: string | null;

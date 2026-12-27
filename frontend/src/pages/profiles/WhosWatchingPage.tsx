@@ -1,4 +1,5 @@
 import { liveAvatarsSupported } from '@features/profiles/avatar/runtime';
+import { AddProfileDialog } from '@features/profiles/ui/AddProfileDialog';
 import { AddProfileCard, ProfileCard } from '@features/profiles/ui/ProfileCard';
 import { LogoBackdrop } from '@shared/brand/logo/LogoBackdrop';
 import {
@@ -50,12 +51,18 @@ const profileOf = (navId: string | null): string | null =>
       : null;
 
 export interface WhosWatchingPageProps {
-  /** The profile to focus first (e.g. one just created or edited); otherwise the one watching. */
+  /**
+   * The profile to focus first (e.g. one just edited), or `add` for the Add profile tile;
+   * otherwise the one watching.
+   */
   focusUserId?: string | null;
   onSelect: (profile: SessionInfo) => void;
   /** The edit button under the focused profile: open the profile editor for it. */
   onEdit: (profile: SessionInfo) => void;
-  onAdd: () => void;
+  /** Add profile: sign in an account that exists. */
+  onSignIn: () => void;
+  /** Add profile: create an account; offered while an administrator is signed in on the device. */
+  onCreate: () => void;
   /** Back without switching; absent at startup, when there is nothing to go back to. */
   onBack?: () => void;
 }
@@ -63,7 +70,8 @@ export interface WhosWatchingPageProps {
 /**
  * Who's watching: the profiles signed in on this device, as ProfileTiles. One navigation scope:
  * the back rail (when there is somewhere to go back to), then the profiles, a spatial group that
- * wraps. The profile holding focus shows an edit button under it, reached with Down.
+ * wraps. The profile holding focus shows an edit button under it, reached with Down. Add profile
+ * signs an account in; with an administrator on the device it asks first whether to create one.
  */
 const WhosWatchingPage: FC<WhosWatchingPageProps> = props => {
   const { onBack } = props;
@@ -95,7 +103,8 @@ function WhosWatchingScreen({
   focusUserId,
   onSelect,
   onEdit,
-  onAdd,
+  onSignIn,
+  onCreate,
   onBack,
 }: WhosWatchingPageProps) {
   const t = useT();
@@ -104,8 +113,10 @@ function WhosWatchingScreen({
   const currentUser = useAppSelector(selectCurrentUser);
   const active = useActiveIdWithin(NAV.profiles);
   const live = liveAvatarsSupported({ onTv: true });
-  const initialUserId = focusUserId ?? currentUser?.id ?? profiles[0]?.user.id;
-  const initialId = initialUserId ? profileNavId(initialUserId) : adminSession ? NAV.add : NAV.back;
+  const [choosing, setChoosing] = useState(false);
+  const initialUserId =
+    focusUserId === 'add' ? undefined : (focusUserId ?? currentUser?.id ?? profiles[0]?.user.id);
+  const initialId = initialUserId ? profileNavId(initialUserId) : NAV.add;
 
   // The profile whose edit button shows: the one holding focus, kept while focus is on the rail,
   // none on Add profile. On a touch screen nothing holds focus, so every profile shows its own
@@ -169,16 +180,30 @@ function WhosWatchingScreen({
                     </li>
                   );
                 })}
-                {adminSession && (
-                  <li className={styles.profile}>
-                    <AddProfileCard navId={NAV.add} onActivate={onAdd} />
-                  </li>
-                )}
+                <li className={styles.profile}>
+                  <AddProfileCard
+                    navId={NAV.add}
+                    onActivate={() => (adminSession ? setChoosing(true) : onSignIn())}
+                  />
+                </li>
               </ul>
             </FocusGroup>
           </div>
         </FocusGroup>
       </SurfaceContextProvider>
+      {/* Closed before leaving: it would stay over the page while that fades out */}
+      <AddProfileDialog
+        open={choosing}
+        onSignIn={() => {
+          setChoosing(false);
+          onSignIn();
+        }}
+        onCreate={() => {
+          setChoosing(false);
+          onCreate();
+        }}
+        onDismiss={() => setChoosing(false)}
+      />
     </FocusScope>
   );
 }

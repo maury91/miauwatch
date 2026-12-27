@@ -48,16 +48,17 @@ describe.skipIf(!ffmpeg)('synced track through FFmpeg', () => {
   const dub = mix(stem, dialogue(LENGTH, 3));
   const other = mix(effects(LENGTH + 120, 11), dialogue(LENGTH + 120, 12));
 
-  /** B's audio laid onto A's timeline by FFmpeg, as mono PCM at the envelope's rate. */
   /**
    * B's audio laid onto A's timeline by FFmpeg, as mono PCM at the envelope's rate; from `start`
    * as a live conversion runs it (B seeked, `-copyts -start_at_zero`), with the first frame's
-   * time on A's timeline.
+   * time on A's timeline. With `fill`, A's own audio is read too, from `fill.from` when live, and
+   * heard where B has nothing.
    */
   async function laid(
     b: Float32Array,
     pieces: SyncPiece[],
-    start = 0
+    start = 0,
+    fill?: { a: Float32Array; from?: number }
   ): Promise<{ pcm: Float32Array; firstSeconds: number }> {
     const dir = await root;
     const input = join(dir, 'b.wav');
@@ -67,7 +68,18 @@ describe.skipIf(!ffmpeg)('synced track through FFmpeg', () => {
       start > 0
         ? ['-copyts', '-start_at_zero', '-ss', String(syncedReadStart({ pieces }, LENGTH, start))]
         : [];
-    const graph = syncedFilter({ audioIndex: 0, pieces, channels: 2 }, 0, LENGTH, 's0', start);
+    const main = join(dir, 'a.wav');
+    if (fill) await writeFile(main, wav(fill.a));
+    const mainInput = fill
+      ? [...(start > 0 ? ['-copyts', '-start_at_zero', '-ss', String(fill.from)] : []), '-i', main]
+      : [];
+    const graph = syncedFilter(
+      { audioIndex: 0, pieces, channels: 2, ...(fill ? { fillIndex: 0 } : {}) },
+      fill ? 1 : 0,
+      LENGTH,
+      's0',
+      start
+    );
     const run = async (...out: string[]) => {
       const child = Bun.spawn(
         [
@@ -76,6 +88,7 @@ describe.skipIf(!ffmpeg)('synced track through FFmpeg', () => {
           '-loglevel',
           'error',
           '-y',
+          ...mainInput,
           ...live,
           '-i',
           input,
@@ -162,5 +175,96 @@ describe.skipIf(!ffmpeg)('synced track through FFmpeg', () => {
       }
       expect(worst).toBeLessThan(0.02);
     }
+  }, 60_000);
+
+  it('plays A’s own audio, in step, where B has nothing', async () => {
+    const truth: SyncPiece[] = [
+      { aStart: 0, aEnd: 200, bStart: -3, rate: 1 },
+      { aStart: 215, aEnd: 590, bStart: 197, rate: 1 },
+    ];
+    const b = edit(dub, truth, 580, other);
+    /** How alike `out` (from `at` seconds of A) and `expected` are over a stretch: 1 is the same. */
+    const alike = (
+      out: Float32Array,
+      at: number,
+      expected: Float32Array,
+      from: number,
+      to: number
+    ) => {
+      let [xy, xx, yy] = [0, 0, 0];
+      for (let i = Math.round(from * PCM_RATE); i < Math.round(to * PCM_RATE); i++) {
+        const [x, y] = [out[i - Math.round(at * PCM_RATE)]!, expected[i]!];
+        xy += x * y;
+        xx += x * x;
+        yy += y * y;
+      }
+      return xx && yy ? xy / Math.sqrt(xx * yy) : 0;
+    };
+    const { pcm: whole } = await laid(b, truth, 0, { a: original });
+    expect(Math.abs(whole.length / PCM_RATE - LENGTH)).toBeLessThan(0.01);
+    // Before B starts, across the scene it lacks, and past its end
+    for (const [from, to] of [
+      [0.2, 2.8],
+      [200.2, 214.8],
+      [590.2, 599.8],
+    ] as const)
+      expect(alike(whole, 0, original, from, to)).toBeGreaterThan(0.95);
+    // Everywhere else, exactly the dub a track without the fill has
+    const { pcm: unfilled } = await laid(b, truth);
+    for (const [from, to] of [
+      [150, 199.8],
+      [215.2, 260],
+    ] as const) {
+      expect(alike(whole, 0, unfilled, from, to)).toBeGreaterThan(0.9999);
+      expect(alike(whole, 0, original, from, to)).toBeLessThan(0.5);
+    }
+    // Live from inside the scene, with A read from before and from after that point
+    for (const from of [201, 207]) {
+      const { pcm: live, firstSeconds } = await laid(b, truth, 205, { a: original, from });
+      expect(Math.abs(firstSeconds - 205)).toBeLessThan(0.001);
+      expect(Math.abs(live.length / PCM_RATE - (LENGTH - 205))).toBeLessThan(0.01);
+      expect(alike(live, 205, original, Math.max(from, 205) + 0.2, 214.8)).toBeGreaterThan(0.95);
+      expect(alike(live, 205, unfilled, 215.2, 260)).toBeGreaterThan(0.95);
+    }
+  }, 60_000);
+
+  it('keeps B in place when either file ends before a stretch it should be heard in', async () => {
+    const truth: SyncPiece[] = [
+      { aStart: 0, aEnd: 200, bStart: 0, rate: 1 },
+      { aStart: 215, aEnd: 400, bStart: 215, rate: 1 },
+      { aStart: 420, aEnd: LENGTH, bStart: 420, rate: 1 },
+    ];
+    const seconds = (pcm: Float32Array, to: number) => pcm.slice(0, to * PCM_RATE);
+    // What full-length files give, through the same resampling
+    const { pcm: whole } = await laid(dub, truth, 0, { a: original });
+    /** The largest difference from `want` (silence for null) over a stretch, within a sample. */
+    const worst = (out: Float32Array, at: number, want: Float32Array | null, span: number[]) => {
+      let most = 0;
+      for (let i = Math.round(span[0]! * PCM_RATE); i < span[1]! * PCM_RATE; i += 7) {
+        const got = out[i - at * PCM_RATE]!;
+        const near = [-1, 0, 1].map(d => Math.abs(got - (want ? want[i + d]! : 0)));
+        most = Math.max(most, Math.min(...near));
+      }
+      return most;
+    };
+    // A's audio ends at 100 s: silence in the scenes B lacks, and B on time after each. From 205,
+    // A has nothing at all
+    const a = seconds(original, 100);
+    for (const start of [0, 50, 205]) {
+      const { pcm, firstSeconds } = await laid(dub, truth, start, { a, from: Math.min(start, 98) });
+      expect(Math.abs(firstSeconds - start)).toBeLessThan(0.001);
+      expect(Math.abs(pcm.length / PCM_RATE - (LENGTH - start))).toBeLessThan(0.01);
+      expect(worst(pcm, start, null, [Math.max(200, start) + 0.2, 214.8])).toBeLessThan(1e-3);
+      expect(worst(pcm, start, null, [400.2, 419.8])).toBeLessThan(1e-3);
+      expect(worst(pcm, start, whole, [215.2, 399.8])).toBeLessThan(0.02);
+      expect(worst(pcm, start, whole, [420.2, 599.8])).toBeLessThan(0.02);
+    }
+    // B's file ends at 300 s, before its last piece: A is still heard, on time, between them
+    const { pcm } = await laid(seconds(dub, 300), truth, 0, { a: original });
+    expect(Math.abs(pcm.length / PCM_RATE - LENGTH)).toBeLessThan(0.01);
+    expect(worst(pcm, 0, whole, [215.2, 299.8])).toBeLessThan(0.02);
+    expect(worst(pcm, 0, null, [300.2, 399.8])).toBeLessThan(1e-3);
+    expect(worst(pcm, 0, whole, [400.2, 419.8])).toBeLessThan(0.02);
+    expect(worst(pcm, 0, null, [420.2, 599.8])).toBeLessThan(1e-3);
   }, 60_000);
 });

@@ -2,6 +2,19 @@
 
 Implementation and upgrade notes. For a shorter overview, see the [release notes](CHANGELOG.md).
 
+## Unreleased
+
+### Profiles
+
+- `WhosWatchingPage` always shows the Add profile tile. Without an admin session on the device it opens the new `/profiles/sign-in` route (`signInProfile`); with one, `AddProfileDialog` offers Sign in or Create profile. `LoginPage` serves both the ordinary sign-in and this route, where `onCancel` adds a Cancel button and handles Back.
+- A profile that was just signed in (by password or QR code) or created becomes the current one at once, and the app opens Home, or the page Who's watching was covering at startup. Creating a profile used to return to Who's watching. If the page was cancelled while the request was under way, the profile is added without switching to it.
+- `/profiles/new` without an admin session, or once that session is refused, redirects to `/profiles/sign-in`. Cancelling either page returns to Who's watching with Add profile focused. Signing in to an account already on the device selects its existing tile.
+
+### Audio and subtitles
+
+- `RemuxSyncedTrack` has an optional `fillIndex`: the file's own track the sync map was measured on (`sync_map.aAudio`). `syncedFilter` plays it (input 0) where the other release has nothing: before its audio starts, across scenes it lacks and past the map's end. Gaps under 50 ms, and tracks without `fillIndex`, stay silent. It applies to live conversions and TV versions. A TV version already built with a synced track keeps that track as it is, and a media-load older than this ignores the field.
+- `syncedFilter` pads each part with an `anullsrc` stream through `concat` instead of `apad`. When a file's audio ended before a part, FFmpeg 7.1's `apad` gave frames without timestamps and the conversion failed there with `Invalid data found when processing input`. This affected both the other release's pieces and the `fillIndex` gaps.
+
 ## 2026-12-26 v0.6.1 Bun 1.5 and AI subs for all EU langs
 
 ### Installation

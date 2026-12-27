@@ -200,7 +200,7 @@ describe('ProfileEditorPage', () => {
 
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith('user-9'));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('user-9', 'new-session'));
     expect(mocks.createProfile).toHaveBeenCalledWith(
       expect.objectContaining({
         adminSession: 'admin-session',

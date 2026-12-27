@@ -7,6 +7,8 @@ export const profiles: Translation<typeof english> = {
   'profiles.editName': 'Modifica {name}',
   'profiles.rail.editor': 'Profilo',
   'profiles.add': 'Aggiungi profilo',
+  'profiles.signInHint': 'Usa un account esistente',
+  'profiles.createHint': 'Crea un nuovo account',
   'profiles.edit': 'Modifica profilo',
   'profiles.surprise': 'Sorprendimi',
   'profiles.form': 'Nome e Plushie',

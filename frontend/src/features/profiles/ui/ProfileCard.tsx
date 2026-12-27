@@ -59,7 +59,7 @@ export function ProfileCard({ navId, user, session, live, focused, onActivate }:
   );
 }
 
-/** Adds a profile to the device (administrators only). */
+/** Adds a profile to the device: signs an account in, or (for administrators) creates one. */
 export function AddProfileCard({ navId, onActivate }: { navId: string; onActivate: () => void }) {
   const t = useT();
   return (

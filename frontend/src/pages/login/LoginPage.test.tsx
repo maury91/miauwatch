@@ -1,6 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { measurementsSlice } from '@store/slices/measurements';
-import { act, render as rtlRender, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { Provider } from 'react-redux';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +61,18 @@ describe('LoginPage', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('login-with-qr')).not.toBeInTheDocument());
     expect(screen.getByTestId('login-with-email')).toBe(form);
+  });
+
+  it('leaves with Back only when it can be cancelled', () => {
+    const onCancel = vi.fn();
+    const { unmount } = renderAt(600, <LoginPage onCancel={onCancel} />);
+    fireEvent.keyDown(screen.getByTestId('login-with-email'), { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    unmount();
+
+    renderAt(600, <LoginPage />);
+    fireEvent.keyDown(screen.getByTestId('login-with-email'), { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it('hides QR login and email title on narrow screens', () => {

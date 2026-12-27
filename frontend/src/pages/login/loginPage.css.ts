@@ -15,6 +15,8 @@ export const page = style({
   backgroundColor: color.canvas,
   color: color.text,
   fontFamily,
+  // Holds DOM focus only for its Back key (usePageBack)
+  outline: 'none',
 });
 
 /** The form and the pairing panel, side by side. */
