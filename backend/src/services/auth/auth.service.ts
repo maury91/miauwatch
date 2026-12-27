@@ -369,9 +369,12 @@ export class AuthService {
 
   /** Read the user's sessions from the database again: their role or status changed. */
   forgetSessionChecks(userId: string): void {
-    for (const key of this.sessionChecks.keys())
-      if (key.startsWith(`${userId}:`)) this.sessionChecks.delete(key);
-    // Lookups in flight may have read the user before the change: they look again
+    // Whoever is still waiting for a check may get the user from before the change: they look again
+    for (const [key, check] of this.sessionChecks)
+      if (key.startsWith(`${userId}:`)) {
+        check.stale = true;
+        this.sessionChecks.delete(key);
+      }
     for (const [key, checks] of this.pendingSessionChecks)
       if (key.startsWith(`${userId}:`)) for (const check of checks) check.stale = true;
     for (const listener of this.changeListeners) listener(userId);
@@ -406,7 +409,7 @@ export class AuthService {
 
   /**
    * Replace the user's password and sign them out everywhere but the session asking. False when
-   * `currentPassword` is wrong.
+   * `currentPassword` is wrong, or when the password or the session asking was gone by then.
    */
   @traced('AuthService', NO_ARGS)
   async changePassword(
@@ -419,9 +422,11 @@ export class AuthService {
     if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) return false;
     const ended = await this.userRepository.replacePassword(
       userId,
+      user.passwordHash,
       await hashPassword(newPassword),
       currentSession
     );
+    if (!ended) return false;
     this.sessionsRevoked(userId, ended);
     return true;
   }

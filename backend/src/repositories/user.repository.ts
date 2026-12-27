@@ -111,14 +111,21 @@ export class UserRepository {
 
   /**
    * Save a new password and end every session of the user but `keepSession`, together; returns the
-   * sessions that ended.
+   * sessions that ended. Null, changing nothing, when `verifiedHash` (what the current password was
+   * checked against) was replaced or `keepSession` ended meanwhile.
    */
   async replacePassword(
     userId: string,
+    verifiedHash: string,
     passwordHash: string,
     keepSession: string
-  ): Promise<string[]> {
+  ): Promise<string[] | null> {
     return this.database.transaction(async em => {
+      if (
+        !(await em.existsBy(User, { id: userId, passwordHash: verifiedHash })) ||
+        !(await em.existsBy(RefreshToken, { userId, session: keepSession }))
+      )
+        return null;
       await em.update(User, userId, { passwordHash });
       const others = { userId, session: Not(keepSession) };
       const tokens = await em.find(RefreshToken, { where: others });

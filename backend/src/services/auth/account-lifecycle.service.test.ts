@@ -49,7 +49,7 @@ describe('AccountLifecycleService', () => {
 
   const setupTest = async () => {
     const auditLogService = {
-      flush: jest.fn().mockResolvedValue(undefined),
+      flush: jest.fn().mockResolvedValue(true),
       logSecurityEvent: jest.fn().mockResolvedValue(undefined),
     };
     const authService = new AuthService(database, auditLogService as never, config as never);
@@ -266,6 +266,15 @@ describe('AccountLifecycleService', () => {
     ).toMatchObject({ displayName: 'Sam', email: 'sam@example.com' });
   });
 
+  it('keeps the address while audit events under it wait to be written', async () => {
+    const { service, auditLogService, user, actor } = await setupTest();
+    auditLogService.flush.mockResolvedValueOnce(false);
+    await expect(
+      service.update(user.id, { email: 'new@example.com' }, actor)
+    ).rejects.toMatchObject({ code: 'audit_log_busy' });
+    expect((await database.getUserRepository().findById(user.id))?.email).toBe('user@example.com');
+  });
+
   it('audits an administrator changing their own email under the new one', async () => {
     const { service, auditLogService, admin, actor } = await setupTest();
     await service.update(admin.id, { email: 'new@example.com' }, actor);
@@ -299,6 +308,37 @@ describe('AccountLifecycleService', () => {
     expect(await authService.resolveSession(user.id, there.session)).toBeNull();
     expect(await authService.validateUser('user@example.com', 'password')).toBeNull();
     expect(await authService.validateUser('user@example.com', 'new-password')).not.toBeNull();
+  });
+
+  it('changes a password once when two devices ask at the same time', async () => {
+    const { authService, user } = await setupTest();
+    const devices = [
+      await authService.generateTokens(user, context),
+      await authService.generateTokens(user, context),
+    ];
+    const changed = await Promise.all(
+      devices.map(({ session }, index) =>
+        authService.changePassword(user.id, session, 'password', `new-password-${index}`)
+      )
+    );
+    expect(changed.filter(Boolean)).toHaveLength(1);
+    const winner = changed.indexOf(true);
+    expect(
+      await authService.validateUser('user@example.com', `new-password-${winner}`)
+    ).toBeTruthy();
+    expect(await authService.resolveSession(user.id, devices[winner]!.session)).not.toBeNull();
+  });
+
+  it('changes no password for a session that has ended', async () => {
+    const { authService, user } = await setupTest();
+    const ended = await authService.generateTokens(user, context);
+    const other = await authService.generateTokens(user, context);
+    await authService.revokeSession(user.id, ended.session);
+    expect(
+      await authService.changePassword(user.id, ended.session, 'password', 'new-password')
+    ).toBe(false);
+    expect(await authService.validateUser('user@example.com', 'password')).toBeTruthy();
+    expect(await authService.resolveSession(user.id, other.session)).not.toBeNull();
   });
 
   it('refuses a sign-in checked against a password changed since', async () => {

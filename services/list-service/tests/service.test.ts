@@ -8,6 +8,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import { createListService } from '../src/service';
+import { coolDownTrakt } from '../src/trakt-rate-limit';
 
 const dirs: string[] = [];
 const stops: Array<() => Promise<void>> = [];
@@ -410,6 +411,79 @@ describe('list service', () => {
       });
     });
   });
+
+  it('reads no personal list for a user suspended before or while Trakt answers', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    const read = () =>
+      client.page({ subjectId: 'user', listId: 'trakt-watchlist-movies', page: 1 });
+    await withTrakt(
+      async path => {
+        const known = traktAnswers(path);
+        if (known) return known;
+        await client.setSuspendedSubjects({ subjectIds: ['user'] });
+        return [];
+      },
+      async paths => {
+        const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+        await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+        paths.length = 0;
+        await expect(read()).rejects.toThrow();
+        expect(paths).toHaveLength(1);
+        await expect(read()).rejects.toThrow();
+        expect(paths).toHaveLength(1);
+      }
+    );
+    const database = new Database(join(dataDir, 'list-service.sqlite'), { readonly: true });
+    expect(database.query("SELECT * FROM list_pages WHERE subject_id = 'user'").all()).toEqual([]);
+    database.close();
+  });
+
+  it('keeps the tokens of an erased user until Trakt was asked to revoke them', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    const database = new Database(join(dataDir, 'list-service.sqlite'), { readonly: true });
+    const rows = (table: string) =>
+      database.query(`SELECT * FROM ${table} WHERE subject_id = 'user'`).all().length;
+    let whileRevoking: number[] = [];
+    await withTrakt(
+      path => {
+        if (path === '/oauth/revoke')
+          whileRevoking = [rows('associations'), rows('suspended_subjects')];
+        return traktAnswers(path);
+      },
+      async () => {
+        const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+        await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+        await client.purgeSubject({ subjectId: 'user' });
+      }
+    );
+    expect(whileRevoking).toEqual([1, 1]);
+    expect([rows('associations'), rows('suspended_subjects')]).toEqual([0, 0]);
+    database.close();
+  });
+
+  it('drops a request waiting out a Trakt cooldown when the user is suspended', async () => {
+    const { client, admin } = setup();
+    await makeReady(admin);
+    await withTrakt(traktAnswers, async paths => {
+      const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+      await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+      coolDownTrakt(3_000);
+      const change = client.syncWatchlist({
+        subjectId: 'user',
+        mediaType: 'movie',
+        mediaId: 1,
+        operation: 'add',
+      });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const suspendedAt = Date.now();
+      await client.setSuspendedSubjects({ subjectIds: ['user'] });
+      expect(await change).toBe(false);
+      expect(Date.now() - suspendedAt).toBeLessThan(1_000);
+      expect(paths).not.toContain('/sync/watchlist');
+    });
+  }, 15_000);
 
   it('forgets expired authorizations when it starts', async () => {
     const { dataDir } = setup();

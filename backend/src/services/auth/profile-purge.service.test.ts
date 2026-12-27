@@ -239,6 +239,16 @@ describe('ProfilePurgeService', () => {
     expect(await purge.purgeDue()).toBe(1);
   });
 
+  it('waits while audit events with the address are still to be written', async () => {
+    const { purge, lifecycle, users, gone, actor } = await setupTest();
+    await lifecycle.requestDeletion(gone.id, actor, { immediately: true });
+    const flush = jest.spyOn(AuditLogService.prototype, 'flush').mockResolvedValueOnce(false);
+    await expect(purge.purge(gone.id)).rejects.toThrow('Audit events');
+    flush.mockRestore();
+    expect(await users.findById(gone.id)).not.toBeNull();
+    expect(await purge.purge(gone.id)).toBe(true);
+  });
+
   it('erases once when asked twice at the same time', async () => {
     const { purge, lifecycle, onPurged, gone, actor } = await setupTest();
     await lifecycle.requestDeletion(gone.id, actor, { immediately: true });

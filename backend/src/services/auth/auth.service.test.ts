@@ -889,6 +889,19 @@ describe('AuthService', () => {
       expect((await pending)?.role).toBe(UserRole.USER);
     });
 
+    it('looks again for a caller still reading a cached check when the user changes', async () => {
+      mockRefreshTokenRepository.findByUserAndSession.mockResolvedValue(liveSession());
+      await authService.resolveSession('user-123', 'session-1');
+      const cached = authService.resolveSession('user-123', 'session-1');
+
+      const changed = liveSession();
+      changed.user.role = UserRole.USER;
+      mockRefreshTokenRepository.findByUserAndSession.mockResolvedValue(changed);
+      authService.forgetSessionChecks('user-123');
+
+      expect((await cached)?.role).toBe(UserRole.USER);
+    });
+
     it('refuses an in-flight lookup whose cache entry was replaced before the revocation', async () => {
       let settleFirst!: (token: ReturnType<typeof liveSession>) => void;
       mockRefreshTokenRepository.findByUserAndSession

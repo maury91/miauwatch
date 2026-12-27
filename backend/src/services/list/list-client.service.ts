@@ -74,7 +74,7 @@ export class ListClientService extends RemoteService<typeof lists> {
   /**
    * Erase everything the service holds for a user, disconnecting Trakt. A service from before the
    * call only disconnects, then clears the playback data of accounts it no longer knows. What it
-   * keeps is a Trakt sign-in never finished, until a version with this call starts there.
+   * keeps is a Trakt sign-in never finished, until a version with this call starts there after it expired.
    */
   async purgeSubject(subjectId: string): Promise<void> {
     try {

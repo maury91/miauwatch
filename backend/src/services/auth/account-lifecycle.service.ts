@@ -176,7 +176,10 @@ export class AccountLifecycleService {
     actor: LifecycleActor
   ): Promise<User | null> {
     // Written now, so queued events with the old address follow the change below too
-    if (email !== undefined) await this.options.auditLogService.flush();
+    if (email !== undefined && !(await this.options.auditLogService.flush()))
+      throw new HttpError(503, "The email address can't be changed right now. Try again shortly.", {
+        code: 'audit_log_busy',
+      });
     const result = await this.options.db.transaction(async em => {
       const user = await em.findOneBy(User, { id: userId });
       if (!user) return null;

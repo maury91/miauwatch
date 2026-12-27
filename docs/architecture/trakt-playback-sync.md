@@ -57,18 +57,20 @@ does not resume their sync. The worker skips those profiles. Their Trakt request
 or queued are cancelled, so an import stops at the page it was on and nothing of it is kept. A token
 refresh already sent is the exception: it finishes and its credentials are kept, because Trakt's refresh
 tokens work once. Their connection is kept, and pending exports are sent after an unblock. A watchlist
-change not yet sent when the profile is blocked is dropped.
+change not yet sent when the profile is blocked is dropped. Their personal Trakt lists aren't read
+either, not even from the cache.
 
 A blocked profile can't start connecting a Trakt account. If it is blocked while Trakt answers, the
-connection isn't stored and the access Trakt gave is revoked.
+connection isn't stored and the service asks Trakt once to revoke the access it gave. Trakt can refuse or be
+unavailable; that isn't reported or retried.
 
 A List Service older than contract 2.1 does not know the call: it keeps importing and
 sending what was already queued until it is updated.
 
-Erasing a deleted profile calls `purgeSubject`, which removes everything the service holds
-for it and then asks Trakt to revoke its tokens; they are gone here even if Trakt refuses or is
-unavailable. A Trakt sign-in the profile was finishing meanwhile doesn't connect. On an older service the backend only disconnects its Trakt account;
-a sign-in it never finished is cleared when the updated service starts.
+Erasing a deleted profile calls `purgeSubject`, which asks Trakt to revoke its tokens and then removes
+everything the service holds for it, even if Trakt refuses or is unavailable. If the service stops
+in between, the backend's next attempt asks Trakt again. A Trakt sign-in the profile was finishing meanwhile doesn't connect. On an older service the backend only disconnects its Trakt account;
+a sign-in it never finished stays until it expires, and is then cleared the next time the updated service starts.
 
 ## Implementation references
 

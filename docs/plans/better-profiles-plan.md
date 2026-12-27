@@ -245,7 +245,7 @@ Foreign keys remove only part of a user. `purge` must also handle what has none:
 
 | Data                                              | Where                  | Action                                                              |
 | ------------------------------------------------- | ---------------------- | ------------------------------------------------------------------- |
-| Trakt tokens, outbox, snapshot, cached list pages | List service           | `purgeSubject`: delete, then revoke at Trakt as a best effort       |
+| Trakt tokens, outbox, snapshot, cached list pages | List service           | `purgeSubject`: revoke at Trakt as a best effort, then delete       |
 | Library claims                                    | media-load             | Release by `library:<id>`, before the rows go                       |
 | Watched claims                                    | media-load             | Release those owned by `user:<id>:…`, found with `listClaims`       |
 | `playback_grant`, `source_journey`                | Backend                | Delete by `userId`                                                  |

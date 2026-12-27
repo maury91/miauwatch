@@ -1,18 +1,9 @@
 import type { PlaybackEntry, PlaybackProgress } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
-import { retryAfterMs, withTraktRequestSlot } from './trakt-rate-limit';
+import { coolDownTrakt, retryAfterMs, withTraktRequestSlot } from './trakt-rate-limit';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-let traktCooldownUntil = 0;
-
-const waitForCooldown = async (): Promise<void> => {
-  while (true) {
-    const remaining = traktCooldownUntil - Date.now();
-    if (remaining <= 0) return;
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(remaining, 30_000)));
-  }
-};
 
 const deviceCodeSchema = z.object({
   device_code: z.string().min(1),
@@ -61,8 +52,8 @@ export class TraktClient {
   ) {}
 
   /**
-   * Queue a Trakt request in the shared provider lane, wait for the shared cooldown and return parsed
-   * JSON and headers, or propagate request errors. `queueSignal` drops a request that wasn't sent yet
+   * Queue a Trakt request in the shared provider lane, which also waits out its cooldown, and return
+   * parsed JSON and headers, or propagate request errors. `queueSignal` drops a request that wasn't sent yet
    * but lets a sent one finish, for answers that can't be asked for twice.
    */
   private requestWithHeaders(
@@ -73,11 +64,7 @@ export class TraktClient {
   ): Promise<{ data: unknown; headers: Headers }> {
     return withTraktRequestSlot(
       init.method ?? 'GET',
-      async () => {
-        await waitForCooldown();
-        queueSignal?.throwIfAborted();
-        return this.performRequest(path, init, accessToken);
-      },
+      () => this.performRequest(path, init, accessToken),
       queueSignal
     );
   }
@@ -111,8 +98,7 @@ export class TraktClient {
       if (!response.ok) {
         const body = await response.text();
         if (response.status === 429) {
-          const retryAfter = response.headers.get('retry-after');
-          traktCooldownUntil = Math.max(traktCooldownUntil, Date.now() + retryAfterMs(retryAfter));
+          coolDownTrakt(retryAfterMs(response.headers.get('retry-after')));
         }
         throw new TraktProviderError(`Trakt API ${response.status}: ${body}`, response.status);
       }

@@ -82,7 +82,8 @@ export class ProfilePurgeService {
     await this.releaseClaims(userId);
     await profiles.deleteAvatarImage(userId);
     // Queued events would otherwise be written with the address after it was replaced
-    await auditLogService.flush();
+    if (!(await auditLogService.flush()))
+      throw new Error('Audit events are still waiting to be written');
 
     const erased = await db.transaction(async em => {
       const user = await em.findOneBy(User, { id: userId });

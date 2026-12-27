@@ -458,6 +458,7 @@ export const createListService = (
           page,
           association,
           accessToken,
+          activeAccess,
           fetchPage: (path, token, pageOptions) => client().page(path, token, pageOptions),
           aniList,
           seal,
@@ -588,19 +589,22 @@ export const createListService = (
     },
 
     purgeSubject: async ({ subjectId }) => {
+      // Nothing more is exchanged for them while Trakt is asked to revoke the access
+      database.query('INSERT OR IGNORE INTO suspended_subjects VALUES (?1)').run(subjectId);
+      endAccess(subjectId);
+      // Before the tokens go, so a purge cut short here asks again when it is repeated
       const record = association(subjectId);
+      if (record)
+        try {
+          await client().revoke(open(record.access_token));
+        } catch {
+          // Trakt refused, is away or was never configured: our copy of the tokens goes either way
+        }
       database.transaction(() => {
         for (const table of SUBJECT_TABLES)
           database.query(`DELETE FROM ${table} WHERE subject_id = ?1`).run(subjectId);
       })();
-      endAccess(subjectId);
       service.notifyStatus();
-      if (!record) return;
-      try {
-        await client().revoke(open(record.access_token));
-      } catch {
-        // Trakt refused, is away or was never configured: our copy of the tokens is gone either way
-      }
     },
 
     syncPlayback: ({ subjectId, progress }, ctx) => {

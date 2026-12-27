@@ -63,6 +63,9 @@ export class RequestLane {
 
 const traktLane = new RequestLane();
 
+/** Hold every Trakt request until `ms` from now. */
+export const coolDownTrakt = (ms: number): void => traktLane.coolDown(ms);
+
 /** One shared provider lane prevents bursts after a cooldown across all accounts. `signal` drops a waiting request. */
 export function withTraktRequestSlot<T>(
   method: string,

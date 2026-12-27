@@ -142,6 +142,18 @@ describe('AuditLogService', () => {
     await expect(service.close()).resolves.toBe(0);
   });
 
+  it('says whether a flush left events for a retry', async () => {
+    jest.useFakeTimers();
+    const { service, repository } = setup();
+    repository.insertMany.mockRejectedValueOnce(new Error('locked'));
+    await service.logSecurityEvent(event);
+    expect(await service.flush()).toBe(false);
+    expect(await service.flush()).toBe(false);
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(await service.flush()).toBe(true);
+    expect(repository.insertMany).toHaveBeenCalledTimes(2);
+  });
+
   it('does not return from close() while a replacement write is still running', async () => {
     jest.useFakeTimers();
     const { service, repository } = setup();
