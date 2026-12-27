@@ -55,7 +55,7 @@ function Redirect({ to, keepParent = false }: { to: AppRoute; keepParent?: boole
   useEffect(() => {
     navigate(to, {
       replace: true,
-      parent: keepParent ? (getRouteParent() ?? PROFILES) : undefined,
+      parent: keepParent ? getRouteParent() : undefined,
     });
   }, [keepParent, to]);
   return <LoadingContainer />;

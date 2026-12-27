@@ -169,17 +169,20 @@ export function useRoute(): AppRoute {
   return useSyncExternalStore(subscribeRoute, getRouteSnapshot, getServerRouteSnapshot);
 }
 
+/**
+ * Go to a route, recording the one it was opened from: `parent`, or the current route by default.
+ * `null` records none, when nothing in the app comes before it.
+ */
 export function navigate(
   route: AppRoute,
-  options: { replace?: boolean; parent?: AppRoute } = {}
+  options: { replace?: boolean; parent?: AppRoute | null } = {}
 ): void {
   if (typeof window === 'undefined') return;
   const path = routePath(route);
   const previous = snapshot;
   const url = builtForTizen ? `#${path}` : path;
-  const state = {
-    [HISTORY_KEY]: { parent: options.parent ? routeKey(options.parent) : routeKey(previous) },
-  };
+  const parent = options.parent === undefined ? previous : options.parent;
+  const state = { [HISTORY_KEY]: { parent: parent ? routeKey(parent) : undefined } };
   if (options.replace) window.history.replaceState(state, '', url);
   else window.history.pushState(state, '', url);
   const browserLocation = browserPath();

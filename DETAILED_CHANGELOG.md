@@ -12,6 +12,7 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
 
 ### Audio and subtitles
 
+- `RemuxSyncedTrack` has an optional `fillIndex`: the file's own track the sync map was measured on (`sync_map.aAudio`). `syncedFilter` plays it (input 0) where the other release has nothing: before its audio starts, across scenes it lacks and past the map's end. Gaps under 50 ms, and tracks without `fillIndex`, stay silent. It applies to live conversions and TV versions. A TV version already built with a synced track keeps that track as it is, and a media-load older than this ignores the field.
 - `syncedFilter` pads each part with an `anullsrc` stream through `concat` instead of `apad`. When a file's audio ended before a part, FFmpeg 7.1's `apad` gave frames without timestamps and the conversion failed there with `Invalid data found when processing input`. This affected both the other release's pieces and the `fillIndex` gaps.
 
 ## 2026-12-26 v0.6.1 Bun 1.5 and AI subs for all EU langs
@@ -44,7 +45,6 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
 ### Audio and subtitles
 
 - AI subtitles: `TARGET_LANGUAGES` grows from Italian and Lithuanian to the 35 European languages of `MEDIA_LANGUAGES` besides English. The prompt names the variety or script where there is a choice: Bokmål, European Spanish and Portuguese, and Latin script for Serbian and Bosnian. `restoreTurns` also splits turns after a Greek question mark (`;`) and a closing `“`. A dash after a closing quote doesn't split when a lowercase word follows („Labas“ – tarė jis), and the model's own line breaks win when the quote doesn't end a sentence. `PROMPT_VERSION` stays 1, so stored Italian and Lithuanian translations are kept; who speaks is stored per English track and shared by every language.
-- `RemuxSyncedTrack` has an optional `fillIndex`: the file's own track the sync map was measured on (`sync_map.aAudio`). `syncedFilter` plays it (input 0) where the other release has nothing: before its audio starts, across scenes it lacks and past the map's end. Gaps under 50 ms, and tracks without `fillIndex`, stay silent. It applies to live conversions and TV versions. A TV version already built with a synced track keeps that track as it is, and a media-load older than this ignores the field.
 
 ## 2026-12-25 v0.6.0 Smarter Streaming and More Ways to Watch
 

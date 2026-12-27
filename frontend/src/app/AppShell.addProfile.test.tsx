@@ -91,6 +91,13 @@ const sam = profile('sam-session', 'sam');
 /** The app at Who's watching, at startup, over `route`. */
 const setupTest = async (sessions = [admin, alex], route: AppRoute = { type: 'profiles' }) => {
   navigate(route);
+  const store = renderAt(sessions);
+  // The centred logo paints first
+  await screen.findByTestId('picker');
+  return store;
+};
+
+const renderAt = (sessions: ReturnType<typeof profile>[]) => {
   const store = configureStore({
     reducer: { appState: appStateSlice.reducer, auth: authSlice.reducer },
   });
@@ -98,8 +105,6 @@ const setupTest = async (sessions = [admin, alex], route: AppRoute = { type: 'pr
   render(<AppShell />, {
     wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
   });
-  // The centred logo paints first
-  await screen.findByTestId('picker');
   return store;
 };
 
@@ -209,5 +214,21 @@ describe('AppShell adding a profile', () => {
     // Cancel still leads to Who's watching, not back to the editor
     act(() => login().onCancel?.());
     await waitFor(() => expect(screen.getByTestId('picker')).toBeInTheDocument());
+  });
+
+  it('stays in the app when cancelling a sign-in whose address was opened directly', async () => {
+    // No parent on this history entry: what comes before it is another site
+    navigate({ type: 'newProfile' });
+    window.history.replaceState(null, '');
+    const back = vi.spyOn(window.history, 'back');
+    renderAt([alex]);
+    await screen.findByTestId('login-page');
+    expect(getRouteSnapshot()).toEqual({ type: 'signInProfile' });
+
+    act(() => login().onCancel?.());
+    expect(back).not.toHaveBeenCalled();
+    expect(getRouteSnapshot()).toEqual({ type: 'profiles' });
+    expect(screen.getByTestId('picker')).toBeInTheDocument();
+    back.mockRestore();
   });
 });
