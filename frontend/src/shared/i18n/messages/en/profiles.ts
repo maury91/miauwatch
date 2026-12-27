@@ -7,6 +7,8 @@ export const profiles = {
   'profiles.editName': 'Edit {name}',
   'profiles.rail.editor': 'Profile',
   'profiles.add': 'Add profile',
+  'profiles.signInHint': 'Use an existing account',
+  'profiles.createHint': 'Create a new account',
   'profiles.edit': 'Edit profile',
   'profiles.surprise': 'Surprise me',
   'profiles.form': 'Name and Plushie',

@@ -3,6 +3,7 @@ import { LoginWithEmail } from '@features/auth/ui/login/LoginWithEmail';
 import { LoginWithQR } from '@features/auth/ui/login/LoginWithQR';
 import { StaticLogo } from '@shared/brand/logo/StaticLogo';
 import { Icon, Inline, SplitLayout, Surface, Text } from '@shared/design-system';
+import { usePageBack } from '@shared/hooks/usePageBack';
 import { useT } from '@shared/i18n';
 import { FocusScope, NavigationProvider } from '@shared/navigation';
 import { selectWindowSize } from '@store/slices/measurements';
@@ -18,13 +19,22 @@ import RemoteIcon from '~icons/mdi/remote';
 /** The QR panel needs room beside the form; phones sign in with email only. */
 const QR_MIN_WIDTH = 720;
 
+export interface LoginPageProps {
+  /** Signed in, with the new session. */
+  onSignedIn?: (session: string) => void;
+  /** Leave without signing in; absent when signing in is the only way on. */
+  onCancel?: () => void;
+}
+
 /**
  * Sign in: the email form and, on wide screens, the QR pairing panel beside it. The screen is one
  * navigation scope: the form and the panel are vertical groups side by side, so Right from the
- * form reaches the panel (when it has an action) and Left comes back.
+ * form reaches the panel (when it has an action) and Left comes back. With `onCancel` (adding a
+ * profile to a device that has some) it shows Cancel, and Back leaves the page.
  */
-const LoginPage: FC = () => {
+const LoginPage: FC<LoginPageProps> = ({ onSignedIn, onCancel }) => {
   const t = useT();
+  const back = usePageBack(onCancel);
   const [showQR, setShowQR] = useState(false);
   const { width: windowWidth } = useSelector(selectWindowSize);
 
@@ -34,12 +44,13 @@ const LoginPage: FC = () => {
 
   const form = (
     <Surface padding="lg" radius="lg" border fill>
-      <LoginWithEmail showTitle={showQR} />
+      <LoginWithEmail showTitle={showQR} onSignedIn={onSignedIn} onCancel={onCancel} />
     </Surface>
   );
 
   return (
     <motion.div
+      {...(onCancel ? back : undefined)}
       className={styles.page}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -56,7 +67,11 @@ const LoginPage: FC = () => {
               stackBelow="medium"
               gap="lg"
               start={form}
-              end={showQR ? <LoginWithQR focusAfterNewCode={LOGIN_NAV.password} /> : undefined}
+              end={
+                showQR ? (
+                  <LoginWithQR focusAfterNewCode={LOGIN_NAV.password} onSignedIn={onSignedIn} />
+                ) : undefined
+              }
             />
           </div>
         </FocusScope>

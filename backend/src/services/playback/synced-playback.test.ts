@@ -54,6 +54,23 @@ describe('a synced track in a live conversion', () => {
     expect(args.join(' ')).toContain('-copyts -start_at_zero');
   });
 
+  it('plays the file’s own audio in a scene B lacks', () => {
+    const args = audioConversionArgs('http://localhost/a', 60, 0, true, 'copy', undefined, 'aac', {
+      ...synced,
+      track: { ...italian, fillIndex: 1 },
+    });
+    const graph = at(args, '-filter_complex');
+    expect(graph).toContain(
+      '[0:a:1]atrim=start=50.000000,asetpts=PTS-50.000000/TB,aresample=48000:async=1:first_pts=0,'
+    );
+    expect(graph).toContain('atrim=start=50.000000:end=60.000000');
+    // The scene is A's own audio; silence only stands in for what A itself lacks
+    expect(graph).toContain('[synceda0]atrim=start=50.000000:end=60.000000,');
+    expect(graph).toContain(
+      '[syncedp1h][syncedp1q]concat=n=2:v=0:a=1,atrim=end=10.000000[syncedp1]'
+    );
+  });
+
   it('needs no B input where B has nothing left', () => {
     const late = {
       ...synced,

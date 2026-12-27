@@ -2,6 +2,17 @@
 
 Release notes for viewers and self-hosters. See the [detailed changelog](DETAILED_CHANGELOG.md) for implementation and upgrade notes.
 
+## Unreleased
+
+### Profiles
+
+- **Add profile** is now always shown on Who's watching, so anyone can sign in with their own account on a device that already has profiles. Administrators can choose between signing in and creating a new account.
+- After you add a profile, Miauwatch opens it straight away.
+
+### Audio and subtitles
+
+- Audio taken from another copy no longer stops partway through when one of the two files has a shorter audio track than its video.
+
 ## 2026-12-26 v0.6.1 Bun 1.5 and AI subs for all EU langs
 
 **Upgrading from 0.5 or older?** Back up the sources database first and read the [0.6.0 notes](https://github.com/maury91/miauwatch/releases/tag/v0.6.0). They left out one big change: Stremio addons that return direct links or HLS streams now play, not just torrents.
@@ -28,6 +39,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Audio and subtitles
 
 - AI subtitles can now be translated into 35 European languages, including Spanish, French, German, Dutch, Greek and Ukrainian.
+- When your language comes from another copy that lacks a scene, you now hear the original audio during that scene instead of silence.
 
 ## 2026-12-25 v0.6.0 Smarter Streaming and More Ways to Watch
 

@@ -59,8 +59,8 @@ const MIN_PASSWORD_LENGTH = 8;
 export interface ProfileEditorPageProps {
   /** The profile to edit; absent to create one. */
   profile?: SessionInfo | null;
-  /** Saved or created; `userId` is the profile's. */
-  onDone: (userId: string) => void;
+  /** Saved or created; `userId` is the profile's, `session` the one a new profile signed in with. */
+  onDone: (userId: string, session?: string) => void;
   onCancel: () => void;
 }
 
@@ -175,7 +175,8 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
       setError(typeof message === 'string' ? message : t('profiles.saveFailed'));
       return;
     }
-    onDone('session' in result.data ? result.data.user.id : result.data.id);
+    if ('session' in result.data) onDone(result.data.user.id, result.data.session);
+    else onDone(result.data.id);
   };
 
   return (

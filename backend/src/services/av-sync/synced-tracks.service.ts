@@ -233,6 +233,8 @@ export class SyncedTracksService {
       source: { sourceId: row.bSourceId, filePath: row.bFilePath, matchKind: row.matchKind },
       audioIndex,
       pieces: measurement.pieces,
+      // The original audio the map was measured on is heard where B lacks a scene
+      fillIndex: row.aAudio,
       channels: stream?.channels ?? null,
       // An untagged dub was measured as the language its release is expected to have
       language: tag && streamLanguageCode(tag) !== 'und' ? tag : row.language,

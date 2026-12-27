@@ -384,14 +384,42 @@ describe('synced tracks', () => {
     expect(graph).toContain('aresample=async=1:first_pts=0');
     expect(graph).toContain('channel_layouts=stereo,asplit=2[s0b0][s0b1]');
     expect(graph).toContain(
-      '[s0b0]atrim=start=5.000000:end=105.000000,asetpts=PTS-STARTPTS,apad=whole_dur=100.000000,atrim=end=100.000000[s0p0]'
+      '[s0b0]atrim=start=5.000000:end=105.000000,asetpts=PTS-STARTPTS[s0p0h]'
     );
+    // Silence of its own for what the file lacks, held to the piece's length
+    expect(graph).toContain('[s0p0h][s0p0q]concat=n=2:v=0:a=1,atrim=end=100.000000[s0p0]');
     expect(graph).toContain('anullsrc=r=48000:cl=stereo,atrim=duration=10.000000');
     expect(graph).toContain(
-      '[s0b1]atrim=start=105.000000:end=198.750000,asetpts=PTS-STARTPTS,atempo=1.041666667,apad=whole_dur=90.000000'
+      '[s0b1]atrim=start=105.000000:end=198.750000,asetpts=PTS-STARTPTS,atempo=1.041666667[s0p2h]'
     );
     expect(graph).toContain(
       '[s0p0][s0p1][s0p2]concat=n=3:v=0:a=1,apad=whole_dur=200.000000,atrim=end=200.000000[s0]'
+    );
+  });
+
+  it('fills what B lacks with A’s own track', () => {
+    const filled = {
+      ...track,
+      channels: 2,
+      fillIndex: 1,
+      pieces: [
+        { aStart: 0, aEnd: 100, bStart: 5, rate: 1 },
+        { aStart: 110, aEnd: 200, bStart: 105, rate: 1 },
+      ],
+    };
+    // The file runs a rounding longer than the map: not worth reading A for
+    const graph = syncedFilter(filled, 1, 200.01, 's0');
+    expect(graph).toContain('[0:a:1]aresample=48000:async=1:first_pts=0,');
+    expect(graph).toContain('asplit=1[s0a0]');
+    expect(graph).toContain(
+      '[s0a0]atrim=start=100.000000:end=110.000000,asetpts=PTS-STARTPTS[s0p1h]'
+    );
+    // A map with no gaps reads A's track not at all
+    expect(syncedFilter({ ...filled, pieces: track.pieces }, 1, 3540, 's0')).not.toContain('[0:a');
+    // Existing TV versions without a fill are told apart from new ones
+    const plan2 = { ...synced, synced: [filled] };
+    expect(sameSynced(plan2, { ...plan2, synced: [{ ...filled, fillIndex: undefined }] })).toBe(
+      false
     );
   });
 

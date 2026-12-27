@@ -10,6 +10,8 @@ export type AppScreen =
   /** Who's watching: at startup (`startup`, nothing to go back to) or opened from Home. */
   | { kind: 'whosWatching'; startup: boolean }
   | { kind: 'newProfile' }
+  /** Sign an existing account in next to the profiles already on the device. */
+  | { kind: 'signInProfile' }
   | { kind: 'editProfile'; userId: string }
   /** The watching profile's languages. */
   | { kind: 'preferences' }
@@ -62,10 +64,14 @@ export function resolveScreen({
     return { kind: 'qrApproval', approvalToken: route.approvalToken };
   if (appState === 'loading' || (!booted && !homeEligible)) return { kind: 'loading' };
   if (appState === 'initial_setup') return { kind: 'setup' };
-  if (appState === 'login') return { kind: 'login' };
+  if (appState === 'login')
+    // No profile left to add one to: this is the ordinary sign-in, which must not leave the
+    // add-profile page waiting behind it
+    return route.type === 'signInProfile' ? { kind: 'redirect', to: HOME } : { kind: 'login' };
   // Profiles are managed before anyone is watching too, so they come before the other gates.
   if (route.type === 'profiles') return { kind: 'whosWatching', startup: appState === 'profiles' };
   if (route.type === 'newProfile') return { kind: 'newProfile' };
+  if (route.type === 'signInProfile') return { kind: 'signInProfile' };
   if (route.type === 'editProfile') return { kind: 'editProfile', userId: route.userId };
   if (appState === 'profiles') return { kind: 'whosWatching', startup: true };
   // Choosing sources, once open, stays until dismissed: turning one on can bring up optional settings

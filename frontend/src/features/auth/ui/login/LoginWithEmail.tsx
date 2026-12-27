@@ -30,7 +30,11 @@ function describeError(error: unknown): string {
 export const LoginWithEmail: FC<{
   /** Show the form's title; without it the title only names the form for assistive technology. */
   showTitle: boolean;
-}> = ({ showTitle }) => {
+  /** Signed in, with the new session. */
+  onSignedIn?: (session: string) => void;
+  /** Shows Cancel, when there is somewhere to go back to. */
+  onCancel?: () => void;
+}> = ({ showTitle, onSignedIn, onCancel }) => {
   const t = useT();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -43,8 +47,11 @@ export const LoginWithEmail: FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [error]);
 
-  const submit = () => {
-    if (email.trim() && password.trim() && !isLoading) login({ email, password });
+  const submit = async () => {
+    if (!email.trim() || !password.trim() || isLoading) return;
+    const result = await login({ email, password });
+    // A failure shows through the mutation's `error`
+    if (result.data) onSignedIn?.(result.data.session);
   };
 
   const nextOnDone = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -56,7 +63,7 @@ export const LoginWithEmail: FC<{
       navId={LOGIN_NAV.form}
       title={t('auth.signIn')}
       titleHidden={!showTitle}
-      onSubmit={submit}
+      onSubmit={() => void submit()}
       busy={isLoading}
       message={
         error ? (
@@ -66,15 +73,22 @@ export const LoginWithEmail: FC<{
         ) : undefined
       }
       actions={
-        <Button
-          navId={LOGIN_NAV.submit}
-          type="submit"
-          fullWidth
-          loading={isLoading}
-          disabled={!email.trim() || !password.trim()}
-        >
-          {t('auth.continue')}
-        </Button>
+        <>
+          <Button
+            navId={LOGIN_NAV.submit}
+            type="submit"
+            fullWidth={!onCancel}
+            loading={isLoading}
+            disabled={!email.trim() || !password.trim()}
+          >
+            {t('auth.continue')}
+          </Button>
+          {onCancel && (
+            <Button navId={LOGIN_NAV.cancel} onClick={onCancel}>
+              {t('common.cancel')}
+            </Button>
+          )}
+        </>
       }
     >
       <TextField

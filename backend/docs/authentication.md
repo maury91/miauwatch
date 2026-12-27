@@ -165,6 +165,6 @@ Streaming uses separate settings and credentials, including `STREAM_TOKEN_EXPIRA
 
 ## Current UI boundaries
 
-The application has password login, QR login, and first-admin setup. Each session the device holds is a profile: Who's watching picks the current one (kept in `sessionStorage` for the app run), signing in adds a profile without switching to it, and Logout in Home's profile panel removes the watching one by logging out its session. Administrators add profiles from Who's watching.
+The application has password login, QR login, and first-admin setup. Each session the device holds is a profile: Who's watching picks the current one (kept in `sessionStorage` for the app run), the first sign-in on a device leads to that choice, while one from Add profile switches to the added profile at once, and Logout in Home's profile panel removes the watching one by logging out its session. Anyone can sign another account in from Who's watching; administrators can also create one there.
 
 For frontend behavior, consult [auth API](../../frontend/src/features/auth/api/auth.api.ts) and [auth state](../../frontend/src/store/slices/auth.ts).

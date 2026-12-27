@@ -14,6 +14,7 @@ export type AppRoute =
   | { type: 'sources' }
   | { type: 'profiles' }
   | { type: 'newProfile' }
+  | { type: 'signInProfile' }
   | { type: 'editProfile'; userId: string }
   | { type: 'preferences' }
   | { type: 'qrApproval'; approvalToken: string }
@@ -40,6 +41,7 @@ export function parseRoute(pathname: string): AppRoute {
   if (path === '/settings/sources') return { type: 'sources' };
   if (path === '/profiles') return { type: 'profiles' };
   if (path === '/profiles/new') return { type: 'newProfile' };
+  if (path === '/profiles/sign-in') return { type: 'signInProfile' };
   if (path === '/profile/preferences') return { type: 'preferences' };
   const editProfile = path.match(/^\/profiles\/([0-9a-f-]{36})\/edit$/i);
   if (editProfile?.[1]) return { type: 'editProfile', userId: editProfile[1].toLowerCase() };
@@ -104,6 +106,8 @@ export function routePath(route: AppRoute): string {
       return '/profiles';
     case 'newProfile':
       return '/profiles/new';
+    case 'signInProfile':
+      return '/profiles/sign-in';
     case 'editProfile':
       return `/profiles/${route.userId}/edit`;
     case 'preferences':

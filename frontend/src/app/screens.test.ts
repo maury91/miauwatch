@@ -17,6 +17,7 @@ const routes: Record<string, AppRoute> = {
   missing: { type: 'notFound', pathname: '/nope' },
   profiles: { type: 'profiles' },
   newProfile: { type: 'newProfile' },
+  signInProfile: { type: 'signInProfile' },
   editProfile: { type: 'editProfile', userId: 'user-1' },
 };
 
@@ -46,6 +47,17 @@ describe('resolveScreen', () => {
     expect(resolve('newProfile', 'home')).toEqual({ kind: 'newProfile' });
     expect(resolve('editProfile', 'profiles')).toEqual({ kind: 'editProfile', userId: 'user-1' });
     expect(resolve('editProfile', 'login')).toEqual({ kind: 'login' });
+  });
+
+  it('signs in another profile before and after one is chosen, for anyone', () => {
+    for (const appState of ['profiles', 'home'] as const)
+      expect(resolve('signInProfile', appState, { isAdmin: false })).toEqual({
+        kind: 'signInProfile',
+      });
+  });
+
+  it('leaves the add-profile sign-in for the ordinary one when no profile is signed in', () => {
+    expect(resolve('signInProfile', 'login')).toEqual({ kind: 'redirect', to: { type: 'home' } });
   });
 
   it.each<[string, AppState, string]>([

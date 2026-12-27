@@ -73,7 +73,7 @@ export function syncedSources(plan: RemuxPlan): TargetRef[] {
   return sources;
 }
 
-/** Whether two plans carry the same synced tracks (same files, tracks and maps). */
+/** Whether two plans carry the same synced tracks (same files, tracks, maps and fills). */
 export function sameSynced(one: RemuxPlan, two: RemuxPlan): boolean {
   const key = (plan: RemuxPlan) =>
     JSON.stringify(
@@ -82,6 +82,7 @@ export function sameSynced(one: RemuxPlan, two: RemuxPlan): boolean {
         track.source.filePath,
         track.audioIndex,
         track.pieces,
+        track.fillIndex,
       ])
     );
   return key(one) === key(two);

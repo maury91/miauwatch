@@ -33,6 +33,7 @@ describe('application routes', () => {
     [{ type: 'qrApproval', approvalToken: 'approval token' }, '/auth/qr/approval%20token'],
     [{ type: 'profiles' }, '/profiles'],
     [{ type: 'newProfile' }, '/profiles/new'],
+    [{ type: 'signInProfile' }, '/profiles/sign-in'],
     [
       { type: 'editProfile', userId: '7f1c1a8e-6f3b-4c55-9a41-2b7c6c3f9d10' },
       '/profiles/7f1c1a8e-6f3b-4c55-9a41-2b7c6c3f9d10/edit',

@@ -7,6 +7,8 @@ export const profiles: Translation<typeof english> = {
   'profiles.editName': 'Redaguoti „{name}“',
   'profiles.rail.editor': 'Profilis',
   'profiles.add': 'Pridėti profilį',
+  'profiles.signInHint': 'Naudoti esamą paskyrą',
+  'profiles.createHint': 'Sukurti naują paskyrą',
   'profiles.edit': 'Redaguoti profilį',
   'profiles.surprise': 'Nustebink mane',
   'profiles.form': 'Vardas ir pliušinukas',
