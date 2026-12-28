@@ -179,6 +179,16 @@ describe('watchlist sync', () => {
     expect(waiting()).toBe(1);
   });
 
+  it('keeps a change that was never sent, as the token could not be refreshed', async () => {
+    const { sync, client, database, waiting } = setup();
+    database.run('UPDATE associations SET expires_at = 1');
+    client.refreshToken = async () => {
+      throw new TraktProviderError('Trakt API 400: ', 400, 'invalid_request');
+    };
+    await expect(sync.send('user', movie(7), 'add')).rejects.toThrow('400');
+    expect(waiting()).toBe(1);
+  });
+
   it('sends nothing once turned off while the token was renewed', async () => {
     const { sync, client, database, remote } = setup();
     database.run('UPDATE associations SET expires_at = 1');

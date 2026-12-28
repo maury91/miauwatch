@@ -57,7 +57,7 @@ export const integrations: Translation<typeof english> = {
   'trakt.syncSlow':
     'Trakt sta impiegando più del previsto. La sincronizzazione continua in background.',
   'trakt.nothingToSync': 'Non c’è nulla da inviare a Trakt.',
-  'trakt.tooSoon': 'Sincronizzato da poco. Riprova tra un minuto.',
+  'trakt.tooSoon': 'Sincronizzazione già richiesta poco fa. Riprova tra un minuto.',
   'trakt.syncFailed': 'Impossibile sincronizzare con Trakt. Riprova.',
   'trakt.disconnect': 'Scollega',
   'trakt.disconnectTitle': 'Scollegare Trakt?',

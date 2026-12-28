@@ -199,6 +199,18 @@ describe('realtime middleware', () => {
     expect(seenActions).toEqual([]);
   });
 
+  it('reads them again after reconnecting, as a sync may have ended meanwhile', () => {
+    const { store, seenActions } = makeStore();
+    store.dispatch(setSession('reconnect-session'));
+    const client = runtime.clients[0] as { onReady: (ready: boolean) => void };
+    const watchlist = listsApi.util.invalidateTags(['Watchlist']).type;
+    client.onReady(true);
+    expect(seenActions).not.toContain(watchlist);
+    client.onReady(false);
+    client.onReady(true);
+    expect(seenActions).toEqual(expect.arrayContaining(['progressApi/invalidateTags', watchlist]));
+  });
+
   it('stores a burst of artwork pushes in one update', () => {
     vi.useFakeTimers();
     try {

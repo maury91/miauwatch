@@ -87,7 +87,7 @@ export function registerBackgroundJobHandlers({
   storageCleanup: Pick<StorageCleanupService, 'cleanup'>;
   worker: BackgroundJobWorker;
   /** Take over what the list service brought from Trakt. */
-  syncTrakt: (subjectId?: string) => Promise<void>;
+  syncTrakt: (subjectId?: string, attempt?: number) => Promise<void>;
   /** Records watchlist downloads as `watchlist` journeys, for a later Watch to link to. */
   journeys?: Pick<SourceJourneyRecorder, 'begin'>;
 }): void {
@@ -579,19 +579,14 @@ export function registerBackgroundJobHandlers({
   worker.register('trakt.sync', {
     concurrency: 1,
     leaseMs: 10 * 60 * 1000,
-    run: ({ subjectId }) => syncTrakt(subjectId),
+    run: ({ subjectId, attempt }) => syncTrakt(subjectId, attempt),
   });
   worker.register('watchlist.sync', {
     concurrency: 2,
     leaseMs: 2 * 60 * 1000,
     run: async ({ subjectId, mediaType, mediaId }) => {
       if (!listClient.isReady()) throw new Error('List service is not ready');
-      const inWatchlist = await listService.getWatchlistMembership(subjectId, mediaType, mediaId);
-      await listClient.syncWatchlist(subjectId, {
-        mediaType,
-        mediaId,
-        operation: inWatchlist ? 'add' : 'remove',
-      });
+      await listService.exportWatchlistChange(subjectId, mediaType, mediaId);
     },
   });
   worker.register('cache.cleanup', {

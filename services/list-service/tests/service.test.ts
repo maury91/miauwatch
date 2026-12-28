@@ -557,12 +557,19 @@ describe('list service', () => {
           state: 'moved',
         });
         expect(await client.traktConnections()).toEqual([
-          { subjectId: 'second', lostAt: null, syncWatchlist: false, hasPlays: false },
+          {
+            subjectId: 'second',
+            lostAt: null,
+            syncWatchlist: false,
+            hasPlays: false,
+            importing: true,
+          },
           {
             subjectId: 'first',
             lostAt: expect.any(String),
             syncWatchlist: false,
             hasPlays: false,
+            importing: false,
           },
         ]);
         // Disconnecting is how the other one puts the matter aside
@@ -677,6 +684,40 @@ describe('list service', () => {
       expect(await client.traktConnections()).toEqual([]);
     });
   });
+
+  it('sends nothing that waits for its turn once its setting is turned off', async () => {
+    const { client, admin } = setup();
+    await makeReady(admin);
+    await withTrakt(
+      path =>
+        path === '/sync/watchlist'
+          ? new Promise(resolve => setTimeout(() => resolve({}), 300))
+          : traktAnswers(path),
+      async paths => {
+        const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+        await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+        const set = (syncWatchlist: boolean) =>
+          client.updateTraktSettings({
+            subjectId: 'user',
+            settings: { scrobble: false, syncHistory: false, syncWatchlist },
+          });
+        await set(true);
+        // Takes the only place for a while
+        const busy = client.popularDefinitions({ page: 1, limit: 1 }).catch(() => undefined);
+        const sent = client.syncWatchlist({
+          subjectId: 'user',
+          mediaType: 'movie',
+          mediaId: 1,
+          operation: 'add',
+        });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        await set(false);
+        expect(await sent).toBe(false);
+        await busy;
+        expect(paths).not.toContain('/sync/watchlist');
+      }
+    );
+  }, 20_000);
 
   it('shows a connection as failing only after an hour, and as lost once refused', async () => {
     const { client, admin, dataDir } = setup();

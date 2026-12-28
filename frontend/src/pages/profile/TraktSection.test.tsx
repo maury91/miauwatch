@@ -34,6 +34,8 @@ let trakt: ProviderAssociation;
 let syncAnswer: string;
 let calls: Call[];
 /** Failures for this test, by `METHOD /path`. */
+/** Holds back the answers to saves and syncs. */
+let held: Promise<void> | null;
 let failures: Record<string, { status: number; code?: string }>;
 
 const json = (status: number, body: unknown) =>
@@ -44,6 +46,7 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
   const method = init.method ?? 'GET';
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
   calls.push({ method, path, body, session: new Headers(init.headers).get('X-Session-Id') });
+  if (path === '/api/integrations/trakt/sync') await held;
   const failure = failures[`${method} ${path}`];
   if (failure)
     return json(failure.status, {
@@ -55,7 +58,12 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
   if (path === '/api/integrations/trakt/sync') return json(200, { state: syncAnswer });
   if (path !== TRAKT_PATH) throw new Error(`Unexpected request to ${path}`);
   if (method === 'DELETE') trakt = NO_TRAKT;
-  if (method === 'PATCH') trakt = { ...trakt, settings: { ...trakt.settings!, ...body } };
+  if (method === 'PATCH') {
+    trakt = { ...trakt, settings: { ...trakt.settings!, ...body } };
+    const answer = json(200, trakt);
+    await held;
+    return answer;
+  }
   return json(200, trakt);
 };
 
@@ -94,6 +102,7 @@ describe('Trakt in Preferences', () => {
     syncAnswer = 'started';
     calls = [];
     failures = {};
+    held = null;
     vi.stubGlobal('fetch', vi.fn(fakeFetch));
     // jsdom lays nothing out; the navigation layer only sees elements with a box
     vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(
@@ -154,6 +163,66 @@ describe('Trakt in Preferences', () => {
     expect(await screen.findByText('Not connected')).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: 'Import my Trakt history' })).toBeNull();
   });
+
+  it('keeps saying that a save failed, waits while something still fails, and forgets both with the account', async () => {
+    trakt = { ...TRAKT, state: 'error' };
+    failures[`PATCH ${TRAKT_PATH}`] = { status: 500 };
+    const { dialog } = await setupTest();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send what I watch to Trakt' }));
+    const failed = /try again/i;
+    expect(await screen.findByRole('alert')).toHaveTextContent(failed);
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    // Something was exchanged, but another kind still fails
+    trakt = { ...trakt, lastSuccessAt: new Date().toISOString() };
+    expect(await screen.findByText(/Last synced just now/, {}, { timeout: 5_000 })).toBeVisible();
+    expect(screen.getByText('Syncing with Trakt…')).toBeInTheDocument();
+    trakt = { ...trakt, state: 'ok' };
+    expect(
+      await screen.findByText('Synced with Trakt.', {}, { timeout: 5_000 })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(failed);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(dialog().getByRole('button', { name: 'Disconnect' }));
+    expect(await screen.findByText('Not connected')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  }, 15_000);
+
+  it('stays disconnected when the answer to a save comes late', async () => {
+    trakt = TRAKT;
+    const { dialog } = await setupTest();
+    let release = () => {};
+    held = new Promise(resolve => (release = resolve));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Keep watchlists in sync' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(dialog().getByRole('button', { name: 'Disconnect' }));
+    expect(await screen.findByText('Trakt is disconnected.')).toBeInTheDocument();
+    release();
+    expect(await screen.findByText('Not connected')).toBeInTheDocument();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(screen.getByText('Not connected')).toBeInTheDocument();
+    expect(screen.queryByText('Preferences saved')).toBeNull();
+  });
+
+  it.each(['failed', 'too_soon'])(
+    'says it is disconnected, not what became of an earlier sync: %s',
+    async outcome => {
+      trakt = TRAKT;
+      const { dialog } = await setupTest();
+      let release = () => {};
+      held = new Promise(resolve => (release = resolve));
+      fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+      fireEvent.click(dialog().getByRole('button', { name: 'Disconnect' }));
+      expect(await screen.findByText('Trakt is disconnected.')).toBeInTheDocument();
+      if (outcome === 'failed') failures['POST /api/integrations/trakt/sync'] = { status: 500 };
+      else syncAnswer = outcome;
+      release();
+      expect(await screen.findByText('Not connected')).toBeInTheDocument();
+      expect(screen.getByText('Trakt is disconnected.')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+  );
 
   it('says it is disconnected after a setting was changed, and stops waiting for a sync', async () => {
     trakt = TRAKT;

@@ -33,7 +33,8 @@ export interface BackgroundJobPayloads {
     mediaId: number;
   };
   /** Take over what the list service brought from Trakt, of one user or of everyone. */
-  'trakt.sync': { subjectId?: string };
+  /** `attempt`: how often a sync that was asked for has waited for Trakt's history. */
+  'trakt.sync': { subjectId?: string; attempt?: number };
   'cache.cleanup': Record<string, never>;
   /** Reclaim watch-once files left pending by completion or abandoned by all viewers. */
   'watchOnce.cleanup': Record<string, never>;

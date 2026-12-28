@@ -131,7 +131,7 @@ describe('WatchEventRepository', () => {
       ...play(String(index), index * 60),
       playableKey: `m:${index}`,
     }));
-    expect(await events.importPlays(userId, batch)).toBe(true);
+    expect((await events.importPlays(userId, batch)).size).toBe(0);
     expect((await stored()).length).toBe(1_000);
   });
 

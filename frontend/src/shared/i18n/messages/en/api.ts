@@ -8,6 +8,7 @@ export const api = {
   'api.failedToFetchServiceStatus': 'Could not load the service status',
   'api.unableToStartTraktAssociation': 'Could not start connecting to Trakt',
   'api.unableToCheckTraktAssociation': 'Could not check the Trakt connection',
+  'api.unableToMoveTrakt': 'Could not move the Trakt account',
   'api.unableToLoadTraktAssociation': 'Could not load the Trakt connection',
   'api.unableToDisconnectTrakt': 'Unable to disconnect Trakt',
   'api.failedToFetchList': "Couldn't load the list",

@@ -57,14 +57,15 @@ the exact local position.
 
 Each connection has three settings, shown in Preferences and changed with `updateTraktSettings`:
 
-| Setting         | When off                                                                                                                |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `scrobble`      | Nothing is queued, and updates that were waiting are dropped                                                            |
-| `syncHistory`   | Nothing is imported, and `getPlayback` returns nothing, so imported titles leave Continue watching                      |
-| `syncWatchlist` | The watchlists stay apart: changes here aren't sent (those waiting are dropped), and changes at Trakt aren't taken over |
+| Setting         | When off                                                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scrobble`      | Nothing is queued, and updates that were waiting are dropped                                                                                         |
+| `syncHistory`   | Nothing is imported, and `getPlayback` returns nothing, so imported titles leave Continue watching. Turned on again, the whole history is read again |
+| `syncWatchlist` | The watchlists stay apart: changes here aren't sent (those waiting are dropped), and changes at Trakt aren't taken over                              |
 
 Connections from before the settings keep all three on. A new connection starts with `syncWatchlist` off.
-The List Service checks a setting when it sends, so a change still queued in the backend respects it.
+The List Service checks a setting when it sends, so a change still queued in the backend respects it. Turning
+one off also cancels what waits for its turn to be sent.
 
 **Sync now** (`syncTrakt`) makes the exchange due at once, at most once a minute per profile.
 A profile that only sends, with nothing waiting, gets `nothing_to_sync`.
@@ -107,9 +108,11 @@ named to the one taking over.
   event, so the play isn't added a second time when it comes back.
 
 The List Service keeps the plays until the backend acknowledges them. The backend's `trakt.sync` job collects
-them at startup, every 15 minutes, and soon after connecting, changing a setting or Sync now.
-When the catalog can't say how it numbers an episode, or a show is renumbered while its plays are recorded, the
-batch isn't acknowledged and is read again next time. Plays of a show the catalog no longer has are left out.
+them at startup, every 15 minutes, and soon after connecting, changing a setting or Sync now. After those last
+three it looks again every 15 seconds, for up to 5 minutes, while the history is still being read. They also work
+with `DISABLE_BACKGROUND_TASKS`.
+When the catalog can't say how it numbers an episode, or a show is renumbered while its plays are recorded, those
+plays aren't acknowledged and are read again next time; the others go on. Plays of a show the catalog no longer has are left out.
 
 When a sync changed a profile's history or watchlist, or one that was asked for ends, the backend sends its
 devices the realtime message `trakt-synced`, and they read the progress and lists again.
@@ -128,7 +131,8 @@ sent, isn't used.
 
 Local additions and removals are sent as they happen. The List Service keeps the last change of each title,
 encrypted, until Trakt takes it, also while the connection is refused, and sends what waits before it reads
-the list. Trakt answers with success when it doesn't know a title; such a title stays on the local watchlist
+the list. A change that is still in the backend's own queue isn't undone by what Trakt's list says.
+Trakt answers with success when it doesn't know a title; such a title stays on the local watchlist
 only. Titles that were only on the local watchlist when the
 setting is turned on aren't sent to Trakt.
 

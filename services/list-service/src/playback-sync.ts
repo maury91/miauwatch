@@ -5,6 +5,7 @@ import type { AssociationRow, ExchangeKind } from './association-store';
 import { type TraktClient, TraktProviderError, type WatchedPlay } from './trakt-client';
 import { type TraktConnections, TraktRefusedError } from './trakt-connections';
 
+type StoredPlay = Omit<TraktPlay, 'seq'>;
 type QueuedProgress = PlaybackProgress & { subjectId: string };
 type Snapshot = {
   progress: PlaybackEntry[];
@@ -40,10 +41,10 @@ export interface PlaybackSyncOptions {
   seal: (value: string) => string;
   open: (value: string) => string;
   /**
-   * Aborts when nothing may be exchanged for the user any more; null while that is so. Their
-   * pending exports wait.
+   * Aborts when nothing may be exchanged for the user any more, or they turn that kind off; null
+   * while nothing may be. Their pending exports wait.
    */
-  access: (subjectId: string) => AbortSignal | null;
+  access: (subjectId: string, kind: ExchangeKind) => AbortSignal | null;
 }
 
 /** Durable, encrypted outbox. Provider traffic never blocks a local progress save. */
@@ -126,21 +127,63 @@ export class PlaybackSync {
     return true;
   }
 
-  /** The user's oldest plays the backend hasn't acknowledged, and the last one's number. */
-  plays(subjectId: string, limit: number): { plays: TraktPlay[]; through: number } {
+  /** The connection's oldest plays the backend hasn't acknowledged, of those after `after`. */
+  plays(subjectId: string, limit: number, after = 0): TraktPlay[] {
+    const connectionId = this.options.connections.find(subjectId)?.connection_id;
+    if (!connectionId) return [];
     const rows = this.database
-      .query('SELECT seq, payload FROM trakt_plays WHERE subject_id = ?1 ORDER BY seq LIMIT ?2')
-      .all(subjectId, limit) as Array<{ seq: number; payload: string }>;
-    return {
-      plays: rows.map(row => JSON.parse(this.options.open(row.payload)) as TraktPlay),
-      through: rows.at(-1)?.seq ?? 0,
-    };
+      .query(
+        `SELECT seq, payload FROM trakt_plays
+         WHERE subject_id = ?1 AND connection_id = ?2 AND seq > ?3 ORDER BY seq LIMIT ?4`
+      )
+      .all(subjectId, connectionId, after, limit) as Array<{ seq: number; payload: string }>;
+    return rows.map(({ seq, payload }) => ({ seq, ...this.openPlay(payload) }));
   }
 
-  acknowledgePlays(subjectId: string, through: number): void {
+  acknowledgePlays(subjectId: string, seqs: number[]): void {
     this.database
-      .query('DELETE FROM trakt_plays WHERE subject_id = ?1 AND seq <= ?2')
-      .run(subjectId, through);
+      .query(
+        `DELETE FROM trakt_plays
+         WHERE subject_id = ?1 AND seq IN (SELECT value FROM json_each(?2))`
+      )
+      .run(subjectId, JSON.stringify(seqs));
+  }
+
+  /**
+   * Drop the plays found in the user's history, which they no longer import; the whole history is
+   * read again once they do. Those sent from here stay: they name what was watched here.
+   */
+  forgetHistory(subjectId: string): void {
+    this.database.transaction(() => {
+      const rows = this.database
+        .query('SELECT seq, payload FROM trakt_plays WHERE subject_id = ?1')
+        .all(subjectId) as Array<{ seq: number; payload: string }>;
+      this.acknowledgePlays(
+        subjectId,
+        rows.filter(({ payload }) => !this.openPlay(payload).sent).map(({ seq }) => seq)
+      );
+      this.database
+        .query('UPDATE associations SET history_imported = 0 WHERE subject_id = ?1')
+        .run(subjectId);
+    })();
+    // Due as soon as it is imported again
+    const connectionId = this.options.connections.find(subjectId)?.connection_id;
+    if (connectionId) this.lastReads.delete(connectionId);
+  }
+
+  /** Whether the next `tick` reads the user's history, or one is reading it. */
+  isImporting(subjectId: string): boolean {
+    const association = this.options.connections.find(subjectId);
+    return (
+      !!association?.sync_history &&
+      !!this.options.access(subjectId, 'import') &&
+      this.isDue(association, 'import') &&
+      this.isReadDue(association.connection_id)
+    );
+  }
+
+  private isReadDue(connectionId: string): boolean {
+    return (this.lastReads.get(connectionId) ?? 0) + READ_INTERVAL_MS <= Date.now();
   }
 
   /** Make a user's exchange due now, whatever it was waiting for; the next `tick` does it. */
@@ -199,7 +242,7 @@ export class PlaybackSync {
       this.database.query('DELETE FROM playback_outbox WHERE id = ?1').run(row.id);
       return;
     }
-    const access = this.options.access(row.subject_id);
+    const access = this.options.access(row.subject_id, 'export');
     if (!access || !this.isDue(association, 'export')) return;
     const connectionId = row.connection_id;
     const update = JSON.parse(open(row.payload)) as QueuedProgress;
@@ -239,7 +282,8 @@ export class PlaybackSync {
       this.lastReads.delete(connectionId);
       this.succeeded(connectionId, 'export');
     } catch (error) {
-      // Suspended meanwhile, which is no failure: the update waits for the user's return
+      // Suspended meanwhile, which is no failure: the update waits for the user's return. If
+      // sending was turned off, it is gone already
       if (access.aborted) return;
       const status = error instanceof TraktProviderError ? error.status : undefined;
       if (status !== undefined && EVENT_REFUSALS.has(status)) {
@@ -258,10 +302,10 @@ export class PlaybackSync {
   private async import(subjectId: string): Promise<void> {
     const { connections, client } = this.options;
     const association = connections.find(subjectId);
-    const access = this.options.access(subjectId);
+    const access = this.options.access(subjectId, 'import');
     if (!association?.sync_history || !access || !this.isDue(association, 'import')) return;
     const connectionId = association.connection_id;
-    if ((this.lastReads.get(connectionId) ?? 0) + READ_INTERVAL_MS > Date.now()) return;
+    if (!this.isReadDue(connectionId)) return;
     const request = <T>(send: (token: string) => Promise<T>): Promise<T> =>
       connections.request({ subjectId, connectionId }, access, send);
     try {
@@ -272,7 +316,7 @@ export class PlaybackSync {
       const since = association.history_imported ? snapshot?.historyThrough : undefined;
       const completed = await request(token => client().watchedHistory(token, since, access));
       const nextEpisodes = await request(token => client().nextEpisodes(token, access));
-      // Suspended while Trakt answered: what it sent is not kept
+      // Suspended, or importing turned off, while Trakt answered: what it sent is not kept
       access.throwIfAborted();
       const entries = new Map<string, PlaybackEntry>();
       for (const entry of [
@@ -337,7 +381,11 @@ export class PlaybackSync {
     return row ? (JSON.parse(this.options.open(row.payload)) as Snapshot) : null;
   }
 
-  private addPlays(association: AssociationRow, plays: TraktPlay[]): void {
+  private openPlay(payload: string): StoredPlay {
+    return JSON.parse(this.options.open(payload)) as StoredPlay;
+  }
+
+  private addPlays(association: AssociationRow, plays: StoredPlay[]): void {
     const insert = this.database.query(
       'INSERT INTO trakt_plays (subject_id, connection_id, payload) VALUES (?1, ?2, ?3)'
     );

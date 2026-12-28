@@ -74,11 +74,11 @@ Trakt is an optional service for keeping track of what you watch. Connect your a
 - **Import my Trakt history:** what you watch elsewhere counts as watched here, and can be continued from Home.
 - **Keep watchlists in sync:** adding or removing a title in one place does the same in the other. It is off when you first connect. Turning it on adds your Trakt watchlist to this one; titles that were only here aren't sent to Trakt.
 
-Preferences shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched meanwhile once it's back. If Trakt no longer accepts the connection, Preferences says so: connect the same account again, and what you watched in the last 90 days is still sent.
+Preferences shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched in the last 90 days once it's back. If Trakt no longer accepts the connection, Preferences says so: connect the same account again, and what you watched in the last 90 days is still sent.
 
 A Trakt account belongs to one profile on a server. If another profile uses the one you sign in to, Miauwatch asks before moving it. That profile then stops syncing, and its Preferences say why.
 
-**Disconnect** keeps your progress, watchlist and imported history.
+**Disconnect** keeps your progress here, your watchlist and the imported history. Titles you paused elsewhere leave Continue watching.
 
 You can also browse Trakt's popular and trending titles, personal watchlists, favorites and history, and community lists. Personal Trakt features require a connected Trakt account and configured integration.
 

@@ -16,6 +16,8 @@ import type { ListClientService } from './list-client.service';
 const PLAYS_PER_REQUEST = 500;
 /** What was asked for takes the list service a few seconds to exchange with Trakt. */
 const EXCHANGE_MS = 15_000;
+/** A long history takes minutes; what comes later is taken over when it is next due. */
+const MAX_ATTEMPTS = 20;
 
 type ShowRefresher = (showMediaId: number) => ReturnType<MediaService['getTVShowByMediaId']>;
 
@@ -25,6 +27,7 @@ type ShowRefresher = (showMediaId: number) => ReturnType<MediaService['getTVShow
  */
 export class TraktSyncService {
   private readonly listeners = new Set<(userId: string) => void>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly lists: Pick<
@@ -35,7 +38,8 @@ export class TraktSyncService {
     private readonly events: Pick<WatchEventRepository, 'importPlays'>,
     private readonly numbering: Pick<EpisodeNumberingService, 'importRef' | 'layoutVersion'>,
     private readonly shows: Pick<MediaService, 'getTVShowByMediaId'>,
-    private readonly jobs?: Pick<BackgroundJobService, 'enqueueBestEffort'>
+    /** Null while nobody runs background jobs. */
+    private readonly jobs: Pick<BackgroundJobService, 'enqueueBestEffort'> | null
   ) {}
 
   /**
@@ -49,16 +53,37 @@ export class TraktSyncService {
 
   /** Take over the changes of a user, or everyone, soon instead of when they are next due. */
   request(userId?: string): void {
-    this.jobs?.enqueueBestEffort({
-      type: 'trakt.sync',
-      dedupeKey: `trakt:${userId ?? 'all'}`,
-      payload: userId ? { subjectId: userId } : {},
-      options: { priority: 60, runAfter: new Date(Date.now() + EXCHANGE_MS) },
-    });
+    this.schedule(userId);
   }
 
-  /** Take over what there is, of one user or everyone. One user's failure doesn't stop the others. */
-  async sync(subjectId?: string): Promise<void> {
+  private schedule(userId?: string, attempt = 0): void {
+    const dedupeKey = `trakt:${userId ?? 'all'}${attempt ? `:${attempt}` : ''}`;
+    if (this.jobs) {
+      this.jobs.enqueueBestEffort({
+        type: 'trakt.sync',
+        dedupeKey,
+        payload: { ...(userId && { subjectId: userId }), ...(attempt && { attempt }) },
+        options: { priority: 60, runAfter: new Date(Date.now() + EXCHANGE_MS) },
+      });
+      return;
+    }
+    // Without background tasks nobody runs jobs, but this was asked for
+    if (this.timers.has(dedupeKey)) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(dedupeKey);
+      void this.sync(userId, attempt).catch(error =>
+        logger.warn('Trakt', 'Could not synchronize', error)
+      );
+    }, EXCHANGE_MS);
+    timer.unref();
+    this.timers.set(dedupeKey, timer);
+  }
+
+  /**
+   * Take over what there is, of one user or everyone. One user's failure doesn't stop the others.
+   * While Trakt's history is still being read for the one user, it looks again a little later.
+   */
+  async sync(subjectId?: string, attempt = 0): Promise<void> {
     if (!this.lists.isReady()) return;
     const connections = await this.lists.getTraktConnections();
     for (const connection of connections ?? []) {
@@ -71,7 +96,10 @@ export class TraktSyncService {
       };
       const steps = [
         connection.hasPlays && (() => this.importPlays(userId, changed)),
-        connection.syncWatchlist && (() => this.watchlists.mergeTraktWatchlist(userId, changed)),
+        // Read from Trakt by the call itself, so once is enough
+        connection.syncWatchlist &&
+          !attempt &&
+          (() => this.watchlists.mergeTraktWatchlist(userId, changed)),
       ];
       for (const step of steps) {
         if (!step) continue;
@@ -81,30 +109,42 @@ export class TraktSyncService {
           logger.warn('Trakt', `Could not synchronize user ${userId}; trying again later`, error);
         }
       }
-      if (subjectId && !told) changed();
+      if (!subjectId) continue;
+      if (connection.importing && attempt < MAX_ATTEMPTS) this.schedule(userId, attempt + 1);
+      else if (!told) changed();
     }
   }
 
   /**
    * Plays of an episode whose number can't be told now stay with the list service, and are read
-   * again next time; the others of the same batch are recorded, which twice adds nothing.
+   * again next time; the others are recorded, which twice adds nothing.
    */
   private async importPlays(userId: string, changed: () => void): Promise<void> {
     const refresh = this.showRefresher();
-    for (;;) {
-      const { plays, through } = await this.lists.getTraktPlays(userId, PLAYS_PER_REQUEST);
-      if (!plays.length) return;
-      const imported = await Promise.allSettled(plays.map(play => this.localPlay(play, refresh)));
-      const recorded = await this.events.importPlays(
-        userId,
-        imported.flatMap(play => (play.status === 'fulfilled' && play.value ? [play.value] : []))
+    const failures: unknown[] = [];
+    for (let after = 0; ; ) {
+      const plays = await this.lists.getTraktPlays(userId, after, PLAYS_PER_REQUEST);
+      if (!plays.length) break;
+      after = plays.at(-1)!.seq;
+      const translated = await Promise.allSettled(plays.map(play => this.localPlay(play, refresh)));
+      const local = translated.flatMap(play =>
+        play.status === 'fulfilled' && play.value ? [play.value] : []
       );
-      changed();
-      const failed = imported.find(play => play.status === 'rejected');
-      if (failed) throw failed.reason;
-      if (!recorded) throw new Error('A show was renumbered while its plays were taken over');
-      await this.lists.acknowledgeTraktPlays(userId, through);
+      const leftOut = await this.events.importPlays(userId, local);
+      if (local.length > leftOut.size) changed();
+      if (leftOut.size)
+        failures.push(new Error('A show was renumbered while its plays were taken over'));
+      for (const play of translated) if (play.status === 'rejected') failures.push(play.reason);
+      const done = plays.filter(
+        ({ id }, index) => translated[index].status === 'fulfilled' && !leftOut.has(id)
+      );
+      if (done.length)
+        await this.lists.acknowledgeTraktPlays(
+          userId,
+          done.map(({ seq }) => seq)
+        );
     }
+    if (failures.length) throw failures[0];
   }
 
   /** Brings a show to the catalog's numbering, once for all its plays. */

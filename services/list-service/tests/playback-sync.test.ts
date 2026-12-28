@@ -374,6 +374,17 @@ describe('playback sync settings and failures', () => {
     expect(association().refused_at).toBeNull();
   });
 
+  it('keeps an update that was never sent, as the token could not be refreshed', async () => {
+    const { sync, client, database, writes, queued } = setupTest();
+    database.run('UPDATE associations SET expires_at = 1');
+    client.refreshToken = async () => {
+      throw new TraktProviderError('Trakt API 400: ', 400, 'invalid_request');
+    };
+    sync.write('user', { ...update, state: 'completed' });
+    await sync.tick();
+    expect({ writes, queued: queued() }).toEqual({ writes: [], queued: 1 });
+  });
+
   it('gives the connection up when Trakt refuses the refresh without a reason', async () => {
     const { sync, client, association } = setupTest();
     client.playback = client.refreshToken = async () => {
@@ -425,26 +436,77 @@ describe('plays for the backend', () => {
       return history.filter(({ updatedAt }) => !since || updatedAt >= since);
     };
     await sync.tick();
-    const { plays, through } = sync.plays('user', 10);
+    const plays = sync.plays('user', 10);
     expect(plays.map(({ id }) => id)).toEqual(['1', '2']);
     expect(plays[0]).toEqual({
+      seq: 1,
       id: '1',
       playable: { kind: 'movie', mediaId: 123 },
       watchedAt: '2026-10-01T10:00:00Z',
       sent: false,
     });
-    expect(sync.plays('user', 1).plays.map(({ id }) => id)).toEqual(['1']);
+    expect(sync.plays('user', 1).map(({ id }) => id)).toEqual(['1']);
     const stored = database.query('SELECT payload FROM trakt_plays').get() as { payload: string };
     expect(stored.payload.startsWith('sealed:')).toBe(true);
-    sync.acknowledgePlays('user', through);
+    sync.acknowledgePlays(
+      'user',
+      plays.map(({ seq }) => seq)
+    );
 
     history = [...history, play('3', '2026-10-02T10:00:00Z', 9), play('4', '2026-10-03T10:00:00Z')];
     sync.hurry('user');
     await sync.tick();
     expect(asked).toEqual([undefined, '2026-10-02T10:00:00Z']);
-    expect(sync.plays('user', 10).plays.map(({ id }) => id)).toEqual(['3', '4']);
+    expect(sync.plays('user', 10).map(({ id }) => id)).toEqual(['3', '4']);
     // Nothing of it goes into the entries served as progress
     expect(JSON.stringify(sync.read('user'))).not.toContain('historyId');
+  });
+
+  it('hands over later plays past one that is kept, and only those of this connection', async () => {
+    const { sync, client, setConnection } = setupTest();
+    client.watchedHistory = async () =>
+      ['1', '2', '3'].map(id => play(id, `2026-10-0${id}T10:00:00Z`));
+    await sync.tick();
+    const [first, second] = sync.plays('user', 2);
+    sync.acknowledgePlays('user', [second.seq]);
+    expect(sync.plays('user', 10, first.seq).map(({ id }) => id)).toEqual(['3']);
+    expect(sync.plays('user', 10).map(({ id }) => id)).toEqual(['1', '3']);
+    setConnection('second');
+    expect(sync.plays('user', 10)).toEqual([]);
+  });
+
+  it('drops the history that waits once it is not imported, keeps what was sent, and reads it all again later', async () => {
+    const { sync, client, database } = setupTest();
+    client.scrobble = async () => '9';
+    client.watchedHistory = async () => [play('1', '2026-10-01T10:00:00Z')];
+    sync.write('user', { ...update, state: 'completed' });
+    expect(sync.isImporting('user')).toBe(true);
+    await sync.tick();
+    expect(sync.isImporting('user')).toBe(false);
+    expect(sync.plays('user', 10).map(({ id }) => id)).toEqual(['9', '1']);
+    updateSettings(database, 'user', { syncHistory: false });
+    sync.forgetHistory('user');
+    expect(sync.plays('user', 10).map(({ id }) => id)).toEqual(['9']);
+    updateSettings(database, 'user', { syncHistory: true });
+    expect(sync.isImporting('user')).toBe(true);
+    await sync.tick();
+    expect(sync.plays('user', 10).map(({ id }) => id)).toEqual(['9', '1']);
+  });
+
+  it('says that it imports also for later reads, from when one is due until it ends', async () => {
+    const { sync, client } = setupTest();
+    await sync.tick();
+    expect(sync.isImporting('user')).toBe(false);
+    setSystemTime(new Date(Date.now() + 61_000));
+    expect(sync.isImporting('user')).toBe(true);
+    let during: boolean | undefined;
+    client.watchedHistory = async () => {
+      during = sync.isImporting('user');
+      return [];
+    };
+    await sync.tick();
+    expect(during).toBe(true);
+    expect(sync.isImporting('user')).toBe(false);
   });
 
   it('reads the whole history again for a connection that imported before plays were kept', async () => {
@@ -461,7 +523,7 @@ describe('plays for the backend', () => {
     sync.hurry('user');
     await sync.tick();
     expect(since).toBeUndefined();
-    expect(sync.plays('user', 10).plays.length).toBe(1);
+    expect(sync.plays('user', 10).length).toBe(1);
   });
 
   it('names the play a completion became, with the time it was reported here', async () => {
@@ -473,8 +535,14 @@ describe('plays for the backend', () => {
     setSystemTime(new Date('2026-10-05T23:00:00.000Z'));
     client.scrobble = async () => '77';
     await sync.tick();
-    expect(sync.plays('user', 10).plays).toEqual([
-      { id: '77', playable: update.playable, watchedAt: reported.toISOString(), sent: true },
+    expect(sync.plays('user', 10)).toEqual([
+      {
+        seq: 1,
+        id: '77',
+        playable: update.playable,
+        watchedAt: reported.toISOString(),
+        sent: true,
+      },
     ]);
   });
 });

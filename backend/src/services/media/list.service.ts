@@ -81,11 +81,13 @@ export function mediaVisibilityPriority(tier: MediaPriorityRequest['tier']): num
 /** A merge with Trakt's watchlist under way. */
 interface WatchlistMerge {
   subjectId: string;
-  /** Titles the user added or removed here since it began: their choice stands. */
+  /** Titles the user added or removed here, or sent to Trakt, since it began: these stand. */
   edited: Set<string>;
 }
 
 const watchlistKey = (ref: MediaRef): string => `${ref.mediaType}:${ref.mediaId}`;
+const watchlistSyncKey = (subjectId: string, ref: MediaRef): string =>
+  `watchlist-sync:${subjectId}:${watchlistKey(ref)}`;
 
 /** Local projection of provider-backed list membership. */
 export class ListService {
@@ -430,6 +432,30 @@ export class ListService {
     this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
   }
 
+  /** Send Trakt whether the title is on the local watchlist now. */
+  async exportWatchlistChange(
+    subjectId: string,
+    mediaType: MediaListItemType,
+    mediaId: number
+  ): Promise<void> {
+    // A merge may have read Trakt's list before it gets this
+    this.noteWatchlistEdit(subjectId, { mediaType, mediaId });
+    const inWatchlist = await this.getWatchlistMembership(subjectId, mediaType, mediaId);
+    await this.listClient.syncWatchlist(subjectId, {
+      mediaType,
+      mediaId,
+      operation: inWatchlist ? 'add' : 'remove',
+    });
+  }
+
+  /** Whether a change the user made to the title hasn't reached the list service yet. */
+  private async isExportPending(subjectId: string, ref: MediaRef): Promise<boolean> {
+    return !!(await this.backgroundJobs?.isPending(
+      'watchlist.sync',
+      watchlistSyncKey(subjectId, ref)
+    ));
+  }
+
   /** Tell the merges under way that the user decided about a title. */
   private noteWatchlistEdit(subjectId: string, ref: MediaRef): void {
     for (const merge of this.merges)
@@ -483,25 +509,32 @@ export class ListService {
     const remote = new Set(items.map(watchlistKey));
     const before = new Set((previous ?? []).map(watchlistKey));
     const added: MediaRef[] = [];
-    for (const { mediaType, mediaId } of items) {
-      const ref = { mediaType, mediaId };
-      const key = watchlistKey(ref);
-      if (local.has(key) || edited.has(key)) continue;
-      if (before.has(key)) {
-        this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
-        continue;
-      }
-      await this.mediaListRepository.addItem(list.id, 'local', ref);
-      added.push(ref);
-    }
     let removed = false;
-    for (const { mediaType, mediaId } of previous ?? []) {
-      const key = watchlistKey({ mediaType, mediaId });
-      if (remote.has(key) || !local.has(key) || edited.has(key)) continue;
-      await this.mediaListRepository.removeItem(list.id, 'local', { mediaType, mediaId });
-      removed = true;
+    try {
+      for (const { mediaType, mediaId } of items) {
+        const ref = { mediaType, mediaId };
+        const key = watchlistKey(ref);
+        if (local.has(key) || edited.has(key)) continue;
+        if (before.has(key)) {
+          this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
+          continue;
+        }
+        if ((await this.isExportPending(subjectId, ref)) || edited.has(key)) continue;
+        await this.mediaListRepository.addItem(list.id, 'local', ref);
+        added.push(ref);
+      }
+      for (const { mediaType, mediaId } of previous ?? []) {
+        const ref = { mediaType, mediaId };
+        const key = watchlistKey(ref);
+        if (remote.has(key) || !local.has(key) || edited.has(key)) continue;
+        if ((await this.isExportPending(subjectId, ref)) || edited.has(key)) continue;
+        await this.mediaListRepository.removeItem(list.id, 'local', ref);
+        removed = true;
+      }
+    } finally {
+      // Also of what was done before a failure: the next merge finds it done, and tells nobody
+      if (added.length || removed) changed?.();
     }
-    if (added.length || removed) changed?.();
     await this.listClient.acknowledgeTraktWatchlist(subjectId, revision);
     // One at a time: a first import can be long
     for (const { mediaType, mediaId } of added) await this.prepareWatchlistItem(mediaType, mediaId);
@@ -555,7 +588,7 @@ export class ListService {
   ): void {
     const spec = {
       type: 'watchlist.sync',
-      dedupeKey: `watchlist-sync:${subjectId}:${mediaType}:${mediaId}`,
+      dedupeKey: watchlistSyncKey(subjectId, { mediaType, mediaId }),
       payload: { subjectId, mediaType, mediaId },
       options: { priority: 80 },
     } as const;
@@ -566,12 +599,7 @@ export class ListService {
         error
       );
       try {
-        const inWatchlist = await this.getWatchlistMembership(subjectId, mediaType, mediaId);
-        await this.listClient.syncWatchlist(subjectId, {
-          mediaType,
-          mediaId,
-          operation: inWatchlist ? 'add' : 'remove',
-        });
+        await this.exportWatchlistChange(subjectId, mediaType, mediaId);
       } catch (fallbackError) {
         logger.warn('ListService', 'Immediate watchlist sync also failed', fallbackError);
       }

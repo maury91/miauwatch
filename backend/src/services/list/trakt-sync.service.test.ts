@@ -15,7 +15,7 @@ describe('TraktSyncService', () => {
   const dbHelper = createTestDatabase();
   afterEach(() => dbHelper.cleanup());
 
-  const setupTest = async () => {
+  const setupTest = async (runsJobs = true) => {
     const database = await dbHelper.setupTestDatabase();
     const user = (email: string) =>
       database.getUserRepository().create({ email, passwordHash: 'hash' });
@@ -30,13 +30,13 @@ describe('TraktSyncService', () => {
     const lists = {
       isReady: () => true,
       getTraktConnections: jest.fn(),
-      getTraktPlays: jest.fn(async () => ({
-        plays: trakt.plays.slice(0, 1),
-        through: 5,
-      })),
-      acknowledgeTraktPlays: jest.fn(async () => {
-        trakt.plays.shift();
+      getTraktPlays: jest.fn(async (_userId: string, after: number) =>
+        trakt.plays.filter(({ seq }) => seq > after).slice(0, 2)
+      ),
+      acknowledgeTraktPlays: jest.fn(async (_userId: string, seqs: number[]) => {
+        trakt.plays = trakt.plays.filter(({ seq }) => !seqs.includes(seq));
       }),
+      syncWatchlist: jest.fn(),
       getTraktWatchlist: jest.fn(async () => ({
         items: trakt.items,
         previous: trakt.previous,
@@ -47,7 +47,11 @@ describe('TraktSyncService', () => {
         trakt.previous = trakt.items;
       }),
     };
-    const jobs = { enqueue: jest.fn().mockResolvedValue(undefined), enqueueBestEffort: jest.fn() };
+    const jobs = {
+      enqueue: jest.fn().mockResolvedValue(undefined),
+      enqueueBestEffort: jest.fn(),
+      isPending: jest.fn().mockResolvedValue(false),
+    };
     const catalog = { getMovie: jest.fn(), ensureBackdropFocus: jest.fn() };
     const watchlists = new ListService(database, catalog as never, lists as never, jobs as never);
     const importRef = jest.fn(async (ref: unknown) => ref);
@@ -59,13 +63,14 @@ describe('TraktSyncService', () => {
       database.getWatchEventRepository(),
       { importRef, layoutVersion } as never,
       { getTVShowByMediaId },
-      jobs as never
+      runsJobs ? (jobs as never) : null
     );
     const connection = {
       subjectId: userId,
       lostAt: null as string | null,
       syncWatchlist: false,
       hasPlays: false,
+      importing: false,
     };
     lists.getTraktConnections.mockResolvedValue([connection]);
     return {
@@ -94,12 +99,13 @@ describe('TraktSyncService', () => {
     const { database, userId, trakt, service, connection, importRef, lists } = await setupTest();
     connection.hasPlays = true;
     const play = (id: string, episodeNumber: number): TraktPlay => ({
+      seq: Number(id),
       id,
       playable: { kind: 'episode', showMediaId: 9, seasonNumber: 1, episodeNumber },
       watchedAt: `2026-12-0${episodeNumber}T10:00:00.000Z`,
       sent: false,
     });
-    trakt.plays = [play('1', 1), play('2', 2)];
+    trakt.plays = [play('1', 1), play('2', 2), play('3', 3)];
     // The catalog numbers the first one otherwise, and has none for the second
     importRef
       .mockResolvedValueOnce({
@@ -111,11 +117,15 @@ describe('TraktSyncService', () => {
       .mockResolvedValueOnce(null);
     await service.sync();
     const events = await database.getWatchEventRepository().findByUser(userId);
-    expect(events.map(event => event.playableKey)).toEqual(['e:9:2:4']);
-    expect(lists.acknowledgeTraktPlays).toHaveBeenCalledTimes(2);
+    expect(events.map(event => event.playableKey)).toEqual(['e:9:2:4', 'e:9:1:3']);
+    expect(lists.acknowledgeTraktPlays.mock.calls).toEqual([
+      [userId, [1, 2]],
+      [userId, [3]],
+    ]);
   });
 
   const episodePlay = (id: string, showMediaId: number): TraktPlay => ({
+    seq: Number(id),
     id,
     playable: { kind: 'episode', showMediaId, seasonNumber: 1, episodeNumber: 1 },
     watchedAt: `2026-12-0${id}T10:00:00.000Z`,
@@ -123,13 +133,10 @@ describe('TraktSyncService', () => {
   });
 
   it('records what it can while the catalog is away, and the rest once it is back', async () => {
-    const { database, userId, trakt, service, connection, importRef, lists } = await setupTest();
+    const { database, userId, trakt, service, connection, importRef } = await setupTest();
     connection.hasPlays = true;
-    trakt.plays = [episodePlay('1', 8), episodePlay('2', 9)];
-    lists.getTraktPlays.mockImplementation(async () => ({ plays: [...trakt.plays], through: 5 }));
-    lists.acknowledgeTraktPlays.mockImplementation(async () => {
-      trakt.plays = [];
-    });
+    // The one that can't be told comes first, and holds up neither its batch nor the next
+    trakt.plays = [episodePlay('1', 9), episodePlay('2', 8), episodePlay('3', 8)];
     const keys = async () =>
       (await database.getWatchEventRepository().findByUser(userId))
         .map(event => event.playableKey)
@@ -139,23 +146,19 @@ describe('TraktSyncService', () => {
       return ref;
     });
     await service.sync();
-    expect(await keys()).toEqual(['e:8:1:1']);
-    expect(lists.acknowledgeTraktPlays).not.toHaveBeenCalled();
+    expect(await keys()).toEqual(['e:8:1:1', 'e:8:1:1']);
+    expect(trakt.plays.map(({ id }) => id)).toEqual(['1']);
     importRef.mockImplementation(async ref => ref);
     await service.sync();
-    expect(await keys()).toEqual(['e:8:1:1', 'e:9:1:1']);
-    expect(lists.acknowledgeTraktPlays).toHaveBeenCalledTimes(1);
+    expect(await keys()).toEqual(['e:8:1:1', 'e:8:1:1', 'e:9:1:1']);
+    expect(trakt.plays).toEqual([]);
   });
 
   it('refreshes a show whose numbering is out of date once, and leaves out one without', async () => {
-    const { database, userId, trakt, service, connection, importRef, lists, getTVShowByMediaId } =
+    const { database, userId, trakt, service, connection, importRef, getTVShowByMediaId } =
       await setupTest();
     connection.hasPlays = true;
     trakt.plays = [episodePlay('1', 8), episodePlay('2', 8), episodePlay('3', 9)];
-    lists.getTraktPlays.mockImplementation(async () => ({ plays: [...trakt.plays], through: 5 }));
-    lists.acknowledgeTraktPlays.mockImplementation(async () => {
-      trakt.plays = [];
-    });
     const refreshed = new Set<number>();
     getTVShowByMediaId.mockImplementation(async (id: number) => {
       if (id === 8) refreshed.add(id);
@@ -170,7 +173,8 @@ describe('TraktSyncService', () => {
     expect(getTVShowByMediaId.mock.calls).toEqual([[8], [9]]);
     const events = await database.getWatchEventRepository().findByUser(userId);
     expect(events.map(event => event.playableKey)).toEqual(['e:8:1:1', 'e:8:1:1']);
-    expect(lists.acknowledgeTraktPlays).toHaveBeenCalledTimes(1);
+    // The one without a show in the catalog is done with, too
+    expect(trakt.plays).toEqual([]);
   });
 
   it.each(['a layout still being replaced', 'a show renumbered meanwhile'])(
@@ -281,6 +285,101 @@ describe('TraktSyncService', () => {
     expect(await saved([2, 3])).toEqual([2]);
   });
 
+  it('keeps a change that still waits to be sent to Trakt, or is sent while it answers', async () => {
+    const { trakt, service, connection, watchlists, userId, saved, jobs, lists } =
+      await setupTest();
+    connection.syncWatchlist = true;
+    trakt.items = [movie(1), movie(2)];
+    await service.sync();
+    // Both were removed at Trakt; here, one was added again and the other is being
+    trakt.items = [];
+    jobs.isPending.mockImplementation(async (_type: string, key: string) => key.endsWith(':1'));
+    lists.syncWatchlist.mockResolvedValue(undefined);
+    lists.getTraktWatchlist.mockImplementationOnce(async () => {
+      await watchlists.exportWatchlistChange(userId, 'movie', 2);
+      return { items: [], previous: [movie(1), movie(2)], revision: 'r' };
+    });
+    await service.sync();
+    expect(await saved([1, 2])).toEqual([1, 2]);
+    expect(jobs.isPending).toHaveBeenCalledWith(
+      'watchlist.sync',
+      `watchlist-sync:${userId}:movie:1`
+    );
+  });
+
+  it('tells of the titles taken over before a failure', async () => {
+    const { trakt, service, connection, userId, saved, jobs, lists } = await setupTest();
+    const synced = jest.fn();
+    service.onSynced(synced);
+    connection.syncWatchlist = true;
+    trakt.items = [movie(1), movie(2)];
+    jobs.isPending.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('no broker'));
+    await service.sync();
+    expect(await saved([1, 2])).toEqual([1]);
+    expect(synced.mock.calls).toEqual([[userId]]);
+    expect(lists.acknowledgeTraktWatchlist).not.toHaveBeenCalled();
+  });
+
+  it('records a play once when two syncs of a user overlap', async () => {
+    const { database, userId, trakt, service, connection, importRef } = await setupTest();
+    connection.hasPlays = true;
+    trakt.plays = [episodePlay('1', 8), episodePlay('2', 8)];
+    // Both have read the plays before either records them
+    let arrived = 0;
+    let release = () => {};
+    const both = new Promise<void>(resolve => (release = resolve));
+    importRef.mockImplementation(async ref => {
+      if (++arrived === 4) release();
+      await both;
+      return ref;
+    });
+    await Promise.all([service.sync(userId), service.sync(userId)]);
+    expect(arrived).toBe(4);
+    const events = await database.getWatchEventRepository().findByUser(userId);
+    expect(events.map(event => event.externalId)).toEqual(['1', '2']);
+    expect(trakt.plays).toEqual([]);
+  });
+
+  it('looks again while the history that was asked for is still being read', async () => {
+    const { service, connection, userId, jobs, trakt, lists } = await setupTest();
+    const synced = jest.fn();
+    service.onSynced(synced);
+    Object.assign(connection, { importing: true, syncWatchlist: true });
+    await service.sync(userId);
+    expect(synced).not.toHaveBeenCalled();
+    expect(jobs.enqueueBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dedupeKey: `trakt:${userId}:1`,
+        payload: { subjectId: userId, attempt: 1 },
+      })
+    );
+    Object.assign(connection, { importing: false, hasPlays: true });
+    trakt.plays = [episodePlay('1', 8)];
+    await service.sync(userId, 1);
+    expect(synced).toHaveBeenCalledTimes(1);
+    expect(jobs.enqueueBestEffort).toHaveBeenCalledTimes(1);
+    expect(lists.getTraktWatchlist).toHaveBeenCalledTimes(1);
+    // The scheduled one is due again anyway, and one that takes too long is left to it
+    connection.importing = true;
+    await service.sync();
+    await service.sync(userId, 20);
+    expect(jobs.enqueueBestEffort).toHaveBeenCalledTimes(1);
+  });
+
+  it('does what was asked for itself while nobody runs background jobs', async () => {
+    const { service, userId, jobs, lists } = await setupTest(false);
+    jest.useFakeTimers();
+    try {
+      service.request(userId);
+      service.request(userId);
+      jest.advanceTimersByTime(15_000);
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(lists.getTraktConnections).toHaveBeenCalledTimes(1);
+    expect(jobs.enqueueBestEffort).not.toHaveBeenCalled();
+  });
+
   it("goes on with the others after one user's failure, and does nothing with an old service", async () => {
     const { service, connection, otherId, lists, trakt } = await setupTest();
     connection.syncWatchlist = true;
@@ -293,6 +392,7 @@ describe('TraktSyncService', () => {
     ]);
     trakt.plays = [
       {
+        seq: 1,
         id: '1',
         playable: { kind: 'movie', mediaId: 7 },
         watchedAt: '2026-12-01T10:00:00.000Z',

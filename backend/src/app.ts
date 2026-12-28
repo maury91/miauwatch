@@ -332,13 +332,15 @@ try {
     canReachPeers: () => sourceService.canRunPeerJobs(),
   });
   const episodeNumbering = new EpisodeNumberingService(db, catalogClient);
+  // Read once: a change of it applies when the process restarts, as the worker starts with it
+  const disableBackgroundTasks = configurationService.get('DISABLE_BACKGROUND_TASKS');
   const traktSyncService = new TraktSyncService(
     listClient,
     listService,
     db.getWatchEventRepository(),
     episodeNumbering,
     mediaService,
-    backgroundJobs
+    disableBackgroundTasks ? null : backgroundJobs
   );
   const progressService = new ProgressService(
     db,
@@ -519,7 +521,6 @@ try {
   // Create initial admin ( if it does not exist, also we do not create if the server runs in the mode that allows creating it from the frontend )
   await authService.configureUsers();
 
-  const disableBackgroundTasks = configurationService.get('DISABLE_BACKGROUND_TASKS');
   const scheduleCoordinator = new ServiceScheduleCoordinator({
     jobs: backgroundJobs,
     config: configurationService,
@@ -533,7 +534,7 @@ try {
     logger.info('App', 'Starting background tasks...');
 
     registerBackgroundJobHandlers({
-      syncTrakt: subjectId => traktSyncService.sync(subjectId),
+      syncTrakt: (subjectId, attempt) => traktSyncService.sync(subjectId, attempt),
       backgroundJobs,
       cacheService,
       listService,

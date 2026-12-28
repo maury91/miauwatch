@@ -20,6 +20,8 @@ export type BackgroundJobSpec<K extends BackgroundJobName = BackgroundJobName> =
   options?: EnqueueOptions;
 };
 
+const PENDING_STATES = new Set<string>(['active', 'delayed', 'prioritized', 'waiting']);
+
 export class BackgroundJobService {
   testable = false;
   private readonly queues = new Map<string, Queue>();
@@ -76,6 +78,13 @@ export class BackgroundJobService {
       ...this.jobOptions(options),
       jobId: this.jobId(type, dedupeKey),
     });
+  }
+
+  /** Whether the job is queued, waits to be tried again or runs. */
+  async isPending(type: BackgroundJobName, dedupeKey: string): Promise<boolean> {
+    const queue = this.getQueue(BACKGROUND_JOB_QUEUES[type]);
+    const job = await queue.getJobByCustomId(this.jobId(type, dedupeKey));
+    return !!job && PENDING_STATES.has(await queue.getJobState(job.id));
   }
 
   /** Enqueue work without losing a higher priority discovered later. */

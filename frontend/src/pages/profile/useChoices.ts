@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 type SaveState = 'failed' | 'saved' | 'saving';
 
@@ -21,6 +21,8 @@ export interface Choice<T> {
   draft: T | null;
   state: SavesState;
   choose: (value: T) => void;
+  /** Forget what was chosen and how its save went or goes, such as when it was for something gone. */
+  reset: () => void;
 }
 
 /** A preference that shows as soon as it is chosen, and of which only the newest choice is saved. */
@@ -28,6 +30,11 @@ export function useChoice<T>(queue: SaveQueue, save: (value: T) => Promise<unkno
   const [draft, setDraft] = useState<{ value: T } | null>(null);
   const [state, setState] = useState<SavesState>(null);
   const latest = useRef<{ value: T } | null>(null);
+  const reset = useCallback(() => {
+    latest.current = null;
+    setDraft(null);
+    setState(null);
+  }, []);
   const choose = (value: T) => {
     const choice = { value };
     latest.current = choice;
@@ -46,5 +53,5 @@ export function useChoice<T>(queue: SaveQueue, save: (value: T) => Promise<unkno
       if (result === 'saved') setDraft(null);
     });
   };
-  return { draft: draft && draft.value, state, choose };
+  return { draft: draft && draft.value, state, choose, reset };
 }

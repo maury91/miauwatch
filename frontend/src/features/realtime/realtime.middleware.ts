@@ -109,10 +109,12 @@ export const realtimeMiddleware: Middleware = api => next => action => {
           api.dispatch(realtimeActions.connectionChanged(ready));
           if (!ready) return;
           // The gateway does not replay availability changes missed while disconnected, so
-          // pushed values may be stale: drop them and refetch the details that carry them.
+          // pushed values may be stale: drop them and refetch the details that carry them. Nor
+          // does it repeat that Trakt was synchronized.
           if (connectedBefore) {
             api.dispatch(realtimeActions.availabilityCleared());
             api.dispatch(mediaApi.util.invalidateTags(['Movie', 'Season']));
+            traktDataChanged(api.dispatch);
           }
           connectedBefore = true;
         },

@@ -12,6 +12,7 @@ import {
   MAX_POPULAR_PAGE_SIZE,
   type ProviderAssociation,
   type ProviderAuthorization,
+  type TraktSettings,
 } from '@miauwatch/service-contracts';
 import { Database } from 'bun:sqlite';
 
@@ -22,8 +23,10 @@ import {
   type AssociationRow,
   createAssociationTables,
   disconnectAssociation,
+  type ExchangeKind,
   FAILING_COLUMNS,
   replaceAssociation,
+  SETTING_COLUMNS,
   updateSettings,
 } from './association-store';
 import { listPage } from './list-page-cache';
@@ -240,7 +243,22 @@ export const createListService = (
 
   const connections = new TraktConnections(database, client, seal, open, activeAccess);
   const association = (subjectId: string) => connections.find(subjectId);
-  const syncOptions = { database, client, connections, seal, open, access: activeAccess };
+  /** By user and kind of exchange; aborted when its setting is turned off. */
+  const settingAccesses = new Map<string, AbortController>();
+  const exchangeAccess = (subjectId: string, kind: ExchangeKind): AbortSignal | null => {
+    const access = activeAccess(subjectId);
+    if (!access) return null;
+    const key = `${subjectId}:${kind}`;
+    let setting = settingAccesses.get(key);
+    if (!setting) settingAccesses.set(key, (setting = new AbortController()));
+    return AbortSignal.any([access, setting.signal]);
+  };
+  const endExchange = (subjectId: string, kind: ExchangeKind): void => {
+    const key = `${subjectId}:${kind}`;
+    settingAccesses.get(key)?.abort();
+    settingAccesses.delete(key);
+  };
+  const syncOptions = { database, client, connections, seal, open, access: exchangeAccess };
   const playbackSync = new PlaybackSync(syncOptions);
   const watchlistSync = new WatchlistSync(syncOptions);
 
@@ -605,7 +623,13 @@ export const createListService = (
     traktAssociation: ({ subjectId }) => describeAssociation(subjectId),
 
     updateTraktSettings: ({ subjectId, settings }) => {
-      updateSettings(database, subjectId, settings);
+      database.transaction(() => {
+        updateSettings(database, subjectId, settings);
+        if (settings.syncHistory === false) playbackSync.forgetHistory(subjectId);
+      })();
+      // Also what already waits for its turn to be sent
+      for (const [name, { kind }] of Object.entries(SETTING_COLUMNS))
+        if (settings[name as keyof TraktSettings] === false) endExchange(subjectId, kind);
       return describeAssociation(subjectId);
     },
 
@@ -629,7 +653,10 @@ export const createListService = (
       const connected = database
         .query(
           `SELECT subject_id, refused_at, sync_watchlist,
-                  EXISTS (SELECT 1 FROM trakt_plays p WHERE p.subject_id = a.subject_id) AS plays
+                  EXISTS (
+                    SELECT 1 FROM trakt_plays p
+                    WHERE p.subject_id = a.subject_id AND p.connection_id = a.connection_id
+                  ) AS plays
            FROM associations a
            WHERE subject_id NOT IN (SELECT subject_id FROM suspended_subjects)`
         )
@@ -648,24 +675,25 @@ export const createListService = (
           lostAt: isoDate(row.refused_at),
           syncWatchlist: !!row.sync_watchlist && row.refused_at === null,
           hasPlays: !!row.plays,
+          importing: config.ready && playbackSync.isImporting(row.subject_id),
         })),
         ...moved.map(row => ({
           subjectId: row.subject_id,
           lostAt: isoDate(row.moved_at),
           syncWatchlist: false,
           hasPlays: false,
+          importing: false,
         })),
       ];
     },
 
-    traktPlays: ({ subjectId, limit }, ctx) => {
+    traktPlays: ({ subjectId, after, limit }, ctx) => {
       if (!isPositiveSafeInteger(limit) || limit > MAX_PLAYS)
         return ctx.fail('bad_request', `limit must be between 1 and ${MAX_PLAYS}`);
-      return playbackSync.plays(subjectId, limit);
+      return playbackSync.plays(subjectId, limit, after);
     },
 
-    acknowledgeTraktPlays: ({ subjectId, through }) =>
-      playbackSync.acknowledgePlays(subjectId, through),
+    acknowledgeTraktPlays: ({ subjectId, seqs }) => playbackSync.acknowledgePlays(subjectId, seqs),
 
     traktWatchlist: ({ subjectId }) => watchlistSync.read(subjectId),
 

@@ -19,7 +19,7 @@ import {
 import { type MessageKey, type Translate, useT } from '@shared/i18n';
 import { formatRelativeTime } from '@shared/lib/relative-time';
 import { useAppDispatch } from '@store/hooks';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ConfirmDialog } from '../settings/profiles/dialogParts';
 import * as styles from './myProfilePage.css';
@@ -58,9 +58,13 @@ export function TraktSection({ session, notice, onConnect, onDisconnect }: Trakt
   } | null>(null);
   /** What became of the last thing done here; a dialog's notice shows until then. */
   const [result, setResult] = useState<{ notice?: string; failed?: boolean } | null>(null);
+  /** The sync request whose answer is waited for; a dialog or another account makes it moot. */
+  const asked = useRef<object | null>(null);
   // What a dialog did since is newer
   useEffect(() => {
-    if (notice) setResult(null);
+    if (!notice) return;
+    asked.current = null;
+    setResult(null);
   }, [notice]);
   const { data, error, isLoading, refetch } = useGetTraktConnectionQuery(session, {
     refetchOnMountOrArgChange: true,
@@ -71,12 +75,24 @@ export function TraktSection({ session, notice, onConnect, onDisconnect }: Trakt
   const settings = useChoice<Partial<TraktSettings>>(useSaveQueue(), value =>
     saveSettings({ session, settings: value }).unwrap()
   );
+  const { reset: resetSettings } = settings;
+  const accountId = data?.accountId ?? null;
+  // Choices and requests were for the connection they were made on
+  useEffect(() => {
+    asked.current = null;
+    resetSettings();
+  }, [accountId, resetSettings]);
 
   const lastSuccess = data?.lastSuccessAt ?? null;
-  const synced = syncing !== null && lastSuccess !== null && lastSuccess !== syncing.since;
+  // One kind of exchange can succeed while another keeps failing
+  const synced =
+    syncing !== null &&
+    lastSuccess !== null &&
+    lastSuccess !== syncing.since &&
+    data?.state !== 'error';
   const reconnect = data?.state === 'needs_reconnect';
   /** Disconnected, connected to another account or refused by Trakt: that sync won't end. */
-  const syncLost = syncing !== null && (reconnect || data?.accountId !== syncing.accountId);
+  const syncLost = syncing !== null && (reconnect || accountId !== syncing.accountId);
   useEffect(() => {
     if (!syncing) return;
     if (syncLost) {
@@ -100,12 +116,14 @@ export function TraktSection({ session, notice, onConnect, onDisconnect }: Trakt
   if (error && (error as ApiRequestError).details?.code === 'service_not_configured') return null;
 
   const syncNow = async () => {
+    const request = (asked.current = {});
     setResult({ notice: t('trakt.syncing') });
     const answer = await sync(session);
+    if (asked.current !== request) return;
     if ('error' in answer) return setResult({ notice: t('trakt.syncFailed'), failed: true });
     switch (answer.data.state) {
       case 'started':
-        return setSyncing({ since: lastSuccess, accountId: data?.accountId ?? null });
+        return setSyncing({ since: lastSuccess, accountId });
       case 'nothing_to_sync':
         return setResult({ notice: t('trakt.nothingToSync') });
       case 'too_soon':
@@ -117,6 +135,9 @@ export function TraktSection({ session, notice, onConnect, onDisconnect }: Trakt
   };
 
   const connected = data?.connected ?? false;
+  const said = result ? result.notice : notice;
+  // A save that failed is said next to anything else: its choice still shows
+  const saves = settings.state === 'failed' || (result && !said) ? settings.state : null;
   return (
     <Section title={t('trakt.title')} description={t('trakt.description')}>
       {isLoading && <ProgressSpinner label={t('trakt.loading')} />}
@@ -187,19 +208,17 @@ export function TraktSection({ session, notice, onConnect, onDisconnect }: Trakt
           </ActionGroup>
         </div>
       )}
-      {result ? (
-        result.failed ? (
+      {said &&
+        (result?.failed ? (
           <div className={styles.result}>
             <Message tone="danger" toneLabel={t('common.error')} live="assertive">
-              {result.notice}
+              {said}
             </Message>
           </div>
         ) : (
-          <SaveResult notice={result.notice} saves={settings.state} />
-        )
-      ) : (
-        notice && <SaveResult notice={notice} saves={null} />
-      )}
+          <SaveResult notice={said} saves={null} />
+        ))}
+      {saves && <SaveResult saves={saves} />}
     </Section>
   );
 }

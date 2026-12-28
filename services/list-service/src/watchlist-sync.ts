@@ -1,6 +1,7 @@
 import type { WatchlistRef } from '@miauwatch/service-contracts';
 import type { Database } from 'bun:sqlite';
 
+import type { ExchangeKind } from './association-store';
 import { type TraktClient, TraktProviderError } from './trakt-client';
 import { type TraktConnections, TraktRefusedError } from './trakt-connections';
 
@@ -10,8 +11,11 @@ export interface WatchlistSyncOptions {
   connections: Pick<TraktConnections, 'failed' | 'find' | 'request' | 'succeeded'>;
   seal: (value: string) => string;
   open: (value: string) => string;
-  /** Aborts when nothing may be exchanged for the user any more; null while that is so. */
-  access: (subjectId: string) => AbortSignal | null;
+  /**
+   * Aborts when nothing may be exchanged for the user any more, or they turn this kind off; null
+   * while nothing may be.
+   */
+  access: (subjectId: string, kind: ExchangeKind) => AbortSignal | null;
 }
 
 type Operation = 'add' | 'remove';
@@ -63,7 +67,7 @@ export class WatchlistSync {
     const { client, connections } = this.options;
     for (;;) {
       const association = connections.find(subjectId);
-      const access = this.options.access(subjectId);
+      const access = this.options.access(subjectId, 'watchlist');
       if (!association?.sync_watchlist || association.refused_at !== null || !access) return false;
       const [next] = this.pending(subjectId);
       if (!next) return true;
@@ -89,7 +93,7 @@ export class WatchlistSync {
         this.remove(seq);
         connections.succeeded(connectionId, 'watchlist');
       } catch (error) {
-        // Suspended before it was sent: it waits for the user's return
+        // Suspended before it was sent: it waits for the user's return. Turned off: it is gone
         if (access.aborted) return false;
         // It waits for the user to connect again
         if (error instanceof TraktRefusedError) return false;
@@ -116,17 +120,18 @@ export class WatchlistSync {
     const { client, connections, database, open, seal } = this.options;
     if (!(await this.flush(subjectId))) return null;
     const association = connections.find(subjectId);
-    const access = this.options.access(subjectId);
+    const access = this.options.access(subjectId, 'watchlist');
     if (!association?.sync_watchlist || association.refused_at !== null || !access) return null;
     const connectionId = association.connection_id;
     const before = this.changes.get(subjectId);
     const items = await connections
       .request({ subjectId, connectionId }, access, token => client().watchlist(token, access))
       .catch(error => {
-        if (!access.aborted) this.failed(connectionId, error);
+        if (access.aborted) return null;
+        this.failed(connectionId, error);
         throw error;
       });
-    access.throwIfAborted();
+    if (!items || access.aborted) return null;
     const current = connections.find(subjectId);
     if (
       current?.connection_id !== connectionId ||

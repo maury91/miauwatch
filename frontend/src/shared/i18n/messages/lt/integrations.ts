@@ -55,7 +55,7 @@ export const integrations: Translation<typeof english> = {
   'trakt.synced': 'Sinchronizuota su „Trakt“.',
   'trakt.syncSlow': '„Trakt“ užtrunka. Sinchronizavimas tęsiamas fone.',
   'trakt.nothingToSync': 'Nėra nieko, ką reikėtų siųsti į Trakt.',
-  'trakt.tooSoon': 'Ką tik sinchronizuota. Bandykite po minutės.',
+  'trakt.tooSoon': 'Sinchronizuoti ką tik prašyta. Bandykite po minutės.',
   'trakt.syncFailed': 'Nepavyko sinchronizuoti su „Trakt“. Bandykite dar kartą.',
   'trakt.disconnect': 'Atsieti',
   'trakt.disconnectTitle': 'Atsieti „Trakt“?',

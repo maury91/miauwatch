@@ -16,6 +16,12 @@ export class TraktRefusedError extends Error {
   }
 }
 
+/**
+ * The token couldn't be refreshed now. Not a `TraktProviderError`, whose status would be taken for
+ * Trakt's answer to what was to be sent, which it never got.
+ */
+export class TraktRefreshError extends Error {}
+
 const EXPIRY_MARGIN_MS = 5 * 60 * 1000;
 
 const status = (error: unknown): number | undefined =>
@@ -148,7 +154,10 @@ export class TraktConnections {
     try {
       tokens = await this.client().refreshToken(this.open(record.refresh_token), access);
     } catch (error) {
-      if (!refusesRefresh(error)) throw error;
+      if (!refusesRefresh(error))
+        throw error instanceof TraktProviderError
+          ? new TraktRefreshError(error.message, { cause: error })
+          : error;
       // Not if the user connected again meanwhile, which continues the same connection
       if (this.find(subjectId)?.refresh_token === record.refresh_token) this.refuse(connectionId);
       throw new TraktRefusedError();

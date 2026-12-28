@@ -94,10 +94,14 @@ export interface TraktConnectionSummary {
   syncWatchlist: boolean;
   /** Whether `traktPlays` has any. */
   hasPlays: boolean;
+  /** Whether the history is about to be read from Trakt, or is being read. */
+  importing: boolean;
 }
 
 /** A play in the user's Trakt history. */
 export interface TraktPlay {
+  /** Its number, by which it is acknowledged; later ones are higher. */
+  seq: number;
   /** Trakt's history id. */
   id: string;
   playable: PlaybackRef;
@@ -177,12 +181,10 @@ export const lists = contract('lists', '2.2', {
 
   /** Every connection but those of suspended users, and the users who lost theirs. */
   traktConnections: call<void, TraktConnectionSummary[]>({ since: 2 }),
-  /** The oldest plays not acknowledged yet. */
-  traktPlays: call<{ subjectId: string; limit: number }, { plays: TraktPlay[]; through: number }>({
-    since: 2,
-  }),
-  /** The plays up to `through` are recorded, and not returned again. */
-  acknowledgeTraktPlays: call<{ subjectId: string; through: number }, void>({ since: 2 }),
+  /** The oldest plays not acknowledged yet, of those numbered above `after`. */
+  traktPlays: call<{ subjectId: string; after: number; limit: number }, TraktPlay[]>({ since: 2 }),
+  /** These plays are recorded, and not returned again. */
+  acknowledgeTraktPlays: call<{ subjectId: string; seqs: number[] }, void>({ since: 2 }),
   /**
    * The user's whole Trakt watchlist, read now, and what it held when last acknowledged (null if
    * never). Null when it isn't to be synchronized, or changed while it was read.

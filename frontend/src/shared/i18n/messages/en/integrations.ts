@@ -55,7 +55,7 @@ export const integrations = {
   'trakt.synced': 'Synced with Trakt.',
   'trakt.syncSlow': 'Trakt is taking a while. The sync goes on in the background.',
   'trakt.nothingToSync': 'Nothing is waiting to be sent to Trakt.',
-  'trakt.tooSoon': 'Synced a moment ago. Try again in a minute.',
+  'trakt.tooSoon': 'A sync was asked for a moment ago. Try again in a minute.',
   'trakt.syncFailed': "Couldn't sync with Trakt. Try again.",
   'trakt.disconnect': 'Disconnect',
   'trakt.disconnectTitle': 'Disconnect Trakt?',

@@ -335,15 +335,17 @@ describe('HttpTorrent', () => {
     );
     await download.attach();
     const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+    /** In order: requests made together can arrive in any. */
+    const asked = () => [...bodies.keys()].sort((a, b) => a - b);
     download.select(0, pieces - 2);
     await settle();
-    expect([...bodies.keys()]).toEqual([0, 8, 16]);
+    expect(asked()).toEqual([0, 8, 16]);
 
     // Every connection is taken: the end replaces a background run, not the one read from
     download.critical(0, 1);
     download.critical(pieces - 1, pieces - 1);
     await settle();
-    expect([...bodies.keys()]).toEqual([0, 8, 16, pieces - 1]);
+    expect(asked()).toEqual([0, 8, 16, pieces - 1]);
     expect([bodies.get(0)!.ended, bodies.get(8)!.ended]).toEqual([false, true]);
 
     // One of the two arrives: its connection stays free for the other

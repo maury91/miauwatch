@@ -40,11 +40,12 @@ export const KIND_SETTINGS = {
   watchlist: 'sync_watchlist',
 } as const satisfies Record<ExchangeKind, keyof AssociationRow>;
 
-const SETTING_COLUMNS: Record<keyof TraktSettings, { column: string; kind: ExchangeKind }> = {
-  scrobble: { column: 'scrobble', kind: 'export' },
-  syncHistory: { column: 'sync_history', kind: 'import' },
-  syncWatchlist: { column: 'sync_watchlist', kind: 'watchlist' },
-};
+export const SETTING_COLUMNS: Record<keyof TraktSettings, { column: string; kind: ExchangeKind }> =
+  {
+    scrobble: { column: 'scrobble', kind: 'export' },
+    syncHistory: { column: 'sync_history', kind: 'import' },
+    syncWatchlist: { column: 'sync_watchlist', kind: 'watchlist' },
+  };
 
 /**
  * Create the connection tables, or bring an older database's up to date. A connection from before

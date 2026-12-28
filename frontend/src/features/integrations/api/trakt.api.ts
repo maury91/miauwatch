@@ -75,5 +75,5 @@ export const answerTraktMove = (
         { headers: { 'X-Session-Id': session } }
       ),
     session,
-    errorContext: t('api.unableToCheckTraktAssociation'),
+    errorContext: t('api.unableToMoveTrakt'),
   });

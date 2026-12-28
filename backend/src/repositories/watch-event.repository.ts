@@ -94,10 +94,10 @@ export class WatchEventRepository {
   /**
    * Record plays from the Trakt history. One recorded here already gets its Trakt id instead of a
    * second row, and one whose id is known is skipped, so importing again adds nothing. Plays of a
-   * show renumbered since their keys were made are left out, and then the answer is false.
+   * show renumbered since their keys were made are left out; returns the ids of those.
    */
-  async importPlays(userId: string, plays: ImportedPlay[]): Promise<boolean> {
-    if (!plays.length) return true;
+  async importPlays(userId: string, plays: ImportedPlay[]): Promise<Set<string>> {
+    if (!plays.length) return new Set();
     return this.database.transaction(async manager => {
       const current = await this.withCurrentKeys(manager, plays);
       const events = manager.getRepository(WatchEvent);
@@ -138,7 +138,8 @@ export class WatchEventRepository {
       }));
       for (let start = 0; start < rows.length; start += 200)
         await events.insert(rows.slice(start, start + 200));
-      return current.length === plays.length;
+      const recorded = new Set(current);
+      return new Set(plays.filter(play => !recorded.has(play)).map(play => play.id));
     });
   }
 

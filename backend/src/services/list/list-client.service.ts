@@ -85,15 +85,13 @@ export class ListClientService extends RemoteService<typeof lists> {
     }
   }
 
-  getTraktPlays(
-    subjectId: string,
-    limit: number
-  ): Promise<{ plays: TraktPlay[]; through: number }> {
-    return this.client.traktPlays({ subjectId, limit });
+  /** The oldest plays not acknowledged yet, of those numbered above `after`. */
+  getTraktPlays(subjectId: string, after: number, limit: number): Promise<TraktPlay[]> {
+    return this.client.traktPlays({ subjectId, after, limit });
   }
 
-  async acknowledgeTraktPlays(subjectId: string, through: number): Promise<void> {
-    await this.client.acknowledgeTraktPlays({ subjectId, through });
+  async acknowledgeTraktPlays(subjectId: string, seqs: number[]): Promise<void> {
+    await this.client.acknowledgeTraktPlays({ subjectId, seqs });
   }
 
   /** Reads all of it from Trakt; null when there is none to synchronize now. */
