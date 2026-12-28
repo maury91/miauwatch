@@ -78,6 +78,42 @@ describe('watchlist sync', () => {
     });
   });
 
+  it('lets a revision be taken over only while it stands, and what it removes be added again', async () => {
+    const { sync, database, setRemote } = setup();
+    sync.acknowledge('user', (await sync.read('user'))!.revision);
+    setRemote([movie(2)]);
+    const { revision } = (await sync.read('user'))!;
+    expect(sync.claim('user', 'another', [movie(1)])).toBe(false);
+    expect(sync.claim('user', revision, [movie(1)])).toBe(true);
+    // The backend stopped before it acknowledged, and the title is back: it is new
+    setRemote([movie(1), movie(2)]);
+    const again = (await sync.read('user'))!;
+    expect(again.previous).toEqual([movie(2)]);
+    updateSettings(database, 'user', { syncWatchlist: false });
+    expect(sync.claim('user', again.revision, [])).toBe(false);
+  });
+
+  it('has removals that were not finished done again, until acknowledged', async () => {
+    const { sync, setRemote } = setup();
+    sync.acknowledge('user', (await sync.read('user'))!.revision);
+    setRemote([]);
+    const read = async () => (await sync.read('user'))!;
+    // The backend stopped before it removed them, or after the first
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { previous, revision } = await read();
+      expect(previous).toEqual([movie(1), movie(2)]);
+      expect(sync.claim('user', revision, previous!)).toBe(true);
+    }
+    // Added here again and sent: no longer one to remove
+    await sync.send('user', movie(1), 'add');
+    setRemote([]);
+    const last = await read();
+    expect(last.previous).toEqual([movie(2), movie(1)]);
+    sync.claim('user', last.revision, last.previous!);
+    sync.acknowledge('user', last.revision);
+    expect((await read()).previous).toEqual([]);
+  });
+
   it('counts what was sent as known, so adding a title again is no removal', async () => {
     const { sync } = setup();
     sync.acknowledge('user', (await sync.read('user'))!.revision);

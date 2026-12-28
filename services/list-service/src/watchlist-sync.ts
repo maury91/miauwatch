@@ -18,6 +18,8 @@ export interface WatchlistSyncOptions {
   access: (subjectId: string, kind: ExchangeKind) => AbortSignal | null;
 }
 
+/** A title the backend last took over; `removing` once it set out to remove it, until it is done. */
+type KnownRef = WatchlistRef & { removing?: true };
 type Operation = 'add' | 'remove';
 type Change = WatchlistRef & { operation: Operation };
 type Pending = { seq: number; change: Change };
@@ -153,9 +155,37 @@ export class WatchlistSync {
       .get(subjectId) as { payload: string | null };
     return {
       items,
-      previous: payload ? (JSON.parse(open(payload)) as WatchlistRef[]) : null,
+      // One still to be removed counts as before, unless Trakt has it again: then it is new
+      previous: payload
+        ? (JSON.parse(open(payload)) as KnownRef[])
+            .filter(known => !known.removing || !items.some(item => same(item, known)))
+            .map(({ mediaType, mediaId }) => ({ mediaType, mediaId }))
+        : null,
       revision,
     };
+  }
+
+  /**
+   * Whether the backend may take over what was read as `revision`. The titles it is about to remove
+   * are marked: if it stops halfway they are to be removed still, but once one is added at Trakt
+   * again, its absence here isn't taken for the user's choice.
+   */
+  claim(subjectId: string, revision: string, removing: WatchlistRef[]): boolean {
+    const { database, open, seal } = this.options;
+    if (!this.options.access(subjectId, 'watchlist')) return false;
+    const row = database
+      .query('SELECT payload FROM watchlist_snapshots WHERE subject_id = ?1 AND revision = ?2')
+      .get(subjectId, revision) as { payload: string | null } | null;
+    if (!row) return false;
+    if (row.payload && removing.length) {
+      const known = (JSON.parse(open(row.payload)) as KnownRef[]).map(item =>
+        removing.some(ref => same(item, ref)) ? { ...item, removing: true } : item
+      );
+      database
+        .query('UPDATE watchlist_snapshots SET payload = ?1 WHERE subject_id = ?2')
+        .run(seal(JSON.stringify(known)), subjectId);
+    }
+    return true;
   }
 
   acknowledge(subjectId: string, revision: string): void {
@@ -215,7 +245,7 @@ export class WatchlistSync {
       .get(subjectId) as { payload: string | null } | null;
     if (!row) return;
     const items = row.payload
-      ? (JSON.parse(open(row.payload)) as WatchlistRef[]).filter(item => !same(item, ref))
+      ? (JSON.parse(open(row.payload)) as KnownRef[]).filter(item => !same(item, ref))
       : null;
     if (operation === 'add') items?.push(ref);
     database

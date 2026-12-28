@@ -42,6 +42,7 @@ describe('TraktSyncService', () => {
         previous: trakt.previous,
         revision: 'r',
       })),
+      claimTraktWatchlist: jest.fn().mockResolvedValue(true),
       acknowledgeTraktWatchlist: jest.fn(async (_userId: string, revision: string) => {
         trakt.acknowledged.push(revision);
         trakt.previous = trakt.items;
@@ -308,12 +309,17 @@ describe('TraktSyncService', () => {
   });
 
   it('tells of the titles taken over before a failure', async () => {
-    const { trakt, service, connection, userId, saved, jobs, lists } = await setupTest();
+    const { database, trakt, service, connection, userId, saved, lists } = await setupTest();
     const synced = jest.fn();
     service.onSynced(synced);
     connection.syncWatchlist = true;
     trakt.items = [movie(1), movie(2)];
-    jobs.isPending.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('no broker'));
+    const repository = database.getMediaListRepository();
+    const addItem = repository.addItem.bind(repository);
+    jest.spyOn(repository, 'addItem').mockImplementation(async (list, generation, item) => {
+      if (item.mediaId === 2) throw new Error('disk full');
+      return addItem(list, generation, item);
+    });
     await service.sync();
     expect(await saved([1, 2])).toEqual([1]);
     expect(synced.mock.calls).toEqual([[userId]]);
@@ -337,6 +343,61 @@ describe('TraktSyncService', () => {
     expect(arrived).toBe(4);
     const events = await database.getWatchEventRepository().findByUser(userId);
     expect(events.map(event => event.externalId)).toEqual(['1', '2']);
+    expect(trakt.plays).toEqual([]);
+  });
+
+  it('takes nothing over from a watchlist that no longer stands', async () => {
+    const { trakt, service, connection, userId, saved, lists } = await setupTest();
+    connection.syncWatchlist = true;
+    trakt.items = [movie(1), movie(2)];
+    await service.sync();
+    trakt.items = [movie(2), movie(3)];
+    lists.acknowledgeTraktWatchlist.mockClear();
+    lists.claimTraktWatchlist.mockResolvedValueOnce(false);
+    await service.sync();
+    expect(lists.claimTraktWatchlist).toHaveBeenLastCalledWith(userId, 'r', [movie(1)]);
+    expect(await saved([1, 2, 3])).toEqual([1, 2]);
+    expect(lists.acknowledgeTraktWatchlist).not.toHaveBeenCalled();
+    await service.sync();
+    expect(await saved([1, 2, 3])).toEqual([2, 3]);
+  });
+
+  it('removes the next time what a failure left', async () => {
+    const { database, trakt, service, connection, saved, lists } = await setupTest();
+    connection.syncWatchlist = true;
+    trakt.items = [movie(1), movie(2)];
+    await service.sync();
+    trakt.items = [];
+    lists.acknowledgeTraktWatchlist.mockClear();
+    const repository = database.getMediaListRepository();
+    const removeItem = repository.removeItem.bind(repository);
+    const failing = jest
+      .spyOn(repository, 'removeItem')
+      .mockImplementation(async (list, generation, item) => {
+        if (item.mediaId === 2) throw new Error('disk full');
+        return removeItem(list, generation, item);
+      });
+    await service.sync();
+    expect(await saved([1, 2])).toEqual([2]);
+    expect(lists.acknowledgeTraktWatchlist).not.toHaveBeenCalled();
+    failing.mockRestore();
+    await service.sync();
+    expect(await saved([1, 2])).toEqual([]);
+    expect(lists.acknowledgeTraktWatchlist).toHaveBeenCalledTimes(1);
+  });
+
+  it('records no plays that were dropped while they were translated', async () => {
+    const { database, userId, trakt, service, connection, importRef } = await setupTest();
+    connection.hasPlays = true;
+    trakt.plays = [episodePlay('1', 8), { ...episodePlay('2', 8), sent: true }];
+    importRef.mockImplementation(async ref => {
+      // Importing was turned off
+      trakt.plays = trakt.plays.filter(({ sent }) => sent);
+      return ref;
+    });
+    await service.sync();
+    const events = await database.getWatchEventRepository().findByUser(userId);
+    expect(events.map(event => event.externalId)).toEqual(['2']);
     expect(trakt.plays).toEqual([]);
   });
 

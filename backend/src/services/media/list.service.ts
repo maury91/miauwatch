@@ -508,26 +508,39 @@ export class ListService {
     const { items, previous, revision } = trakt;
     const remote = new Set(items.map(watchlistKey));
     const before = new Set((previous ?? []).map(watchlistKey));
+    /** Unless the user decided about it: before, and it waits to be sent, or since. */
+    const undecided = async (refs: MediaRef[]): Promise<MediaRef[]> => {
+      const result: MediaRef[] = [];
+      for (const { mediaType, mediaId } of refs) {
+        const ref = { mediaType, mediaId };
+        if (edited.has(watchlistKey(ref)) || (await this.isExportPending(subjectId, ref))) continue;
+        result.push(ref);
+      }
+      return result;
+    };
+    const missing = items.filter(item => !local.has(watchlistKey(item)));
+    const adding = await undecided(missing.filter(item => !before.has(watchlistKey(item))));
+    const removing = await undecided(
+      (previous ?? []).filter(
+        item => !remote.has(watchlistKey(item)) && local.has(watchlistKey(item))
+      )
+    );
+    // Turned off, connected to another account or changed since it was read: not to be taken over
+    if (
+      (adding.length || removing.length) &&
+      !(await this.listClient.claimTraktWatchlist(subjectId, revision, removing))
+    )
+      return;
     const added: MediaRef[] = [];
     let removed = false;
     try {
-      for (const { mediaType, mediaId } of items) {
-        const ref = { mediaType, mediaId };
-        const key = watchlistKey(ref);
-        if (local.has(key) || edited.has(key)) continue;
-        if (before.has(key)) {
-          this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
-          continue;
-        }
-        if ((await this.isExportPending(subjectId, ref)) || edited.has(key)) continue;
+      for (const ref of adding) {
+        if (edited.has(watchlistKey(ref))) continue;
         await this.mediaListRepository.addItem(list.id, 'local', ref);
         added.push(ref);
       }
-      for (const { mediaType, mediaId } of previous ?? []) {
-        const ref = { mediaType, mediaId };
-        const key = watchlistKey(ref);
-        if (remote.has(key) || !local.has(key) || edited.has(key)) continue;
-        if ((await this.isExportPending(subjectId, ref)) || edited.has(key)) continue;
+      for (const ref of removing) {
+        if (edited.has(watchlistKey(ref))) continue;
         await this.mediaListRepository.removeItem(list.id, 'local', ref);
         removed = true;
       }
@@ -536,6 +549,13 @@ export class ListService {
       if (added.length || removed) changed?.();
     }
     await this.listClient.acknowledgeTraktWatchlist(subjectId, revision);
+    // Removed here, and Trakt doesn't know yet
+    for (const { mediaType, mediaId } of missing)
+      if (
+        before.has(watchlistKey({ mediaType, mediaId })) &&
+        !edited.has(watchlistKey({ mediaType, mediaId }))
+      )
+        this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
     // One at a time: a first import can be long
     for (const { mediaType, mediaId } of added) await this.prepareWatchlistItem(mediaType, mediaId);
   }

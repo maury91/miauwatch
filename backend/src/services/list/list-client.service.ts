@@ -47,7 +47,7 @@ export class ListClientService extends RemoteService<typeof lists> {
   }
 
   checkTraktConnection(subjectId: string, authorizationId: string): Promise<ConnectionResult> {
-    return this.client.checkTraktConnection({ subjectId, authorizationId });
+    return this.client.checkTraktConnection({ subjectId, authorizationId, settings: true });
   }
 
   getTraktAssociation(subjectId: string): Promise<ProviderAssociation> {
@@ -99,6 +99,15 @@ export class ListClientService extends RemoteService<typeof lists> {
     subjectId: string
   ): Promise<{ items: WatchlistRef[]; previous: WatchlistRef[] | null; revision: string } | null> {
     return this.client.traktWatchlist({ subjectId });
+  }
+
+  /** Whether what was read may be taken over, now that these titles are about to be removed. */
+  claimTraktWatchlist(
+    subjectId: string,
+    revision: string,
+    removing: WatchlistRef[]
+  ): Promise<boolean> {
+    return this.client.claimTraktWatchlist({ subjectId, revision, removing });
   }
 
   async acknowledgeTraktWatchlist(subjectId: string, revision: string): Promise<void> {

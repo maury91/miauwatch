@@ -63,7 +63,8 @@ Each connection has three settings, shown in Preferences and changed with `updat
 | `syncHistory`   | Nothing is imported, and `getPlayback` returns nothing, so imported titles leave Continue watching. Turned on again, the whole history is read again |
 | `syncWatchlist` | The watchlists stay apart: changes here aren't sent (those waiting are dropped), and changes at Trakt aren't taken over                              |
 
-Connections from before the settings keep all three on. A new connection starts with `syncWatchlist` off.
+Connections from before the settings keep all three on. A new connection starts with `syncWatchlist` off,
+unless it was made through a backend from before the settings, which can't show them.
 The List Service checks a setting when it sends, so a change still queued in the backend respects it. Turning
 one off also cancels what waits for its turn to be sent.
 
@@ -93,6 +94,7 @@ The profile's Preferences and the administrators' Manage profiles say when its c
 A Trakt account belongs to one profile of a server. Signing in to one that another profile uses answers
 `in_use` and changes nothing. The new tokens are kept, encrypted, for ten minutes, in which the user can
 take the account over or cancel (`moveTraktConnection`). Cancelling, or letting the time run out, asks Trakt to revoke them.
+A backend from before this question can't ask it: there the account moves at once, as it did.
 After a move the other profile's connection is `moved`, which its Preferences say. The other profile isn't
 named to the one taking over.
 
@@ -126,7 +128,9 @@ that the catalog numbers differently, with no counterpart, are left out. No page
 
 `trakt.sync` also compares the Trakt watchlist with the local one, when `syncWatchlist` is on. The List Service
 keeps the last list the backend took over. A title is removed locally only if it was in that list and is gone
-from Trakt; the first time, titles are only added. A read that failed partway, or during which a change was
+from Trakt; the first time, titles are only added. Right before it changes anything, the backend claims what it
+read (`claimTraktWatchlist`), which is refused once the setting is off or the account another one. Removals it
+claimed but didn't finish are done the next time, unless Trakt has the title again. A read that failed partway, or during which a change was
 sent, isn't used.
 
 Local additions and removals are sent as they happen. The List Service keeps the last change of each title,

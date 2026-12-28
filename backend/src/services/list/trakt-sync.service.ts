@@ -123,10 +123,16 @@ export class TraktSyncService {
     const refresh = this.showRefresher();
     const failures: unknown[] = [];
     for (let after = 0; ; ) {
-      const plays = await this.lists.getTraktPlays(userId, after, PLAYS_PER_REQUEST);
+      const read = () => this.lists.getTraktPlays(userId, after, PLAYS_PER_REQUEST);
+      const plays = await read();
       if (!plays.length) break;
+      const translations = await Promise.allSettled(
+        plays.map(play => this.localPlay(play, refresh))
+      );
+      // That can take a while: what was dropped since, as the user no longer imports, isn't recorded
+      const left = new Set((await read()).map(({ seq }) => seq));
       after = plays.at(-1)!.seq;
-      const translated = await Promise.allSettled(plays.map(play => this.localPlay(play, refresh)));
+      const translated = translations.filter((_, index) => left.has(plays[index].seq));
       const local = translated.flatMap(play =>
         play.status === 'fulfilled' && play.value ? [play.value] : []
       );
@@ -136,7 +142,8 @@ export class TraktSyncService {
         failures.push(new Error('A show was renumbered while its plays were taken over'));
       for (const play of translated) if (play.status === 'rejected') failures.push(play.reason);
       const done = plays.filter(
-        ({ id }, index) => translated[index].status === 'fulfilled' && !leftOut.has(id)
+        ({ id, seq }, index) =>
+          left.has(seq) && translations[index].status === 'fulfilled' && !leftOut.has(id)
       );
       if (done.length)
         await this.lists.acknowledgeTraktPlays(

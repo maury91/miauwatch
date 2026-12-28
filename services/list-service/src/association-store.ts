@@ -135,6 +135,8 @@ export const replaceAssociation = (
     accessToken: string;
     refreshToken: string;
     expiresAt: number;
+    /** Whether a new connection exchanges the watchlist from the start. */
+    syncWatchlist?: boolean;
   }
 ): void => {
   database.transaction(() => {
@@ -171,7 +173,7 @@ export const replaceAssociation = (
         same?.connection_id ?? crypto.randomUUID(),
         own?.scrobble ?? 1,
         own?.sync_history ?? 1,
-        same?.sync_watchlist ?? 0,
+        same?.sync_watchlist ?? (association.syncWatchlist ? 1 : 0),
         same?.history_imported ?? 0,
         same?.last_success_at ?? null
       );

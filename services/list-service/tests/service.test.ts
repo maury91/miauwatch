@@ -524,7 +524,7 @@ describe('list service', () => {
       const { authorizationId } = await client.beginTraktConnection({ subjectId });
       return {
         authorizationId,
-        result: await client.checkTraktConnection({ subjectId, authorizationId }),
+        result: await client.checkTraktConnection({ subjectId, authorizationId, settings: true }),
       };
     };
 
@@ -539,9 +539,13 @@ describe('list service', () => {
         expect((await client.traktAssociation({ subjectId: 'second' })).connected).toBe(false);
         // Asked again, the question stands and Trakt isn't bothered
         paths.length = 0;
-        expect(await client.checkTraktConnection({ subjectId: 'second', authorizationId })).toEqual(
-          result
-        );
+        expect(
+          await client.checkTraktConnection({
+            subjectId: 'second',
+            authorizationId,
+            settings: true,
+          })
+        ).toEqual(result);
         expect(paths).toEqual([]);
 
         // Only the user who signed in can answer
@@ -575,6 +579,22 @@ describe('list service', () => {
         // Disconnecting is how the other one puts the matter aside
         await client.disconnectTrakt({ subjectId: 'first' });
         expect(await client.traktAssociation({ subjectId: 'first' })).not.toHaveProperty('state');
+      });
+    }, 20_000);
+
+    it('moves at once, exchanging everything, for a backend that cannot ask', async () => {
+      const { client, admin, dataDir } = setup();
+      await makeReady(admin);
+      seedFirst(dataDir);
+      await withTrakt(traktAnswers, async () => {
+        const { authorizationId } = await client.beginTraktConnection({ subjectId: 'second' });
+        expect(
+          await client.checkTraktConnection({ subjectId: 'second', authorizationId })
+        ).toMatchObject({
+          state: 'connected',
+          association: { settings: { scrobble: true, syncHistory: true, syncWatchlist: true } },
+        });
+        expect((await client.traktAssociation({ subjectId: 'first' })).connected).toBe(false);
       });
     }, 20_000);
 
@@ -628,7 +648,7 @@ describe('list service', () => {
       async () => {
         const signIn = async (subjectId: string) => {
           const { authorizationId } = await client.beginTraktConnection({ subjectId });
-          return client.checkTraktConnection({ subjectId, authorizationId });
+          return client.checkTraktConnection({ subjectId, authorizationId, settings: true });
         };
         expect(await signIn('user')).toMatchObject({ state: 'connected' });
         const database = new Database(join(dataDir, 'list-service.sqlite'));
@@ -653,7 +673,11 @@ describe('list service', () => {
     expect(await client.syncTrakt({ subjectId: 'user' })).toBe('not_connected');
     await withTrakt(traktAnswers, async () => {
       const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
-      const result = await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+      const result = await client.checkTraktConnection({
+        subjectId: 'user',
+        authorizationId,
+        settings: true,
+      });
       expect(result).toMatchObject({
         association: {
           state: 'ok',

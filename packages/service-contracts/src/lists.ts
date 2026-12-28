@@ -163,7 +163,15 @@ export const lists = contract('lists', '2.2', {
   page: call<{ listId: string; page: number; subjectId?: string }, ListServicePage, 'not_found'>(),
 
   beginTraktConnection: call<{ subjectId: string }, ProviderAuthorization>(),
-  checkTraktConnection: call<{ subjectId: string; authorizationId: string }, ConnectionResult>(),
+  /**
+   * `settings`: the caller knows the user's settings and can answer `in_use` (since 2.2). For one
+   * that doesn't say so it is as before: an account another user has is taken over at once, and
+   * everything is exchanged.
+   */
+  checkTraktConnection: call<
+    { subjectId: string; authorizationId: string; settings?: boolean },
+    ConnectionResult
+  >(),
   traktAssociation: call<{ subjectId: string }, ProviderAssociation>(),
   disconnectTrakt: call<{ subjectId: string }, void>(),
   /** Answers `in_use`: takes the account over from the other user, or drops the new sign-in. */
@@ -192,6 +200,15 @@ export const lists = contract('lists', '2.2', {
   traktWatchlist: call<
     { subjectId: string },
     { items: WatchlistRef[]; previous: WatchlistRef[] | null; revision: string } | null
+  >({ since: 2 }),
+  /**
+   * To call right before taking over the items of that revision, with the titles about to be
+   * removed. Should the rest fail, they are still in the next `previous`, except one Trakt has
+   * again by then, which is new. False when the revision no longer stands, and nothing of it may be taken over.
+   */
+  claimTraktWatchlist: call<
+    { subjectId: string; revision: string; removing: WatchlistRef[] },
+    boolean
   >({ since: 2 }),
   /** The items of that revision were taken over; ignored when something was changed since. */
   acknowledgeTraktWatchlist: call<{ subjectId: string; revision: string }, void>({ since: 2 }),

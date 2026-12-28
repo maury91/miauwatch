@@ -526,7 +526,11 @@ export const createListService = (
       };
     },
 
-    checkTraktConnection: async ({ subjectId, authorizationId }): Promise<ConnectionResult> => {
+    checkTraktConnection: async ({
+      subjectId,
+      authorizationId,
+      settings = false,
+    }): Promise<ConnectionResult> => {
       // The device code is spent by then: asking again only repeats the question
       const move = pendingMove(authorizationId, subjectId);
       if (move) return { state: 'in_use', username: move.username };
@@ -559,8 +563,9 @@ export const createListService = (
             refreshToken: seal(granted.refresh_token),
             expiresAt: Date.now() + granted.expires_in * 1000,
           };
-          if (!accountInUse(database, credentials.accountId, subjectId)) {
-            replaceAssociation(database, credentials);
+          // A caller from before the settings can neither ask the user nor show them
+          if (!settings || !accountInUse(database, credentials.accountId, subjectId)) {
+            replaceAssociation(database, { ...credentials, syncWatchlist: !settings });
             return 'connected';
           }
           database
@@ -696,6 +701,9 @@ export const createListService = (
     acknowledgeTraktPlays: ({ subjectId, seqs }) => playbackSync.acknowledgePlays(subjectId, seqs),
 
     traktWatchlist: ({ subjectId }) => watchlistSync.read(subjectId),
+
+    claimTraktWatchlist: ({ subjectId, revision, removing }) =>
+      watchlistSync.claim(subjectId, revision, removing),
 
     acknowledgeTraktWatchlist: ({ subjectId, revision }) =>
       watchlistSync.acknowledge(subjectId, revision),
