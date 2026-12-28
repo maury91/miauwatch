@@ -33,6 +33,7 @@ import {
 import { SourceJourneyService } from '@services/diagnostics/source-journey.service';
 import { ListClientService } from '@services/list/list-client.service';
 import { SuspendedProfilesSync } from '@services/list/suspended-profiles.sync';
+import { TraktSyncService } from '@services/list/trakt-sync.service';
 import { EpisodeNumberingService } from '@services/media/episode-numbering.service';
 import { HomeTasteService } from '@services/media/home-taste.service';
 import { ListService } from '@services/media/list.service';
@@ -330,10 +331,21 @@ try {
     mediaLoad: mediaLoadClient,
     canReachPeers: () => sourceService.canRunPeerJobs(),
   });
+  const episodeNumbering = new EpisodeNumberingService(db, catalogClient);
+  // Read once: a change of it applies when the process restarts, as the worker starts with it
+  const disableBackgroundTasks = configurationService.get('DISABLE_BACKGROUND_TASKS');
+  const traktSyncService = new TraktSyncService(
+    listClient,
+    listService,
+    db.getWatchEventRepository(),
+    episodeNumbering,
+    mediaService,
+    disableBackgroundTasks ? null : backgroundJobs
+  );
   const progressService = new ProgressService(
     db,
     listClient,
-    new EpisodeNumberingService(db, catalogClient),
+    episodeNumbering,
     db.getPlaybackGrantRepository(),
     watchOnceCleanup
   );
@@ -458,6 +470,7 @@ try {
     availability: sourceAvailabilityService,
     pieces: playbackPiecesService,
     network: mediaLoadClient,
+    trakt: traktSyncService,
     limits: profileService,
   });
   const aiSubtitlesService = new AiSubtitlesService({
@@ -508,7 +521,6 @@ try {
   // Create initial admin ( if it does not exist, also we do not create if the server runs in the mode that allows creating it from the frontend )
   await authService.configureUsers();
 
-  const disableBackgroundTasks = configurationService.get('DISABLE_BACKGROUND_TASKS');
   const scheduleCoordinator = new ServiceScheduleCoordinator({
     jobs: backgroundJobs,
     config: configurationService,
@@ -522,6 +534,7 @@ try {
     logger.info('App', 'Starting background tasks...');
 
     registerBackgroundJobHandlers({
+      syncTrakt: (subjectId, attempt) => traktSyncService.sync(subjectId, attempt),
       backgroundJobs,
       cacheService,
       listService,
@@ -640,6 +653,7 @@ try {
     sourceAvailabilityService,
     listService,
     listClient,
+    traktSyncService,
     sourcesClientService,
     magnetService,
     qrLoginService,

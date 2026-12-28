@@ -25,7 +25,7 @@ Catalog workers perform changed-title scans and season synchronization. `EPISODE
 
 The list service supplies popular and trending titles, personal watchlists/favorites/history, and community lists. Personal Trakt lists require linking a Trakt account from an authenticated Miauwatch account. Trakt credentials do not sign the user into Miauwatch.
 
-The backend also keeps a local per-user watchlist. Add/remove actions can synchronize with linked Trakt accounts. Playback synchronization uses a durable outbox and retries; temporary provider failure does not require discarding local progress. Like/Dislike/Love ratings are local Miauwatch ratings, separate from catalog scores.
+The backend also keeps a local per-user watchlist. With `syncWatchlist` on, it is kept in step with the profile's Trakt watchlist. Playback synchronization uses a durable outbox and retries; temporary provider failure does not require discarding local progress. Every viewing, here or imported, is a row in `watch_event`. See [Trakt synchronization](../../docs/architecture/trakt-playback-sync.md). Like/Dislike/Love ratings are local Miauwatch ratings, separate from catalog scores.
 
 ## Search
 
@@ -37,22 +37,25 @@ Search operations use the realtime channel. The interface offers text queries, g
 
 These paths are mounted under `/api` by [route registration](../src/routes/index.ts). The listed media and account-state routes require authentication.
 
-| Method and path                                                     | Behavior                                                                    |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /api/movies/:id?lang=&includeSources=true`                     | Movie detail by catalog ID; optional on-demand source lookup                |
-| `GET /api/shows/:id?lang=`                                          | Show detail and season summaries                                            |
-| `GET /api/shows/:id/seasons`                                        | Season summaries                                                            |
-| `GET /api/shows/:id/seasons/:season`                                | Season detail, episodes, and per-episode source availability                |
-| `GET /api/lists?page=&limit=`                                       | Paged home-list definitions; page zero begins with personal and fixed lists |
-| `GET /api/list/:slug?lang=&page=&limit=`                            | A resolved list page                                                        |
-| `GET /api/watchlist`                                                | Watchlist page or membership lookup using `mediaType` and `mediaId`         |
-| `POST /api/watchlist`                                               | Add a movie or show to the current user's watchlist                         |
-| `DELETE /api/watchlist`                                             | Remove a movie or show from the current user's watchlist                    |
-| `POST /api/list/priorities`                                         | Promote visible/viewport titles for preparation                             |
-| `POST /api/integrations/trakt/authorization`                        | Begin Trakt device authorization                                            |
-| `POST /api/integrations/trakt/authorization/:authorizationId/check` | Poll authorization and reconcile the watchlist on connection                |
-| `GET /api/integrations/trakt/association`                           | Inspect the current user's Trakt association                                |
-| `DELETE /api/integrations/trakt/association`                        | Disconnect Trakt                                                            |
+| Method and path                                                     | Behavior                                                                      |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `GET /api/movies/:id?lang=&includeSources=true`                     | Movie detail by catalog ID; optional on-demand source lookup                  |
+| `GET /api/shows/:id?lang=`                                          | Show detail and season summaries                                              |
+| `GET /api/shows/:id/seasons`                                        | Season summaries                                                              |
+| `GET /api/shows/:id/seasons/:season`                                | Season detail, episodes, and per-episode source availability                  |
+| `GET /api/lists?page=&limit=`                                       | Paged home-list definitions; page zero begins with personal and fixed lists   |
+| `GET /api/list/:slug?lang=&page=&limit=`                            | A resolved list page                                                          |
+| `GET /api/watchlist`                                                | Watchlist page or membership lookup using `mediaType` and `mediaId`           |
+| `POST /api/watchlist`                                               | Add a movie or show to the current user's watchlist                           |
+| `DELETE /api/watchlist`                                             | Remove a movie or show from the current user's watchlist                      |
+| `POST /api/list/priorities`                                         | Promote visible/viewport titles for preparation                               |
+| `POST /api/integrations/trakt/authorization`                        | Begin Trakt device authorization                                              |
+| `POST /api/integrations/trakt/authorization/:authorizationId/check` | Poll authorization; `in_use` when another profile has the account             |
+| `POST /api/integrations/trakt/authorization/:authorizationId/move`  | With `{ accept }`: take that account over, or leave it                        |
+| `GET /api/integrations/trakt/association`                           | The current user's Trakt account, state, last sync and settings               |
+| `PATCH /api/integrations/trakt/association`                         | Change `scrobble`, `syncHistory` or `syncWatchlist`                           |
+| `POST /api/integrations/trakt/sync`                                 | Sync now; answers `started`, `nothing_to_sync`, `too_soon` or `not_connected` |
+| `DELETE /api/integrations/trakt/association`                        | Disconnect Trakt                                                              |
 
 Follow the schemas in the [movie](../src/routes/movie.routes.ts), [show](../src/routes/show.routes.ts), and [list](../src/routes/list.routes.ts) handlers for accepted parameters and response types.
 

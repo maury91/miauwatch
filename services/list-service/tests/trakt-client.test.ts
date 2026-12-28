@@ -614,4 +614,81 @@ describe('TraktClient', () => {
     expect(action).toBe('/scrobble/stop');
     expect(percent).toBe(98);
   });
+
+  const create = () =>
+    new TraktClient('client', 'https://trakt.example', 'https://auth.trakt.example', 'https://app');
+
+  it('names the play a stop added, and none when it only kept the position', async () => {
+    const answers = [
+      Response.json({ id: 9876543210, action: 'scrobble' }),
+      Response.json({ id: 0, action: 'pause' }),
+      Response.json({ watched_at: '2026-10-01T10:00:00Z' }, { status: 409 }),
+    ];
+    globalThis.fetch = (async () => answers.shift()!) as unknown as typeof fetch;
+    const stop = () =>
+      create().scrobble(
+        {
+          playable: { kind: 'movie', mediaId: 1 },
+          positionSeconds: 1,
+          durationSeconds: 1,
+          state: 'completed',
+        },
+        'token'
+      );
+    expect(await stop()).toBe('9876543210');
+    expect(await stop()).toBeNull();
+    expect(await stop()).toBeNull();
+  });
+
+  it('tells a title Trakt does not know from one it added', async () => {
+    let answer: unknown = { added: { movies: 1 }, not_found: { movies: [], shows: [] } };
+    globalThis.fetch = (async () =>
+      Response.json(answer, { status: 201 })) as unknown as typeof fetch;
+    const add = () => create().addToWatchlist({ mediaType: 'movie', tmdbId: 5 }, 'token');
+    expect(await add()).toBe(true);
+    answer = { added: { movies: 0 }, not_found: { movies: [{ ids: { tmdb: 5 } }], shows: [] } };
+    expect(await add()).toBe(false);
+  });
+
+  it('reads the whole watchlist, and refuses an incomplete one', async () => {
+    let shows = 1;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input));
+      const answer = (items: unknown[], pages: number, total: number) =>
+        Response.json(items, {
+          headers: {
+            'X-Pagination-Page-Count': String(pages),
+            'X-Pagination-Item-Count': String(total),
+          },
+        });
+      if (url.pathname.endsWith('/shows'))
+        return answer([{ show: { ids: { tmdb: 3 } } }], 1, shows);
+      return url.searchParams.get('page') === '1'
+        ? answer([{ movie: { ids: { tmdb: 1 } } }, { movie: { ids: { tmdb: null } } }], 2, 3)
+        : answer([{ movie: { ids: { tmdb: 2 } } }], 2, 3);
+    }) as unknown as typeof fetch;
+    expect(await create().watchlist('token')).toEqual([
+      { mediaType: 'movie', mediaId: 1 },
+      { mediaType: 'movie', mediaId: 2 },
+      { mediaType: 'tv', mediaId: 3 },
+    ]);
+    shows = 2;
+    await expect(create().watchlist('token')).rejects.toThrow('incomplete');
+  });
+
+  it.each(['movies', 'shows'])(
+    'refuses a watchlist of %s with an entry without title',
+    async at => {
+      globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+        const items = new URL(String(input)).pathname.endsWith(at) ? [{}] : [];
+        return Response.json(items, {
+          headers: {
+            'X-Pagination-Page-Count': '1',
+            'X-Pagination-Item-Count': String(items.length),
+          },
+        });
+      }) as unknown as typeof fetch;
+      await expect(create().watchlist('token')).rejects.toThrow('invalid watchlist');
+    }
+  );
 });

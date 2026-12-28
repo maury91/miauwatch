@@ -119,8 +119,8 @@ describe('ManageProfilesPage', () => {
     const rows = within(screen.getByRole('list', { name: 'Profiles' })).getAllByRole('listitem');
     expect(rows.map(row => within(row).getByRole('button').textContent)).toEqual([
       expect.stringMatching(/^Maurizio.*You.*Administrator$/),
-      expect.stringMatching(/^Alex.*alex@example\.com.*Last active: 2h ago$/),
-      expect.stringMatching(/^Sam.*Never signed in$/),
+      expect.stringMatching(/^Alex.*alex@example\.com.*Last active: 2h ago.*Trakt not connected$/),
+      expect.stringMatching(/^Sam.*Never signed in.*Trakt not connected$/),
       expect.stringMatching(/^Robin.*Blocked$/),
       expect.stringMatching(/^Kim.*Deleted in 5 days$/),
       expect.stringMatching(/^Lee.*Being deleted$/),
@@ -313,6 +313,12 @@ describe('ManageProfilesPage', () => {
     open('Maurizio');
     press('Edit');
     expect(screen.queryByRole('switch', { name: 'Administrator' })).toBeNull();
+  });
+
+  it('says when a profile has to connect Trakt again', async () => {
+    Object.assign(byName('Alex'), { trakt: 'needs_reconnect' });
+    await setupTest();
+    expect(screen.getByText('Trakt needs connecting again')).toBeInTheDocument();
   });
 
   it('turns AI subtitles off for a profile', async () => {

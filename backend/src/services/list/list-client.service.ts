@@ -9,6 +9,11 @@ import {
   type PlaybackProgress,
   type ProviderAssociation,
   type ProviderAuthorization,
+  type TraktConnectionSummary,
+  type TraktPlay,
+  type TraktSettings,
+  type TraktSyncAnswer,
+  type WatchlistRef,
 } from '@miauwatch/service-contracts';
 
 import type { ConfigurationService } from '@services/configuration/configuration.service';
@@ -42,11 +47,71 @@ export class ListClientService extends RemoteService<typeof lists> {
   }
 
   checkTraktConnection(subjectId: string, authorizationId: string): Promise<ConnectionResult> {
-    return this.client.checkTraktConnection({ subjectId, authorizationId });
+    return this.client.checkTraktConnection({ subjectId, authorizationId, settings: true });
   }
 
   getTraktAssociation(subjectId: string): Promise<ProviderAssociation> {
     return this.client.traktAssociation({ subjectId });
+  }
+
+  /** Answer `in_use`: take the account over from the other profile, or drop the new sign-in. */
+  moveTraktConnection(
+    subjectId: string,
+    authorizationId: string,
+    accept: boolean
+  ): Promise<ConnectionResult> {
+    return this.client.moveTraktConnection({ subjectId, authorizationId, accept });
+  }
+
+  updateTraktSettings(
+    subjectId: string,
+    settings: Partial<TraktSettings>
+  ): Promise<ProviderAssociation> {
+    return this.client.updateTraktSettings({ subjectId, settings });
+  }
+
+  /** Exchange with Trakt in the next seconds, at most once a minute. */
+  syncTrakt(subjectId: string): Promise<TraktSyncAnswer> {
+    return this.client.syncTrakt({ subjectId });
+  }
+
+  /** The connections of profiles in use, and those lost; null from a service that can't say. */
+  async getTraktConnections(): Promise<TraktConnectionSummary[] | null> {
+    try {
+      return await this.client.traktConnections();
+    } catch (error) {
+      if (isContractError(error, 'unsupported')) return null;
+      throw error;
+    }
+  }
+
+  /** The oldest plays not acknowledged yet, of those numbered above `after`. */
+  getTraktPlays(subjectId: string, after: number, limit: number): Promise<TraktPlay[]> {
+    return this.client.traktPlays({ subjectId, after, limit });
+  }
+
+  async acknowledgeTraktPlays(subjectId: string, seqs: number[]): Promise<void> {
+    await this.client.acknowledgeTraktPlays({ subjectId, seqs });
+  }
+
+  /** Reads all of it from Trakt; null when there is none to synchronize now. */
+  getTraktWatchlist(
+    subjectId: string
+  ): Promise<{ items: WatchlistRef[]; previous: WatchlistRef[] | null; revision: string } | null> {
+    return this.client.traktWatchlist({ subjectId });
+  }
+
+  /** Whether what was read may be taken over, now that these titles are about to be removed. */
+  claimTraktWatchlist(
+    subjectId: string,
+    revision: string,
+    removing: WatchlistRef[]
+  ): Promise<boolean> {
+    return this.client.claimTraktWatchlist({ subjectId, revision, removing });
+  }
+
+  async acknowledgeTraktWatchlist(subjectId: string, revision: string): Promise<void> {
+    await this.client.acknowledgeTraktWatchlist({ subjectId, revision });
   }
 
   async disconnectTrakt(subjectId: string): Promise<void> {

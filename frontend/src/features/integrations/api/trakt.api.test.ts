@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getAssociation, beginAuthorization, checkAuthorization, deleteAssociation, refresh } =
-  vi.hoisted(() => ({
+const { getAssociation, beginAuthorization, checkAuthorization, answerMove, refresh } = vi.hoisted(
+  () => ({
     getAssociation: vi.fn(),
     beginAuthorization: vi.fn(),
     checkAuthorization: vi.fn(),
-    deleteAssociation: vi.fn(),
+    answerMove: vi.fn(),
     refresh: vi.fn(),
-  }));
+  })
+);
 
 vi.mock('@shared/api/backend-client', () => ({
   backendClient: {
@@ -15,10 +16,13 @@ vi.mock('@shared/api/backend-client', () => ({
       auth: { refresh: { ':session': { $post: refresh } } },
       integrations: {
         trakt: {
-          association: { $get: getAssociation, $delete: deleteAssociation },
+          association: { $get: getAssociation },
           authorization: {
             $post: beginAuthorization,
-            ':authorizationId': { check: { $post: checkAuthorization } },
+            ':authorizationId': {
+              check: { $post: checkAuthorization },
+              move: { $post: answerMove },
+            },
           },
         },
       },
@@ -27,8 +31,8 @@ vi.mock('@shared/api/backend-client', () => ({
 }));
 
 import {
+  answerTraktMove,
   beginTraktAssociation,
-  disconnectTrakt,
   getTraktAssociation,
   pollTraktAssociation,
 } from './trakt.api';
@@ -50,7 +54,12 @@ describe('Trakt session authentication', () => {
       checkAuthorization,
       { param: { authorizationId: 'device-id' } },
     ],
-    ['disconnect', () => disconnectTrakt(session), deleteAssociation, {}],
+    [
+      'move',
+      () => answerTraktMove('device-id', true, session),
+      answerMove,
+      { param: { authorizationId: 'device-id' }, json: { accept: true } },
+    ],
   ] as const)(
     'authenticates the %s request with the selected session',
     async (_name, call, mock, args) => {

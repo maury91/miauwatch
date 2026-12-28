@@ -3,6 +3,7 @@ import { configApi } from '@features/config/api/config.api';
 import { diagnosticsApi } from '@features/diagnostics/api/diagnostics.api';
 import { homeFeedMiddleware } from '@features/home-feed/homeFeed.middleware';
 import { homeFeedSlice } from '@features/home-feed/homeFeed.slice';
+import { traktApi } from '@features/integrations/api/trakt-connection.api';
 import { listsApi } from '@features/media/api/lists.api';
 import { mediaApi } from '@features/media/api/media.api';
 import { notificationsApi } from '@features/notifications/api/notifications.api';
@@ -42,6 +43,7 @@ export const store = configureStore({
     [setupApi.reducerPath]: setupApi.reducer,
     [sourcesApi.reducerPath]: sourcesApi.reducer,
     [storageApi.reducerPath]: storageApi.reducer,
+    [traktApi.reducerPath]: traktApi.reducer,
     [diagnosticsApi.reducerPath]: diagnosticsApi.reducer,
     [authSlice.name]: authSlice.reducer,
     [artworkSlice.name]: artworkSlice.reducer,
@@ -68,6 +70,7 @@ export const store = configureStore({
       setupApi.middleware,
       sourcesApi.middleware,
       storageApi.middleware,
+      traktApi.middleware,
       diagnosticsApi.middleware,
       searchMiddleware,
       realtimeMiddleware,

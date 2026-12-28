@@ -17,6 +17,7 @@ import { AddSourceLanguages1796515200000 } from './AddSourceLanguages17965152000
 import { AddSourceTransport1796860800000 } from './AddSourceTransport1796860800000';
 import { AddSyncMap1798070400000 } from './AddSyncMap1798070400000';
 import { AddSyncMapMatchKind1798156800000 } from './AddSyncMapMatchKind1798156800000';
+import { AddWatchEvents1798455276436 } from './AddWatchEvents1798455276436';
 import { AddWatchOnce1795843200000 } from './AddWatchOnce1795843200000';
 import { Baseline1794506434316 } from './Baseline1794506434316';
 
@@ -46,5 +47,6 @@ export const schemaMigrations: SchemaMigration[] = [
   AddResourceUsage1798243200000,
   AddProfileStatus1798329600000,
   AddProfileLinks1798403325174,
+  AddWatchEvents1798455276436,
   AddAiSubtitlesPermission1798466400000,
 ];

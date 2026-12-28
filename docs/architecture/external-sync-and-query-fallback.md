@@ -58,7 +58,7 @@ The backend resolves external references through the catalog, obtains detail bat
 
 For a list without an active generation, the request fetches only the provider pages needed to satisfy the requested API page. It does not wait for a complete background list refresh. Full refreshes stage pages under a generation ID and activate the generation after the staging work succeeds. Activation updates the active generation and removes superseded membership transactionally.
 
-The local personal watchlist is backend-owned state, separate from these provider projections. Linking Trakt can add provider watchlist entries into that durable local watchlist; add/remove actions synchronize with the connected provider.
+The local personal watchlist is backend-owned state, separate from these provider projections. A profile that keeps the two in sync also gets [additions and removals made at Trakt](trakt-playback-sync.md#watchlist), and sends its own.
 
 Implementation: [list page cache](../../services/list-service/src/list-page-cache.ts), [backend list queries and projection](../../backend/src/services/media/list.service.ts), and [generation repository](../../backend/src/repositories/mediaList.repository.ts).
 

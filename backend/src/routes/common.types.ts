@@ -9,6 +9,7 @@ import type { ConfigurationService } from '@services/configuration/configuration
 import type { DiagnosticsChartsService } from '@services/diagnostics/diagnostics-charts.service';
 import type { SourceJourneyService } from '@services/diagnostics/source-journey.service';
 import type { ListClientService } from '@services/list/list-client.service';
+import type { TraktSyncService } from '@services/list/trakt-sync.service';
 import type { ListService } from '@services/media/list.service';
 import type { MediaService } from '@services/media/media.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -55,6 +56,7 @@ export interface Deps {
   sourcesClientService: SourcesClientService;
   listService: ListService;
   listClient: ListClientService;
+  traktSyncService: TraktSyncService;
   magnetService: SourceMetadataFileService;
   mediaService: MediaService;
   requestService: RequestService;

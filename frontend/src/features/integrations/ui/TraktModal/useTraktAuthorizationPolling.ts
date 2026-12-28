@@ -8,6 +8,10 @@ interface TraktAuthorizationPollingOptions {
   sessionId: string;
   onConnected: () => void;
   onError: (message: string | null) => void;
+  /** Another profile uses the account signed in to: the user decides whether it moves. */
+  onInUse: (username: string) => void;
+  /** The code is of no use any more, and the user has to start again. */
+  onEnded: (message: string) => void;
 }
 
 /**
@@ -21,9 +25,11 @@ export function useTraktAuthorizationPolling({
   sessionId,
   onConnected,
   onError,
+  onInUse,
+  onEnded,
 }: TraktAuthorizationPollingOptions) {
-  const callbacks = useRef({ onConnected, onError });
-  callbacks.current = { onConnected, onError };
+  const callbacks = useRef({ onConnected, onError, onInUse, onEnded });
+  callbacks.current = { onConnected, onError, onInUse, onEnded };
 
   useEffect(() => {
     if (!authorization) return;
@@ -56,8 +62,14 @@ export function useTraktAuthorizationPolling({
           callbacks.current.onConnected();
           return;
         }
+        if (result.data.state === 'in_use') {
+          callbacks.current.onInUse(result.data.username);
+          return;
+        }
         if (result.data.state !== 'pending') {
-          callbacks.current.onError('The Trakt authorization expired. Try again.');
+          callbacks.current.onEnded(
+            t(result.data.state === 'denied' ? 'integrations.denied' : 'integrations.expired')
+          );
           return;
         }
       }

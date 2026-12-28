@@ -18,6 +18,7 @@ import type { PreloadPreparationSnapshot } from '@mytypes/preload.types';
 import type { ProgressRequest } from '@mytypes/progress.types';
 import type { AuthService } from '@services/auth/auth.service';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
+import type { TraktSyncService } from '@services/list/trakt-sync.service';
 import type {
   NextEpisodePrefetchEvent,
   NextEpisodePrefetchService,
@@ -180,6 +181,8 @@ export interface RealtimeGatewayOptions {
   network?: Pick<ConfigurableService, 'getStatus'> & {
     subscribeStatus(listener: (status: ServiceInstanceStatus) => void): () => void;
   };
+  /** Says when a user's history or watchlist changed at Trakt. */
+  trakt?: Pick<TraktSyncService, 'onSynced'> | null;
 }
 
 /**
@@ -222,6 +225,7 @@ export class RealtimeGateway {
     availability,
     pieces = null,
     network,
+    trakt = null,
     limits = null,
   }: RealtimeGatewayOptions) {
     this.limits = limits;
@@ -237,6 +241,7 @@ export class RealtimeGateway {
     this.removeNetworkListener =
       this.network?.subscribeStatus(status => this.deliverNetwork(isNetworkProtected(status))) ??
       null;
+    this.removeTraktListener = trakt?.onSynced(userId => this.deliverTraktSynced(userId)) ?? null;
     this.removePiecesListener = pieces?.onRanges(update => this.deliverPieces(update)) ?? null;
     this.removeDeliveryListener =
       playback?.onDeliveryUpdate(event => this.deliverPlayback(event)) ?? null;
@@ -327,6 +332,7 @@ export class RealtimeGateway {
     this.removeNextEpisodeListener?.();
     this.removeAvailabilityListener?.();
     this.removeNetworkListener?.();
+    this.removeTraktListener?.();
     this.removeRevocationListener();
     this.removeSessionsListener();
     clearInterval(this.sessionRecheckTimer);
@@ -361,6 +367,7 @@ export class RealtimeGateway {
   private readonly removeNextEpisodeListener: (() => void) | null;
   private readonly removeAvailabilityListener: () => void;
   private readonly removeNetworkListener: (() => void) | null;
+  private readonly removeTraktListener: (() => void) | null;
   private readonly network: RealtimeGatewayOptions['network'] | null;
   /** Whether the media engine can reach peers; only downloaded media plays while it can't. */
   private networkProtected: boolean;
@@ -635,6 +642,12 @@ export class RealtimeGateway {
     if (isProtected === this.networkProtected) return;
     this.networkProtected = isProtected;
     for (const client of this.clients) if (client.userId) this.sendNetwork(client);
+  }
+
+  /** Every device of the user reads its progress and lists again. */
+  private deliverTraktSynced(userId: string): void {
+    for (const client of this.clients)
+      if (client.userId === userId) this.send(client, { type: 'trakt-synced', v: 1 });
   }
 
   private sendNetwork(client: ClientState): void {

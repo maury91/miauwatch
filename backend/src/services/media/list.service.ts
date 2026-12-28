@@ -78,6 +78,17 @@ export function mediaVisibilityPriority(tier: MediaPriorityRequest['tier']): num
   return tier === 'viewport' ? VIEWPORT_PRIORITY : LIST_BASE_PRIORITY;
 }
 
+/** A merge with Trakt's watchlist under way. */
+interface WatchlistMerge {
+  subjectId: string;
+  /** Titles the user added or removed here, or sent to Trakt, since it began: these stand. */
+  edited: Set<string>;
+}
+
+const watchlistKey = (ref: MediaRef): string => `${ref.mediaType}:${ref.mediaId}`;
+const watchlistSyncKey = (subjectId: string, ref: MediaRef): string =>
+  `watchlist-sync:${subjectId}:${watchlistKey(ref)}`;
+
 /** Local projection of provider-backed list membership. */
 export class ListService {
   private readonly mediaListRepository: MediaListRepository;
@@ -86,6 +97,7 @@ export class ListService {
   private readonly listRanks = new Map<string, number>();
   /** Watchlist items prepared (or being prepared) recently, by `type:id`, until when. */
   private readonly preparedWatchlistItems = new Map<string, number>();
+  private readonly merges = new Set<WatchlistMerge>();
   private readonly listDefinitions = new Map<string, ListServiceDefinition>();
   /**
    * Unstored lists: the entries that resolved to a catalog item, in list order, and how many
@@ -402,6 +414,7 @@ export class ListService {
     mediaType: MediaListItemType,
     mediaId: number
   ): Promise<void> {
+    this.noteWatchlistEdit(subjectId, { mediaType, mediaId });
     const list = await this.getOrCreateLocalWatchlist(subjectId);
     await this.mediaListRepository.addItem(list.id, 'local', { mediaType, mediaId });
     this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
@@ -413,9 +426,40 @@ export class ListService {
     mediaType: MediaListItemType,
     mediaId: number
   ): Promise<void> {
+    this.noteWatchlistEdit(subjectId, { mediaType, mediaId });
     const list = await this.getOrCreateLocalWatchlist(subjectId);
     await this.mediaListRepository.removeItem(list.id, 'local', { mediaType, mediaId });
     this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
+  }
+
+  /** Send Trakt whether the title is on the local watchlist now. */
+  async exportWatchlistChange(
+    subjectId: string,
+    mediaType: MediaListItemType,
+    mediaId: number
+  ): Promise<void> {
+    // A merge may have read Trakt's list before it gets this
+    this.noteWatchlistEdit(subjectId, { mediaType, mediaId });
+    const inWatchlist = await this.getWatchlistMembership(subjectId, mediaType, mediaId);
+    await this.listClient.syncWatchlist(subjectId, {
+      mediaType,
+      mediaId,
+      operation: inWatchlist ? 'add' : 'remove',
+    });
+  }
+
+  /** Whether a change the user made to the title hasn't reached the list service yet. */
+  private async isExportPending(subjectId: string, ref: MediaRef): Promise<boolean> {
+    return !!(await this.backgroundJobs?.isPending(
+      'watchlist.sync',
+      watchlistSyncKey(subjectId, ref)
+    ));
+  }
+
+  /** Tell the merges under way that the user decided about a title. */
+  private noteWatchlistEdit(subjectId: string, ref: MediaRef): void {
+    for (const merge of this.merges)
+      if (merge.subjectId === subjectId) merge.edited.add(watchlistKey(ref));
   }
 
   async hasAnyMovieWatchlistInterest(mediaId: number): Promise<boolean> {
@@ -435,7 +479,90 @@ export class ListService {
   }
 
   /**
-   * Union the connected provider watchlists into the durable local watchlist.
+   * Bring the changes made to the user's Trakt watchlist since the last time to the local one.
+   * A title leaves the local watchlist only if Trakt had it then and doesn't now: the first time,
+   * titles are only added. Titles only Miauwatch has aren't sent. A removal made here that Trakt
+   * hasn't heard of is sent again. `changed` is called if the local one changed.
+   */
+  async mergeTraktWatchlist(subjectId: string, changed?: () => void): Promise<void> {
+    const merge = { subjectId, edited: new Set<string>() };
+    this.merges.add(merge);
+    try {
+      await this.mergeUnedited(merge, changed);
+    } finally {
+      this.merges.delete(merge);
+    }
+  }
+
+  private async mergeUnedited(
+    { subjectId, edited }: WatchlistMerge,
+    changed?: () => void
+  ): Promise<void> {
+    const list = await this.getOrCreateLocalWatchlist(subjectId);
+    // As it is before Trakt answers: what the user changes meanwhile isn't undone
+    const local = new Set(
+      (await this.mediaListRepository.getAll(list.id, 'local')).map(watchlistKey)
+    );
+    const trakt = await this.listClient.getTraktWatchlist(subjectId);
+    if (!trakt) return;
+    const { items, previous, revision } = trakt;
+    const remote = new Set(items.map(watchlistKey));
+    const before = new Set((previous ?? []).map(watchlistKey));
+    /** Unless the user decided about it: before, and it waits to be sent, or since. */
+    const undecided = async (refs: MediaRef[]): Promise<MediaRef[]> => {
+      const result: MediaRef[] = [];
+      for (const { mediaType, mediaId } of refs) {
+        const ref = { mediaType, mediaId };
+        if (edited.has(watchlistKey(ref)) || (await this.isExportPending(subjectId, ref))) continue;
+        result.push(ref);
+      }
+      return result;
+    };
+    const missing = items.filter(item => !local.has(watchlistKey(item)));
+    const adding = await undecided(missing.filter(item => !before.has(watchlistKey(item))));
+    const removing = await undecided(
+      (previous ?? []).filter(
+        item => !remote.has(watchlistKey(item)) && local.has(watchlistKey(item))
+      )
+    );
+    // Turned off, connected to another account or changed since it was read: not to be taken over
+    if (
+      (adding.length || removing.length) &&
+      !(await this.listClient.claimTraktWatchlist(subjectId, revision, removing))
+    )
+      return;
+    const added: MediaRef[] = [];
+    let removed = false;
+    try {
+      for (const ref of adding) {
+        if (edited.has(watchlistKey(ref))) continue;
+        await this.mediaListRepository.addItem(list.id, 'local', ref);
+        added.push(ref);
+      }
+      for (const ref of removing) {
+        if (edited.has(watchlistKey(ref))) continue;
+        await this.mediaListRepository.removeItem(list.id, 'local', ref);
+        removed = true;
+      }
+    } finally {
+      // Also of what was done before a failure: the next merge finds it done, and tells nobody
+      if (added.length || removed) changed?.();
+    }
+    await this.listClient.acknowledgeTraktWatchlist(subjectId, revision);
+    // Removed here, and Trakt doesn't know yet
+    for (const { mediaType, mediaId } of missing)
+      if (
+        before.has(watchlistKey({ mediaType, mediaId })) &&
+        !edited.has(watchlistKey({ mediaType, mediaId }))
+      )
+        this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
+    // One at a time: a first import can be long
+    for (const { mediaType, mediaId } of added) await this.prepareWatchlistItem(mediaType, mediaId);
+  }
+
+  /**
+   * Union the connected provider watchlists into the durable local watchlist, for a list service
+   * from before `mergeTraktWatchlist`.
    * This is intentionally additive: a pairing must not erase local intent when a
    * provider page is stale or temporarily incomplete.
    */
@@ -481,7 +608,7 @@ export class ListService {
   ): void {
     const spec = {
       type: 'watchlist.sync',
-      dedupeKey: `watchlist-sync:${subjectId}:${mediaType}:${mediaId}`,
+      dedupeKey: watchlistSyncKey(subjectId, { mediaType, mediaId }),
       payload: { subjectId, mediaType, mediaId },
       options: { priority: 80 },
     } as const;
@@ -492,12 +619,7 @@ export class ListService {
         error
       );
       try {
-        const inWatchlist = await this.getWatchlistMembership(subjectId, mediaType, mediaId);
-        await this.listClient.syncWatchlist(subjectId, {
-          mediaType,
-          mediaId,
-          operation: inWatchlist ? 'add' : 'remove',
-        });
+        await this.exportWatchlistChange(subjectId, mediaType, mediaId);
       } catch (fallbackError) {
         logger.warn('ListService', 'Immediate watchlist sync also failed', fallbackError);
       }

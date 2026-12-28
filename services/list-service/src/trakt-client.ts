@@ -1,4 +1,4 @@
-import type { PlaybackEntry, PlaybackProgress } from '@miauwatch/service-contracts';
+import type { PlaybackEntry, PlaybackProgress, WatchlistRef } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
 import { coolDownTrakt, retryAfterMs, withTraktRequestSlot } from './trakt-rate-limit';
@@ -36,11 +36,30 @@ const popularListSchema = z.object({
 export class TraktProviderError extends Error {
   constructor(
     message: string,
-    readonly status?: number
+    readonly status?: number,
+    /** The error code an OAuth endpoint names in its answer. */
+    readonly code?: string
   ) {
     super(message);
   }
 }
+
+const errorCode = (body: string): string | undefined => {
+  try {
+    const { error } = JSON.parse(body) as { error?: unknown };
+    return typeof error === 'string' ? error : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A completed play from the watched history. */
+export interface WatchedPlay extends PlaybackEntry {
+  /** Trakt's history id; null when it sent none. */
+  historyId: string | null;
+}
+
+const historyId = z.number().int().positive().nullish();
 
 export class TraktClient {
   constructor(
@@ -100,7 +119,11 @@ export class TraktClient {
         if (response.status === 429) {
           coolDownTrakt(retryAfterMs(response.headers.get('retry-after')));
         }
-        throw new TraktProviderError(`Trakt API ${response.status}: ${body}`, response.status);
+        throw new TraktProviderError(
+          `Trakt API ${response.status}: ${body}`,
+          response.status,
+          errorCode(body)
+        );
       }
       try {
         return { data: await response.json(), headers: response.headers };
@@ -188,15 +211,17 @@ export class TraktClient {
     return this.request('/users/me', profileSchema, { signal }, accessToken);
   }
 
-  addToWatchlist(
+  /** Whether Trakt knows the title: it answers with success also when it doesn't. */
+  async addToWatchlist(
     item: { mediaType: 'movie' | 'tv'; tmdbId: number },
     accessToken: string,
     signal?: AbortSignal
-  ) {
+  ): Promise<boolean> {
     const key = item.mediaType === 'movie' ? 'movies' : 'shows';
-    return this.request(
+    const titles = z.array(z.unknown()).nullish();
+    const answer = await this.request(
       '/sync/watchlist',
-      z.unknown(),
+      z.object({ not_found: z.object({ movies: titles, shows: titles }).nullish() }),
       {
         method: 'POST',
         body: JSON.stringify({ [key]: [{ ids: { tmdb: item.tmdbId } }] }),
@@ -204,6 +229,43 @@ export class TraktClient {
       },
       accessToken
     );
+    return !answer.not_found?.[key]?.length;
+  }
+
+  /** The whole watchlist; titles without a TMDB id are left out. An incomplete read throws. */
+  async watchlist(accessToken: string, signal?: AbortSignal): Promise<WatchlistRef[]> {
+    const media = z.object({ ids: z.object({ tmdb: z.number().int().positive().nullish() }) });
+    // An entry without its title is an invalid answer; one whose title has no TMDB id isn't
+    const titles = {
+      movie: z.array(z.object({ movie: media }).transform(({ movie }) => movie)),
+      tv: z.array(z.object({ show: media }).transform(({ show }) => show)),
+    };
+    const refs: WatchlistRef[] = [];
+    for (const [path, mediaType] of [
+      ['movies', 'movie'],
+      ['shows', 'tv'],
+    ] as const) {
+      let read = 0;
+      for (let page = 1; ; page++) {
+        const result = await this.page(
+          `/sync/watchlist/${path}?page=${page}&limit=100`,
+          accessToken,
+          { signal }
+        );
+        const parsed = titles[mediaType].safeParse(result.items);
+        if (!parsed.success)
+          throw new TraktProviderError('Trakt API returned an invalid watchlist', 502);
+        read += parsed.data.length;
+        for (const { ids } of parsed.data)
+          if (ids.tmdb) refs.push({ mediaType, mediaId: ids.tmdb });
+        if (page < result.totalPages) continue;
+        // What is missing would be taken for removed
+        if (read !== result.totalItems)
+          throw new TraktProviderError('Trakt API returned an incomplete watchlist', 502);
+        break;
+      }
+    }
+    return refs;
   }
 
   removeFromWatchlist(
@@ -328,13 +390,14 @@ export class TraktClient {
   /**
    * Export playback as start, pause, or stop; completion and pauses above 80 percent use stop.
    * Completed entries send 100 percent. A stop conflict (409) is treated as already recorded;
-   * other provider and transport errors propagate.
+   * other provider and transport errors propagate. Returns the history id of the play this added;
+   * null when it added none or Trakt named none.
    */
   async scrobble(
     update: PlaybackProgress,
     accessToken: string,
     signal?: AbortSignal
-  ): Promise<void> {
+  ): Promise<string | null> {
     const percent =
       update.state === 'completed' ? 100 : (update.positionSeconds / update.durationSeconds) * 100;
     const action =
@@ -352,9 +415,9 @@ export class TraktClient {
             episode: { season: playable.seasonNumber, number: playable.episodeNumber },
           };
     try {
-      await this.request(
+      const answer = await this.request(
         `/scrobble/${action}`,
-        z.unknown(),
+        z.object({ id: historyId, action: z.string().nullish() }).nullish().catch(null),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -365,9 +428,12 @@ export class TraktClient {
         },
         accessToken
       );
+      // Only a play that counts is a `scrobble`; other ids are of paused playback
+      return answer?.action === 'scrobble' && answer.id ? String(answer.id) : null;
     } catch (error) {
       // Trakt's duplicate-scrobble response means the completion is already recorded.
-      if (action === 'stop' && error instanceof TraktProviderError && error.status === 409) return;
+      if (action === 'stop' && error instanceof TraktProviderError && error.status === 409)
+        return null;
       throw error;
     }
   }
@@ -382,8 +448,9 @@ export class TraktClient {
     accessToken: string,
     since?: string,
     signal?: AbortSignal
-  ): Promise<PlaybackEntry[]> {
+  ): Promise<WatchedPlay[]> {
     const itemSchema = z.object({
+      id: historyId,
       type: z.enum(['movie', 'episode']),
       watched_at: z.string().datetime({ offset: true }),
       movie: z
@@ -394,7 +461,7 @@ export class TraktClient {
         .object({ season: z.number().int().nonnegative(), number: z.number().int().positive() })
         .optional(),
     });
-    const entries: PlaybackEntry[] = [];
+    const entries: WatchedPlay[] = [];
     for (let page = 1; ; page++) {
       const result = await this.page(
         `/sync/history?page=${page}&limit=100${since ? `&start_at=${encodeURIComponent(since)}` : ''}`,
@@ -423,6 +490,7 @@ export class TraktClient {
             positionSeconds: 1,
             durationSeconds: 1,
             updatedAt: item.watched_at,
+            historyId: item.id ? String(item.id) : null,
           });
       }
       if (page >= result.totalPages) return entries;

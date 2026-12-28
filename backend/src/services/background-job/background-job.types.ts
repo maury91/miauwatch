@@ -32,6 +32,9 @@ export interface BackgroundJobPayloads {
     mediaType: 'movie' | 'tv';
     mediaId: number;
   };
+  /** Take over what the list service brought from Trakt, of one user or of everyone. */
+  /** `attempt`: how often a sync that was asked for has waited for Trakt's history. */
+  'trakt.sync': { subjectId?: string; attempt?: number };
   'cache.cleanup': Record<string, never>;
   /** Reclaim watch-once files left pending by completion or abandoned by all viewers. */
   'watchOnce.cleanup': Record<string, never>;
@@ -74,6 +77,7 @@ export const BACKGROUND_JOB_QUEUES: Record<BackgroundJobName, string> = {
   'watchlist.tv.scan': 'miauflix-watchlist-downloads',
   'watchlist.tv.acquire': 'miauflix-watchlist-downloads',
   'watchlist.sync': 'miauflix-watchlist-sync',
+  'trakt.sync': 'miauwatch-trakt',
   'cache.cleanup': 'miauflix-maintenance',
   // Own queue: a sweep must not overlap itself and race release()/deleteByIds().
   'watchOnce.cleanup': 'miauflix-watch-once-cleanup',

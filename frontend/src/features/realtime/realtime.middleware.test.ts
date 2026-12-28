@@ -22,6 +22,7 @@ vi.mock('@features/realtime/realtime.client', () => ({
     onStatus: (message: never) => void;
     onReady: (ready: boolean) => void;
     onArtwork: (update: never) => void;
+    onTraktSynced: () => void;
     start = vi.fn();
     stop = vi.fn();
     setVisible = vi.fn();
@@ -35,8 +36,10 @@ vi.mock('@features/realtime/realtime.client', () => ({
       _clientId: string,
       onStatus: (message: never) => void,
       onReady: (ready: boolean) => void,
-      onArtwork: (update: never) => void
+      onArtwork: (update: never) => void,
+      ...others: Array<() => void>
     ) {
+      this.onTraktSynced = others[others.length - 1];
       this.onStatus = onStatus;
       this.onReady = onReady;
       this.onArtwork = onArtwork;
@@ -50,6 +53,7 @@ vi.mock('@features/progress/api/progress.api', () => ({
   progressApi: {
     util: {
       resetApiState: () => ({ type: 'progressApi/resetApiState' }),
+      invalidateTags: () => ({ type: 'progressApi/invalidateTags' }),
     },
     endpoints: {
       updateProgress: {
@@ -177,6 +181,34 @@ describe('realtime middleware', () => {
     client.onStatus(status(2, 'checking'));
     expect(listener).toHaveBeenCalledTimes(3);
     expect(store.getState().realtime.preparationByMediaId[4]?.state).toBe('checking');
+  });
+
+  it('reads progress and lists again when Trakt changed them, for the current profile only', () => {
+    const { store, seenActions } = makeStore();
+    store.dispatch(setSession('trakt-session'));
+    const client = runtime.clients[0] as { onTraktSynced: () => void };
+    seenActions.length = 0;
+    client.onTraktSynced();
+    expect(seenActions).toEqual([
+      'progressApi/invalidateTags',
+      listsApi.util.invalidateTags(['Watchlist']).type,
+    ]);
+    store.dispatch(setSession('other-session'));
+    seenActions.length = 0;
+    client.onTraktSynced();
+    expect(seenActions).toEqual([]);
+  });
+
+  it('reads them again after reconnecting, as a sync may have ended meanwhile', () => {
+    const { store, seenActions } = makeStore();
+    store.dispatch(setSession('reconnect-session'));
+    const client = runtime.clients[0] as { onReady: (ready: boolean) => void };
+    const watchlist = listsApi.util.invalidateTags(['Watchlist']).type;
+    client.onReady(true);
+    expect(seenActions).not.toContain(watchlist);
+    client.onReady(false);
+    client.onReady(true);
+    expect(seenActions).toEqual(expect.arrayContaining(['progressApi/invalidateTags', watchlist]));
   });
 
   it('stores a burst of artwork pushes in one update', () => {

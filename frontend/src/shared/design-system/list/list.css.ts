@@ -184,8 +184,12 @@ export const settingText = style({
 
 export const settingControl = style({
   display: 'flex',
-  flex: 'none',
+  // On its own line on a narrow screen, it stays within the row: the value, then the control, wrap
+  flex: '0 1 auto',
+  flexWrap: 'wrap',
   alignItems: 'center',
+  minWidth: 0,
+  maxWidth: `calc(100% - ${space.md})`,
   marginLeft: space.md,
   selectors: {
     '[dir="rtl"] &': { marginLeft: 0, marginRight: space.md },
@@ -193,6 +197,9 @@ export const settingControl = style({
 });
 
 export const settingValue = style({
+  minWidth: 0,
+  // An email address has nowhere else to break
+  wordBreak: 'break-word',
   marginRight: space.sm,
   color: color.textSecondary,
   fontSize: typeScale.body.fontSize,

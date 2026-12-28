@@ -1,3 +1,5 @@
+import { traktApi, traktDataChanged } from '@features/integrations/api/trakt-connection.api';
+import { TraktModal } from '@features/integrations/ui/TraktModal';
 import {
   useUpdateDualSourceOfferMutation,
   useUpdateLanguagePreferencesMutation,
@@ -23,10 +25,11 @@ import {
   type Translate,
   useT,
 } from '@shared/i18n';
-import { useAppSelector } from '@store';
+import { useAppDispatch, useAppSelector } from '@store/hooks';
 import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { useRef, useState } from 'react';
 
+import { DisconnectTraktDialog, TraktSection } from '../profile/TraktSection';
 import { SettingsLayout } from '../settings/SettingsLayout';
 
 /** The select value for "no choice" (null): the device's language, or anime's fallback. */
@@ -70,11 +73,12 @@ const ROWS = {
 
 /**
  * The watching profile's languages: the interface's, and the audio and subtitles titles start
- * with (anime has its own), and whether subtitles turn on by themselves. Each choice is saved as
- * soon as it is made.
+ * with (anime has its own), whether subtitles turn on by themselves, and Trakt. Each choice is
+ * saved as soon as it is made.
  */
 export default function PreferencesPage({ onDismiss }: { onDismiss: () => void }) {
   const t = useT();
+  const dispatch = useAppDispatch();
   const user = useAppSelector(selectCurrentUser);
   const session = useAppSelector(selectCurrentSessionId);
   const [save, saving] = useUpdateLanguagePreferencesMutation();
@@ -102,6 +106,9 @@ export default function PreferencesPage({ onDismiss }: { onDismiss: () => void }
   const limitsSupported = user?.maxVideoQuality !== undefined;
   const limits = { ...user, ...limitsDraft };
   const [changed, setChanged] = useState(false);
+  const [traktDialog, setTraktDialog] = useState<'connect' | 'disconnect' | null>(null);
+  /** What a Trakt dialog did, said in its section. */
+  const [traktNotice, setTraktNotice] = useState<string>();
   // Choices not yet saved. Each save replaces every preference, so later choices build on these
   // rather than on the stored profile; kept after a failure, so the next choice retries them.
   const [draft, setDraft] = useState<LanguagePreferences | null>(null);
@@ -208,6 +215,14 @@ export default function PreferencesPage({ onDismiss }: { onDismiss: () => void }
       }
     });
   };
+  const openTrakt = (dialog: 'connect' | 'disconnect') => {
+    setTraktNotice(undefined);
+    setTraktDialog(dialog);
+  };
+  const traktDone = (notice: string) => {
+    setTraktDialog(null);
+    setTraktNotice(notice);
+  };
   const fromValue = (value: string) => (value === AUTOMATIC ? null : value);
   const choose = (kind: Kind, audience: Audience) => (value: string) =>
     update({ ...preferences, [kind]: { ...preferences[kind], [audience]: fromValue(value) } });
@@ -241,6 +256,29 @@ export default function PreferencesPage({ onDismiss }: { onDismiss: () => void }
       onBack={onDismiss}
       backLabel={t('preferences.back')}
       initialNavId={NAV.interface}
+      overlay={
+        session && traktDialog === 'connect' ? (
+          <TraktModal
+            sessionId={session}
+            prompted={false}
+            onConnected={() => {
+              dispatch(traktApi.util.invalidateTags(['Trakt']));
+              traktDataChanged(dispatch);
+              traktDone(t('trakt.nowConnected'));
+            }}
+            onDismiss={() => setTraktDialog(null)}
+          />
+        ) : (
+          session &&
+          traktDialog === 'disconnect' && (
+            <DisconnectTraktDialog
+              session={session}
+              onDone={traktDone}
+              onClose={() => setTraktDialog(null)}
+            />
+          )
+        )
+      }
     >
       <Section title={t('preferences.interface')}>
         <List>
@@ -372,6 +410,14 @@ export default function PreferencesPage({ onDismiss }: { onDismiss: () => void }
               ? t('preferences.saveFailed')
               : t('preferences.saved')}
         </Message>
+      )}
+      {session && (
+        <TraktSection
+          session={session}
+          notice={traktNotice}
+          onConnect={() => openTrakt('connect')}
+          onDisconnect={() => openTrakt('disconnect')}
+        />
       )}
     </SettingsLayout>
   );

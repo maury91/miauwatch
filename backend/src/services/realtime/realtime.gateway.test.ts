@@ -653,4 +653,47 @@ describe('RealtimeGateway media engine network', () => {
     }
     expect(unsubscribe).toHaveBeenCalled();
   });
+
+  it("tells each of a user's devices, and nobody else, what came from Trakt", async () => {
+    let synced: ((userId: string) => void) | undefined;
+    const stop = jest.fn();
+    const gateway = new RealtimeGateway({
+      authService: authStub() as never,
+      config: { get: jest.fn().mockReturnValue('__at') } as never,
+      preload: { onChange: jest.fn(), offChange: jest.fn(), remove: jest.fn() } as never,
+      progress: {} as never,
+      catalog: {
+        onArtwork: jest.fn(() => jest.fn()),
+        onArtworkStreamReady: jest.fn(() => jest.fn()),
+      } as never,
+      playback: null,
+      search: { handles: () => false } as never,
+      availability: { onChange: () => () => undefined } as never,
+      trakt: {
+        onSynced: listener => {
+          synced = listener;
+          return stop;
+        },
+      },
+    });
+    try {
+      const socket = openSocket(gateway, '__at_session=fixture-token');
+      socket.emit(
+        'message',
+        JSON.stringify({ type: 'authenticate', session: 'session', clientId: 'client' })
+      );
+      await Promise.resolve();
+      const sent = () =>
+        socket.send.mock.calls
+          .map(([raw]) => JSON.parse(raw as string))
+          .filter(message => message.type === 'trakt-synced');
+      synced?.('someone-else');
+      expect(sent()).toEqual([]);
+      synced?.('user');
+      expect(sent()).toEqual([{ type: 'trakt-synced', v: 1 }]);
+    } finally {
+      gateway.close();
+    }
+    expect(stop).toHaveBeenCalled();
+  });
 });

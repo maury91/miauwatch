@@ -21,4 +21,47 @@ export const integrations: Translation<typeof english> = {
   'integrations.copyCode': 'Copia codice',
   'integrations.letsGo': 'Collega Trakt',
   'integrations.neverAsk': 'Non chiedere più',
+  'integrations.expired': 'L’autorizzazione di Trakt è scaduta. Riprova.',
+  'integrations.denied': 'Non hai autorizzato il collegamento su Trakt. Riprova.',
+  'integrations.inUse': 'Questo account Trakt è già in uso',
+  'integrations.inUseDescription':
+    'Un altro profilo di questo server è collegato a {name}. Se lo sposti qui, quel profilo smette di sincronizzarsi con Trakt.',
+  'integrations.moveHere': 'Sposta qui',
+  'trakt.title': 'Trakt',
+  'trakt.description': 'Tiene allineato ciò che guardi con il tuo account Trakt.',
+  'trakt.loading': 'Caricamento del collegamento con Trakt',
+  'trakt.account': 'Account Trakt',
+  'trakt.connect': 'Collega',
+  'trakt.reconnect': 'Ricollega',
+  'trakt.connected': 'Collegato',
+  'trakt.nowConnected': 'Trakt è collegato.',
+  'trakt.notConnected': 'Non collegato',
+  'trakt.lastSynced': 'Ultima sincronizzazione: {when}',
+  'trakt.neverSynced': 'Non ancora sincronizzato',
+  'trakt.failing': 'Trakt non è raggiungibile al momento. Miauwatch continua a provare.',
+  'trakt.needsReconnect':
+    'Trakt non accetta più questo collegamento. Ricollegalo per continuare: ciò che hai guardato nel frattempo verrà inviato.',
+  'trakt.moved': '{name} è stato spostato a un altro profilo di questo server.',
+  'trakt.scrobble': 'Invia a Trakt ciò che guardo',
+  'trakt.scrobbleDescription':
+    'I film e gli episodi che guardi qui compaiono nella tua cronologia di Trakt.',
+  'trakt.history': 'Importa la mia cronologia di Trakt',
+  'trakt.historyDescription':
+    'Ciò che guardi altrove risulta visto anche qui, e i titoli non finiti compaiono in Continua a guardare.',
+  'trakt.watchlist': 'Mantieni sincronizzate le watchlist',
+  'trakt.watchlistDescription':
+    'I titoli della tua watchlist di Trakt vengono aggiunti qui. Da quel momento, ciò che aggiungi o togli da una parte cambia anche dall’altra.',
+  'trakt.syncNow': 'Sincronizza ora',
+  'trakt.syncing': 'Sincronizzazione con Trakt…',
+  'trakt.synced': 'Sincronizzato con Trakt.',
+  'trakt.syncSlow':
+    'Trakt sta impiegando più del previsto. La sincronizzazione continua in background.',
+  'trakt.nothingToSync': 'Non c’è nulla da inviare a Trakt.',
+  'trakt.tooSoon': 'Sincronizzazione già richiesta poco fa. Riprova tra un minuto.',
+  'trakt.syncFailed': 'Impossibile sincronizzare con Trakt. Riprova.',
+  'trakt.disconnect': 'Scollega',
+  'trakt.disconnectTitle': 'Scollegare Trakt?',
+  'trakt.disconnectDescription':
+    'Su Trakt non viene eliminato nulla. I titoli importati escono da Continua a guardare.',
+  'trakt.disconnected': 'Trakt è scollegato.',
 };

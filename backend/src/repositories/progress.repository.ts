@@ -5,6 +5,8 @@ import { Progress } from '@entities/progress.entity';
 import type { PlayableRef } from '@mytypes/playable.types';
 import { playableKey } from '@mytypes/playable.types';
 
+import type { WatchEventRepository } from './watch-event.repository';
+
 export type ProgressUpdate = Pick<Progress, 'durationSeconds' | 'positionSeconds' | 'state'> & {
   playable: PlayableRef;
   audioLanguage?: string;
@@ -17,10 +19,14 @@ export const SUBTITLES_OFF = 'off';
 export class ProgressRepository {
   private readonly progressRepository: Repository<Progress>;
 
-  constructor(database: Database) {
+  constructor(
+    private readonly database: Database,
+    private readonly watchEvents: Pick<WatchEventRepository, 'recordLocal'>
+  ) {
     this.progressRepository = database.getRepository(Progress);
   }
 
+  /** Save where the user is in a title. Finishing it is kept as a watch event too. */
   async upsert(userId: string, update: ProgressUpdate): Promise<Progress> {
     const row = {
       userId,
@@ -37,8 +43,22 @@ export class ProgressRepository {
       // SQLite upsert does not apply TypeORM's UpdateDateColumn automatically on conflict.
       updatedAt: new Date(),
     } satisfies Partial<Progress>;
-    await this.progressRepository.upsert(row, ['userId', 'playableKey']);
-    return this.findByKey(userId, row.playableKey) as Promise<Progress>;
+    return this.database.transaction(async manager => {
+      const progress = manager.getRepository(Progress);
+      const where = { userId, playableKey: row.playableKey };
+      const finished =
+        row.state === 'completed' && (await progress.findOneBy(where))?.state !== 'completed';
+      await progress.upsert(row, ['userId', 'playableKey']);
+      if (finished)
+        await this.watchEvents.recordLocal(
+          manager,
+          userId,
+          row.playableKey,
+          row.durationSeconds,
+          row.updatedAt
+        );
+      return progress.findOneByOrFail(where);
+    });
   }
 
   async findByUser(userId: string): Promise<Progress[]> {

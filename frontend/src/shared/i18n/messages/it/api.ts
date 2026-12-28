@@ -8,6 +8,7 @@ export const api: Translation<typeof english> = {
   'api.failedToFetchServiceStatus': 'Impossibile caricare lo stato dei servizi',
   'api.unableToStartTraktAssociation': 'Impossibile avviare il collegamento con Trakt',
   'api.unableToCheckTraktAssociation': 'Impossibile verificare il collegamento con Trakt',
+  'api.unableToMoveTrakt': 'Impossibile spostare l’account Trakt',
   'api.unableToLoadTraktAssociation': 'Impossibile caricare il collegamento con Trakt',
   'api.unableToDisconnectTrakt': 'Impossibile scollegare Trakt',
   'api.failedToFetchList': 'Impossibile caricare l’elenco',

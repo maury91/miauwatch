@@ -246,6 +246,12 @@ function Invitations({
   );
 }
 
+const TRAKT_STATE = {
+  connected: 'manageProfiles.traktConnected',
+  needs_reconnect: 'manageProfiles.traktNeedsReconnect',
+  not_connected: 'manageProfiles.traktNotConnected',
+} as const;
+
 function ProfileFacts({
   profile,
   children,
@@ -262,6 +268,7 @@ function ProfileFacts({
           ? t('manageProfiles.lastActive', { when: formatRelativeTime(profile.lastActiveAt) })
           : t('manageProfiles.neverActive')}
       </span>
+      {profile.trakt && <span>{t(TRAKT_STATE[profile.trakt])}</span>}
       {children}
     </span>
   );

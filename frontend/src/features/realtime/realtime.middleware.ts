@@ -1,3 +1,4 @@
+import { traktDataChanged } from '@features/integrations/api/trakt-connection.api';
 import { listsApi } from '@features/media/api/lists.api';
 import { mediaApi } from '@features/media/api/media.api';
 import { notificationsApi } from '@features/notifications/api/notifications.api';
@@ -108,10 +109,12 @@ export const realtimeMiddleware: Middleware = api => next => action => {
           api.dispatch(realtimeActions.connectionChanged(ready));
           if (!ready) return;
           // The gateway does not replay availability changes missed while disconnected, so
-          // pushed values may be stale: drop them and refetch the details that carry them.
+          // pushed values may be stale: drop them and refetch the details that carry them. Nor
+          // does it repeat that Trakt was synchronized.
           if (connectedBefore) {
             api.dispatch(realtimeActions.availabilityCleared());
             api.dispatch(mediaApi.util.invalidateTags(['Movie', 'Season']));
+            traktDataChanged(api.dispatch);
           }
           connectedBefore = true;
         },
@@ -148,6 +151,9 @@ export const realtimeMiddleware: Middleware = api => next => action => {
         message => {
           if (isCurrentClient())
             api.dispatch(realtimeActions.serverNetworkChanged(message.protected));
+        },
+        () => {
+          if (isCurrentClient()) traktDataChanged(api.dispatch);
         }
       );
       activeClient = client;

@@ -18,6 +18,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
 export interface ManagedProfileListItem extends ManagedProfile {
   /** When the profile last used the server; null when it never did. */
   lastActiveAt: string | null;
+  /** Null when it isn't known, or the profile isn't active. */
+  trakt: 'connected' | 'needs_reconnect' | 'not_connected' | null;
 }
 
 /** What deleting a profile erases, as totals. */

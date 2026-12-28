@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TraktAuthorization } from './TraktAuthorization';
 import { TraktLanding } from './TraktLanding';
 import * as styles from './traktModal.css';
+import { TraktMove } from './TraktMove';
 import { useTraktAuthorizationPolling } from './useTraktAuthorizationPolling';
 
 import TraktIcon from '~icons/cib/trakt';
@@ -25,25 +26,48 @@ interface TraktConnectModalProps {
   sessionId: string;
   onConnected: () => void;
   onDismiss: (permanent: boolean) => void;
+  /** Offer “Don’t ask again”: only when the user didn't ask for the dialog. */
+  prompted?: boolean;
 }
 
 /**
  * Run the Trakt device authorization flow and report connection success to the caller, as a
  * Dialog under the page's navigation layer. onDismiss receives true for “Don’t ask again” and
- * false when the dialog is closed (its close button, the scrim or Back).
+ * false when the dialog is closed (its close button, the scrim or Back). An account another profile
+ * uses is moved only once the user confirms it.
  */
-export function TraktModal({ sessionId, onConnected, onDismiss }: TraktConnectModalProps) {
+export function TraktModal({
+  sessionId,
+  onConnected,
+  onDismiss,
+  prompted = true,
+}: TraktConnectModalProps) {
   const t = useT();
   const [authorization, setAuthorization] = useState<ProviderAuthorization | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The name of an account another profile uses, while the user decides about it. */
+  const [inUse, setInUse] = useState<string | null>(null);
 
   const activationUrl = authorization
     ? `${authorization.verificationUrl.replace(/\/$/, '')}/${encodeURIComponent(authorization.userCode)}`
     : '';
 
-  useTraktAuthorizationPolling({ authorization, sessionId, onConnected, onError: setError });
+  const startAgain = (message: string) => {
+    setInUse(null);
+    setAuthorization(null);
+    setCopied(false);
+    setError(message);
+  };
+  useTraktAuthorizationPolling({
+    authorization,
+    sessionId,
+    onConnected,
+    onError: setError,
+    onInUse: setInUse,
+    onEnded: startAgain,
+  });
 
   // Once the code arrives, its first action replaces the ones that asked for it
   const navigation = useOptionalNavigation();
@@ -88,6 +112,18 @@ export function TraktModal({ sessionId, onConnected, onDismiss }: TraktConnectMo
     }
   };
 
+  if (authorization && inUse !== null)
+    return (
+      <TraktMove
+        sessionId={sessionId}
+        authorizationId={authorization.authorizationId}
+        username={inUse}
+        onMoved={onConnected}
+        onDeclined={() => onDismiss(false)}
+        onEnded={startAgain}
+      />
+    );
+
   return (
     <Dialog
       open
@@ -120,9 +156,11 @@ export function TraktModal({ sessionId, onConnected, onDismiss }: TraktConnectMo
             >
               {t('integrations.letsGo')}
             </Button>
-            <Button navId={TRAKT_NAV.dismiss} onClick={() => onDismiss(true)}>
-              {t('integrations.neverAsk')}
-            </Button>
+            {prompted && (
+              <Button navId={TRAKT_NAV.dismiss} onClick={() => onDismiss(true)}>
+                {t('integrations.neverAsk')}
+              </Button>
+            )}
           </>
         )
       }

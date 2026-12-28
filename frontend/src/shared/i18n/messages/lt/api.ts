@@ -8,6 +8,7 @@ export const api: Translation<typeof english> = {
   'api.failedToFetchServiceStatus': 'Nepavyko įkelti paslaugos būsenos',
   'api.unableToStartTraktAssociation': 'Nepavyko pradėti susiejimo su „Trakt“',
   'api.unableToCheckTraktAssociation': 'Nepavyko patikrinti ryšio su „Trakt“',
+  'api.unableToMoveTrakt': 'Nepavyko perkelti „Trakt“ paskyros',
   'api.unableToLoadTraktAssociation': 'Nepavyko įkelti „Trakt“ susiejimo duomenų',
   'api.unableToDisconnectTrakt': 'Nepavyko atsieti „Trakt“ paskyros',
   'api.failedToFetchList': 'Nepavyko įkelti sąrašo',

@@ -35,6 +35,12 @@ vi.mock('@features/profiles/api/profiles.api', async importOriginal => ({
   ],
 }));
 
+// It has tests of its own
+vi.mock('../profile/TraktSection', () => ({
+  TraktSection: () => null,
+  DisconnectTraktDialog: () => null,
+}));
+
 const user = {
   id: 'user-1',
   email: 'alex@example.com',

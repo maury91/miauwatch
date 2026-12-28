@@ -36,7 +36,7 @@ Implementation: [builders](../../packages/contract/src/define.ts), [typed client
 | Contract       | Version | Main operations                                                                                                                                     |
 | -------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `catalog`      | `2.0`   | Movie/show/season details, search/discovery, external-ID resolution, batches, artwork snapshots/events, backdrop focus, and watching-set delivery   |
-| `lists`        | `2.0`   | Public/personal/community lists, Trakt association, watchlist synchronization, and playback synchronization                                         |
+| `lists`        | `2.2`   | Public/personal/community lists, Trakt association and settings, and watchlist, playback and history synchronization                                |
 | `sources`      | `1.3`   | Incremental candidate searches, torrent metadata lookup, provider/repository management, and Cardigann definition synchronization                   |
 | `media-load`   | `1.0`   | Torrent engine: source descriptors, downloads and claims, warmups, verified byte ranges (`read`), storage inventory, tracker scrapes (`swarmStats`) |
 | `$` management | `1.0`   | Service status, status events, configuration schema, testing, applying, and clearing configuration                                                  |
