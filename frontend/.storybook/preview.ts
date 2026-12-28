@@ -17,6 +17,7 @@ sb.mock(import('../src/features/progress/api/progress.api.ts'));
 // Settings and configuration stories supply their data the same way
 sb.mock(import('../src/features/config/api/config.api.ts'));
 sb.mock(import('../src/features/sources/api/sources.api.ts'));
+sb.mock(import('../src/features/profiles/api/managed-profiles.api.ts'));
 sb.mock(import('../src/features/storage/api/storage.api.ts'));
 sb.mock(import('../src/features/diagnostics/api/diagnostics.api.ts'));
 

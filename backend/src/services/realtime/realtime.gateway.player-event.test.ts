@@ -14,6 +14,7 @@ const setupTest = async () => {
         role: 'user',
       })),
       onSessionRevoked: jest.fn(() => () => undefined),
+      onSessionsChanged: jest.fn(() => () => undefined),
     } as never,
     config: { get: jest.fn().mockReturnValue('__at') } as never,
     preload: { onChange: jest.fn(), offChange: jest.fn(), remove: jest.fn() } as never,

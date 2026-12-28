@@ -21,13 +21,17 @@ describe('RefreshTokenRepository rotation', () => {
       .getUserRepository()
       .create({ email: 'tv@example.com', passwordHash: 'hashed', role: UserRole.USER });
     userId = user.id;
-    await repository.create({
-      token: 'first',
-      userId,
-      session: 'session-1',
-      expiresAt: new Date(Date.now() + 86_400_000),
-      lastAccessedAt: new Date(),
-    });
+    await repository.startSession(
+      {
+        token: 'first',
+        userId,
+        session: 'session-1',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        lastAccessedAt: new Date(),
+      },
+      'hashed',
+      2
+    );
   });
 
   afterEach(() => helper.cleanup());
@@ -61,5 +65,41 @@ describe('RefreshTokenRepository rotation', () => {
       repository.replaceRotatedToken(rotated!, 'stale', later(), '10.0.0.1')
     ).resolves.toBe(false);
     expect(await repository.findByToken('third', 'session-1')).not.toBeNull();
+  });
+
+  const start = (session: string, lastAccessedAt = new Date(), passwordHash = 'hashed') =>
+    repository.startSession(
+      { token: session, userId, session, expiresAt: later(), lastAccessedAt },
+      passwordHash,
+      2
+    );
+
+  it('ends the least recently used session to make room', async () => {
+    expect(await start('older', new Date(Date.now() - 60_000))).toEqual({
+      status: 'active',
+      evicted: null,
+    });
+    expect(await start('newest')).toEqual({ status: 'active', evicted: 'older' });
+    const sessions = (await repository.findActiveByUser(userId)).map(token => token.session);
+    expect(sessions.sort()).toEqual(['newest', 'session-1']);
+  });
+
+  it('starts no session for an inactive or missing profile', async () => {
+    for (const status of ['blocked', 'pending_deletion'] as const) {
+      await database.getUserRepository().update(userId, { status });
+      expect(await start(status)).toEqual({ status, evicted: null });
+    }
+    expect(await repository.findActiveByUser(userId)).toHaveLength(1);
+    await database.getUserRepository().delete(userId);
+    expect(await start('gone')).toEqual({ status: null, evicted: null });
+  });
+
+  it('remembers the last refresh after the session is gone', async () => {
+    const users = database.getUserRepository();
+    await users.update(userId, { lastActiveAt: null });
+    expect(await users.findLastActive()).toEqual(new Map());
+    await repository.updateToken('first', 'second', userId, 'session-1', later(), '10.0.0.1');
+    await repository.deleteByUserAndSession(userId, 'session-1');
+    expect([...(await users.findLastActive()).keys()]).toEqual([userId]);
   });
 });

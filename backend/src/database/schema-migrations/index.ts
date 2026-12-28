@@ -5,6 +5,7 @@ import { AddJourneyProviderFacts1797984000000 } from './AddJourneyProviderFacts1
 import { AddLanguagePreferences1795286483967 } from './AddLanguagePreferences1795286483967';
 import { AddMediaProbeVersion1795936251934 } from './AddMediaProbeVersion1795936251934';
 import { AddMediaVariant1794649236030 } from './AddMediaVariant1794649236030';
+import { AddProfileStatus1798329600000 } from './AddProfileStatus1798329600000';
 import { AddProgressLanguages1797724800000 } from './AddProgressLanguages1797724800000';
 import { AddProviderLanguageStats1796835683659 } from './AddProviderLanguageStats1796835683659';
 import { AddResourceUsage1798243200000 } from './AddResourceUsage1798243200000';
@@ -41,4 +42,5 @@ export const schemaMigrations: SchemaMigration[] = [
   AddSyncMap1798070400000,
   AddSyncMapMatchKind1798156800000,
   AddResourceUsage1798243200000,
+  AddProfileStatus1798329600000,
 ];

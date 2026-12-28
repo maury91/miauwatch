@@ -141,6 +141,7 @@ describe('AuthService', () => {
       const mockUser = {
         id: 'user-123',
         email: 'test@example.com',
+        status: 'active' as const,
         passwordHash: await bcryptHash('password'),
         role: UserRole.USER,
       } as User;
@@ -157,6 +158,7 @@ describe('AuthService', () => {
       const mockUser = {
         id: 'user-123',
         email: 'test@example.com',
+        status: 'active' as const,
         passwordHash: await bcryptHash('password'),
         role: UserRole.USER,
       } as User;
@@ -175,6 +177,7 @@ describe('AuthService', () => {
       mockUserRepository.findByEmail.mockResolvedValue({
         id: 'user-123',
         email: 'test@example.com',
+        status: 'active' as const,
         passwordHash: legacyHash,
         role: UserRole.USER,
       } as User);
@@ -201,13 +204,12 @@ describe('AuthService', () => {
       const mockUser = {
         id: 'user-123',
         email: 'test@example.com',
+        passwordHash: 'hashed',
+        status: 'active' as const,
         role: UserRole.USER,
       } as User;
 
       const userAgent = 'Mozilla/5.0...';
-
-      mockRefreshTokenRepository.countByUser.mockResolvedValue(0);
-      mockRefreshTokenRepository.create.mockResolvedValue({} as RefreshToken);
 
       // Mock user-agent header before calling generateTokens
       (mockContext.req.header as jest.Mock).mockImplementation((name: string) => {
@@ -228,7 +230,7 @@ describe('AuthService', () => {
         role: mockUser.role,
       });
 
-      expect(mockRefreshTokenRepository.create).toHaveBeenCalledWith(
+      expect(mockRefreshTokenRepository.startSession).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: mockUser.id,
           session: result.session,
@@ -237,7 +239,9 @@ describe('AuthService', () => {
           issueIpAddress: '192.168.1.1',
           lastAccessedAt: expect.any(Date),
           accessCount: 1,
-        })
+        }),
+        mockUser.passwordHash,
+        5
       );
     });
   });
@@ -255,7 +259,7 @@ describe('AuthService', () => {
         lastAccessedAt: new Date(),
         accessCount: 1,
         issueIpAddress: '192.168.1.1',
-        user: { email: 'test@example.com' } as User,
+        user: { email: 'test@example.com', status: 'active' } as User,
         createdAt: new Date(),
         updatedAt: new Date(),
       } as RefreshToken;
@@ -279,7 +283,7 @@ describe('AuthService', () => {
         lastAccessedAt: new Date(),
         accessCount: 1,
         issueIpAddress: '192.168.1.1',
-        user: { email: 'test@example.com' } as User,
+        user: { email: 'test@example.com', status: 'active' } as User,
         createdAt: new Date(),
         updatedAt: new Date(),
       } as RefreshToken;
@@ -306,7 +310,7 @@ describe('AuthService', () => {
         lastAccessedAt: new Date(),
         accessCount: 1,
         issueIpAddress: '192.168.1.1',
-        user: { email: 'test@example.com' } as User,
+        user: { email: 'test@example.com', status: 'active' } as User,
         createdAt: new Date(),
         updatedAt: new Date(),
       } as RefreshToken;
@@ -347,6 +351,7 @@ describe('AuthService', () => {
         user: {
           id: 'user-123',
           email: 'test@example.com',
+          status: 'active' as const,
           role: UserRole.USER,
         } as User,
         createdAt: new Date(),
@@ -412,6 +417,7 @@ describe('AuthService', () => {
         issueIpAddress: '192.168.1.1',
         user: {
           email: 'test@example.com',
+          status: 'active' as const,
         } as User,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -472,6 +478,7 @@ describe('AuthService', () => {
       const user = {
         id: 'user-123',
         email: 'test@example.com',
+        status: 'active' as const,
         displayName: 'Test User',
         role: UserRole.USER,
       } as User;
@@ -529,6 +536,7 @@ describe('AuthService', () => {
       const user = {
         id: 'user-123',
         email: 'test@example.com',
+        status: 'active' as const,
         displayName: 'Test User',
         role: UserRole.USER,
       } as User;
@@ -695,7 +703,12 @@ describe('AuthService', () => {
           ...rotated(rotatedAgoMs),
           tokenHash: 'hash-of-token-never-received',
           expiresAt: new Date(Date.now() + 86_400_000),
-          user: { id: 'user-123', email: 'test@example.com', role: UserRole.USER } as User,
+          user: {
+            id: 'user-123',
+            email: 'test@example.com',
+            role: UserRole.USER,
+            status: 'active',
+          } as User,
         }) as RefreshToken;
 
       beforeEach(() => {
@@ -800,7 +813,7 @@ describe('AuthService', () => {
         userId: 'user-123',
         session: 'session-1',
         expiresAt: new Date(Date.now() + 60_000),
-        user: { email: 'test@example.com', role: UserRole.ADMIN },
+        user: { email: 'test@example.com', role: UserRole.ADMIN, status: 'active' },
       }) as RefreshToken;
 
     it('accepts a token for its own live session, with the role from the user', async () => {
@@ -858,6 +871,35 @@ describe('AuthService', () => {
       settle(liveSession());
 
       await expect(pending).rejects.toThrow(InvalidTokenError);
+    });
+
+    it('looks again when the user changes while a lookup is in flight', async () => {
+      let settle!: (token: ReturnType<typeof liveSession>) => void;
+      mockRefreshTokenRepository.findByUserAndSession.mockReturnValueOnce(
+        new Promise(resolve => (settle = resolve))
+      );
+      const pending = authService.resolveSession('user-123', 'session-1');
+
+      const changed = liveSession();
+      changed.user.role = UserRole.USER;
+      mockRefreshTokenRepository.findByUserAndSession.mockResolvedValue(changed);
+      authService.forgetSessionChecks('user-123');
+      settle(liveSession());
+
+      expect((await pending)?.role).toBe(UserRole.USER);
+    });
+
+    it('looks again for a caller still reading a cached check when the user changes', async () => {
+      mockRefreshTokenRepository.findByUserAndSession.mockResolvedValue(liveSession());
+      await authService.resolveSession('user-123', 'session-1');
+      const cached = authService.resolveSession('user-123', 'session-1');
+
+      const changed = liveSession();
+      changed.user.role = UserRole.USER;
+      mockRefreshTokenRepository.findByUserAndSession.mockResolvedValue(changed);
+      authService.forgetSessionChecks('user-123');
+
+      expect((await cached)?.role).toBe(UserRole.USER);
     });
 
     it('refuses an in-flight lookup whose cache entry was replaced before the revocation', async () => {

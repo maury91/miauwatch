@@ -48,12 +48,37 @@ Trakt rejects pauses above 80% progress and requires a stop scrobble. Such late
 pauses are exported using stop; Trakt can mark them watched while Miauwatch keeps
 the exact local position.
 
+## Blocked profiles
+
+The backend sends the List Service the full list of blocked profiles, including those waiting to be deleted
+(`setSuspendedSubjects`) after each block or unblock and whenever the service becomes
+ready, retrying after a minute on failure. The service stores the list, so a restart
+does not resume their sync. The worker skips those profiles. Their Trakt requests under way
+or queued are cancelled, so an import stops at the page it was on and nothing of it is kept. A token
+refresh already sent is the exception: it finishes and its credentials are kept, because Trakt's refresh
+tokens work once. Their connection is kept, and pending exports are sent after an unblock. A watchlist
+change not yet sent when the profile is blocked is dropped. Their personal Trakt lists aren't read
+either, not even from the cache.
+
+A blocked profile can't start connecting a Trakt account. If it is blocked while Trakt answers, the
+connection isn't stored and the service asks Trakt once to revoke the access it gave. Trakt can refuse or be
+unavailable; that isn't reported or retried.
+
+A List Service older than contract 2.1 does not know the call: it keeps importing and
+sending what was already queued until it is updated.
+
+Erasing a deleted profile calls `purgeSubject`, which asks Trakt to revoke its tokens and then removes
+everything the service holds for it, even if Trakt refuses or is unavailable. If the service stops
+in between, the backend's next attempt asks Trakt again. A Trakt sign-in the profile was finishing meanwhile doesn't connect. On an older service the backend only disconnects its Trakt account;
+a sign-in it never finished stays until it expires, and is then cleared the next time the updated service starts.
+
 ## Implementation references
 
 - [Local progress and provider merge](../../backend/src/services/progress/progress.service.ts)
 - [Progress routes](../../backend/src/routes/progress.routes.ts)
 - [Encrypted outbox and snapshots](../../services/list-service/src/playback-sync.ts)
 - [Trakt provider operations](../../services/list-service/src/trakt-client.ts)
+- [Blocked profiles](../../backend/src/services/list/suspended-profiles.sync.ts)
 - [List service lifecycle](../../services/list-service/src/service.ts)
 - [Player progress reports](../../frontend/src/features/player/ui/PlayerView.tsx)
 

@@ -9,7 +9,9 @@ import { handleError } from '@middleware/error-handler.middleware';
 import type { ServiceInstanceStatus } from '@mytypes/configuration';
 import { MediaRatingRepository } from '@repositories/media-rating.repository';
 import { RecentSearchRepository } from '@repositories/recent-search.repository';
+import { AccountLifecycleService } from '@services/auth/account-lifecycle.service';
 import { AuthService } from '@services/auth/auth.service';
+import { ProfilePurgeService } from '@services/auth/profile-purge.service';
 import { QrLoginService } from '@services/auth/qr-login.service';
 import { BetterVideoService } from '@services/av-sync/better-video.service';
 import { SyncPairingService } from '@services/av-sync/sync-pairing.service';
@@ -29,6 +31,7 @@ import {
 } from '@services/diagnostics/source-journey.recorder';
 import { SourceJourneyService } from '@services/diagnostics/source-journey.service';
 import { ListClientService } from '@services/list/list-client.service';
+import { SuspendedProfilesSync } from '@services/list/suspended-profiles.sync';
 import { EpisodeNumberingService } from '@services/media/episode-numbering.service';
 import { HomeTasteService } from '@services/media/home-taste.service';
 import { ListService } from '@services/media/list.service';
@@ -53,6 +56,7 @@ import { WatchOnceCleanupService } from '@services/playback/watch-once-cleanup.s
 import { PlayablePreparationService } from '@services/preload/playable-preparation.service';
 import { PreloadIntentService } from '@services/preload/preload-intent.service';
 import { SourceWarmupController } from '@services/preload/source-warmup.controller';
+import { ManagedProfilesService } from '@services/profile/managed-profiles.service';
 import { ProfileService } from '@services/profile/profile.service';
 import { ProgressService } from '@services/progress/progress.service';
 import { MediaRatingService } from '@services/ratings/media-rating.service';
@@ -383,6 +387,22 @@ try {
     betterVideo: betterVideoService,
     syncReports: syncPairingService,
   });
+  const profilePurgeService = new ProfilePurgeService({
+    db,
+    lists: listClient,
+    mediaLoad: mediaLoadClient,
+    profiles: profileService,
+    auditLogService,
+    onPurged: () => void suspendedProfiles.sync(),
+  });
+  const suspendedProfiles = new SuspendedProfilesSync(db.getUserRepository(), listClient);
+  const accountLifecycleService = new AccountLifecycleService({
+    db,
+    authService,
+    playback: playbackSessionService,
+    auditLogService,
+    onStatusChanged: () => void suspendedProfiles.sync(),
+  });
   const audioSourcesService = new AudioSourcesService(
     mediaService,
     sourceService,
@@ -517,6 +537,7 @@ try {
             ),
         'QR login requests': () => qrLoginService.cleanup(),
         'expired refresh tokens': () => db.getRefreshTokenRepository().deleteExpired(),
+        'deleted profiles': () => profilePurgeService.purgeDue(),
       }),
       storageCleanup: new StorageCleanupService({
         contentSources: db.getContentSourceRepository(),
@@ -553,6 +574,7 @@ try {
       syncPairingService.stop();
       await scheduleCoordinator.stop();
       catalogClient.stop();
+      suspendedProfiles.stop();
       listClient.stop();
       sourceService.stop();
       sourcesClientService.stop();
@@ -587,6 +609,9 @@ try {
     mediaRatingService: new MediaRatingService(mediaRatingRepository),
     storageInventoryService,
     authService,
+    accountLifecycleService,
+    profilePurgeService,
+    managedProfilesService: new ManagedProfilesService(db, listClient, auditLogService),
     auditLogService,
     sourceJourneyService: new SourceJourneyService(
       db.getSourceJourneyRepository(),

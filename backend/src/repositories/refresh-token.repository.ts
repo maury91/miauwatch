@@ -1,8 +1,8 @@
-import type { Repository } from 'typeorm';
+import { MoreThan, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { RefreshToken } from '@entities/refresh-token.entity';
-import type { User } from '@entities/user.entity';
+import { User, type UserStatus } from '@entities/user.entity';
 import { hashToken, verifyToken } from '@utils/token-hash.util';
 
 export class RefreshTokenRepository {
@@ -53,15 +53,37 @@ export class RefreshTokenRepository {
     });
   }
 
-  async create(refreshToken: Partial<RefreshToken> & { token: string }): Promise<RefreshToken> {
-    const { token, ...tokenData } = refreshToken;
-    const tokenHash = hashToken(token);
-
-    const newRefreshToken = this.repository.create({
-      ...tokenData,
-      tokenHash,
+  /**
+   * Store a new session, ending the least recently used one when there are `maxSessions` already.
+   * The profile's status is read in the same transaction, so a session can't start after a block
+   * or deletion ended the others: for an inactive profile (null: a missing one) nothing is stored.
+   * Neither is it when `passwordHash`, which the sign-in was checked against, has been replaced.
+   */
+  async startSession(
+    { token, ...session }: Partial<RefreshToken> & { token: string; userId: string },
+    passwordHash: string,
+    maxSessions: number
+  ): Promise<{ status: UserStatus | 'password_changed' | null; evicted: string | null }> {
+    const { userId } = session;
+    return this.database.transaction(async em => {
+      const user = await em.findOneBy(User, { id: userId });
+      if (user?.status !== 'active') return { status: user?.status ?? null, evicted: null };
+      if (user.passwordHash !== passwordHash) return { status: 'password_changed', evicted: null };
+      let evicted: string | null = null;
+      if ((await em.countBy(RefreshToken, { userId })) >= maxSessions) {
+        const oldest = await em.findOne(RefreshToken, {
+          where: { userId },
+          order: { lastAccessedAt: 'ASC' },
+        });
+        if (oldest) {
+          await em.delete(RefreshToken, oldest.id);
+          evicted = oldest.session;
+        }
+      }
+      await em.save(em.create(RefreshToken, { ...session, tokenHash: hashToken(token) }));
+      await em.update(User, userId, { lastActiveAt: new Date() });
+      return { status: user.status, evicted };
     });
-    return this.repository.save(newRefreshToken);
   }
 
   async delete(id: string): Promise<boolean> {
@@ -113,23 +135,7 @@ export class RefreshTokenRepository {
       updateFields.userAgent = userAgent;
     }
 
-    const result = await this.database.write(() =>
-      this.repository
-        .createQueryBuilder()
-        .update(RefreshToken)
-        .set({
-          ...updateFields,
-          accessCount: () => 'accessCount + 1',
-        })
-        .where('tokenHash = :oldTokenHash AND userId = :userId AND session = :session', {
-          oldTokenHash: existingToken.tokenHash,
-          userId,
-          session,
-        })
-        .execute()
-    );
-
-    return result.affected ? result.affected > 0 : false;
+    return this.renew(existingToken, updateFields);
   }
 
   /**
@@ -154,19 +160,29 @@ export class RefreshTokenRepository {
     };
     if (userAgent) updateFields.userAgent = userAgent;
 
-    const result = await this.database.write(() =>
-      this.repository
+    return this.renew(existingToken, updateFields);
+  }
+
+  /** Change a session's token unless it changed meanwhile, and note that its profile was here. */
+  private async renew(
+    { tokenHash, userId, session }: RefreshToken,
+    fields: Partial<RefreshToken>
+  ): Promise<boolean> {
+    return this.database.transaction(async em => {
+      const result = await em
         .createQueryBuilder()
         .update(RefreshToken)
-        .set({ ...updateFields, accessCount: () => 'accessCount + 1' })
+        .set({ ...fields, accessCount: () => 'accessCount + 1' })
         .where('tokenHash = :tokenHash AND userId = :userId AND session = :session', {
-          tokenHash: existingToken.tokenHash,
-          userId: existingToken.userId,
-          session: existingToken.session,
+          tokenHash,
+          userId,
+          session,
         })
-        .execute()
-    );
-    return result.affected ? result.affected > 0 : false;
+        .execute();
+      if (!result.affected) return false;
+      await em.update(User, userId, { lastActiveAt: new Date() });
+      return true;
+    });
   }
 
   async isChainExpired(userId: string, session: string, maxRefreshDays: number): Promise<boolean> {
@@ -183,24 +199,6 @@ export class RefreshTokenRepository {
     return token.createdAt < maxAge;
   }
 
-  async countByUser(userId: string): Promise<number> {
-    return this.repository.count({ where: { userId } });
-  }
-
-  /** Deletes the user's least recently used refresh token; returns its session, if one went. */
-  async deleteOldestByUser(userId: string): Promise<string | null> {
-    const oldestToken = await this.repository.findOne({
-      where: { userId },
-      order: { lastAccessedAt: 'ASC' },
-      select: ['id', 'session'],
-    });
-
-    if (!oldestToken) return null;
-
-    const result = await this.repository.delete(oldestToken.id);
-    return result.affected ? oldestToken.session : null;
-  }
-
   async saveRefreshToken(refreshToken: RefreshToken): Promise<RefreshToken> {
     return this.repository.save(refreshToken);
   }
@@ -210,6 +208,19 @@ export class RefreshTokenRepository {
       where: { userId, session },
       relations: { user: true },
     });
+  }
+
+  /** The user's sessions that can still be renewed, last used first. */
+  async findActiveByUser(userId: string): Promise<RefreshToken[]> {
+    return this.repository.find({
+      where: { userId, expiresAt: MoreThan(new Date()) },
+      order: { lastAccessedAt: 'DESC' },
+    });
+  }
+
+  /** The user's own token row, by its id. */
+  async findByIdForUser(id: string, userId: string): Promise<RefreshToken | null> {
+    return this.repository.findOneBy({ id, userId });
   }
 
   async deleteByUserAndSession(userId: string, session: string): Promise<boolean> {

@@ -181,6 +181,12 @@ export class ProfileService {
     return this.userRepository.update(userId, { avatarRenderedAt: new Date() });
   }
 
+  /** Delete the profile's avatar image, if there is one. */
+  async deleteAvatarImage(userId: string): Promise<void> {
+    await rm(this.avatarPath(userId), { force: true });
+    this.limits.delete(userId);
+  }
+
   /** The pre-rendered avatar image, or null when the profile has none. */
   @traced('ProfileService')
   async getAvatarImage(userId: string): Promise<Buffer | null> {

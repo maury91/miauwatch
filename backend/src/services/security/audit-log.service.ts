@@ -46,7 +46,7 @@ export class AuditLogService {
   /** The batch being written; never shed, and back at the front of `pending` if it fails. */
   private inFlight: Partial<AuditLog>[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
-  private running: Promise<void> | null = null;
+  private running: Promise<boolean> | null = null;
   private flushAgain = false;
   private waitingForRetry = false;
   private dropped = 0;
@@ -153,13 +153,15 @@ export class AuditLogService {
   /**
    * Write every queued event. Calls while a write runs join it (and ask for another pass);
    * after a failed write nothing is tried until the retry timer fires, so a burst of calls
-   * cannot use up a batch's attempts at once.
+   * cannot use up a batch's attempts at once. False when events are still queued for that retry.
    */
-  flush(): Promise<void> {
-    if (this.waitingForRetry && !this.closed) return this.running ?? Promise.resolve();
+  flush(): Promise<boolean> {
+    if (this.waitingForRetry && !this.closed) return this.running ?? Promise.resolve(false);
     if (this.running) {
       this.flushAgain = true;
-      return this.running;
+      // An event queued just as that write ended is left to the pass that follows it, which may
+      // have failed already
+      return this.running.then(drained => drained && (this.running ?? !this.waitingForRetry));
     }
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
@@ -180,9 +182,9 @@ export class AuditLogService {
   /**
    * Writes batches until the queue is empty or a write fails. A failed batch goes back to the
    * front of the queue and is retried after RETRY_DELAY_MS, up to MAX_WRITE_ATTEMPTS in all;
-   * then it is dropped and counted as lost.
+   * then it is dropped and counted as lost. Returns whether the queue was emptied.
    */
-  private async drain(): Promise<void> {
+  private async drain(): Promise<boolean> {
     while (this.pending.length > 0) {
       this.inFlight = this.pending.splice(0, FLUSH_BATCH_SIZE);
       try {
@@ -215,7 +217,7 @@ export class AuditLogService {
           }
           this.scheduleFlush(RETRY_DELAY_MS);
         }
-        return;
+        return false;
       } finally {
         this.inFlight = [];
       }
@@ -224,6 +226,7 @@ export class AuditLogService {
       logger.warn('AuditLogService', `Dropped ${this.dropped} audit events`);
       this.dropped = 0;
     }
+    return true;
   }
 
   /**

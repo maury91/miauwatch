@@ -487,4 +487,8 @@ npm run prod
 
 An update can change the databases, and an older version refuses to start on a changed one, so choosing the older image isn't enough. Make a [backup](#backup-strategy) before updating. To go back, stop the containers, restore both data volumes from it and set `MIAUWATCH_VERSION` in `.env` to the version you had, which also keeps Watchtower from updating again. Anything saved after the backup is lost.
 
+That includes who may sign in. Versions without **Manage profiles** can't block anyone, and in the restored data the profiles blocked or deleted since the backup are ordinary active ones again. Note them down first. An older version can't lock them out, so keep the server closed to those people while you use it, and block or delete them again after updating. Keeping them out doesn't stop their Trakt sync: an older list service resumes it by itself for every connection in the restored data, sending the playback updates that were waiting in the backup and importing again. What it sends can't be recalled. Before starting the older version, have each of those people remove Miauwatch from the connected apps in their Trakt account, which ends the restored connection whatever the version.
+
+Always restore both volumes together: a list service that keeps its newer data goes on pausing Trakt for the profiles that were blocked.
+
 Without such a backup, the backend's own database is still copied to `backups/database-<date>-before-schema-migration.sqlite` in its data directory before an update changes it. Only the newest copy is kept, and it doesn't cover the other services' data.

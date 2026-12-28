@@ -92,6 +92,8 @@ interface Flight {
   result: Promise<unknown>;
   controller: AbortController;
   waiting: number;
+  /** Of a personal page: aborts once its user is suspended or erased. */
+  access?: AbortSignal;
 }
 const flights = new Map<string, Flight>();
 
@@ -134,7 +136,11 @@ type Page = {
   totalItems: number;
   totalPages: number;
 };
-type FetchPage = (path: string, token?: string, options?: { paginated?: boolean }) => Promise<Page>;
+type FetchPage = (
+  path: string,
+  token?: string,
+  options?: { paginated?: boolean; signal?: AbortSignal }
+) => Promise<Page>;
 
 /**
  * The related-titles endpoint of a TMDB title: Trakt's lookup by TMDB id gives its Trakt id.
@@ -164,6 +170,8 @@ export const listPage = async (args: {
   page: number;
   association: (subjectId: string) => Association | null;
   accessToken: (subjectId: string, connectionId: string) => Promise<string>;
+  /** Aborts once the user is suspended or erased; null when they are. */
+  activeAccess: (subjectId: string) => AbortSignal | null;
   fetchPage: FetchPage;
   seal: (value: string) => string;
   open: (value: string) => string;
@@ -183,6 +191,8 @@ export const listPage = async (args: {
 
   const connectionId = personal ? subjectId && association(subjectId)?.connection_id : undefined;
   if (personal && !connectionId) throw new Error('Trakt account is not connected');
+  const access = personal ? args.activeAccess(subjectId!) : undefined;
+  if (access === null) throw new Error('The user is suspended');
 
   const cacheSubject = personal ? subjectId! : '';
   const cacheKey = `${cacheSubject}:${personal ? connectionId : ''}:${listId}:${page}`;
@@ -193,16 +203,19 @@ export const listPage = async (args: {
     .get(cacheSubject, listId, page) as { payload: string; fetched_at: number } | null;
   const parseCached = () => JSON.parse(open(cached!.payload));
   const ttl = personal ? PERSONAL_PAGE_TTL_MS : PUBLIC_PAGE_TTL_MS;
-  const connectionStillCurrent = () =>
-    !personal || association(subjectId!)?.connection_id === connectionId;
+  const assertStillAllowed = () => {
+    if (access?.aborted) throw new Error('The user is suspended');
+    if (personal && association(subjectId!)?.connection_id !== connectionId)
+      throw new Error('Trakt account connection changed');
+  };
 
   if (cached && cached.fetched_at + ttl > Date.now()) return parseCached();
   const flight = flights.get(cacheKey);
-  // A fetch every earlier caller left is ending: this caller starts its own
-  if (flight && !flight.controller.signal.aborted) {
+  // A fetch every earlier caller left, or cut by a suspension, is ending: this caller starts its own
+  if (flight && !flight.controller.signal.aborted && !flight.access?.aborted) {
     joinFlight(flight, args.signal);
     const result = await flight.result;
-    if (!connectionStillCurrent()) throw new Error('Trakt account connection changed');
+    assertStillAllowed();
     return result;
   }
 
@@ -228,7 +241,10 @@ export const listPage = async (args: {
         const pages = await Promise.all(
           parts.map(part =>
             paginated || page === 1
-              ? fetchPage(paginated ? withPage(part.path, page) : part.path, token, { paginated })
+              ? fetchPage(paginated ? withPage(part.path, page) : part.path, token, {
+                  paginated,
+                  signal: access,
+                })
               : { items: [], totalItems: 0, totalPages: 1 }
           )
         );
@@ -257,7 +273,7 @@ export const listPage = async (args: {
         totalItems: result.totalPages === 1 ? items.length : result.totalItems,
         items,
       };
-      if (!connectionStillCurrent()) throw new Error('Trakt account connection changed');
+      assertStillAllowed();
       database
         .query(
           `INSERT INTO list_pages (subject_id, list_id, page, payload, fetched_at)
@@ -267,7 +283,7 @@ export const listPage = async (args: {
         .run(cacheSubject, listId, page, seal(JSON.stringify(parsed)), Date.now());
       return parsed;
     } catch (error) {
-      if (!connectionStillCurrent()) throw new Error('Trakt account connection changed');
+      assertStillAllowed();
       if (cached) {
         console.warn(`Serving stale list page ${listId}/${page}:`, error);
         return parseCached();
@@ -275,7 +291,7 @@ export const listPage = async (args: {
       throw error;
     }
   })();
-  const started: Flight = { result: refresh, controller, waiting: 0 };
+  const started: Flight = { result: refresh, controller, waiting: 0, access };
   joinFlight(started, args.signal);
   flights.set(cacheKey, started);
   try {

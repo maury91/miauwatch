@@ -157,4 +157,30 @@ describe('MediaListRepository snapshots', () => {
       { mediaId: 42, ownerCount: 1 },
     ]);
   });
+
+  it('does not download for what only blocked profiles want', async () => {
+    const database = await dbHelper.setupTestDatabase();
+    const repository = database.getMediaListRepository();
+    const users = database.getUserRepository();
+    const blocked = await users.create({
+      email: 'blocked@example.com',
+      passwordHash: 'x',
+      status: 'blocked',
+    });
+    const active = await users.create({ email: 'active@example.com', passwordHash: 'x' });
+    const theirs = await repository.createMediaList('A', '', 'my-watchlist', blocked.id);
+    const ours = await repository.createMediaList('B', '', 'my-watchlist', active.id);
+    await repository.stagePage(theirs.id, 'local', 0, [
+      { mediaType: 'movie', mediaId: 1 },
+      { mediaType: 'movie', mediaId: 2 },
+      { mediaType: 'tv', mediaId: 3 },
+    ]);
+    await repository.stagePage(ours.id, 'local', 0, [{ mediaType: 'movie', mediaId: 2 }]);
+
+    expect(await repository.hasAnyLocalMovie(1)).toBe(false);
+    expect(await repository.hasAnyLocalMovie(2)).toBe(true);
+    expect(await repository.countLocalMovieInterests(2)).toBe(1);
+    expect(await repository.findLocalWatchlistOwners('tv', 3)).toEqual([]);
+    expect(await repository.getLocalTVWatchlistInterests()).toEqual([]);
+  });
 });

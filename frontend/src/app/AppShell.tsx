@@ -25,6 +25,7 @@ import WhosWatchingPage from '@pages/profiles/WhosWatchingPage';
 import QrApprovalPage from '@pages/qr/QrApprovalPage';
 import SearchPage from '@pages/search/SearchPage';
 import DiagnosticsPage from '@pages/settings/DiagnosticsPage';
+import ManageProfilesPage from '@pages/settings/ManageProfilesPage';
 import SourcesPage from '@pages/settings/SourcesPage';
 import StoragePage from '@pages/settings/StoragePage';
 import SetupPage from '@pages/setup/SetupPage';
@@ -320,6 +321,8 @@ export function AppShell() {
         return <DiagnosticsPage key="route-diagnostics" onDismiss={backTo(HOME)} />;
       case 'sources':
         return <SourcesPage key="route-sources" onDismiss={backTo(HOME)} />;
+      case 'manageProfiles':
+        return <ManageProfilesPage key="route-manage-profiles" onDismiss={backTo(HOME)} />;
       case 'search':
         return <SearchPage key="search" onDismiss={backTo({ type: 'home' })} />;
       case 'preferences':

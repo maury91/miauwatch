@@ -1,5 +1,7 @@
 import type { createRateLimitMiddlewareFactory } from '@middleware/rate-limit.middleware';
+import type { AccountLifecycleService } from '@services/auth/account-lifecycle.service';
 import type { AuthService } from '@services/auth/auth.service';
+import type { ProfilePurgeService } from '@services/auth/profile-purge.service';
 import type { QrLoginService } from '@services/auth/qr-login.service';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
 import type { ConfigurationService } from '@services/configuration/configuration.service';
@@ -17,6 +19,7 @@ import type { SeekThumbnailService } from '@services/playback/seek-thumbnail.ser
 import type { StreamService } from '@services/playback/stream.service';
 import type { TvRemuxService } from '@services/playback/tv-remux.service';
 import type { PreloadIntentService } from '@services/preload/preload-intent.service';
+import type { ManagedProfilesService } from '@services/profile/managed-profiles.service';
 import type { ProfileService } from '@services/profile/profile.service';
 import type { ProgressService } from '@services/progress/progress.service';
 import type { MediaRatingService } from '@services/ratings/media-rating.service';
@@ -42,6 +45,9 @@ export interface Deps {
   /** Transfer, VPN and provider search history, for the diagnostics charts. */
   diagnosticsChartsService: DiagnosticsChartsService;
   authService: AuthService;
+  accountLifecycleService: AccountLifecycleService;
+  profilePurgeService: ProfilePurgeService;
+  managedProfilesService: ManagedProfilesService;
   catalogClient: CatalogClientService;
   configurationService: ConfigurationService;
   sourcesClientService: SourcesClientService;

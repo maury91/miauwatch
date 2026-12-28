@@ -1,3 +1,4 @@
+import { isContractError } from '@miauwatch/contract';
 import {
   type ConnectionResult,
   lists,
@@ -63,6 +64,25 @@ export class ListClientService extends RemoteService<typeof lists> {
   /** Read the list service’s cached playback snapshot for a backend user ID. */
   getPlayback(subjectId: string): Promise<PlaybackEntry[]> {
     return this.client.playback({ subjectId });
+  }
+
+  /** The profiles nothing is exchanged with Trakt for; replaces the previous list. */
+  async setSuspendedSubjects(subjectIds: string[]): Promise<void> {
+    await this.client.setSuspendedSubjects({ subjectIds });
+  }
+
+  /**
+   * Erase everything the service holds for a user, disconnecting Trakt. A service from before the
+   * call only disconnects, then clears the playback data of accounts it no longer knows. What it
+   * keeps is a Trakt sign-in never finished, until a version with this call starts there after it expired.
+   */
+  async purgeSubject(subjectId: string): Promise<void> {
+    try {
+      await this.client.purgeSubject({ subjectId });
+    } catch (error) {
+      if (!isContractError(error, 'unsupported')) throw error;
+      await this.client.disconnectTrakt({ subjectId });
+    }
   }
 
   async syncWatchlist(

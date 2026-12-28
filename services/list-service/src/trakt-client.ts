@@ -1,18 +1,9 @@
 import type { PlaybackEntry, PlaybackProgress } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
-import { retryAfterMs, withTraktRequestSlot } from './trakt-rate-limit';
+import { coolDownTrakt, retryAfterMs, withTraktRequestSlot } from './trakt-rate-limit';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-let traktCooldownUntil = 0;
-
-const waitForCooldown = async (): Promise<void> => {
-  while (true) {
-    const remaining = traktCooldownUntil - Date.now();
-    if (remaining <= 0) return;
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(remaining, 30_000)));
-  }
-};
 
 const deviceCodeSchema = z.object({
   device_code: z.string().min(1),
@@ -60,35 +51,42 @@ export class TraktClient {
     private readonly requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
   ) {}
 
-  /** Queue a Trakt request in the shared provider lane, returning parsed JSON and headers or propagating request errors. */
+  /**
+   * Queue a Trakt request in the shared provider lane, which also waits out its cooldown, and return
+   * parsed JSON and headers, or propagate request errors. `queueSignal` drops a request that wasn't sent yet
+   * but lets a sent one finish, for answers that can't be asked for twice.
+   */
   private requestWithHeaders(
     path: string,
     init: RequestInit = {},
-    accessToken?: string
+    accessToken?: string,
+    queueSignal = init.signal ?? undefined
   ): Promise<{ data: unknown; headers: Headers }> {
-    return withTraktRequestSlot(init.method ?? 'GET', () =>
-      this.performRequest(path, init, accessToken)
+    return withTraktRequestSlot(
+      init.method ?? 'GET',
+      () => this.performRequest(path, init, accessToken),
+      queueSignal
     );
   }
 
   /**
-   * Wait for the shared cooldown, then request JSON with Trakt headers and an optional bearer token.
-   * Use the supplied abort signal or the configured timeout. HTTP 429 extends the shared cooldown
+   * Request JSON with Trakt headers and an optional bearer token.
+   * The configured timeout and the supplied signal both end it. HTTP 429 extends the shared cooldown
    * without retrying this request. Throw TraktProviderError for HTTP errors, invalid JSON (502),
-   * and abort/timeout (504); other transport failures propagate.
+   * and timeout (504); the supplied signal's reason and other transport failures propagate.
    */
   private async performRequest(
     path: string,
     init: RequestInit = {},
     accessToken?: string
   ): Promise<{ data: unknown; headers: Headers }> {
+    const timeout = () => AbortSignal.timeout(this.requestTimeoutMs);
     try {
-      await waitForCooldown();
       // Trakt serves OAuth (device codes, token exchange and refresh, revocation) on its own host.
       const baseUrl = path.startsWith('/oauth/') ? this.authUrl : this.apiUrl;
       const response = await fetch(`${baseUrl}${path}`, {
         ...init,
-        signal: init.signal ?? AbortSignal.timeout(this.requestTimeoutMs),
+        signal: init.signal ? AbortSignal.any([init.signal, timeout()]) : timeout(),
         headers: {
           'trakt-api-version': '2',
           'trakt-api-key': this.clientId,
@@ -100,8 +98,7 @@ export class TraktClient {
       if (!response.ok) {
         const body = await response.text();
         if (response.status === 429) {
-          const retryAfter = response.headers.get('retry-after');
-          traktCooldownUntil = Math.max(traktCooldownUntil, Date.now() + retryAfterMs(retryAfter));
+          coolDownTrakt(retryAfterMs(response.headers.get('retry-after')));
         }
         throw new TraktProviderError(`Trakt API ${response.status}: ${body}`, response.status);
       }
@@ -116,7 +113,7 @@ export class TraktClient {
         throw new TraktProviderError('Trakt API returned invalid JSON', 502);
       }
     } catch (error) {
-      if (error instanceof TraktProviderError) throw error;
+      if (error instanceof TraktProviderError || init.signal?.aborted) throw error;
       if (
         error instanceof Error &&
         (error.name === 'AbortError' || error.name === 'TimeoutError')
@@ -131,9 +128,10 @@ export class TraktClient {
     path: string,
     schema: z.ZodType<T>,
     init: RequestInit = {},
-    accessToken?: string
+    accessToken?: string,
+    queueSignal?: AbortSignal
   ): Promise<T> {
-    const { data } = await this.requestWithHeaders(path, init, accessToken);
+    const { data } = await this.requestWithHeaders(path, init, accessToken, queueSignal);
     try {
       return schema.parse(data);
     } catch {
@@ -145,37 +143,56 @@ export class TraktClient {
     return this.request('/movies/popular?limit=1', z.array(z.unknown()));
   }
 
-  deviceCode(): Promise<z.infer<typeof deviceCodeSchema>> {
+  deviceCode(signal?: AbortSignal): Promise<z.infer<typeof deviceCodeSchema>> {
     return this.request('/oauth/device/code', deviceCodeSchema, {
       method: 'POST',
+      signal,
       body: JSON.stringify({ client_id: this.clientId }),
     });
   }
 
-  deviceToken(code: string): Promise<z.infer<typeof tokenSchema>> {
-    return this.request('/oauth/device/token', tokenSchema, {
-      method: 'POST',
-      body: JSON.stringify({ code, client_id: this.clientId }),
-    });
+  /** Trakt gives the token once: `queueSignal` only drops the request before it is sent. */
+  deviceToken(code: string, queueSignal?: AbortSignal): Promise<z.infer<typeof tokenSchema>> {
+    return this.request(
+      '/oauth/device/token',
+      tokenSchema,
+      { method: 'POST', body: JSON.stringify({ code, client_id: this.clientId }) },
+      undefined,
+      queueSignal
+    );
   }
 
-  refreshToken(refreshToken: string): Promise<z.infer<typeof tokenSchema>> {
-    return this.request('/oauth/token', tokenSchema, {
-      method: 'POST',
-      body: JSON.stringify({
-        refresh_token: refreshToken,
-        client_id: this.clientId,
-        redirect_uri: this.redirectUri,
-        grant_type: 'refresh_token',
-      }),
-    });
+  /** Refresh tokens are single-use: `queueSignal` only drops the request before it is sent. */
+  refreshToken(
+    refreshToken: string,
+    queueSignal?: AbortSignal
+  ): Promise<z.infer<typeof tokenSchema>> {
+    return this.request(
+      '/oauth/token',
+      tokenSchema,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          refresh_token: refreshToken,
+          client_id: this.clientId,
+          redirect_uri: this.redirectUri,
+          grant_type: 'refresh_token',
+        }),
+      },
+      undefined,
+      queueSignal
+    );
   }
 
-  profile(accessToken: string): Promise<z.infer<typeof profileSchema>> {
-    return this.request('/users/me', profileSchema, {}, accessToken);
+  profile(accessToken: string, signal?: AbortSignal): Promise<z.infer<typeof profileSchema>> {
+    return this.request('/users/me', profileSchema, { signal }, accessToken);
   }
 
-  addToWatchlist(item: { mediaType: 'movie' | 'tv'; tmdbId: number }, accessToken: string) {
+  addToWatchlist(
+    item: { mediaType: 'movie' | 'tv'; tmdbId: number },
+    accessToken: string,
+    signal?: AbortSignal
+  ) {
     const key = item.mediaType === 'movie' ? 'movies' : 'shows';
     return this.request(
       '/sync/watchlist',
@@ -183,12 +200,17 @@ export class TraktClient {
       {
         method: 'POST',
         body: JSON.stringify({ [key]: [{ ids: { tmdb: item.tmdbId } }] }),
+        signal,
       },
       accessToken
     );
   }
 
-  removeFromWatchlist(item: { mediaType: 'movie' | 'tv'; tmdbId: number }, accessToken: string) {
+  removeFromWatchlist(
+    item: { mediaType: 'movie' | 'tv'; tmdbId: number },
+    accessToken: string,
+    signal?: AbortSignal
+  ) {
     const key = item.mediaType === 'movie' ? 'movies' : 'shows';
     return this.request(
       '/sync/watchlist/remove',
@@ -196,6 +218,7 @@ export class TraktClient {
       {
         method: 'POST',
         body: JSON.stringify({ [key]: [{ ids: { tmdb: item.tmdbId } }] }),
+        signal,
       },
       accessToken
     );
@@ -232,7 +255,7 @@ export class TraktClient {
    * Skip entries without a TMDB identity or usable runtime; absent pagination headers mean a single response.
    * Provider/transport errors propagate; invalid payloads or pagination throw TraktProviderError (502).
    */
-  async playback(accessToken: string): Promise<PlaybackEntry[]> {
+  async playback(accessToken: string, signal?: AbortSignal): Promise<PlaybackEntry[]> {
     const media = z.object({
       ids: z.object({ tmdb: z.number().int().positive().nullish() }),
       runtime: z.number().finite().positive().nullish(),
@@ -260,7 +283,7 @@ export class TraktClient {
     for (let page = 1; ; page++) {
       const response = await this.requestWithHeaders(
         `/sync/playback?extended=full&page=${page}&limit=100`,
-        {},
+        { signal },
         accessToken
       );
       const parsed = schema.array().safeParse(response.data);
@@ -307,7 +330,11 @@ export class TraktClient {
    * Completed entries send 100 percent. A stop conflict (409) is treated as already recorded;
    * other provider and transport errors propagate.
    */
-  async scrobble(update: PlaybackProgress, accessToken: string): Promise<void> {
+  async scrobble(
+    update: PlaybackProgress,
+    accessToken: string,
+    signal?: AbortSignal
+  ): Promise<void> {
     const percent =
       update.state === 'completed' ? 100 : (update.positionSeconds / update.durationSeconds) * 100;
     const action =
@@ -334,6 +361,7 @@ export class TraktClient {
             ...media,
             progress: percent,
           }),
+          signal,
         },
         accessToken
       );
@@ -350,7 +378,11 @@ export class TraktClient {
    * one second as completion markers, not measured runtimes. Provider/transport errors propagate;
    * invalid history or pagination throws TraktProviderError (502).
    */
-  async watchedHistory(accessToken: string, since?: string): Promise<PlaybackEntry[]> {
+  async watchedHistory(
+    accessToken: string,
+    since?: string,
+    signal?: AbortSignal
+  ): Promise<PlaybackEntry[]> {
     const itemSchema = z.object({
       type: z.enum(['movie', 'episode']),
       watched_at: z.string().datetime({ offset: true }),
@@ -366,7 +398,8 @@ export class TraktClient {
     for (let page = 1; ; page++) {
       const result = await this.page(
         `/sync/history?page=${page}&limit=100${since ? `&start_at=${encodeURIComponent(since)}` : ''}`,
-        accessToken
+        accessToken,
+        { signal }
       );
       const parsed = itemSchema.array().safeParse(result.items);
       if (!parsed.success)
@@ -402,12 +435,13 @@ export class TraktClient {
    * Shows without a next episode or last-watched timestamp are skipped. Provider/transport errors
    * propagate; invalid payloads or pagination throw TraktProviderError (502).
    */
-  async nextEpisodes(accessToken: string): Promise<PlaybackEntry[]> {
+  async nextEpisodes(accessToken: string, signal?: AbortSignal): Promise<PlaybackEntry[]> {
     const hidden = new Set<number>();
     for (let page = 1; ; page++) {
       const result = await this.page(
         `/users/hidden/progress_watched?type=show&page=${page}&limit=100`,
-        accessToken
+        accessToken,
+        { signal }
       );
       const rows = z
         .array(
@@ -431,7 +465,8 @@ export class TraktClient {
     for (let page = 1; ; page++) {
       const result = await this.page<unknown>(
         `/sync/watched/shows?page=${page}&limit=250`,
-        accessToken
+        accessToken,
+        { signal }
       );
       const parsed = z.array(watchedShowSchema).safeParse(result.items);
       if (!parsed.success)
@@ -455,7 +490,7 @@ export class TraktClient {
       const progress = await this.request(
         `/shows/${show.ids.trakt}/progress/watched?hidden=false&specials=false&extended=full`,
         schema,
-        {},
+        { signal },
         accessToken
       );
       if (!progress.next_episode || !progress.last_watched_at) continue;
@@ -485,9 +520,9 @@ export class TraktClient {
   async page<T>(
     path: string,
     accessToken?: string,
-    { paginated = true }: { paginated?: boolean } = {}
+    { paginated = true, signal }: { paginated?: boolean; signal?: AbortSignal } = {}
   ): Promise<{ items: T[]; totalPages: number; totalItems: number }> {
-    const response = await this.requestWithHeaders(path, {}, accessToken);
+    const response = await this.requestWithHeaders(path, { signal }, accessToken);
     const items = z.array(z.unknown()).safeParse(response.data);
     if (!items.success) throw new TraktProviderError('Trakt API returned an invalid page', 502);
     if (!paginated)

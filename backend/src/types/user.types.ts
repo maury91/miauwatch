@@ -1,4 +1,4 @@
-import type { UserRole } from '@entities/user.entity';
+import type { UserRole, UserStatus } from '@entities/user.entity';
 import type { MaxVideoQuality } from '@services/playback/source-filters';
 
 import type { AvatarLook } from './avatar.types';
@@ -10,6 +10,7 @@ export type {
   LanguagePreferencesUpdate,
   MaxVideoQuality,
   UserRole,
+  UserStatus,
 };
 
 /** A user as the API and the services see it; never carries credentials. */

@@ -25,6 +25,7 @@ export type AppScreen =
   | { kind: 'storage' }
   | { kind: 'diagnostics' }
   | { kind: 'sources' }
+  | { kind: 'manageProfiles' }
   | { kind: 'search' }
   | { kind: 'notFound' }
   | { kind: 'media' }
@@ -83,6 +84,7 @@ export function resolveScreen({
     route.type === 'configuration' ||
     route.type === 'storage' ||
     route.type === 'sources' ||
+    route.type === 'manageProfiles' ||
     route.type === 'diagnostics'
   )
     return isAdmin ? { kind: route.type } : { kind: 'redirect', to: HOME };

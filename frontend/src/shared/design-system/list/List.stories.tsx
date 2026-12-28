@@ -24,7 +24,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Rows share one shell. ListItem: leading visual, title and description, metadata and trailing actions; its semantics come from its props (a button with `onClick`, a link with `href`, otherwise passive), and trailing actions are siblings of the primary part, never inside it. Rows cannot invert, so virtual focus on the primary part is the outline around the row, while a focused trailing action shows its own white fill. SettingRow puts a setting's title and description at the start and its value and control at the end; a boolean setting is a Switch filling the row.",
+          "Rows share one shell. ListItem: leading visual, title and description, metadata and trailing actions; its semantics come from its props (a button with `onClick`, a link with `href`, otherwise passive, where `readable` lets a remote stop on it), and trailing actions are siblings of the primary part, never inside it. Rows cannot invert, so virtual focus on the primary part is the outline around the row, while a focused trailing action shows its own white fill. SettingRow puts a setting's title and description at the start and its value and control at the end; a boolean setting is a Switch filling the row.",
       },
     },
   },

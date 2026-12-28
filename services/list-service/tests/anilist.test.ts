@@ -180,6 +180,7 @@ describe('AniList lists', () => {
       listId: 'anilist-trending',
       page: 1,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async () => {
         throw new Error('Trakt is not used');

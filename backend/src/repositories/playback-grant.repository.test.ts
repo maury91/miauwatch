@@ -50,6 +50,17 @@ describe('PlaybackGrantRepository', () => {
     );
   });
 
+  it('findActiveByHash refuses the streaming keys of a blocked profile', async () => {
+    const users = database.getUserRepository();
+    const user = await users.create({ email: 'a@example.com', passwordHash: 'x' });
+    await createGrant('1', user.id);
+    const grants = database.getPlaybackGrantRepository();
+
+    expect(await grants.findActiveByHash('hash-1', now)).toMatchObject({ userId: user.id });
+    await users.update(user.id, { status: 'blocked' });
+    expect(await grants.findActiveByHash('hash-1', now)).toBeNull();
+  });
+
   it('findByHash returns the grant a streaming key was issued with, expired or not', async () => {
     await createGrant('1', 'user-1');
     const expired = await createGrant('2', 'user-1', { expiresAt: new Date(now.getTime() - 1) });

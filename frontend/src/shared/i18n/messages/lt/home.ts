@@ -39,11 +39,13 @@ export const home: Translation<typeof english> = {
   'home.notifications': 'Pranešimai',
   'home.unread': 'Neperskaityti: {count}',
   'home.area.configuration': 'Konfigūracija',
+  'home.area.manageProfiles': 'Tvarkyti profilius',
   'home.area.storage': 'Saugykla',
   'home.area.sources': 'Šaltiniai',
   'home.area.diagnostics': 'Diagnostika',
   'home.area.server': 'Keisti serverį',
   'home.areaDescription.configuration': 'Serverio nustatymai ir integracijos',
+  'home.areaDescription.manageProfiles': 'Kas gali naudotis šiuo serveriu',
   'home.areaDescription.storage': 'Atsisiuntimai ir jų užimama vieta',
   'home.areaDescription.sources':
     'Tvarkykite šaltinius ir pasirinkite, kuriuos tikrinti pirmiausia',

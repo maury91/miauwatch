@@ -21,7 +21,12 @@ export class PlaybackSync {
     private readonly association: (subjectId: string) => { connection_id: string } | null,
     private readonly token: (subjectId: string, connectionId: string) => Promise<string>,
     private readonly seal: (value: string) => string,
-    private readonly open: (value: string) => string
+    private readonly open: (value: string) => string,
+    /**
+     * Aborts when nothing may be exchanged for the user any more; null while that is so. Their
+     * pending exports wait.
+     */
+    private readonly access: (subjectId: string) => AbortSignal | null
   ) {
     database.run(`CREATE TABLE IF NOT EXISTS playback_outbox (
       id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, connection_id TEXT NOT NULL,
@@ -107,6 +112,8 @@ export class PlaybackSync {
           this.database.query('DELETE FROM playback_outbox WHERE id = ?1').run(row.id);
           continue;
         }
+        const access = this.access(row.subject_id);
+        if (!access) continue;
         const accountKey = `${row.subject_id}:${row.connection_id}`;
         if ((this.retries.get(accountKey) ?? 0) > Date.now()) continue;
         const update = JSON.parse(this.open(row.payload)) as QueuedProgress;
@@ -122,7 +129,8 @@ export class PlaybackSync {
         try {
           const token = await this.token(row.subject_id, row.connection_id);
           if (this.association(row.subject_id)?.connection_id !== row.connection_id) continue;
-          await this.client().scrobble(update, token);
+          access.throwIfAborted();
+          await this.client().scrobble(update, token, access);
           this.database
             .query('DELETE FROM playback_outbox WHERE id = ?1 AND revision = ?2')
             .run(row.id, row.revision);
@@ -130,6 +138,8 @@ export class PlaybackSync {
           this.lastReads.delete(accountKey);
           this.retries.delete(accountKey);
         } catch (error) {
+          // Suspended meanwhile, which is no failure: the update waits for the user's return
+          if (access.aborted) continue;
           this.retries.set(accountKey, Date.now() + 60_000);
           console.warn(
             'Trakt playback export failed; queued update retained for retry',
@@ -141,6 +151,8 @@ export class PlaybackSync {
         .query('SELECT subject_id, connection_id FROM associations')
         .all() as Array<{ subject_id: string; connection_id: string }>;
       for (const account of accounts) {
+        const access = this.access(account.subject_id);
+        if (!access) continue;
         const key = `${account.subject_id}:${account.connection_id}`;
         if (
           (this.retries.get(key) ?? 0) > Date.now() ||
@@ -151,7 +163,9 @@ export class PlaybackSync {
           const token = await this.token(account.subject_id, account.connection_id);
           if (this.association(account.subject_id)?.connection_id !== account.connection_id)
             continue;
-          const paused = await this.client().playback(token);
+          access.throwIfAborted();
+          const paused = await this.client().playback(token, access);
+          access.throwIfAborted();
           const snapshot = this.database
             .query(
               'SELECT payload FROM playback_snapshots WHERE subject_id = ?1 AND connection_id = ?2'
@@ -169,8 +183,11 @@ export class PlaybackSync {
                 : latest,
             undefined
           );
-          const completed = await this.client().watchedHistory(token, since);
-          const nextEpisodes = await this.client().nextEpisodes(token);
+          const completed = await this.client().watchedHistory(token, since, access);
+          access.throwIfAborted();
+          const nextEpisodes = await this.client().nextEpisodes(token, access);
+          // Suspended while Trakt answered: what it sent is not kept
+          access.throwIfAborted();
           const latest = new Map<string, PlaybackEntry>();
           for (const entry of [...nextEpisodes, ...previous, ...completed, ...paused]) {
             const identity = JSON.stringify(entry.playable);
@@ -193,6 +210,7 @@ export class PlaybackSync {
             );
           this.lastReads.set(key, Date.now());
         } catch (error) {
+          if (access.aborted) continue;
           this.retries.set(key, Date.now() + 60_000);
           console.warn(
             'Trakt playback import failed; previous account snapshot retained',

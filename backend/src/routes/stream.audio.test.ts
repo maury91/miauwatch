@@ -10,7 +10,9 @@ import { createStreamRoutes } from './stream.routes';
 const token = 'a'.repeat(43);
 const setupTest = () => {
   const source = { source: { id: 9 }, filePath: 'movie.mkv', matchKind: 'movie' };
+  const access = new AbortController();
   const grant = {
+    access: access.signal,
     sourceId: 9,
     playableKind: 'movie',
     playableKey: 'm:123',
@@ -19,6 +21,7 @@ const setupTest = () => {
   const playbackSessionService = {
     prebufferTarget: jest.fn(),
     verify: jest.fn().mockResolvedValue(grant),
+    accessSignal: jest.fn(() => access.signal),
     reportStreamStage: jest.fn(),
     noteStreamRequested: jest.fn(),
     noteStreamFile: jest.fn(),
@@ -47,6 +50,7 @@ const setupTest = () => {
     tvRemuxService,
   } as never).onError(handleError);
   return {
+    access,
     seekThumbnailService,
     tvRemuxService,
     app,
@@ -58,6 +62,70 @@ const setupTest = () => {
     grant,
   };
 };
+
+it('cuts a response in progress when the profile loses access', async () => {
+  const { app, access, mediaLoadClient } = setupTest();
+  const cancelled = jest.fn();
+  mediaLoadClient.streamFile.mockResolvedValueOnce(
+    new Response(
+      new ReadableStream({
+        start: controller => controller.enqueue(new Uint8Array([1])),
+        cancel: cancelled,
+      })
+    )
+  );
+  const reader = (await app.request('/' + token)).body!.getReader();
+  expect((await reader.read()).value).toEqual(new Uint8Array([1]));
+  access.abort();
+  await expect(reader.read()).rejects.toThrow();
+  expect(cancelled).toHaveBeenCalled();
+});
+
+it.each(['index.m3u8', 'seg00001.ts', 's1.vtt', 's1.mkv'])(
+  'cuts a TV version response (%s) when the profile loses access',
+  async name => {
+    const { app, access, mediaLoadClient } = setupTest();
+    mediaLoadClient.readRemux.mockResolvedValueOnce(new Response(new ReadableStream()));
+    const reader = (await app.request(`/${token}/remux/${name}`)).body!.getReader();
+    const read = reader.read();
+    access.abort();
+    await expect(read).rejects.toThrow();
+  }
+);
+
+it('refuses a playlist being shortened when the profile loses access meanwhile', async () => {
+  const { app, access, mediaLoadClient } = setupTest();
+  mediaLoadClient.readRemux.mockImplementationOnce(async () => {
+    access.abort();
+    return new Response('#EXTM3U');
+  });
+  expect((await app.request(`/${token}/remux/index.m3u8?start=10`)).status).toBe(401);
+});
+
+it.each(['the client', 'the end of access'])('cancels a starting conversion on %s', async by => {
+  const { app, access, audioPlaybackService } = setupTest();
+  const client = new AbortController();
+  audioPlaybackService.stream.mockImplementationOnce(
+    (_target, _token, _start, _expires, signal: AbortSignal) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('cancelled')))
+      )
+  );
+  const response = app.request(`/${token}/audio`, { signal: client.signal });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  (by === 'the client' ? client : access).abort();
+  expect((await response).status).toBe(by === 'the client' ? 503 : 401);
+});
+
+it('sends nothing when the profile loses access while the media is being opened', async () => {
+  const { app, access, mediaLoadClient } = setupTest();
+  mediaLoadClient.streamFile.mockImplementationOnce(async () => {
+    access.abort();
+    return new Response(new Uint8Array([1]));
+  });
+  const response = await app.request('/' + token);
+  await expect(response.arrayBuffer()).rejects.toThrow();
+});
 
 it('observes nonempty media chunks on successful responses only and preserves range headers', async () => {
   const { app, mediaLoadClient, playbackSessionService } = setupTest();

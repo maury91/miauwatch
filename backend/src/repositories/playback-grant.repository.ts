@@ -26,11 +26,18 @@ export class PlaybackGrantRepository {
     return this.repository.save(this.repository.create({ createdAt: new Date(), ...grant }));
   }
 
+  /** End a grant now. It is kept, as the record of what its viewer was granted. */
+  async expire(keyHash: string): Promise<void> {
+    await this.repository.update({ keyHash }, { expiresAt: new Date() });
+  }
+
+  /** The grant a streaming key gives access with; none for a profile that isn't active. */
   async findActiveByHash(keyHash: string, now = new Date()): Promise<PlaybackGrant | null> {
     return this.repository
       .createQueryBuilder('grant')
       .where('grant.keyHash = :keyHash', { keyHash })
       .andWhere('grant.expiresAt > :now', { now })
+      .andWhere(`EXISTS (SELECT 1 FROM users u WHERE u.id = grant.userId AND u.status = 'active')`)
       .getOne();
   }
 

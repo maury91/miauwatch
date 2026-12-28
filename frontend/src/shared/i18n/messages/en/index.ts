@@ -10,6 +10,7 @@ import { home } from './home';
 import { indexers } from './indexers';
 import { integrations } from './integrations';
 import { languages } from './languages';
+import { manageProfiles } from './manage-profiles';
 import { notifications } from './notifications';
 import { player } from './player';
 import { playerLanguages } from './player-languages';
@@ -36,6 +37,7 @@ export const en = {
   ...sources,
   ...indexers,
   ...profiles,
+  ...manageProfiles,
   ...details,
   ...home,
   ...subtitles,

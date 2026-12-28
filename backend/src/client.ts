@@ -36,6 +36,7 @@ export type { ApiErrorBody } from './types/error.types';
 // Re-export shared domain types (used by routes and services alike)
 export type * from './types/diagnostics.types';
 export type * from './types/error.types';
+export type * from './types/managed-profile.types';
 export type * from './types/playable.types';
 export type * from './types/preload.types';
 export type * from './types/progress.types';

@@ -256,6 +256,10 @@ export class RealtimeGateway {
           client.socket.close(1008, 'Session ended');
       }
     });
+    this.removeSessionsListener = this.authService.onSessionsChanged(userId => {
+      for (const client of this.clients)
+        if (client.userId === userId) void this.recheckSession(client);
+    });
     this.sessionRecheckTimer = setInterval(() => {
       for (const client of this.clients) if (client.userId) void this.recheckSession(client);
     }, SESSION_RECHECK_MS);
@@ -324,10 +328,12 @@ export class RealtimeGateway {
     this.removeAvailabilityListener?.();
     this.removeNetworkListener?.();
     this.removeRevocationListener();
+    this.removeSessionsListener();
     clearInterval(this.sessionRecheckTimer);
   }
 
   private readonly removeRevocationListener: () => void;
+  private readonly removeSessionsListener: () => void;
   private readonly sessionRecheckTimer: ReturnType<typeof setInterval>;
 
   /**
@@ -557,6 +563,8 @@ export class RealtimeGateway {
       this.sendNetwork(state);
       for (const update of this.pieces?.latestFor(state.userId, state.sessionId) ?? [])
         this.sendPieces(state, update);
+      // Its role or session may have changed since it was read, before this socket was known
+      await this.recheckSession(state);
     } catch {
       state.socket.close(1008, 'Authentication failed');
     }

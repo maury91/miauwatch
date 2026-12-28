@@ -24,6 +24,7 @@ const setup = () => {
       subjectId: 'user-1',
       page: 1,
       association: () => connection,
+      activeAccess: () => new AbortController().signal,
       accessToken: async (_subject, id) => {
         if (connection?.connection_id !== id) throw new Error('Trakt account connection changed');
         return 'token';
@@ -69,6 +70,24 @@ describe('personal Trakt list page cache', () => {
     database.close();
   });
 
+  it('neither returns nor caches a page whose user is suspended meanwhile', async () => {
+    const { database, call } = setup();
+    await call();
+    database.query('UPDATE list_pages SET fetched_at = 0').run();
+    const access = new AbortController();
+    const activeAccess = () => (access.signal.aborted ? null : access.signal);
+    const fetchPage = async () => {
+      access.abort();
+      return { items: [], totalItems: 0, totalPages: 1 };
+    };
+    await expect(call({ activeAccess, fetchPage })).rejects.toThrow('suspended');
+    expect(database.query('SELECT fetched_at FROM list_pages').get()).toEqual({ fetched_at: 0 });
+    // Not even a page still fresh in the cache
+    database.query('UPDATE list_pages SET fetched_at = ?1').run(Date.now());
+    await expect(call({ activeAccess })).rejects.toThrow('suspended');
+    database.close();
+  });
+
   it('serves an expired personal page after a provider timeout while its account remains connected', async () => {
     const { database, call } = setup();
     const cached = await call();
@@ -90,6 +109,7 @@ describe('personal Trakt list page cache', () => {
       subjectId: 'user-1',
       page: 1,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async () => ({
         items: [{ movie: { ids: { trakt: 3, tmdb: 30 } } }],
@@ -106,6 +126,7 @@ describe('personal Trakt list page cache', () => {
       listId: 'trakt-movies-watched-weekly',
       page: 1,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async () => {
         throw new Error('provider unavailable');
@@ -132,6 +153,7 @@ describe('popular community Trakt list pages', () => {
       listId: 'trakt-community-42',
       page: 1,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async path => {
         requestedPath = path;
@@ -175,6 +197,7 @@ describe('mixed Trakt lists', () => {
       listId: 'trakt-trending',
       page: 2,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async path => {
         paths.push(path);
@@ -220,6 +243,7 @@ describe('mixed Trakt lists', () => {
         subjectId: 'user-1',
         page,
         association: () => ({ connection_id: 'account-a' }),
+        activeAccess: () => new AbortController().signal,
         accessToken: async () => 'token',
         fetchPage: async (path, token, options) => {
           calls.push({ path, token, paginated: options?.paginated });
@@ -253,6 +277,7 @@ describe('mixed Trakt lists', () => {
         subjectId: 'user-1',
         page: 1,
         association: () => null,
+        activeAccess: () => new AbortController().signal,
         accessToken: async () => 'token',
         fetchPage: async () => ({ items: [], totalItems: 0, totalPages: 0 }),
         seal: value => value,
@@ -272,6 +297,7 @@ describe('related Trakt titles', () => {
       listId: 'trakt-related-show-1396',
       page: 1,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async path => {
         paths.push(path);
@@ -314,6 +340,7 @@ describe('related Trakt titles', () => {
           listId: 'trakt-related-movie-438631',
           page,
           association: () => null,
+          activeAccess: () => new AbortController().signal,
           accessToken: async () => 'unused',
           fetchPage: (path, token, options) => client.page(path, token, options),
           seal: value => value,
@@ -338,6 +365,7 @@ describe('related Trakt titles', () => {
       listId: 'trakt-related-movie-42',
       page: 1,
       association: () => null,
+      activeAccess: () => new AbortController().signal,
       accessToken: async () => 'unused',
       fetchPage: async () => ({ items: [], totalItems: 0, totalPages: 0 }),
       seal: value => value,
@@ -356,6 +384,7 @@ describe('related Trakt titles', () => {
         listId: 'trakt-related-person-1',
         page: 1,
         association: () => null,
+        activeAccess: () => new AbortController().signal,
         accessToken: async () => 'unused',
         fetchPage: async () => ({ items: [], totalItems: 0, totalPages: 0 }),
         seal: value => value,
