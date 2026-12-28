@@ -18,6 +18,7 @@ import type { PlaybackSessionService } from '@services/playback/playback-session
 import type { AuditLogService } from '@services/security/audit-log.service';
 
 import type { AuthService } from './auth.service';
+import { endLinksOf } from './end-links.util';
 
 /** The administrator who asked for a change. */
 export interface LifecycleActor {
@@ -43,6 +44,7 @@ export interface ProfileChanges {
   displayName?: string;
   email?: string;
   role?: UserRole;
+  canUseAiSubtitles?: boolean;
 }
 
 /** How long a deleted profile can still be restored. */
@@ -58,6 +60,7 @@ const ACTIONS = {
   role_changed: [AuditEventType.ROLE_CHANGE, 'Profile role changed'],
   deletion_requested: [AuditEventType.USER_DELETION, 'Profile deletion requested'],
   restored: [AuditEventType.USER_UPDATE, 'Profile restored'],
+  ai_subtitles_changed: [AuditEventType.USER_UPDATE, 'Profile AI subtitles changed'],
 } as const satisfies Partial<Record<ProfileAction, readonly [AuditEventType, string]>>;
 
 /**
@@ -74,7 +77,9 @@ export class AccountLifecycleService {
   async block(userId: string, actor: LifecycleActor): Promise<User | null> {
     const result = await this.options.db.transaction(async em => {
       const change = await this.setStatus(em, userId, 'blocked');
-      return change && { ...change, sessions: await this.endAccess(em, userId) };
+      if (!change) return null;
+      await endLinksOf(em, userId, { own: true });
+      return { ...change, sessions: await this.endAccess(em, userId) };
     });
     if (!result) return null;
     // Also when it was blocked already: repeating a block finishes one that was interrupted here
@@ -123,6 +128,7 @@ export class AccountLifecycleService {
       }
       if (immediately && !(user.purgeAfter && user.purgeAfter <= now)) changes.purgeAfter = now;
       if (Object.keys(changes).length) await em.update(User, userId, changes);
+      await endLinksOf(em, userId, { own: true });
       return {
         user: Object.assign(user, changes),
         changed,
@@ -169,10 +175,13 @@ export class AccountLifecycleService {
     return result.user;
   }
 
-  /** Change a profile's name, email address or role together; its sessions follow at once. */
+  /**
+   * Change a profile's name, email address, role or AI subtitles together; its sessions follow at
+   * once.
+   */
   async update(
     userId: string,
-    { displayName, email, role }: ProfileChanges,
+    { displayName, email, role, canUseAiSubtitles }: ProfileChanges,
     actor: LifecycleActor
   ): Promise<User | null> {
     // Written now, so queued events with the old address follow the change below too
@@ -195,9 +204,14 @@ export class AccountLifecycleService {
         await em.update(AuditLog, { userEmail: user.email }, { userEmail: email });
       }
       if (role !== undefined && role !== user.role) {
-        if (user.role === UserRole.ADMIN) await this.keepAnAdministrator(em, user);
+        if (user.role === UserRole.ADMIN) {
+          await this.keepAnAdministrator(em, user);
+          await endLinksOf(em, userId, { own: false });
+        }
         changes.role = role;
       }
+      if (canUseAiSubtitles !== undefined && canUseAiSubtitles !== user.canUseAiSubtitles)
+        changes.canUseAiSubtitles = canUseAiSubtitles;
       if (Object.keys(changes).length) await em.update(User, userId, changes);
       return { user: Object.assign(user, changes), previousRole, changes };
     });
@@ -209,11 +223,13 @@ export class AccountLifecycleService {
     // The address itself stays out of the log, which outlives the profile
     if (changes.email) await this.audit('email_changed', user, actor);
     if (changes.displayName !== undefined) await this.audit('renamed', user, actor);
+    if (changes.canUseAiSubtitles !== undefined)
+      await this.audit('ai_subtitles_changed', user, actor);
     return user;
   }
 
   /** In the caller's transaction: end the profile's sessions and streaming keys. */
-  private async endAccess(em: EntityManager, userId: string): Promise<string[]> {
+  async endAccess(em: EntityManager, userId: string): Promise<string[]> {
     const tokens = await em.find(RefreshToken, { where: { userId } });
     await em.delete(RefreshToken, { userId });
     // Expired rather than deleted: the watch-once sweep reads grants to know what to reclaim
@@ -227,7 +243,7 @@ export class AccountLifecycleService {
   }
 
   /** After that transaction: end what runs in this process for those sessions. */
-  private accessEnded(userId: string, sessions: string[]): void {
+  accessEnded(userId: string, sessions: string[]): void {
     this.options.authService.sessionsRevoked(userId, sessions);
     this.options.authService.forgetSessionChecks(userId);
     this.options.playback.endUser(userId);

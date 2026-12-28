@@ -4,6 +4,7 @@ import type { EntityManager } from 'typeorm';
 import type { Database } from '@database/database';
 import { AuditEventSeverity, AuditEventType, AuditLog } from '@entities/audit-log.entity';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
+import { ProfileInvitation } from '@entities/profile-invitation.entity';
 import { User } from '@entities/user.entity';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -89,7 +90,9 @@ export class ProfilePurgeService {
       const user = await em.findOneBy(User, { id: userId });
       if (!user || !this.isDue(user)) return false;
       await em.update(AuditLog, { userEmail: user.email }, { userEmail: DELETED_PROFILE_EMAIL });
-      // Sessions, progress, ratings, searches, notifications and requests go with it
+      // One made for this address before the profile had it
+      await em.delete(ProfileInvitation, { email: user.email });
+      // Sessions, links, progress, ratings, searches, notifications and requests go with it
       await em.delete(User, userId);
       await this.deleteOrphans(em);
       return true;

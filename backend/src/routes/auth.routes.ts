@@ -13,6 +13,7 @@ import {
 } from '@errors/auth.errors';
 import { HttpError } from '@errors/http.error';
 import { authGuard } from '@middleware/auth.middleware';
+import type { InvitationCheck, PasswordResetCheck } from '@mytypes/profile-link.types';
 import type { AuthResult, AuthService } from '@services/auth/auth.service';
 import { LoginThrottle } from '@services/auth/login-throttle';
 import { toUserDto } from '@services/auth/user-dto.util';
@@ -42,11 +43,15 @@ function deliverTokens(
   return {};
 }
 
+/** The token of a link, always in a body: a URL would reach access logs. */
+const linkToken = z.string().min(1).max(200);
+
 export const createAuthRoutes = ({
   rateLimitGuard,
   authService,
   auditLogService,
   qrLoginService,
+  profileLinksService,
 }: RouteDeps) => {
   const loginThrottle = new LoginThrottle();
   // Apart from the login's, so a stolen session guessing here can't lock its owner out of signing in
@@ -254,6 +259,70 @@ export const createAuthRoutes = ({
           throw error;
         }
         return c.json(toUserDto(newUser) satisfies CreateUserResponse, 201);
+      }
+    )
+    .post(
+      '/invitations/check',
+      rateLimitGuard(2),
+      zValidator('json', z.object({ token: linkToken }).strict()),
+      async c =>
+        c.json(
+          (await profileLinksService.checkInvitation(
+            c.req.valid('json').token
+          )) satisfies InvitationCheck
+        )
+    )
+    .post(
+      '/invitations/accept',
+      rateLimitGuard(1),
+      zValidator(
+        'json',
+        // Not strict: anything else in the body, such as a role, is dropped here
+        z.object({
+          token: linkToken,
+          email: z.email(),
+          password: z.string().min(8),
+          displayName: displayNameSchema,
+          avatar: avatarLookSchema.optional(),
+        })
+      ),
+      async c => {
+        const { token, ...profile } = c.req.valid('json');
+        const user = await profileLinksService.acceptInvitation(token, profile);
+        const authResult = await authService.generateTokens(user, c);
+        const delivered = deliverTokens(c, authService, authResult);
+        await auditLogService.logLoginAttempt({ success: true, userEmail: user.email, context: c });
+        return c.json(
+          {
+            session: authResult.session,
+            user: authResult.user,
+            ...delivered,
+          } satisfies LoginResponse,
+          201
+        );
+      }
+    )
+    .post(
+      '/password-reset/check',
+      rateLimitGuard(2),
+      zValidator('json', z.object({ token: linkToken }).strict()),
+      async c =>
+        c.json(
+          (await profileLinksService.checkReset(
+            c.req.valid('json').token
+          )) satisfies PasswordResetCheck
+        )
+    )
+    .post(
+      '/password-reset',
+      rateLimitGuard(1),
+      zValidator('json', z.object({ token: linkToken, password: z.string().min(8) }).strict()),
+      async c => {
+        const { token, password } = c.req.valid('json');
+        const user = await profileLinksService.resetPassword(token, password);
+        // Wrong guesses of the old password don't keep the new one waiting
+        loginThrottle.succeed(user.email);
+        return c.json({ success: true as const });
       }
     )
     .post('/qr', rateLimitGuard(2), async c => {

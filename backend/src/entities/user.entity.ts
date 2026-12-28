@@ -87,6 +87,10 @@ export class User {
   @Column({ type: 'integer', nullable: true })
   maxBitrateKbps?: number | null;
 
+  /** Whether the profile may use AI subtitles, which cost the server's owner money. */
+  @Column({ default: true })
+  canUseAiSubtitles?: boolean;
+
   @Column({ type: 'varchar', length: 255, nullable: true })
   displayName: string | null;
 

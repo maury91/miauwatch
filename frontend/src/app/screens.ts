@@ -4,6 +4,8 @@ import type { AppRoute } from '@app/router';
 /** What the app shows. Home, details and player are one screen (`media`) driven by the route. */
 export type AppScreen =
   | { kind: 'qrApproval'; approvalToken: string }
+  | { kind: 'invitation'; token: string | null }
+  | { kind: 'passwordReset'; token: string | null }
   | { kind: 'loading' }
   | { kind: 'setup' }
   | { kind: 'login' }
@@ -37,7 +39,7 @@ const HOME: AppRoute = { type: 'home' };
 /**
  * Decide the screen from the route and the app's startup state, top to bottom. Startup gates
  * (setup, login, configuration) show over the route without changing it, so a deep link opens
- * once they are cleared. QR approval works before signing in. Admin pages redirect others to
+ * once they are cleared. QR approval and administrators' links work before signing in. Admin pages redirect others to
  * Home without mounting.
  */
 export function resolveScreen({
@@ -63,6 +65,8 @@ export function resolveScreen({
 }): AppScreen {
   if (route.type === 'qrApproval')
     return { kind: 'qrApproval', approvalToken: route.approvalToken };
+  if (route.type === 'invitation' || route.type === 'passwordReset')
+    return { kind: route.type, token: route.token };
   if (appState === 'loading' || (!booted && !homeEligible)) return { kind: 'loading' };
   if (appState === 'initial_setup') return { kind: 'setup' };
   if (appState === 'login')

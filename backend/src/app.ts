@@ -11,6 +11,7 @@ import { MediaRatingRepository } from '@repositories/media-rating.repository';
 import { RecentSearchRepository } from '@repositories/recent-search.repository';
 import { AccountLifecycleService } from '@services/auth/account-lifecycle.service';
 import { AuthService } from '@services/auth/auth.service';
+import { ProfileLinksService } from '@services/auth/profile-links.service';
 import { ProfilePurgeService } from '@services/auth/profile-purge.service';
 import { QrLoginService } from '@services/auth/qr-login.service';
 import { BetterVideoService } from '@services/av-sync/better-video.service';
@@ -403,6 +404,11 @@ try {
     auditLogService,
     onStatusChanged: () => void suspendedProfiles.sync(),
   });
+  const profileLinksService = new ProfileLinksService({
+    db,
+    lifecycle: accountLifecycleService,
+    auditLogService,
+  });
   const audioSourcesService = new AudioSourcesService(
     mediaService,
     sourceService,
@@ -461,6 +467,8 @@ try {
   });
   const subtitlesService = new SubtitlesService({
     aiSubtitles: aiSubtitlesService,
+    mayUseAiSubtitles: async userId =>
+      (await db.getUserRepository().findById(userId))?.canUseAiSubtitles ?? false,
     config: configurationService,
     requestService,
     playbackSessionService,
@@ -537,6 +545,7 @@ try {
             ),
         'QR login requests': () => qrLoginService.cleanup(),
         'expired refresh tokens': () => db.getRefreshTokenRepository().deleteExpired(),
+        'ended invitations and reset links': () => profileLinksService.cleanup(),
         'deleted profiles': () => profilePurgeService.purgeDue(),
       }),
       storageCleanup: new StorageCleanupService({
@@ -611,6 +620,7 @@ try {
     authService,
     accountLifecycleService,
     profilePurgeService,
+    profileLinksService,
     managedProfilesService: new ManagedProfilesService(db, listClient, auditLogService),
     auditLogService,
     sourceJourneyService: new SourceJourneyService(

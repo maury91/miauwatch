@@ -11,6 +11,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
   /** When a deleted profile is erased; past while that is still being done. Null for the others. */
   purgeAfter: string | null;
   createdAt: string;
+  /** Whether it may use AI subtitles, when the server has them. */
+  canUseAiSubtitles: boolean;
 }
 
 export interface ManagedProfileListItem extends ManagedProfile {
@@ -36,12 +38,20 @@ export type DeleteProfileResponse =
   | { state: 'pending'; profile: ManagedProfile };
 
 export type ProfileAction =
+  | 'ai_subtitles_changed'
   | 'blocked'
   | 'created'
   | 'deleted'
   | 'deletion_requested'
   | 'email_changed'
+  | 'invitation_accepted'
+  | 'invitation_created'
+  | 'invitation_renewed'
+  | 'invitation_revoked'
+  | 'invitation_updated'
+  | 'password_reset'
   | 'renamed'
+  | 'reset_link_created'
   | 'restored'
   | 'role_changed'
   | 'signed_out'
@@ -56,6 +66,7 @@ export interface ProfileActivity {
   at: string;
   /** Who did it; null also for what the server did itself. */
   actor: ActivityProfile;
+  /** Null also for an invitation, which has no profile yet. */
   target: ActivityProfile;
 }
 

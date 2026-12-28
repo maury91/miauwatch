@@ -33,6 +33,15 @@ describe('redact', () => {
     );
   });
 
+  it('masks invitation and reset links retyped as paths, or quoted whole in a text', () => {
+    expect(redactPath('/invite/token')).toBe('/invite/REDACTED');
+    expect(redactPath('/reset-password/token')).toBe('/reset-password/REDACTED');
+    expect(redactText('at https://m.example/invite#token failed')).toBe(
+      'at https://m.example/invite#REDACTED failed'
+    );
+    expect(redactPath('/api/auth/invitations/check')).toBe('/api/auth/invitations/check');
+  });
+
   it('masks secret query values and keeps the rest', () => {
     expect(redactQuery(new URLSearchParams('streamingKey=secret&start=10&format=vtt'))).toEqual({
       streamingKey: 'REDACTED',

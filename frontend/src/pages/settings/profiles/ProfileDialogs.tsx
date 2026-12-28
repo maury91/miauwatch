@@ -1,6 +1,7 @@
 import {
   useBlockProfileMutation,
   useCreateAccountMutation,
+  useCreateResetLinkMutation,
   useDeleteProfileMutation,
   useEraseProfileMutation,
   useGetDeletionPreviewQuery,
@@ -9,7 +10,7 @@ import {
   useUnblockProfileMutation,
   useUpdateManagedProfileMutation,
 } from '@features/profiles/api/managed-profiles.api';
-import type { ManagedProfileListItem, UserRole } from '@miauwatch/backend';
+import type { ManagedProfileListItem, PasswordResetLink, UserRole } from '@miauwatch/backend';
 import {
   Button,
   Dialog,
@@ -23,20 +24,36 @@ import {
 } from '@shared/design-system';
 import { useT } from '@shared/i18n';
 import { formatRelativeTime } from '@shared/lib/relative-time';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
-import { formatDay, profileErrorMessage, profileName, profileState } from './managedProfile';
+import { AiSubtitlesField } from './AiSubtitlesField';
+import { ConfirmDialog, DialogForm, FormActions, RequestError } from './dialogParts';
+import { LinkDialog } from './LinkDialog';
+import {
+  formatDay,
+  isEmail,
+  profileName,
+  profileState,
+  supportsAiSubtitles,
+} from './managedProfile';
+import { useRequest } from './useRequest';
 
 const NAV = {
   name: 'manage-profile-name',
   email: 'manage-profile-email',
   confirmEmail: 'manage-profile-confirm-email',
 } as const;
-const FORM_ID = 'manage-profile-form';
 const MIN_PASSWORD_LENGTH = 8;
 
 /** What a profile's dialog shows: its details, or one action being filled in or confirmed. */
-export type ProfileView = 'block' | 'delete' | 'details' | 'edit' | 'erase' | 'signOut';
+export type ProfileView =
+  | 'block'
+  | 'delete'
+  | 'details'
+  | 'edit'
+  | 'erase'
+  | 'resetLink'
+  | 'signOut';
 
 interface ProfileDialogProps {
   profile: ManagedProfileListItem;
@@ -44,34 +61,6 @@ interface ProfileDialogProps {
   /** Finished, with what to announce. */
   onDone: (notice: string) => void;
   onClose: () => void;
-}
-
-/** One request at a time, with its failure as a message. */
-function useRequest() {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const run = async (request: () => Promise<void>) => {
-    if (busy) return;
-    setError('');
-    setBusy(true);
-    try {
-      await request();
-    } catch (requestError) {
-      setError(profileErrorMessage(requestError));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
-
-function RequestError({ children }: { children: string }) {
-  const t = useT();
-  return children ? (
-    <Message tone="danger" toneLabel={t('common.error')} live="assertive">
-      {children}
-    </Message>
-  ) : null;
 }
 
 export function ProfileDialog({
@@ -88,6 +77,8 @@ export function ProfileDialog({
       return <BlockDialog {...props} />;
     case 'signOut':
       return <SignOutDialog {...props} />;
+    case 'resetLink':
+      return <ResetLinkDialog {...props} />;
     case 'delete':
       return <DeleteDialog {...props} />;
     case 'erase':
@@ -133,6 +124,7 @@ function DetailsDialog({
     actions = (
       <>
         {edit}
+        {action(t('manageProfiles.resetLink'), () => onView('resetLink'))}
         {action(t('manageProfiles.signOut'), () => onView('signOut'))}
         {action(t('manageProfiles.block'), () => onView('block'))}
         {remove}
@@ -200,57 +192,14 @@ function DetailsDialog({
           <Text tone="secondary">
             {t('manageProfiles.since', { date: formatDay(profile.createdAt) })}
           </Text>
+          {profile.canUseAiSubtitles === false && (
+            <Text tone="secondary">{t('manageProfiles.noAiSubtitles')}</Text>
+          )}
         </div>
         {notice && <Message>{notice}</Message>}
         <RequestError>{error}</RequestError>
       </Stack>
     </Dialog>
-  );
-}
-
-/** The fields of a dialog whose submit Button sits in its actions. */
-function DialogForm({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) {
-  return (
-    <form
-      id={FORM_ID}
-      noValidate
-      onSubmit={(event: FormEvent) => {
-        event.preventDefault();
-        onSubmit();
-      }}
-    >
-      <Stack gap="lg">{children}</Stack>
-    </form>
-  );
-}
-
-function FormActions({
-  label,
-  busy,
-  disabled,
-  onCancel,
-}: {
-  label: string;
-  busy: boolean;
-  disabled: boolean;
-  onCancel: () => void;
-}) {
-  const t = useT();
-  return (
-    <>
-      <Button
-        navId="manage-profile-submit"
-        type="submit"
-        form={FORM_ID}
-        loading={busy}
-        disabled={disabled}
-      >
-        {label}
-      </Button>
-      <Button navId="manage-profile-cancel" disabled={busy} onClick={onCancel}>
-        {t('common.cancel')}
-      </Button>
-    </>
   );
 }
 
@@ -261,6 +210,7 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
   const [name, setName] = useState(profile.displayName ?? '');
   const [email, setEmail] = useState(profile.email);
   const [administrator, setAdministrator] = useState(profile.role === 'admin');
+  const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(profile.canUseAiSubtitles);
   const back = () => {
     if (!busy) onView('details');
   };
@@ -271,6 +221,7 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
     ...(administrator !== (profile.role === 'admin')
       ? { role: (administrator ? 'admin' : 'user') as UserRole }
       : {}),
+    ...(canUseAiSubtitles !== profile.canUseAiSubtitles ? { canUseAiSubtitles } : {}),
   };
   const valid = Object.keys(changes).length > 0 && isEmail(email);
   const save = () => {
@@ -318,57 +269,11 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
             onCheckedChange={setAdministrator}
           />
         )}
+        {supportsAiSubtitles(profile) && (
+          <AiSubtitlesField allowed={canUseAiSubtitles} onChange={setCanUseAiSubtitles} />
+        )}
         <RequestError>{error}</RequestError>
       </DialogForm>
-    </Dialog>
-  );
-}
-
-/** A yes-or-no question; Cancel comes first, so a stray press changes nothing. */
-function ConfirmDialog({
-  title,
-  description,
-  label,
-  request,
-  onCancel,
-  children,
-}: {
-  title: string;
-  description: string;
-  label: string;
-  request: () => Promise<void>;
-  onCancel: () => void;
-  children?: ReactNode;
-}) {
-  const t = useT();
-  const { busy, error, run } = useRequest();
-  const cancel = () => {
-    if (!busy) onCancel();
-  };
-  return (
-    <Dialog
-      open
-      title={title}
-      description={description}
-      size="sm"
-      onDismiss={cancel}
-      actions={
-        <>
-          <Button navId="manage-profile-cancel" disabled={busy} onClick={cancel}>
-            {t('common.cancel')}
-          </Button>
-          <Button navId="manage-profile-confirm" loading={busy} onClick={() => void run(request)}>
-            {label}
-          </Button>
-        </>
-      }
-    >
-      {(children || error) && (
-        <Stack gap="md">
-          {children}
-          <RequestError>{error}</RequestError>
-        </Stack>
-      )}
     </Dialog>
   );
 }
@@ -405,6 +310,33 @@ function SignOutDialog({ profile, onView, onDone }: ProfileDialogProps) {
         await signOut(profile.id).unwrap();
         onDone(t('manageProfiles.signedOut', { name }));
       }}
+    />
+  );
+}
+
+/** A link with which someone who forgot their password chooses a new one. */
+function ResetLinkDialog({ profile, onView, onClose }: ProfileDialogProps) {
+  const t = useT();
+  const [createLink] = useCreateResetLinkMutation();
+  const [link, setLink] = useState<PasswordResetLink | null>(null);
+  const name = profileName(profile);
+  if (link)
+    return (
+      <LinkDialog
+        title={t('manageProfiles.resetLinkTitle', { name })}
+        path="/reset-password"
+        token={link.token}
+        expiresAt={link.expiresAt}
+        onClose={onClose}
+      />
+    );
+  return (
+    <ConfirmDialog
+      title={t('manageProfiles.resetLinkConfirm', { name })}
+      description={t('manageProfiles.resetLinkDescription')}
+      label={t('manageProfiles.createLink')}
+      onCancel={() => onView('details')}
+      request={async () => setLink(await createLink(profile.id).unwrap())}
     />
   );
 }
@@ -588,5 +520,3 @@ export function CreateAccountDialog({
     </Dialog>
   );
 }
-
-const isEmail = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());

@@ -1,6 +1,6 @@
 import { authApi } from '@features/auth/api/auth.api';
 import { managedProfilesApi } from '@features/profiles/api/managed-profiles.api';
-import type { ManagedProfileListItem } from '@miauwatch/backend';
+import type { Invitation, ManagedProfileListItem } from '@miauwatch/backend';
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ManageProfilesPage from './ManageProfilesPage';
 
 import {
+  invitations,
   managedProfiles,
   profileActivity,
 } from '@/__test-utils__/fixtures/managed-profiles.fixtures';
@@ -42,6 +43,7 @@ function answer({ method, path }: Call): Reply {
   if (path === '/api/admin/profiles/activity') {
     return { body: { items: profileActivity(), next: null } };
   }
+  if (path === '/api/admin/invitations') return { body: invitations() };
   if (path.endsWith('/deletion')) {
     return { body: { devices: 2, watchlist: 34, progress: 121, ratings: 1, traktConnected: true } };
   }
@@ -128,7 +130,10 @@ describe('ManageProfilesPage', () => {
 
   it.each([
     ['Maurizio', ['Edit', 'Close']],
-    ['Alex', ['Edit', 'Sign out everywhere', 'Block', 'Delete', 'Close']],
+    [
+      'Alex',
+      ['Edit', 'Create password reset link', 'Sign out everywhere', 'Block', 'Delete', 'Close'],
+    ],
     ['Robin', ['Unblock', 'Edit', 'Delete', 'Close']],
     ['Kim', ['Restore', 'Delete now', 'Close']],
     ['Lee', ['Close']],
@@ -201,10 +206,19 @@ describe('ManageProfilesPage', () => {
   });
 
   it('lets a remote reach every activity entry', async () => {
-    // jsdom lays nothing out: without rectangles nothing could take focus
-    const rects = vi
-      .spyOn(Element.prototype, 'getClientRects')
-      .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
+    // jsdom lays nothing out: put every element under the one before it
+    const rectOf = (element: Element) =>
+      new DOMRect(0, [...document.querySelectorAll('*')].indexOf(element) * 20, 10, 10);
+    const rects = [
+      vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+        return [rectOf(this)] as unknown as DOMRectList;
+      }),
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: Element
+      ) {
+        return rectOf(this);
+      }),
+    ];
     await setupTest();
     const list = await screen.findByRole('list', { name: 'Recent activity' });
     const rows = within(list).getAllByRole('listitem');
@@ -214,7 +228,7 @@ describe('ManageProfilesPage', () => {
       fireEvent.keyUp(document.activeElement ?? document.body, { key: 'ArrowDown' });
     }
     expect(rows.at(-1)).toHaveAttribute('data-focused');
-    rects.mockRestore();
+    rects.forEach(mock => mock.mockRestore());
   });
 
   it('shows what deleting erases, and starts the recovery period', async () => {
@@ -298,7 +312,35 @@ describe('ManageProfilesPage', () => {
     const { open, press } = await setupTest();
     open('Maurizio');
     press('Edit');
-    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Administrator' })).toBeNull();
+  });
+
+  it('turns AI subtitles off for a profile', async () => {
+    const { open, press, sent } = await setupTest();
+    open('Alex');
+    expect(screen.queryByText("Can't use AI subtitles")).toBeNull();
+    press('Edit');
+    fireEvent.click(screen.getByRole('switch', { name: 'Can use AI subtitles' }));
+    press('Save');
+    await screen.findByText('Saved.');
+    expect(sent('PATCH').map(({ body }) => body)).toEqual([{ canUseAiSubtitles: false }]);
+  });
+
+  it('says who may not use AI subtitles', async () => {
+    Object.assign(byName('Alex'), { canUseAiSubtitles: false });
+    const { open, press } = await setupTest();
+    open('Alex');
+    expect(screen.getByText("Can't use AI subtitles")).toBeInTheDocument();
+    press('Edit');
+    expect(screen.getByRole('switch', { name: 'Can use AI subtitles' })).not.toBeChecked();
+  });
+
+  it("doesn't offer the AI subtitles choice on a server without it", async () => {
+    Object.assign(byName('Alex'), { canUseAiSubtitles: undefined });
+    const { open, press } = await setupTest();
+    open('Alex');
+    press('Edit');
+    expect(screen.queryByRole('switch', { name: 'Can use AI subtitles' })).toBeNull();
   });
 
   it('creates an account without signing it in on this device', async () => {
@@ -343,5 +385,143 @@ describe('ManageProfilesPage', () => {
     expect(await screen.findByText('Maurizio blocked Robin')).toBeInTheDocument();
     expect(screen.getByText('The data of a deleted profile was erased')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  describe('links', () => {
+    const [pending, expired] = invitations() as [Invitation, Invitation];
+    const type = (label: string | RegExp, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const submit = () =>
+      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+    it('invites someone, and shows the link once', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal(
+        'navigator',
+        Object.assign(Object.create(navigator), { clipboard: { writeText } })
+      );
+      const { sent } = await setupTest();
+      replies['POST /api/admin/invitations'] = {
+        status: 201,
+        body: { invitation: pending, token: 'secret-token' },
+      };
+      fireEvent.click(screen.getByRole('button', { name: 'Invite someone' }));
+      type(/^Their email address/, 'not an address');
+      submit();
+      expect(sent('POST')).toEqual([]);
+      type(/^Their email address/, '');
+      type(/^Their name/, ' Noa ');
+      fireEvent.click(screen.getByRole('radio', { name: '30 days' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'Can use AI subtitles' }));
+      submit();
+
+      const dialog = await screen.findByRole('dialog', { name: 'Invitation link for Noa' });
+      expect(sent('POST').map(({ body }) => body)).toEqual([
+        { label: 'Noa', email: null, expiresInDays: 30, canUseAiSubtitles: false },
+      ]);
+      const link = `${window.location.origin}/invite#secret-token`;
+      expect(within(dialog).getByLabelText('Link')).toHaveValue(link);
+      expect(within(dialog).getByRole('img', { name: 'Code that opens the link' })).toBeVisible();
+      expect(within(dialog).getByText(/opens only on the device that runs/)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Copy link' }));
+      expect(await within(dialog).findByText('Link copied.')).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledWith(link);
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.body.innerHTML).not.toContain('secret-token');
+    });
+
+    it('lists the invitations that can still be used or renewed', async () => {
+      const { open } = await setupTest();
+      const list = await screen.findByRole('list', { name: 'Invitations' });
+      expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+      expect(within(list).getByText('Works until May 4, 2031')).toBeInTheDocument();
+      expect(buttonsOf(open('Noa'))).toEqual([
+        'Edit',
+        'Create a new link',
+        'Withdraw invitation',
+        'Close',
+      ]);
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(buttonsOf(open('Anyone with the link'))).toEqual([
+        'Create a new link',
+        'Withdraw invitation',
+        'Close',
+      ]);
+    });
+
+    it('changes an invitation without moving its end unless asked', async () => {
+      const { open, press, sent } = await setupTest();
+      await screen.findByRole('list', { name: 'Invitations' });
+      replies[`PATCH /api/admin/invitations/${pending.id}`] = { body: pending };
+      open('Noa');
+      press('Edit');
+      type(/^Their name/, 'Noah');
+      submit();
+      expect(await screen.findByText('Saved.')).toBeInTheDocument();
+      expect(sent('PATCH').map(({ body }) => body)).toEqual([
+        { label: 'Noah', email: 'noa@example.com' },
+      ]);
+    });
+
+    it('renews and withdraws an invitation after a confirmation', async () => {
+      const { open, press, sent } = await setupTest();
+      await screen.findByRole('list', { name: 'Invitations' });
+      const path = `/api/admin/invitations/${expired.id}`;
+      replies[`POST ${path}/renew`] = {
+        body: { invitation: { ...expired, state: 'pending' }, token: 'renewed' },
+      };
+      replies[`DELETE ${path}`] = { body: { ...expired, state: 'revoked' } };
+      open('Anyone with the link');
+      press('Create a new link');
+      expect(sent('POST')).toEqual([]);
+      press('Create link');
+      await screen.findByRole('dialog', { name: 'Invitation link' });
+      expect(screen.getByLabelText('Link')).toHaveValue(`${window.location.origin}/invite#renewed`);
+      press('Close');
+
+      open('Anyone with the link');
+      press('Withdraw invitation');
+      press('Withdraw invitation');
+      expect(await screen.findByText('The invitation is withdrawn.')).toBeInTheDocument();
+      expect(sent('DELETE').map(call => call.path)).toEqual([path]);
+    });
+
+    it('creates a password reset link for a profile', async () => {
+      const { open, press } = await setupTest();
+      replies[`POST /api/admin/profiles/${byName('Alex').id}/reset-link`] = {
+        status: 201,
+        body: { token: 'reset-token', expiresAt: '2031-05-04T10:00:00.000Z' },
+      };
+      open('Alex');
+      press('Create password reset link');
+      expect(buttonsOf(screen.getByRole('dialog'))).toEqual(['Cancel', 'Create link']);
+      press('Create link');
+      await screen.findByRole('dialog', { name: 'Password reset link for Alex' });
+      expect(screen.getByLabelText('Link')).toHaveValue(
+        `${window.location.origin}/reset-password#reset-token`
+      );
+    });
+
+    it('says who made an invitation, which has no profile', async () => {
+      replies['GET /api/admin/profiles/activity'] = {
+        body: {
+          items: [{ ...profileActivity()[0], action: 'invitation_created', target: null }],
+          next: null,
+        },
+      };
+      await setupTest();
+      expect(await screen.findByText('Maurizio created an invitation')).toBeInTheDocument();
+    });
+
+    it('offers to load the invitations again', async () => {
+      replies['GET /api/admin/invitations'] = failure(500, 'internal');
+      await setupTest();
+      expect(await screen.findByText("Couldn't load the invitations.")).toBeInTheDocument();
+      delete replies['GET /api/admin/invitations'];
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByRole('list', { name: 'Invitations' })).toBeInTheDocument();
+    });
   });
 });

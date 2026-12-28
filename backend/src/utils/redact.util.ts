@@ -29,9 +29,15 @@ const LOGGED_HEADERS = new Set([
 
 /**
  * Path segments that follow these prefixes are secrets: API routes, and the web app's QR approval
- * page (`/auth/qr/<approvalToken>`), which reaches the log as a `Referer`.
+ * page (`/auth/qr/<approvalToken>`), which reaches the log as a `Referer`. Invitation and password
+ * reset links carry theirs after a `#`, which browsers don't send; it is masked for a link that
+ * someone retyped as a path.
  */
-const SECRET_PATH_SEGMENTS = [/^(\/api\/stream\/)[^/]+/, /^((?:\/api)?\/auth\/qr\/)[^/]+/];
+const SECRET_PATH_SEGMENTS = [
+  /^(\/api\/stream\/)[^/]+/,
+  /^((?:\/api)?\/auth\/qr\/)[^/]+/,
+  /^(\/(?:invite|reset-password)\/)[^/]+/,
+];
 
 /** Query keys whose values are secrets (`streamingKey`, `token`, `code`, ...). */
 const SECRET_QUERY_KEY = /token|key|secret|password|code|signature|sig$/i;
@@ -89,6 +95,7 @@ export function redactUrl(value: string): string {
 const SECRET_PATH_SEGMENTS_IN_TEXT = [
   /(\/api\/stream\/)[^/\s?#"'<>]+/gi,
   /((?:\/api)?\/auth\/qr\/)[^/\s?#"'<>]+/gi,
+  /(\/(?:invite|reset-password)[/#])[^/\s?#"'<>]+/gi,
 ];
 /** `key=value` query pairs in free text whose key names a secret. */
 const SECRET_QUERY_IN_TEXT =

@@ -15,6 +15,8 @@ const routes: Record<string, AppRoute> = {
   manageProfiles: { type: 'manageProfiles' },
   sources: { type: 'sources' },
   qr: { type: 'qrApproval', approvalToken: 'abc' },
+  invitation: { type: 'invitation', token: 'abc' },
+  passwordReset: { type: 'passwordReset', token: 'abc' },
   missing: { type: 'notFound', pathname: '/nope' },
   profiles: { type: 'profiles' },
   newProfile: { type: 'newProfile' },
@@ -82,9 +84,12 @@ describe('resolveScreen', () => {
     expect(resolve(route, appState).kind).toBe(kind);
   });
 
-  it('opens QR approval before signing in or finishing setup', () => {
-    for (const appState of ['loading', 'initial_setup', 'login', 'home'] as const)
+  it('opens QR approval and links before signing in or finishing setup', () => {
+    for (const appState of ['loading', 'initial_setup', 'login', 'home'] as const) {
       expect(resolve('qr', appState)).toEqual({ kind: 'qrApproval', approvalToken: 'abc' });
+      expect(resolve('invitation', appState)).toEqual({ kind: 'invitation', token: 'abc' });
+      expect(resolve('passwordReset', appState)).toEqual({ kind: 'passwordReset', token: 'abc' });
+    }
   });
 
   it.each(['configuration', 'manageProfiles', 'storage', 'sources', 'diagnostics'])(

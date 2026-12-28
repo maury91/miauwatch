@@ -39,6 +39,7 @@ export type * from './types/error.types';
 export type * from './types/managed-profile.types';
 export type * from './types/playable.types';
 export type * from './types/preload.types';
+export type * from './types/profile-link.types';
 export type * from './types/progress.types';
 export type * from './types/ratings.types';
 export type * from './types/search.types';

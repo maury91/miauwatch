@@ -13,6 +13,7 @@ import { createSecurityHeadersMiddleware } from '@middleware/security-headers.mi
 import { traceContextMiddleware } from '@middleware/trace-context.middleware';
 import { expandEquivalentOrigins, isTvAppOrigin } from '@utils/origin.util';
 
+import { createAdminInvitationRoutes } from './admin-invitations.routes';
 import { createAdminProfileRoutes } from './admin-profiles.routes';
 import { createArtworkRoutes } from './artwork.routes';
 import { createAuthRoutes } from './auth.routes';
@@ -80,6 +81,7 @@ function createApiRoutes(services: Deps) {
       .route('/auth', createAuthRoutes(deps))
       .route('/auth', createProfileRoutes(deps))
       .route('/admin/profiles', createAdminProfileRoutes(deps))
+      .route('/admin/invitations', createAdminInvitationRoutes(deps))
       .route('/config', createConfigRoutes(deps))
       .route('/integrations', createIntegrationRoutes(deps))
       .route('/movies', createMovieRoutes(deps))

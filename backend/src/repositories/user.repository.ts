@@ -1,6 +1,7 @@
 import { type EntityManager, IsNull, LessThanOrEqual, Not, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
+import { PasswordReset } from '@entities/password-reset.entity';
 import { RefreshToken } from '@entities/refresh-token.entity';
 import type { UserRole } from '@entities/user.entity';
 import { User } from '@entities/user.entity';
@@ -127,6 +128,8 @@ export class UserRepository {
       )
         return null;
       await em.update(User, userId, { passwordHash });
+      // An unused reset link would undo this change
+      await em.delete(PasswordReset, { userId });
       const others = { userId, session: Not(keepSession) };
       const tokens = await em.find(RefreshToken, { where: others });
       await em.delete(RefreshToken, others);

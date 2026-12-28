@@ -79,6 +79,8 @@ export class AuditLogRepository {
           AuditEventType.USER_UPDATE,
           AuditEventType.USER_DELETION,
           AuditEventType.ROLE_CHANGE,
+          AuditEventType.PASSWORD_RESET_REQUEST,
+          AuditEventType.PASSWORD_RESET_COMPLETE,
         ],
       })
       .andWhere(`json_extract(log.metadata, '$.action') IS NOT NULL`)

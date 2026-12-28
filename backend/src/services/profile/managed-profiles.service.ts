@@ -29,6 +29,7 @@ export function toManagedProfile(user: User): ManagedProfile {
     statusChangedAt: user.statusChangedAt?.toISOString() ?? null,
     purgeAfter: user.purgeAfter?.toISOString() ?? null,
     createdAt: user.createdAt.toISOString(),
+    canUseAiSubtitles: user.canUseAiSubtitles ?? true,
   };
 }
 

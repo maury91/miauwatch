@@ -1,4 +1,9 @@
-import type { ManagedProfile, ManagedProfileListItem, ProfileAction } from '@miauwatch/backend';
+import type {
+  Invitation,
+  ManagedProfile,
+  ManagedProfileListItem,
+  ProfileAction,
+} from '@miauwatch/backend';
 import type { ApiRequestError } from '@shared/api/authenticated-request';
 import { type MessageKey, t } from '@shared/i18n';
 
@@ -27,12 +32,29 @@ export function profileState(
     : { kind: 'erasing' };
 }
 
+/** Who an invitation is for, as far as the administrator said; null when it doesn't say. */
+export const invitationName = ({ email, label }: Pick<Invitation, 'email' | 'label'>) =>
+  label || email;
+
+/** Invitations that can still be used, or given a new link; the latest first. */
+export const openInvitations = (invitations: Invitation[]): Invitation[] =>
+  invitations
+    .filter(({ state }) => state === 'pending' || state === 'expired')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
 export const formatDay = (iso: string): string =>
   new Date(iso).toLocaleDateString(t('meta.locale'), {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
+
+/** Whether the server lets administrators decide who may use AI subtitles. */
+export const supportsAiSubtitles = ({
+  canUseAiSubtitles,
+}: {
+  canUseAiSubtitles?: boolean;
+}): boolean => typeof canUseAiSubtitles === 'boolean';
 
 const STATE_ORDER: Record<ProfileState['kind'], number> = {
   active: 0,
@@ -59,6 +81,10 @@ const ERROR_KEYS: Record<string, MessageKey> = {
   profile_pending_deletion: 'manageProfiles.error.profile_pending_deletion',
   profile_being_deleted: 'manageProfiles.error.profile_being_deleted',
   email_mismatch: 'manageProfiles.error.email_mismatch',
+  profile_inactive: 'manageProfiles.error.profile_inactive',
+  invitation_accepted: 'manageProfiles.error.invitation_accepted',
+  invitation_expired: 'manageProfiles.error.invitation_expired',
+  invitation_revoked: 'manageProfiles.error.invitation_revoked',
 };
 
 /** Why a request failed, in the user's language when the reason is a known one. */
@@ -68,14 +94,24 @@ export function profileErrorMessage(error: unknown): string {
 }
 
 export const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
+  ai_subtitles_changed: 'manageProfiles.action.ai_subtitles_changed',
   blocked: 'manageProfiles.action.blocked',
   created: 'manageProfiles.action.created',
   deleted: 'manageProfiles.action.deleted',
   deletion_requested: 'manageProfiles.action.deletion_requested',
   email_changed: 'manageProfiles.action.email_changed',
+  invitation_accepted: 'manageProfiles.action.invitation_accepted',
+  invitation_created: 'manageProfiles.action.invitation_created',
+  invitation_renewed: 'manageProfiles.action.invitation_renewed',
+  invitation_revoked: 'manageProfiles.action.invitation_revoked',
+  invitation_updated: 'manageProfiles.action.invitation_updated',
+  password_reset: 'manageProfiles.action.password_reset',
   renamed: 'manageProfiles.action.renamed',
+  reset_link_created: 'manageProfiles.action.reset_link_created',
   restored: 'manageProfiles.action.restored',
   role_changed: 'manageProfiles.action.role_changed',
   signed_out: 'manageProfiles.action.signed_out',
   unblocked: 'manageProfiles.action.unblocked',
 };
+
+export const isEmail = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());

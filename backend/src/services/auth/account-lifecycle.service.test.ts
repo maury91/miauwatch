@@ -283,6 +283,20 @@ describe('AccountLifecycleService', () => {
     );
   });
 
+  it('turns AI subtitles off for one profile, auditing it once', async () => {
+    const { service, admin, user, actor, auditLogService } = await setupTest();
+    const users = database.getUserRepository();
+    expect((await users.findById(user.id))?.canUseAiSubtitles).toBe(true);
+    await service.update(user.id, { canUseAiSubtitles: false }, actor);
+    await service.update(user.id, { canUseAiSubtitles: false }, actor);
+    expect((await users.findById(user.id))?.canUseAiSubtitles).toBe(false);
+    expect((await users.findById(admin.id))?.canUseAiSubtitles).toBe(true);
+    expect(auditLogService.logSecurityEvent).toHaveBeenCalledTimes(1);
+    expect(auditLogService.logSecurityEvent.mock.calls[0][0]).toMatchObject({
+      metadata: { action: 'ai_subtitles_changed' },
+    });
+  });
+
   it('signs a profile out everywhere without blocking it', async () => {
     const { service, authService, user, actor } = await setupTest();
     const { session } = await authService.generateTokens(user, context);

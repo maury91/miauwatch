@@ -1,6 +1,7 @@
 #!/bin/bash
 # Starts the standalone executable on a fresh data directory and checks that it serves the web app,
-# reaches its four services, frees its ports when the app is killed, starts again and stops cleanly.
+# reaches its four services, frees its ports when the app is killed, starts again, resets a password
+# while running and stops cleanly.
 # Usage: scripts/app/smoke.sh [executable]   (default: dist/miauwatch; its ports must be free)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -84,8 +85,19 @@ kill -KILL "$(cat "${pid_files[0]}")"
 until_ok 15 launcher_gone || fail 'the launcher outlived the app'
 until_ok 15 ports_free || fail "port $busy is still in use after the app was killed"
 
-echo 'Starting again on the same data directory, then stopping'
+echo 'Starting again on the same data directory'
 start
+
+echo 'Creating a password reset link beside the running app'
+post() { curl -fsS -m 10 -H 'Content-Type: application/json' -d "$2" "http://127.0.0.1:$port/api/auth/$1"; }
+post setup '{"email":"smoke@example.test","password":"smoke-test-1"}' >/dev/null || fail 'no account was created'
+"$executable" reset-password smoke@example.test >"$work/reset.txt" || fail 'reset-password failed'
+token=$(sed -n 's|^ *\/reset-password#||p' "$work/reset.txt")
+[[ -n "$token" ]] || fail "reset-password printed no link: $(cat "$work/reset.txt")"
+post password-reset "{\"token\":\"$token\",\"password\":\"smoke-test-2\"}" >/dev/null ||
+  fail 'the reset link does not work'
+
+echo 'Stopping'
 kill -TERM "$launcher"
 until_ok 30 launcher_gone || fail 'the app did not stop in 30 s'
 code=0

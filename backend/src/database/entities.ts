@@ -12,7 +12,9 @@ import { MigrationVersion } from '@entities/migration-version.entity';
 import { Movie } from '@entities/movie.entity';
 import { MovieSource } from '@entities/movie-source.entity';
 import { Notification } from '@entities/notification.entity';
+import { PasswordReset } from '@entities/password-reset.entity';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
+import { ProfileInvitation } from '@entities/profile-invitation.entity';
 import { Progress } from '@entities/progress.entity';
 import { ProviderSearch } from '@entities/provider-search.entity';
 import { QrLoginRequest } from '@entities/qr-login-request.entity';
@@ -46,6 +48,8 @@ export const ENTITIES = [
   MediaRating,
   User,
   RefreshToken,
+  ProfileInvitation,
+  PasswordReset,
   AuditLog,
   BackgroundJob,
   QrLoginRequest,

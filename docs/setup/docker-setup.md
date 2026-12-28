@@ -356,6 +356,18 @@ docker compose restart miauwatch
 sudo chown -R $USER:$USER .
 ```
 
+### Nobody can sign in as administrator
+
+An administrator who forgot their password asks another one for a [reset link](../features/accounts.md#manage-profiles). If there is none, create the link on the server, with the account's email address:
+
+```bash
+docker compose exec miauwatch reset-password admin@example.com
+```
+
+It prints a link that works once, within 24 hours. Replace the example address with the one you open Miauwatch at. The server can keep running. A blocked or deleted profile has to be unblocked or restored by an administrator first.
+
+### More checks
+
 **Network connectivity**:
 
 ```bash
