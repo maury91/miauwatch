@@ -4,7 +4,7 @@ import { formatTimeRemaining } from '@features/auth/lib/formatTimeRemaining';
 import { LoginWithEmail } from '@features/auth/ui/login/LoginWithEmail';
 import { authenticatedRequest, request } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
-import { StaticLogo } from '@shared/brand/logo/StaticLogo';
+import { CardPage, CheckingCard, OutcomeCard, PageCard } from '@shared/components';
 import {
   ActionGroup,
   Button,
@@ -13,14 +13,9 @@ import {
   List,
   ListItem,
   Message,
-  ProgressSpinner,
-  Stack,
-  Surface,
-  SurfaceContextProvider,
   Text,
 } from '@shared/design-system';
 import { t as translate, useT } from '@shared/i18n';
-import { FocusScope, NavigationProvider } from '@shared/navigation';
 import { useAppDispatch, useAppSelector } from '@store/hooks';
 import {
   selectCurrentSessionId,
@@ -29,7 +24,7 @@ import {
   sessionRemoved,
   setSession,
 } from '@store/slices/auth';
-import { type ComponentType, type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useState } from 'react';
 
 import * as styles from './qrApprovalPage.css';
 
@@ -105,59 +100,6 @@ function DeviceRow({
         }
       />
     </List>
-  );
-}
-
-/** A centred card: the picture, the title, what it means. */
-function Card({
-  mark,
-  tone = 'muted',
-  live,
-  children,
-}: {
-  mark?: ReactNode;
-  tone?: 'success' | 'neutral' | 'muted';
-  live?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <Surface as="section" border radius="lg" padding="xl">
-      <div aria-live={live ? 'polite' : undefined}>
-        <Stack gap="md">
-          {mark && (
-            <div className={styles.markRow}>
-              <span className={styles.mark} data-tone={tone} aria-hidden="true">
-                <Icon size="lg">{mark}</Icon>
-              </span>
-            </div>
-          )}
-          {children}
-        </Stack>
-      </div>
-    </Surface>
-  );
-}
-
-function Outcome({
-  icon,
-  tone,
-  title,
-  children,
-}: {
-  icon: ReactNode;
-  tone: 'success' | 'muted';
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card mark={icon} tone={tone} live>
-      <Heading level={1} variant="heading" align="center">
-        {title}
-      </Heading>
-      <Text tone="secondary" align="center">
-        {children}
-      </Text>
-    </Card>
   );
 }
 
@@ -240,17 +182,10 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
       : `${phase.request.state}:${sessionId ? 'decide' : profiles.length > 1 ? 'choose' : 'sign-in'}`;
 
   const content = (() => {
-    if (phase.kind === 'checking')
-      return (
-        <Card>
-          <div className={styles.markRow}>
-            <ProgressSpinner size="lg" label={t('auth.checking')} />
-          </div>
-        </Card>
-      );
+    if (phase.kind === 'checking') return <CheckingCard label={t('auth.checking')} />;
     if (phase.kind === 'failed')
       return (
-        <Card>
+        <PageCard>
           <Heading level={1} variant="heading" align="center">
             {t('auth.somethingWrong')}
           </Heading>
@@ -262,30 +197,41 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
               {t('common.tryAgain')}
             </Button>
           </ActionGroup>
-        </Card>
+        </PageCard>
       );
     if (phase.kind === 'missing' || expired)
       return (
-        <Outcome icon={<ExpiredIcon />} tone="muted" title={t('auth.expiredTitle')}>
-          {t('auth.expiredBody')}
-        </Outcome>
+        <OutcomeCard
+          icon={<ExpiredIcon />}
+          tone="muted"
+          title={t('auth.expiredTitle')}
+          description={t('auth.expiredBody')}
+        />
       );
     const { request: current } = phase;
     if (current.state === 'approved' || current.state === 'claimed')
       return (
-        <Outcome icon={<CheckIcon />} tone="success" title={t('auth.approved')}>
-          {t('auth.approvedBody', { device: describeDevice(current.device?.userAgent).name })}
-        </Outcome>
+        <OutcomeCard
+          icon={<CheckIcon />}
+          tone="success"
+          title={t('auth.approved')}
+          description={t('auth.approvedBody', {
+            device: describeDevice(current.device?.userAgent).name,
+          })}
+        />
       );
     if (current.state === 'rejected')
       return (
-        <Outcome icon={<DeclinedIcon />} tone="muted" title={t('auth.declined')}>
-          {t('auth.declinedBody')}
-        </Outcome>
+        <OutcomeCard
+          icon={<DeclinedIcon />}
+          tone="muted"
+          title={t('auth.declined')}
+          description={t('auth.declinedBody')}
+        />
       );
     if (!sessionId && profiles.length > 1)
       return (
-        <Card>
+        <PageCard>
           <Heading level={1} variant="heading" align="center">
             {t('auth.whoApproves')}
           </Heading>
@@ -305,11 +251,11 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
               </Button>
             ))}
           </ActionGroup>
-        </Card>
+        </PageCard>
       );
     if (!sessionId)
       return (
-        <Card>
+        <PageCard>
           <Heading level={1} variant="heading" align="center">
             {t('auth.signInToContinue')}
           </Heading>
@@ -320,10 +266,10 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
           <div className={styles.signIn}>
             <LoginWithEmail showTitle={false} />
           </div>
-        </Card>
+        </PageCard>
       );
     return (
-      <Card mark={<TvIcon />} tone="neutral">
+      <PageCard mark={<TvIcon />} tone="neutral">
         <Heading level={1} variant="heading" align="center">
           {t('auth.signInHere')}
         </Heading>
@@ -357,24 +303,13 @@ export default function QrApprovalPage({ approvalToken }: { approvalToken: strin
             {t('auth.decline')}
           </Button>
         </ActionGroup>
-      </Card>
+      </PageCard>
     );
   })();
 
   return (
-    <main className={styles.screen} aria-label={t('auth.approveSignIn')}>
-      <NavigationProvider>
-        <SurfaceContextProvider value="solid">
-          {/* A new scope per screen: a scope focuses its first action when it mounts, and the
-              actions only appear once the request has been checked */}
-          <FocusScope key={screenKey} autoFocus>
-            <div className={styles.stack}>
-              <StaticLogo />
-              <div className={styles.column}>{content}</div>
-            </div>
-          </FocusScope>
-        </SurfaceContextProvider>
-      </NavigationProvider>
-    </main>
+    <CardPage label={t('auth.approveSignIn')} screenKey={screenKey}>
+      {content}
+    </CardPage>
   );
 }

@@ -35,6 +35,9 @@ const setupTest = (role: UserRole = UserRole.ADMIN) => {
     activity: jest.fn().mockResolvedValue({ items: [], next: null }),
     deletionPreview: jest.fn().mockResolvedValue(null),
   };
+  const profileLinksService = {
+    createResetLink: jest.fn().mockResolvedValue({ token: 'token', expiresAt: 'later' }),
+  };
   const actor = { id: 'admin-1', email: 'admin@example.com', role };
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -48,6 +51,7 @@ const setupTest = (role: UserRole = UserRole.ADMIN) => {
       accountLifecycleService: accountLifecycleService as never,
       profilePurgeService: profilePurgeService as never,
       managedProfilesService: managedProfilesService as never,
+      profileLinksService: profileLinksService as never,
     })
   );
   app.onError(handleError);
@@ -73,6 +77,7 @@ describe('admin profile routes', () => {
       app.request(`/${ID}/deletion`),
       app.request(`/${ID}`, { method: 'DELETE' }),
       app.request(`/${ID}/sessions`, { method: 'DELETE' }),
+      app.request(`/${ID}/reset-link`, { method: 'POST' }),
       app.request(`/${ID}/restore`, { method: 'POST' }),
       app.request(`/${ID}/erase`, {
         method: 'POST',
@@ -87,7 +92,7 @@ describe('admin profile routes', () => {
         body: JSON.stringify({ role: 'admin' }),
       }),
     ]);
-    expect(responses.map(response => response.status)).toEqual(Array(10).fill(403));
+    expect(responses.map(response => response.status)).toEqual(Array(11).fill(403));
     expect(accountLifecycleService.update).not.toHaveBeenCalled();
   });
 
@@ -100,6 +105,23 @@ describe('admin profile routes', () => {
 
     accountLifecycleService.unblock.mockResolvedValueOnce(null);
     expect((await app.request(`/${ID}/unblock`, { method: 'POST' })).status).toBe(404);
+  });
+
+  it('changes whether a profile may use AI subtitles', async () => {
+    const { app, accountLifecycleService, actor } = setupTest();
+    const patch = (canUseAiSubtitles: unknown) =>
+      app.request(`/${ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ canUseAiSubtitles }),
+      });
+    expect((await patch(false)).status).toBe(200);
+    expect(accountLifecycleService.update).toHaveBeenCalledWith(
+      ID,
+      { canUseAiSubtitles: false },
+      actor
+    );
+    expect((await patch('no')).status).toBe(400);
   });
 
   it('says whether an immediate deletion finished or waits for a service', async () => {

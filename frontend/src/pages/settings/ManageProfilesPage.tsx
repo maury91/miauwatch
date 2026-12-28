@@ -1,10 +1,12 @@
 import {
+  useGetInvitationsQuery,
   useGetManagedProfilesQuery,
   useGetProfileActivityInfiniteQuery,
 } from '@features/profiles/api/managed-profiles.api';
 import { ProfileAvatar } from '@features/profiles/avatar/ProfileAvatar';
-import type { ManagedProfileListItem } from '@miauwatch/backend';
+import type { Invitation, ManagedProfileListItem } from '@miauwatch/backend';
 import {
+  ActionGroup,
   Badge,
   Button,
   List,
@@ -21,14 +23,28 @@ import { useAppSelector } from '@store/hooks';
 import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { type ReactNode, useMemo, useState } from 'react';
 
-import { ACTION_KEYS, profileName, profileState, sortProfiles } from './profiles/managedProfile';
+import { InvitationDialog, type InvitationView, InviteDialog } from './profiles/InvitationDialogs';
+import {
+  ACTION_KEYS,
+  formatDay,
+  invitationName,
+  openInvitations,
+  profileName,
+  profileState,
+  sortProfiles,
+} from './profiles/managedProfile';
 import { CreateAccountDialog, ProfileDialog, type ProfileView } from './profiles/ProfileDialogs';
 import * as styles from './manageProfilesPage.css';
 import { SettingsLayout } from './SettingsLayout';
 
+import LinkIcon from '~icons/mdi/link-variant';
 import PlusIcon from '~icons/mdi/plus';
 
-type OpenDialog = { type: 'create' } | { type: 'profile'; id: string; view: ProfileView };
+type OpenDialog =
+  | { type: 'create' }
+  | { type: 'invite' }
+  | { type: 'invitation'; id: string; view: InvitationView }
+  | { type: 'profile'; id: string; view: ProfileView };
 
 /** Administrators' page for every account on the server: who has one, and what it may do. */
 export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => void }) {
@@ -39,6 +55,7 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
     refetchOnMountOrArgChange: true,
   });
   const profiles = useMemo(() => (data ? sortProfiles(data, ownId) : []), [data, ownId]);
+  const invitations = useGetInvitationsQuery(undefined, { refetchOnMountOrArgChange: true });
   // On a phone the badges would squeeze the name out of its row: they go under it instead
   const compact = useWindowClass() === 'compact';
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -55,6 +72,10 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
   };
   const shown =
     dialog?.type === 'profile' ? profiles.find(({ id }) => id === dialog.id) : undefined;
+  const invitation =
+    dialog?.type === 'invitation'
+      ? invitations.data?.find(({ id }) => id === dialog.id)
+      : undefined;
 
   return (
     <SettingsLayout
@@ -65,6 +86,17 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
       overlay={
         <>
           {dialog?.type === 'create' && <CreateAccountDialog onDone={done} onClose={close} />}
+          {dialog?.type === 'invite' && <InviteDialog onClose={close} />}
+          {dialog?.type === 'invitation' && invitation && (
+            <InvitationDialog
+              key={dialog.view}
+              view={dialog.view}
+              invitation={invitation}
+              onView={view => open({ type: 'invitation', id: invitation.id, view })}
+              onDone={done}
+              onClose={close}
+            />
+          )}
           {dialog?.type === 'profile' && shown && (
             <ProfileDialog
               key={dialog.view}
@@ -85,13 +117,22 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
       <Section
         title={t('manageProfiles.list')}
         actions={
-          <Button
-            navId="manage-profiles-create"
-            icon={<PlusIcon />}
-            onClick={() => open({ type: 'create' })}
-          >
-            {t('manageProfiles.create')}
-          </Button>
+          <ActionGroup>
+            <Button
+              navId="manage-profiles-invite"
+              icon={<LinkIcon />}
+              onClick={() => open({ type: 'invite' })}
+            >
+              {t('manageProfiles.invite')}
+            </Button>
+            <Button
+              navId="manage-profiles-create"
+              icon={<PlusIcon />}
+              onClick={() => open({ type: 'create' })}
+            >
+              {t('manageProfiles.create')}
+            </Button>
+          </ActionGroup>
         }
       >
         {isLoading && <ProgressSpinner label={t('manageProfiles.loading')} />}
@@ -137,8 +178,71 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
           </List>
         )}
       </Section>
+      <Invitations
+        invitations={openInvitations(invitations.data ?? [])}
+        failed={Boolean(invitations.error)}
+        onRetry={() => void invitations.refetch()}
+        onOpen={id => open({ type: 'invitation', id, view: 'details' })}
+      />
       <Activity />
     </SettingsLayout>
+  );
+}
+
+/** The invitations nobody accepted yet; nothing when there are none. */
+function Invitations({
+  invitations,
+  failed,
+  onRetry,
+  onOpen,
+}: {
+  invitations: Invitation[];
+  failed: boolean;
+  onRetry: () => void;
+  onOpen: (id: string) => void;
+}) {
+  const t = useT();
+  if (!failed && invitations.length === 0) return null;
+  return (
+    <div className={styles.nextSection}>
+      <Section title={t('manageProfiles.invitations')}>
+        {failed ? (
+          <Message
+            tone="danger"
+            toneLabel={t('common.error')}
+            actions={
+              <Button navId="manage-profiles-invitations-retry" onClick={onRetry}>
+                {t('common.tryAgain')}
+              </Button>
+            }
+          >
+            {t('manageProfiles.invitationsFailed')}
+          </Message>
+        ) : (
+          <List label={t('manageProfiles.invitations')} divided>
+            {invitations.map(invitation => (
+              <ListItem
+                key={invitation.id}
+                navId={`invitation:${invitation.id}`}
+                title={invitationName(invitation) ?? t('manageProfiles.anyone')}
+                description={t(
+                  invitation.state === 'expired'
+                    ? 'manageProfiles.expiredOn'
+                    : 'manageProfiles.expiresOn',
+                  { date: formatDay(invitation.expiresAt) }
+                )}
+                metadata={
+                  invitation.state === 'expired' ? (
+                    <Badge tone="warning">{t('manageProfiles.expired')}</Badge>
+                  ) : undefined
+                }
+                onClick={() => onOpen(invitation.id)}
+              />
+            ))}
+          </List>
+        )}
+      </Section>
+    </div>
   );
 }
 
@@ -186,7 +290,7 @@ function Activity() {
     useGetProfileActivityInfiniteQuery(undefined, { refetchOnMountOrArgChange: true });
   const entries = data?.pages.flatMap(page => page.items) ?? [];
   return (
-    <div className={styles.activity}>
+    <div className={styles.nextSection}>
       <Section
         title={t('manageProfiles.activity')}
         description={t('manageProfiles.activityDescription')}

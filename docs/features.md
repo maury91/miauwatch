@@ -51,7 +51,7 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 ## [Accounts and your personal collection](features/accounts.md)
 
 - Use separate accounts with their own watchlists, ratings, progress, and notifications.
-- Give administrators permission to configure the server and create accounts.
+- Give administrators permission to configure the server and create accounts, invite people with a link, and help with a forgotten password.
 - Choose who's watching from the profiles signed in on a device, switch from Home's sidebar, and give each profile a name and a Plushie avatar.
 - Sign in with a password or approve QR-code login from another device.
 - Keep a personal watchlist and rate titles with Like, Dislike, or Love.

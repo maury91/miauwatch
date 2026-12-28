@@ -9,6 +9,9 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - **Add profile** is now always shown on Who's watching, so anyone can sign in with their own account on a device that already has profiles. Administrators can choose between signing in and creating a new account.
 - After you add a profile, Miauwatch opens it straight away.
 - **Manage profiles**, in an administrator's settings, lists everyone with an account on the server. You can create accounts, change names, email addresses and roles, and sign a profile out everywhere.
+- Administrators can invite someone with a link that works once. Whoever opens it chooses their own name, email address and password, then their Plushie and languages. Miauwatch sends no email: you share the link, or its QR code, yourself.
+- Forgot a password? An administrator can create a link to choose a new one, which works once within 24 hours. If no administrator can sign in, run [`reset-password`](docs/setup/docker-setup.md#nobody-can-sign-in-as-administrator) on the server.
+- Administrators can turn AI subtitles off for a profile, in Manage profiles or in an invitation.
 - Administrators can block a profile. This signs it out everywhere, stops what it's watching and pauses its Trakt sync, but keeps its watchlist and progress. The Trakt pause needs the updated list service, and starts later if that service is unavailable.
 - Administrators can delete a profile. It loses access at once and can be restored for 7 days, or deleted for good right away. If another Miauwatch service is unavailable, erasing its data waits and is tried again daily. Server backups made before then still contain it.
 - **If you go back to an older version** by restoring a backup, blocks and deletions made since that backup are undone. [What to do](docs/setup/docker-setup.md#going-back-to-an-older-version)

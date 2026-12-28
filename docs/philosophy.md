@@ -24,7 +24,7 @@ The goal on a rented server is narrower and practical: an automated scan of its 
 
 HTTPS protects traffic between a device and the server. The optional Gluetun/NordVPN deployment routes outbound traffic through a VPN and supplies a network firewall; application VPN checks are a separate safeguard. A VPN does not replace HTTPS, and encrypted storage does not make torrent traffic anonymous.
 
-Miauwatch uses administrator-created accounts rather than open self-registration. The first administrator is created during setup; additional account creation exists in the API, while its management screen remains planned. Password and QR-code login identify a Miauwatch account. Connecting Trakt is separate from signing in to Miauwatch.
+Miauwatch uses administrator-created accounts rather than open self-registration. The first administrator is created during setup; administrators create the others, or invite people with a link that works once. Password and QR-code login identify a Miauwatch account. Connecting Trakt is separate from signing in to Miauwatch.
 
 The supplied Compose file binds the app to localhost initially. Exposing it to a network requires completing setup and choosing the appropriate access and HTTPS configuration. See [storage and privacy](features/storage-privacy.md) and [accounts](features/accounts.md).
 

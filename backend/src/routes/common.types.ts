@@ -1,6 +1,7 @@
 import type { createRateLimitMiddlewareFactory } from '@middleware/rate-limit.middleware';
 import type { AccountLifecycleService } from '@services/auth/account-lifecycle.service';
 import type { AuthService } from '@services/auth/auth.service';
+import type { ProfileLinksService } from '@services/auth/profile-links.service';
 import type { ProfilePurgeService } from '@services/auth/profile-purge.service';
 import type { QrLoginService } from '@services/auth/qr-login.service';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
@@ -47,6 +48,7 @@ export interface Deps {
   authService: AuthService;
   accountLifecycleService: AccountLifecycleService;
   profilePurgeService: ProfilePurgeService;
+  profileLinksService: ProfileLinksService;
   managedProfilesService: ManagedProfilesService;
   catalogClient: CatalogClientService;
   configurationService: ConfigurationService;

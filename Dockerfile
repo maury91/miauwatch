@@ -126,7 +126,8 @@ ENV MALLOC_ARENA_MAX=2
 
 # Copy entrypoint script
 COPY backend/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+COPY backend/reset-password.sh /usr/local/bin/reset-password
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/reset-password
 
 # Create necessary directories and set permissions
 RUN mkdir -p /usr/src/app/data

@@ -18,6 +18,8 @@ import ConfigWizardPage from '@pages/config/ConfigWizardPage';
 import SourcesSetupPage from '@pages/config/SourcesSetupPage';
 import { selectMediaBoxSizes } from '@pages/home/home-layout';
 import HomePage from '@pages/home/HomePage';
+import InvitationPage from '@pages/links/InvitationPage';
+import PasswordResetPage from '@pages/links/PasswordResetPage';
 import LoginPage from '@pages/login/LoginPage';
 import PreferencesPage from '@pages/preferences/PreferencesPage';
 import ProfileEditorPage from '@pages/profiles/ProfileEditorPage';
@@ -66,6 +68,8 @@ const HOME: AppRoute = { type: 'home' };
 /** Screens with a static logo of their own instead of the shared, moving one. */
 const STATIC_LOGO_SCREENS: ReadonlySet<AppScreen['kind']> = new Set([
   'qrApproval',
+  'invitation',
+  'passwordReset',
   'setup',
   'login',
   'signInProfile',
@@ -74,6 +78,7 @@ const STATIC_LOGO_SCREENS: ReadonlySet<AppScreen['kind']> = new Set([
   'sourcesSetup',
 ]);
 const PROFILES: AppRoute = { type: 'profiles' };
+const PREFERENCES: AppRoute = { type: 'preferences' };
 const SIGN_IN_PROFILE: AppRoute = { type: 'signInProfile' };
 
 function LoadingContainer() {
@@ -154,6 +159,21 @@ export function AppShell() {
     else navigateBack(parent);
   };
 
+  /** Leave a link's page for the app; Back doesn't return to it. */
+  const leaveLink = () => navigate(HOME, { replace: true, parent: null });
+  /**
+   * Someone accepted an invitation: they choose their Plushie, then their languages, then Home.
+   * Each is the page behind the one before, so going back moves on, and leaving halfway is fine.
+   */
+  const welcomeInvited = ({ session, userId }: { session: string; userId: string }) => {
+    // Left while the request was under way: the profile joins the list without switching
+    if (getRouteSnapshot().type !== 'invitation') return;
+    dispatch(setSession(session));
+    leaveLink();
+    navigate(PREFERENCES);
+    navigate({ type: 'editProfile', userId });
+  };
+
   // The remote's Search key opens search from anywhere once signed in.
   useKeyboard({
     enabled: appState === 'home',
@@ -232,6 +252,23 @@ export function AppShell() {
     switch (screen.kind) {
       case 'qrApproval':
         return <QrApprovalPage key="qr-approval" approvalToken={screen.approvalToken} />;
+      case 'invitation':
+        return (
+          <InvitationPage
+            key={`invitation-${screen.token}`}
+            token={screen.token}
+            onAccepted={welcomeInvited}
+            onLeave={leaveLink}
+          />
+        );
+      case 'passwordReset':
+        return (
+          <PasswordResetPage
+            key={`password-reset-${screen.token}`}
+            token={screen.token}
+            onLeave={leaveLink}
+          />
+        );
       // Pages fade in once the logo starts moving to them; Home mounts at once behind the intro.
       case 'loading':
         return <LoadingContainer key="loading" />;
@@ -290,8 +327,11 @@ export function AppShell() {
       case 'editProfile': {
         const profile = profiles.find(({ user }) => user.id === screen.userId);
         if (!profile) return <Redirect key="redirect" to={PROFILES} />;
-        // Opened from Home's profile panel it returns there; from Who's watching, to that list.
-        const editParent = getRouteParent()?.type === 'home' ? HOME : PROFILES;
+        // Opened from Home's profile panel it returns there; from Who's watching, to that list;
+        // after an invitation, to the languages.
+        const parent = getRouteParent()?.type;
+        const editParent =
+          parent === 'home' ? HOME : parent === 'preferences' ? PREFERENCES : PROFILES;
         return (
           <ProfileEditorPage
             key={`edit-profile-${profile.user.id}`}

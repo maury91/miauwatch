@@ -1,4 +1,9 @@
-import type { ManagedProfileListItem, ProfileActivity, UserRole } from '@miauwatch/backend';
+import type {
+  Invitation,
+  ManagedProfileListItem,
+  ProfileActivity,
+  UserRole,
+} from '@miauwatch/backend';
 
 import { profilesFixture } from './profiles.fixtures';
 
@@ -21,6 +26,7 @@ const managed = (
     statusChangedAt: null,
     purgeAfter: null,
     createdAt: '2026-03-02T10:00:00.000Z',
+    canUseAiSubtitles: true,
     lastActiveAt: ago(2 * 3_600_000),
     ...overrides,
   };
@@ -72,4 +78,35 @@ export const profileActivity = (): ProfileActivity[] => [
     target: { id: 'robin', name: 'Robin' },
   },
   { id: 'activity-3', action: 'deleted', at: ago(9 * DAY_MS), actor: null, target: null },
+];
+
+/** Invitations that wait, expired and were accepted: only the first two can still be managed. */
+export const invitations = (): Invitation[] => [
+  {
+    id: '2f6b5f0e-0000-4000-8000-000000000001',
+    label: 'Noa',
+    email: 'noa@example.com',
+    canUseAiSubtitles: true,
+    state: 'pending',
+    expiresAt: '2031-05-04T10:00:00.000Z',
+    createdAt: ago(DAY_MS),
+  },
+  {
+    id: '2f6b5f0e-0000-4000-8000-000000000002',
+    label: null,
+    email: null,
+    canUseAiSubtitles: true,
+    state: 'expired',
+    expiresAt: '2026-01-04T10:00:00.000Z',
+    createdAt: ago(10 * DAY_MS),
+  },
+  {
+    id: '2f6b5f0e-0000-4000-8000-000000000003',
+    label: 'Alex',
+    email: null,
+    canUseAiSubtitles: true,
+    state: 'accepted',
+    expiresAt: '2026-01-04T10:00:00.000Z',
+    createdAt: ago(20 * DAY_MS),
+  },
 ];

@@ -42,6 +42,8 @@ The English text can be a subtitle file that came with the video, a text track i
 
 Nothing is translated until someone chooses the track, because each new part costs the administrator a little money. A remembered AI track shows the parts already translated; choose Continue translating for the rest. Translations can contain mistakes, such as the wrong gender for a speaker, and may be weaker in languages with fewer speakers, such as Maltese, Irish or Basque.
 
+Administrators can turn AI subtitles off for a profile in [Manage profiles](accounts.md#manage-profiles), or in its invitation. That profile isn't offered AI tracks, not even parts already translated for others. Everyone can use them until then.
+
 Bosnian and Serbian are written in the Latin script, Norwegian as Bokmål, and Spanish and Portuguese as spoken in Europe.
 
 The subtitle text and the title, synopsis and character names are sent to OpenRouter and the model provider it uses.

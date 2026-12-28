@@ -36,6 +36,7 @@ const answerSearch = (request: jest.Mock, results: unknown[]) => {
 };
 
 const setupTest = (directory: string, aiSubtitles?: object) => {
+  const mayUseAiSubtitles = jest.fn().mockResolvedValue(true);
   const grant = {
     sourceId: 9,
     userId: 'user',
@@ -76,6 +77,7 @@ const setupTest = (directory: string, aiSubtitles?: object) => {
     sourcesClient: sourcesClient as never,
     externalSubtitleFetch: externalSubtitleFetch as never,
     aiSubtitles: aiSubtitles as never,
+    mayUseAiSubtitles,
   });
   const search = (results: unknown[]) => {
     answerSearch(request, results);
@@ -92,6 +94,7 @@ const setupTest = (directory: string, aiSubtitles?: object) => {
     streamService,
     sourcesClient,
     externalSubtitleFetch,
+    mayUseAiSubtitles,
   };
 };
 
@@ -1478,6 +1481,7 @@ describe('subtitle ranking and durable downloads', () => {
           get: () => undefined,
           getOrThrow: () => directory,
         } as never,
+        mayUseAiSubtitles: async () => true,
         requestService: { request: jest.fn() } as never,
         playbackSessionService: { verify: jest.fn().mockResolvedValue(grant) } as never,
         streamService: {
@@ -1707,6 +1711,23 @@ describe('AI translation candidates', () => {
       1
     );
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('offers and translates nothing for a profile that may not use AI subtitles', async () => {
+    const { service, online, translate, mayUseAiSubtitles } = withAi();
+    online['en'] = [entry(3, video)];
+    online['it'] = [entry(4, video)];
+    const [candidate] = aiTracks(await service.search('streaming-key', 'user', 'it'));
+    expect(candidate).toBeDefined();
+    mayUseAiSubtitles.mockResolvedValue(false);
+    const { candidates } = await service.search('streaming-key', 'user', 'it');
+    expect(candidates.map(({ provider }) => provider)).toEqual(['opensubtitles']);
+    // Nor what was offered before, or is already translated
+    await expect(
+      service.translate(candidate.id, 'streaming-key', 'user', 0, false)
+    ).rejects.toThrow('turned off for this profile');
+    expect(mayUseAiSubtitles).toHaveBeenLastCalledWith('user');
+    expect(translate).not.toHaveBeenCalled();
   });
 
   it('translates the English text for the grant’s own viewer only', async () => {

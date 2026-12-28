@@ -1,8 +1,11 @@
 import { authApi } from '@features/auth/api/auth.api';
 import type {
   DeleteProfileResponse,
+  Invitation,
+  InvitationLink,
   ManagedProfile,
   ManagedProfileListItem,
+  PasswordResetLink,
   ProfileActivityPage,
   ProfileDeletionPreview,
   UserDto,
@@ -17,6 +20,7 @@ import { selectCurrentSessionId } from '@store/slices/auth';
 import type { RootState } from '@store/store';
 
 const routes = backendClient.api.admin.profiles;
+const invitationRoutes = backendClient.api.admin.invitations;
 
 type Api = Pick<BaseQueryApi, 'dispatch' | 'getState'>;
 interface RequestOptions {
@@ -54,16 +58,31 @@ export interface CreateAccountRequest {
   password: string;
 }
 
+export interface InvitationDetails {
+  label?: string | null;
+  email?: string | null;
+  /** From now; unchanged when missing. */
+  expiresInDays?: number;
+  /** Servers from before this setting reject it. */
+  canUseAiSubtitles?: boolean;
+}
+
 export interface UpdateManagedProfileRequest {
   id: string;
-  changes: { displayName?: string; email?: string; role?: UserRole };
+  changes: {
+    displayName?: string;
+    email?: string;
+    role?: UserRole;
+    /** Servers from before this setting reject it. */
+    canUseAiSubtitles?: boolean;
+  };
 }
 
 /** Administrators' management of every account on the server (Manage profiles). */
 export const managedProfilesApi = createApi({
   reducerPath: 'managedProfilesApi',
   baseQuery: async () => ({ error: { status: 501, data: 'Not implemented' } }),
-  tagTypes: ['ManagedProfile'],
+  tagTypes: ['Invitation', 'ManagedProfile'],
   endpoints: builder => {
     const action = (send: (id: string, options: RequestOptions) => Promise<Response>) =>
       builder.mutation<ManagedProfile, string>({
@@ -159,6 +178,50 @@ export const managedProfilesApi = createApi({
             routes[':id'].erase.$post({ param: { id }, json: { email } }, options)
           ),
       }),
+      /** The link is in this answer only: the server keeps no copy of its token. */
+      createResetLink: builder.mutation<PasswordResetLink, string>({
+        invalidatesTags: ['ManagedProfile'],
+        queryFn: (id, api) =>
+          adminRequest<PasswordResetLink>(api, t('manageProfiles.actionFailed'), options =>
+            routes[':id']['reset-link'].$post({ param: { id } }, options)
+          ),
+      }),
+      getInvitations: builder.query<Invitation[], void>({
+        providesTags: ['Invitation'],
+        queryFn: (_arg, api) =>
+          adminRequest<Invitation[]>(api, t('manageProfiles.invitationsFailed'), options =>
+            invitationRoutes.$get({}, options)
+          ),
+      }),
+      createInvitation: builder.mutation<InvitationLink, InvitationDetails>({
+        invalidatesTags: ['Invitation', 'ManagedProfile'],
+        queryFn: (details, api) =>
+          adminRequest<InvitationLink>(api, t('manageProfiles.actionFailed'), options =>
+            invitationRoutes.$post({ json: details }, options)
+          ),
+      }),
+      updateInvitation: builder.mutation<Invitation, { id: string; changes: InvitationDetails }>({
+        invalidatesTags: ['Invitation', 'ManagedProfile'],
+        queryFn: ({ id, changes }, api) =>
+          adminRequest<Invitation>(api, t('manageProfiles.actionFailed'), options =>
+            invitationRoutes[':id'].$patch({ param: { id }, json: changes }, options)
+          ),
+      }),
+      /** A new link for an invitation, whose earlier one stops working. */
+      renewInvitation: builder.mutation<InvitationLink, string>({
+        invalidatesTags: ['Invitation', 'ManagedProfile'],
+        queryFn: (id, api) =>
+          adminRequest<InvitationLink>(api, t('manageProfiles.actionFailed'), options =>
+            invitationRoutes[':id'].renew.$post({ param: { id } }, options)
+          ),
+      }),
+      revokeInvitation: builder.mutation<Invitation, string>({
+        invalidatesTags: ['Invitation', 'ManagedProfile'],
+        queryFn: (id, api) =>
+          adminRequest<Invitation>(api, t('manageProfiles.actionFailed'), options =>
+            invitationRoutes[':id'].$delete({ param: { id } }, options)
+          ),
+      }),
     };
   },
 });
@@ -175,4 +238,10 @@ export const {
   useSignOutProfileMutation,
   useDeleteProfileMutation,
   useEraseProfileMutation,
+  useCreateResetLinkMutation,
+  useGetInvitationsQuery,
+  useCreateInvitationMutation,
+  useUpdateInvitationMutation,
+  useRenewInvitationMutation,
+  useRevokeInvitationMutation,
 } = managedProfilesApi;

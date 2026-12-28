@@ -13,6 +13,7 @@ import type {
   ProfileActivityPage,
   ProfileDeletionPreview,
 } from '@mytypes/managed-profile.types';
+import type { PasswordResetLink } from '@mytypes/profile-link.types';
 import { toManagedProfile } from '@services/profile/managed-profiles.service';
 
 import type { RouteDeps } from './common.types';
@@ -42,9 +43,14 @@ export const createAdminProfileRoutes = ({
   accountLifecycleService: lifecycle,
   managedProfilesService,
   profilePurgeService,
+  profileLinksService,
 }: Pick<
   RouteDeps,
-  'accountLifecycleService' | 'managedProfilesService' | 'profilePurgeService' | 'rateLimitGuard'
+  | 'accountLifecycleService'
+  | 'managedProfilesService'
+  | 'profileLinksService'
+  | 'profilePurgeService'
+  | 'rateLimitGuard'
 >) =>
   new Hono()
     .get('/', rateLimitGuard(5), authGuard(UserRole.ADMIN), async c =>
@@ -75,6 +81,7 @@ export const createAdminProfileRoutes = ({
             displayName: displayNameSchema.optional(),
             email: z.email().optional(),
             role: z.enum(UserRole).optional(),
+            canUseAiSubtitles: z.boolean().optional(),
           })
           .strict()
       ),
@@ -112,6 +119,22 @@ export const createAdminProfileRoutes = ({
       zValidator('param', profileParam),
       async c =>
         c.json(managed(await lifecycle.restore(c.req.valid('param').id, c.get('sessionInfo').user)))
+    )
+    .post(
+      '/:id/reset-link',
+      rateLimitGuard(2),
+      authGuard(UserRole.ADMIN),
+      zValidator('param', profileParam),
+      async c =>
+        c.json(
+          found(
+            await profileLinksService.createResetLink(
+              c.req.valid('param').id,
+              c.get('sessionInfo').user
+            )
+          ) satisfies PasswordResetLink,
+          201
+        )
     )
     .delete(
       '/:id/sessions',

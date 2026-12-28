@@ -10,6 +10,7 @@ import { home } from './home';
 import { indexers } from './indexers';
 import { integrations } from './integrations';
 import { languages } from './languages';
+import { links } from './links';
 import { manageProfiles } from './manage-profiles';
 import { notifications } from './notifications';
 import { player } from './player';
@@ -37,6 +38,7 @@ export const it: Messages = {
   ...indexers,
   ...profiles,
   ...manageProfiles,
+  ...links,
   ...details,
   ...home,
   ...subtitles,

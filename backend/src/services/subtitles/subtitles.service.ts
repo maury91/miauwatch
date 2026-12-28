@@ -232,6 +232,8 @@ export interface SubtitlesServiceOptions {
   externalSubtitleFetch?: ExternalSubtitleFetcher;
   /** Offers machine translations of English tracks; none without it. */
   aiSubtitles?: Pick<AiSubtitlesService, 'enabled' | 'translate'>;
+  /** Whether an administrator lets the profile use them. */
+  mayUseAiSubtitles: (userId: string) => Promise<boolean>;
 }
 
 /** OpenSubtitles search and playback-bound subtitle delivery. */
@@ -259,6 +261,7 @@ export class SubtitlesService {
   private readonly sourcesClient?: SourcesClientService;
   private readonly externalFetch: ExternalSubtitleFetcher;
   private readonly aiSubtitles?: SubtitlesServiceOptions['aiSubtitles'];
+  private readonly mayUseAiSubtitles: SubtitlesServiceOptions['mayUseAiSubtitles'];
   /** OpenSubtitles files known to be a movie's English tracks, as `imdbId:fileId`. */
   private readonly englishFiles = new Set<string>();
 
@@ -271,6 +274,7 @@ export class SubtitlesService {
     sourcesClient,
     externalSubtitleFetch,
     aiSubtitles,
+    mayUseAiSubtitles,
   }: SubtitlesServiceOptions) {
     this.config = config;
     this.requestService = requestService;
@@ -280,6 +284,7 @@ export class SubtitlesService {
     this.sourcesClient = sourcesClient;
     this.externalFetch = externalSubtitleFetch ?? fetchExternalSubtitle;
     this.aiSubtitles = aiSubtitles;
+    this.mayUseAiSubtitles = mayUseAiSubtitles;
   }
 
   /** Populate the same search cache used by authorized playback requests. */
@@ -301,7 +306,10 @@ export class SubtitlesService {
     if (!grant || grant.userId !== userId) throw new SubtitleAccessError('Playback is unavailable');
     const resolved = await this.streamService.resolvePlaybackTarget(grant);
     if (!resolved) throw new SubtitleAccessError('Playback source is unavailable');
-    const translatable = !!this.aiSubtitles?.enabled() && isTargetLanguage(language.toLowerCase());
+    const translatable =
+      !!this.aiSubtitles?.enabled() &&
+      isTargetLanguage(language.toLowerCase()) &&
+      (await this.mayUseAiSubtitles(userId));
     // Asked for at the same time, so offering a translation doesn't add to the search's wait
     const english = translatable
       ? this.englishTrack(resolved.movie?.imdbId, resolved.target.source, localOnly)
@@ -954,6 +962,9 @@ export class SubtitlesService {
     const translation = decodeAiCandidate(candidateId);
     if (!this.aiSubtitles || !translation || !isTargetLanguage(translation.language))
       throw new SubtitleAccessError('Subtitle is unavailable');
+    // Asked on every read, so turning them off also ends a translation being watched
+    if (!(await this.mayUseAiSubtitles(userId)))
+      throw new SubtitleAccessError('AI subtitles are turned off for this profile');
     const { record, resolved } = await this.authorizedCandidate(translation.sourceId, streamingKey);
     const { movie, target } = resolved;
     const playable = playableFromKey(record.playableKey);

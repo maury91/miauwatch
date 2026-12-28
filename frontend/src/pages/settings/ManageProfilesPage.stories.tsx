@@ -1,6 +1,8 @@
 import * as managedProfilesApi from '@features/profiles/api/managed-profiles.api';
 import {
+  useCreateInvitationMutation,
   useGetDeletionPreviewQuery,
+  useGetInvitationsQuery,
   useGetManagedProfilesQuery,
   useGetProfileActivityInfiniteQuery,
 } from '@features/profiles/api/managed-profiles.api';
@@ -13,6 +15,7 @@ import { fn, mocked, screen, userEvent } from 'storybook/test';
 import ManageProfilesPage from './ManageProfilesPage';
 
 import {
+  invitations,
   managedProfiles,
   profileActivity,
 } from '@/__test-utils__/fixtures/managed-profiles.fixtures';
@@ -54,12 +57,39 @@ const meta = {
       managedProfilesApi.useSignOutProfileMutation,
       managedProfilesApi.useDeleteProfileMutation,
       managedProfilesApi.useEraseProfileMutation,
+      managedProfilesApi.useUpdateInvitationMutation,
+      managedProfilesApi.useRevokeInvitationMutation,
     ]) {
       mocked(hook as () => unknown).mockReturnValue([
         mutationTrigger({ state: 'deleted' }),
         { isLoading: false },
       ]);
     }
+    mocked(useCreateInvitationMutation as () => unknown).mockReturnValue([
+      mutationTrigger({
+        invitation: invitations()[0],
+        token: 'Yk3vT0pXq8sLr5nUe1wBz7cJh2dGm4aKf6iOxQyRtSg',
+      }),
+      { isLoading: false },
+    ]);
+    mocked(managedProfilesApi.useRenewInvitationMutation as () => unknown).mockReturnValue([
+      mutationTrigger({
+        invitation: invitations()[0],
+        token: 'Yk3vT0pXq8sLr5nUe1wBz7cJh2dGm4aKf6iOxQyRtSg',
+      }),
+      { isLoading: false },
+    ]);
+    mocked(managedProfilesApi.useCreateResetLinkMutation as () => unknown).mockReturnValue([
+      mutationTrigger({
+        token: 'Yk3vT0pXq8sLr5nUe1wBz7cJh2dGm4aKf6iOxQyRtSg',
+        expiresAt: invitations()[0]!.expiresAt,
+      }),
+      { isLoading: false },
+    ]);
+    mocked(useGetInvitationsQuery).mockReturnValue({
+      data: invitations(),
+      refetch: fn(),
+    } as never);
     mocked(useGetManagedProfilesQuery).mockReturnValue({
       data: managedProfiles(),
       isLoading: false,
@@ -97,5 +127,20 @@ export const Delete: Story = {
   play: async context => {
     await Details.play!(context);
     await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  },
+};
+
+/** Who an invitation is for; both fields may stay empty. */
+export const Invite: Story = {
+  play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Invite someone' }));
+  },
+};
+
+/** The link just created: shown once, to copy or scan. */
+export const InviteLink: Story = {
+  play: async context => {
+    await Invite.play!(context);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create link' }));
   },
 };

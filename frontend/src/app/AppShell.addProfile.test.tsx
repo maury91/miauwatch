@@ -18,7 +18,12 @@ interface EditorProps {
   onDone: (userId: string, session?: string) => void;
   onCancel: () => void;
 }
+interface InvitationProps {
+  onAccepted: (accepted: { session: string; userId: string }) => void;
+  onLeave: () => void;
+}
 const pages = vi.hoisted(() => ({
+  invitation: null as unknown,
   picker: null as unknown,
   login: null as unknown,
   editor: null as unknown,
@@ -26,6 +31,7 @@ const pages = vi.hoisted(() => ({
 const picker = () => pages.picker as PickerProps;
 const login = () => pages.login as LoginProps;
 const editor = () => pages.editor as EditorProps;
+const invitation = () => pages.invitation as InvitationProps;
 
 vi.mock('@app/hooks/useAppState', async () => {
   const { useAppSelector } = await import('@store');
@@ -49,6 +55,12 @@ vi.mock('framer-motion', () => ({
   motion: new Proxy({}, { get: () => 'div' }),
 }));
 vi.mock('@pages/home/HomePage', () => ({ default: () => <main data-testid="home-page" /> }));
+vi.mock('@pages/links/InvitationPage', () => ({
+  default: (props: unknown) => {
+    pages.invitation = props;
+    return <main data-testid="invitation" />;
+  },
+}));
 vi.mock('@pages/login/LoginPage', () => ({
   default: (props: unknown) => {
     pages.login = props;
@@ -189,6 +201,33 @@ describe('AppShell adding a profile', () => {
     });
     expect(store.getState().auth.currentSessionId).toBeNull();
     expect(screen.getByTestId('picker')).toBeInTheDocument();
+  });
+
+  it('starts watching as an invited profile, whose Plushie comes first', async () => {
+    navigate({ type: 'invitation', token: 'token' });
+    const store = renderAt([alex]);
+    await screen.findByTestId('invitation');
+    act(() => {
+      store.dispatch(addSession(sam));
+      invitation().onAccepted({ session: sam.session, userId: 'sam' });
+    });
+    expect(store.getState().auth.currentSessionId).toBe(sam.session);
+    expect(getRouteSnapshot()).toEqual({ type: 'editProfile', userId: 'sam' });
+  });
+
+  it('does not switch to an invited profile once the invitation was left', async () => {
+    navigate({ type: 'invitation', token: 'token' });
+    const store = renderAt([alex]);
+    await screen.findByTestId('invitation');
+    const { onAccepted, onLeave } = invitation();
+    act(() => onLeave());
+    act(() => {
+      store.dispatch(addSession(sam));
+      onAccepted({ session: sam.session, userId: 'sam' });
+    });
+    expect(store.getState().auth.currentSessionId).toBeNull();
+    expect(getRouteSnapshot()).toEqual({ type: 'home' });
+    expect(selectProfiles(store.getState())).toEqual([alex, sam]);
   });
 
   it('returns to the page Who’s watching was opened over at startup', async () => {

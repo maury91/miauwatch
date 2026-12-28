@@ -19,6 +19,7 @@ import { ProfileService } from '@services/profile/profile.service';
 import { AuditLogService } from '@services/security/audit-log.service';
 
 import { AccountLifecycleService } from './account-lifecycle.service';
+import { ProfileLinksService } from './profile-links.service';
 import { ProfilePurgeService } from './profile-purge.service';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
@@ -186,9 +187,40 @@ describe('ProfilePurgeService', () => {
   it('leaves nothing of a deleted profile, and everything of the others', async () => {
     const { purge, lifecycle, lists, mediaLoad, onPurged, users, gone, kept, actor } =
       await setupTest();
+    const links = new ProfileLinksService({
+      db: database,
+      lifecycle,
+      auditLogService: { logSecurityEvent: jest.fn() },
+    });
+    await links.createResetLink(gone.id, actor);
+    // Made for this address before the profile took it
+    const { invitation } = await links.createInvitation({}, actor);
+    await query('UPDATE profile_invitation SET email = ? WHERE id = ?', [
+      gone.email,
+      invitation.id,
+    ]);
+    const { token } = await links.createInvitation({}, actor);
+    const invited = await links.acceptInvitation(token, {
+      displayName: 'Eve',
+      email: 'eve@example.com',
+      password: 'long enough',
+    });
+    await query('UPDATE profile_invitation SET acceptedUserId = ? WHERE acceptedUserId = ?', [
+      gone.id,
+      invited.id,
+    ]);
+    await users.delete(invited.id);
     const keyed = await tablesWith(gone.id);
     // Guards the test itself: all of these really held something
-    for (const table of ['playback_grant', 'media_list', 'progress', 'source_journey', 'users'])
+    for (const table of [
+      'password_reset',
+      'playback_grant',
+      'profile_invitation',
+      'media_list',
+      'progress',
+      'source_journey',
+      'users',
+    ])
       expect(keyed).toContain(table);
     const keptBefore = await tablesWith(kept.id);
 
@@ -282,7 +314,10 @@ describe('ProfilePurgeService', () => {
     await lifecycle.signOut(kept.id, actor);
     expect(of(await managed.list(), kept.email).lastActiveAt).not.toBeNull();
 
+    // Events of the same millisecond have no order of their own
+    await Bun.sleep(2);
     await lifecycle.requestDeletion(gone.id, actor, { immediately: true });
+    await Bun.sleep(2);
     await purge.purge(gone.id);
     const { items, next } = await managed.activity();
     expect(next).toBeNull();

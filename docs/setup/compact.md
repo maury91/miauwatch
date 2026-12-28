@@ -62,6 +62,8 @@ At startup, Miauwatch looks for the programs it doesn't include and shows the co
 | Git                  | Source providers from a repository                                       |
 | mpv                  | Faster previews while seeking. Miauwatch uses FFmpeg for them without it |
 
+If no administrator can sign in, `./dist/miauwatch reset-password <email>` prints a link to choose a new password. Run it on the same machine and with the same `DATA_DIR`; Miauwatch can keep running.
+
 On Fedora the command installs `ffmpeg-free`, which supports fewer formats. For the full FFmpeg, use [RPM Fusion](https://rpmfusion.org).
 
 ## How local calls work

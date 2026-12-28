@@ -78,7 +78,7 @@ const NO_ARGS = { recordArgs: false };
 /** bcrypt only reads this many bytes of a password. */
 const BCRYPT_MAX_PASSWORD_BYTES = 72;
 
-const hashPassword = (password: string): Promise<string> =>
+export const hashPassword = (password: string): Promise<string> =>
   bunPassword.hash(password, { algorithm: 'bcrypt', cost: 10 });
 
 /**

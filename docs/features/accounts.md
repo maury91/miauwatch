@@ -8,14 +8,15 @@ Each person can have their own Miauwatch account. Your account keeps your watchl
 
 Miauwatch has regular users and administrators. Regular users can browse and watch. Administrators also manage server configuration, sources, and storage.
 
-The first administrator account can be created in the browser during initial setup. Administrators create additional accounts with **Add profile** on Who's watching, or in **Manage profiles**.
+The first administrator account can be created in the browser during initial setup. Administrators create additional accounts with **Add profile** on Who's watching, or in **Manage profiles**, where they can also [invite people](#invite-someone).
 
 ## Manage profiles
 
 Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state and when it was last active, but not what anyone watches. Choose a profile to:
 
-- **Edit** its name, email address and whether it is an administrator.
+- **Edit** its name, email address, whether it is an administrator and whether it can use [AI subtitles](audio-subtitles.md#ai-translation).
 - **Sign out everywhere**, for example after a lost phone. It can sign in again.
+- **Create password reset link**, for someone who forgot their password. Send them the link: it works once, within 24 hours, and lets them choose a new password without you learning it. You can't make one for yourself.
 - **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in. The Trakt pause needs an up-to-date list service; if that service is unavailable, it starts once the service is back.
 - **Delete** it. The page first shows what will be erased. The profile loses access at once, and you can restore it for 7 days. **Delete now** skips the wait, can't be undone, and asks you to type the profile's email address. If another Miauwatch service is unavailable at that moment, the profile shows as being deleted until a daily cleanup finishes.
 
@@ -24,6 +25,18 @@ You can't block or delete your own profile here, and Miauwatch always keeps at l
 Deleting a profile doesn't change backups already made: until they are deleted, they still contain it, and restoring one brings back the profile and undoes later blocks. Downloads it started stay on the server until their space is needed or you delete them.
 
 The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles) offers the same controls.
+
+## Invite someone
+
+**Invite someone** in Manage profiles creates a link with which a person makes their own profile, with their own password. You can fill in their name and email address, or leave both to them, turn AI subtitles off for the new profile, and choose whether the link works for 1, 7 or 30 days. Miauwatch sends no email: copy the link, or let them scan its QR code.
+
+- The link works once, always makes a regular user, and is shown only when you create it. If it got lost, open the invitation and create a new link; the old one stops working.
+- The link uses the address you have Miauwatch open at. If that is `localhost` or an address of your home network, the page warns you, as people elsewhere can't open it.
+- Invitations nobody accepted are listed in Manage profiles, where you can change or withdraw them. They also end when the administrator who made them is blocked, deleted or no longer an administrator.
+
+After accepting, the new profile is on the device: it picks a Plushie, then its languages.
+
+If no administrator can sign in, whoever runs the server can [create a reset link there](../setup/docker-setup.md#nobody-can-sign-in-as-administrator).
 
 ## Profiles and Who's watching
 

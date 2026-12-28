@@ -1,10 +1,12 @@
 import type { MigrationInterface } from 'typeorm';
 
+import { AddAiSubtitlesPermission1798466400000 } from './AddAiSubtitlesPermission1798466400000';
 import { AddGrantCompletedAt1797120000000 } from './AddGrantCompletedAt1797120000000';
 import { AddJourneyProviderFacts1797984000000 } from './AddJourneyProviderFacts1797984000000';
 import { AddLanguagePreferences1795286483967 } from './AddLanguagePreferences1795286483967';
 import { AddMediaProbeVersion1795936251934 } from './AddMediaProbeVersion1795936251934';
 import { AddMediaVariant1794649236030 } from './AddMediaVariant1794649236030';
+import { AddProfileLinks1798403325174 } from './AddProfileLinks1798403325174';
 import { AddProfileStatus1798329600000 } from './AddProfileStatus1798329600000';
 import { AddProgressLanguages1797724800000 } from './AddProgressLanguages1797724800000';
 import { AddProviderLanguageStats1796835683659 } from './AddProviderLanguageStats1796835683659';
@@ -43,4 +45,6 @@ export const schemaMigrations: SchemaMigration[] = [
   AddSyncMapMatchKind1798156800000,
   AddResourceUsage1798243200000,
   AddProfileStatus1798329600000,
+  AddProfileLinks1798403325174,
+  AddAiSubtitlesPermission1798466400000,
 ];

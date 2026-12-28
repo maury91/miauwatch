@@ -19,6 +19,9 @@ export type AppRoute =
   | { type: 'editProfile'; userId: string }
   | { type: 'preferences' }
   | { type: 'qrApproval'; approvalToken: string }
+  /** Opened with a link from an administrator; the token is null when the link lost it. */
+  | { type: 'invitation'; token: string | null }
+  | { type: 'passwordReset'; token: string | null }
   | { type: 'notFound'; pathname: string };
 
 const HOME: AppRoute = Object.freeze({ type: 'home' });
@@ -41,6 +44,8 @@ export function parseRoute(pathname: string): AppRoute {
   if (path === '/settings/diagnostics') return { type: 'diagnostics' };
   if (path === '/settings/sources') return { type: 'sources' };
   if (path === '/settings/profiles') return { type: 'manageProfiles' };
+  if (path === '/invite') return { type: 'invitation', token: null };
+  if (path === '/reset-password') return { type: 'passwordReset', token: null };
   if (path === '/profiles') return { type: 'profiles' };
   if (path === '/profiles/new') return { type: 'newProfile' };
   if (path === '/profiles/sign-in') return { type: 'signInProfile' };
@@ -118,6 +123,10 @@ export function routePath(route: AppRoute): string {
       return '/profile/preferences';
     case 'qrApproval':
       return `/auth/qr/${encodeURIComponent(route.approvalToken)}`;
+    case 'invitation':
+      return '/invite';
+    case 'passwordReset':
+      return '/reset-password';
     case 'notFound':
       return route.pathname;
   }
@@ -134,16 +143,45 @@ function browserPath(): string {
     : `${window.location.pathname}${window.location.search}`;
 }
 
-let snapshot: AppRoute = typeof window === 'undefined' ? HOME : parseRoute(browserPath());
+/** What a link's address carries after its `#`, on the pages that take one. */
+function addressToken(): string | null {
+  if (builtForTizen) return null;
+  const { type } = parseRoute(browserPath());
+  if (type !== 'invitation' && type !== 'passwordReset') return null;
+  return window.location.hash.slice(1) || null;
+}
+
+/**
+ * The route the address shows. A link's token follows the `#`, which browsers don't send to any
+ * server; it is taken out of the address bar here, and kept with the history entry so that
+ * reloading the page still works.
+ */
+function browserRoute(): AppRoute {
+  const route = parseRoute(browserPath());
+  if (route.type !== 'invitation' && route.type !== 'passwordReset') return route;
+  const token = addressToken();
+  if (token) {
+    window.history.replaceState({ [HISTORY_KEY]: { linkToken: token } }, '', routePath(route));
+    return { ...route, token };
+  }
+  const kept = (window.history.state?.[HISTORY_KEY] as { linkToken?: unknown } | undefined)
+    ?.linkToken;
+  return { ...route, token: typeof kept === 'string' ? kept : null };
+}
+
+let snapshot: AppRoute = typeof window === 'undefined' ? HOME : browserRoute();
 const subscribers = new Set<() => void>();
 let listening = false;
 let lastBrowserPath = browserPath();
 
 function refreshFromBrowser(): void {
-  const path = browserPath();
-  if (path === lastBrowserPath) return;
-  lastBrowserPath = path;
-  snapshot = parseRoute(path);
+  const samePath = browserPath() === lastBrowserPath;
+  // The page of a link stays at one path, whichever link opened it
+  if (samePath && !('token' in snapshot)) return;
+  const route = browserRoute();
+  if (samePath && 'token' in route && 'token' in snapshot && route.token === snapshot.token) return;
+  snapshot = route;
+  lastBrowserPath = browserPath();
   subscribers.forEach(listener => listener());
 }
 

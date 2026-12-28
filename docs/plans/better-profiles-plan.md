@@ -1,6 +1,6 @@
 # Better profiles plan
 
-Status: Phases 1 and 2 are built (unreleased); the other phases are a proposal.
+Status: Phases 1 to 3 are built (unreleased); the other phases are a proposal.
 
 Every profile manages its own account, storage, media and Trakt connection without affecting anyone else's. Administrators keep control of access, invitations and server resources.
 
@@ -192,7 +192,7 @@ Inside the same transaction, count `role = admin AND status = active`, excluding
 
 Built. See [accounts](../features/accounts.md#manage-profiles) and [authentication](../../backend/docs/authentication.md#deleting-a-profile) for the behavior. Differences from the design below:
 
-- **Not there yet:** the storage and Trakt columns, quota and download permission (Phase 5), and invitations and reset links (Phase 3). The deletion preview counts devices, watchlist, progress and ratings, without storage.
+- **Not there yet:** the storage and Trakt columns, quota and download permission (Phase 5), and invitations and reset links (built in Phase 3). The deletion preview counts devices, watchlist, progress and ratings, without storage.
 - **Immediate deletion** is `POST /:id/erase`, because a body on `DELETE` is unreliable. It is offered only once a profile is deleted.
 - **Watched claims** are released from the profile's playback grants, so `listClaims` waits for Phase 5. There are no library claims to release yet.
 - **Your own profile** can only be edited on the page, not blocked, deleted or demoted.
@@ -260,7 +260,13 @@ Backups in `DATA_DIR/backups` still hold deleted profiles. Say so in the documen
 
 ## Phase 3: invitations and password reset
 
-Size: medium. Needs Phases 1 and 2.
+Built. See [accounts](../features/accounts.md#invite-someone) and [authentication](../../backend/docs/authentication.md#invitations-and-password-reset) for the behavior. Differences from the design below:
+
+- **Quota and download permission** aren't on invitations yet: they come with Phase 5.
+- **Trakt** isn't a step after accepting; it is connected from Home as before.
+- **Reset links** can't be made for one's own profile, or a blocked or deleted one. Using one doesn't sign in.
+- **Renewing** another administrator's invitation makes it one's own, so it ends with one's own access.
+- **Accepted invitations** drop their email address, which belongs to the profile from then on.
 
 ### Links
 
@@ -272,7 +278,7 @@ The token goes in the URL **fragment**. Browsers never send fragments, so it can
 - The full link is shown once. "Copy link" on an older invitation isn't possible, only "Create a new link", which replaces the hash.
 - The frontend builds the link from its own origin, since the server doesn't know its public address. The TV app has no such origin and can't copy text, so it shows a QR code from its configured server address.
 - Warn when the origin is `localhost` or a private address: the recipient may not be able to open it.
-- The web router ignores fragments today; `parseRoute` needs the token handed to the page, which then removes it from the address bar with `replaceState`.
+- The web router ignored fragments before this phase; `parseRoute` needs the token handed to the page, which then removes it from the address bar with `replaceState`.
 
 ### API
 

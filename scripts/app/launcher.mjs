@@ -60,8 +60,10 @@ for (const name of readdirSync(tmpdir())) {
 }
 
 const dataDir = resolve(process.env.DATA_DIR || join(homedir(), '.miauwatch'));
+// `miauwatch reset-password <email>` runs beside the app, and needs none of its programs.
+const resetsPassword = process.argv[2] === 'reset-password';
 // Before the signal handlers: Ctrl+C at its question, or in the package manager, just quits.
-if (!checkDependencies(dataDir)) process.exit(1);
+if (!resetsPassword && !checkDependencies(dataDir)) process.exit(1);
 
 // Handled before anything is extracted, so that every way out reaches the cleanup below.
 let app;
@@ -98,7 +100,9 @@ try {
   } else {
     if (failed) throw new Error('Failed to extract Miauwatch');
     // With the user's own options, such as --config
-    const command = ['scripts/app/host.mjs', '--standalone', ...process.argv.slice(2)];
+    const command = resetsPassword
+      ? ['backend/src/commands/reset-password.ts', ...process.argv.slice(3)]
+      : ['scripts/app/host.mjs', '--standalone', ...process.argv.slice(2)];
     app = Bun.spawn([process.execPath, ...command], {
       cwd,
       env: {
