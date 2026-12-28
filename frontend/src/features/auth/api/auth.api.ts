@@ -10,6 +10,7 @@ import { refreshSession, request } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
 import { t } from '@shared/i18n';
 import type { SessionInfo } from '@store/slices/auth';
+import type { AppDispatch } from '@store/store';
 
 async function handleAuthRequest<T>(
   requestFn: () => Promise<Response>,
@@ -131,6 +132,16 @@ export const authApi = createApi({
     }),
   }),
 });
+
+/**
+ * Resolves once a session list under way has arrived. An answer from before a sign-in or a password
+ * reset would otherwise undo it, and a new request would only join that one.
+ */
+export const sessionListSettled =
+  () =>
+  async (dispatch: AppDispatch): Promise<void> => {
+    await dispatch(authApi.util.getRunningQueryThunk('listSessions', undefined));
+  };
 
 export const {
   useLoginMutation,

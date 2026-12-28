@@ -326,6 +326,22 @@ describe('ManageProfilesPage', () => {
     expect(sent('PATCH').map(({ body }) => body)).toEqual([{ canUseAiSubtitles: false }]);
   });
 
+  it("doesn't undo what changed on the server while a form was open", async () => {
+    const { open, press, sent, store } = await setupTest();
+    open('Alex');
+    press('Edit');
+    Object.assign(byName('Alex'), { canUseAiSubtitles: false, email: 'moved@example.com' });
+    const reload = managedProfilesApi.endpoints.getManagedProfiles;
+    await act(async () => {
+      await store.dispatch(reload.initiate(undefined, { forceRefetch: true }));
+    });
+    expect(await screen.findByText(/moved@example\.com/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Profile name'), { target: { value: 'Alexis' } });
+    press('Save');
+    await screen.findByText('Saved.');
+    expect(sent('PATCH').map(({ body }) => body)).toEqual([{ displayName: 'Alexis' }]);
+  });
+
   it('says who may not use AI subtitles', async () => {
     Object.assign(byName('Alex'), { canUseAiSubtitles: false });
     const { open, press } = await setupTest();

@@ -364,7 +364,7 @@ An administrator who forgot their password asks another one for a [reset link](.
 docker compose exec miauwatch reset-password admin@example.com
 ```
 
-It prints a link that works once, within 24 hours. Replace the example address with the one you open Miauwatch at. The server can keep running. A blocked or deleted profile has to be unblocked or restored by an administrator first.
+It prints a link that works once, within 24 hours. Open it on the address you use for Miauwatch. The server can keep running. A blocked or deleted profile has to be unblocked or restored by an administrator first.
 
 ### More checks
 

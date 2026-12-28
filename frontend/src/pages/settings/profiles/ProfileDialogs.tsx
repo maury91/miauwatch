@@ -207,6 +207,7 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
   const t = useT();
   const { busy, error, run } = useRequest();
   const [update] = useUpdateManagedProfileMutation();
+  const [initial] = useState(profile);
   const [name, setName] = useState(profile.displayName ?? '');
   const [email, setEmail] = useState(profile.email);
   const [administrator, setAdministrator] = useState(profile.role === 'admin');
@@ -215,13 +216,14 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
     if (!busy) onView('details');
   };
 
+  // Against the profile as the form opened, so a list loaded since isn't undone
   const changes = {
-    ...(name.trim() && name.trim() !== profile.displayName ? { displayName: name.trim() } : {}),
-    ...(email.trim() !== profile.email ? { email: email.trim() } : {}),
-    ...(administrator !== (profile.role === 'admin')
+    ...(name.trim() && name.trim() !== initial.displayName ? { displayName: name.trim() } : {}),
+    ...(email.trim() !== initial.email ? { email: email.trim() } : {}),
+    ...(administrator !== (initial.role === 'admin')
       ? { role: (administrator ? 'admin' : 'user') as UserRole }
       : {}),
-    ...(canUseAiSubtitles !== profile.canUseAiSubtitles ? { canUseAiSubtitles } : {}),
+    ...(canUseAiSubtitles !== initial.canUseAiSubtitles ? { canUseAiSubtitles } : {}),
   };
   const valid = Object.keys(changes).length > 0 && isEmail(email);
   const save = () => {

@@ -12,10 +12,11 @@ import { useLinkCheck } from './useLinkCheck';
 
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
-type Reply = { status?: number; body: unknown };
+type Reply = { status?: number; body: unknown; wait?: Promise<void> };
 let replies: Record<string, Reply>;
 let calls: { path: string; body: unknown }[];
 
+const SESSIONS = '/api/auth/sessions';
 const EXPIRES = '2031-05-04T10:00:00.000Z';
 const refusal = (status: number, code?: string): Reply => ({
   status,
@@ -29,6 +30,13 @@ const setupTest = (page: ReactElement) => {
   });
   render(<Provider store={store}>{page}</Provider>);
   return store;
+};
+/** The session list this page started with, still on its way; the server's answers change after. */
+const slowSessionList = (store: ReturnType<typeof setupTest>, body: unknown) => {
+  let arrive = () => {};
+  replies[SESSIONS] = { body, wait: new Promise(resolve => (arrive = resolve)) };
+  void store.dispatch(authApi.endpoints.listSessions.initiate());
+  return { arrive: () => arrive() };
 };
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -44,7 +52,8 @@ beforeEach(() => {
       path: pathname,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
     });
-    const { status = 200, body } = replies[pathname] ?? { body: [] };
+    const { status = 200, body, wait } = replies[pathname] ?? { body: [] };
+    await wait;
     return new Response(JSON.stringify(body), {
       status,
       headers: { 'Content-Type': 'application/json' },
@@ -69,7 +78,7 @@ describe('InvitationPage', () => {
     return { onAccepted, onLeave, store };
   };
 
-  it('creates the profile and watches with it on this device', async () => {
+  it('creates the profile and adds it to this device', async () => {
     replies[CHECK] = { body: pending };
     const [{ session, user }] = profilesFixture as [(typeof profilesFixture)[number]];
     replies[ACCEPT] = { status: 201, body: { session, user } };
@@ -81,7 +90,7 @@ describe('InvitationPage', () => {
 
     type('Password', 'long enough');
     submit();
-    await vi.waitFor(() => expect(onAccepted).toHaveBeenCalledWith(user.id));
+    await vi.waitFor(() => expect(onAccepted).toHaveBeenCalledWith({ session, userId: user.id }));
     expect(sentTo(ACCEPT)).toEqual([
       {
         token: 'token',
@@ -90,7 +99,22 @@ describe('InvitationPage', () => {
         password: 'long enough',
       },
     ]);
-    expect(store.getState().auth.currentSessionId).toBe(session);
+    expect(store.getState().auth.availableSessions).toEqual([{ session, user }]);
+  });
+
+  it('keeps the new profile when an older session list arrives late', async () => {
+    replies[CHECK] = { body: pending };
+    const [{ session, user }] = profilesFixture as [(typeof profilesFixture)[number]];
+    replies[ACCEPT] = { status: 201, body: { session, user } };
+    const { onAccepted, store } = open();
+    const list = slowSessionList(store, []);
+    await screen.findByLabelText('Your name');
+    type('Password', 'long enough');
+    submit();
+    await vi.waitFor(() => expect(sentTo(ACCEPT)).toHaveLength(1));
+    await act(async () => list.arrive());
+    await vi.waitFor(() => expect(onAccepted).toHaveBeenCalled());
+    expect(store.getState().auth.availableSessions).toEqual([{ session, user }]);
   });
 
   it('keeps the form when the email address is taken', async () => {
@@ -174,6 +198,22 @@ describe('PasswordResetPage', () => {
     expect(calls.some(({ path }) => path.endsWith('/auth/sessions'))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Open Miauwatch' }));
     expect(onLeave).toHaveBeenCalled();
+  });
+
+  it('asks for the sessions again when an older list was on its way', async () => {
+    replies[CHECK] = { body: { state: 'pending', expiresAt: EXPIRES } };
+    replies[RESET] = { body: { success: true } };
+    const store = setupTest(<PasswordResetPage token="token" onLeave={vi.fn()} />);
+    const list = slowSessionList(store, profilesFixture);
+    await screen.findByLabelText('New password');
+    type('New password', 'long enough');
+    type('Confirm password', 'long enough');
+    submit();
+    await screen.findByText('Password changed');
+    replies[SESSIONS] = { body: [] };
+    await act(async () => list.arrive());
+    await vi.waitFor(() => expect(sentTo(SESSIONS)).toHaveLength(2));
+    await vi.waitFor(() => expect(store.getState().auth.availableSessions).toEqual([]));
   });
 
   it('explains a used link', async () => {

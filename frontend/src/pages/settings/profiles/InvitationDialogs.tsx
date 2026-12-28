@@ -190,7 +190,8 @@ function InvitationForm({
   const [name, setName] = useState(invitation?.label ?? '');
   const [email, setEmail] = useState(invitation?.email ?? '');
   const [lifetime, setLifetime] = useState(invitation ? KEEP : DEFAULT_LIFETIME);
-  const wasAllowed = invitation?.canUseAiSubtitles ?? true;
+  // As it was when the form opened: the list may load again meanwhile
+  const [wasAllowed] = useState(invitation?.canUseAiSubtitles ?? true);
   const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(wasAllowed);
   const valid = !email.trim() || isEmail(email);
   const cancel = () => {

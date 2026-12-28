@@ -165,7 +165,10 @@ export function AppShell() {
    * Someone accepted an invitation: they choose their Plushie, then their languages, then Home.
    * Each is the page behind the one before, so going back moves on, and leaving halfway is fine.
    */
-  const welcomeInvited = (userId: string) => {
+  const welcomeInvited = ({ session, userId }: { session: string; userId: string }) => {
+    // Left while the request was under way: the profile joins the list without switching
+    if (getRouteSnapshot().type !== 'invitation') return;
+    dispatch(setSession(session));
     leaveLink();
     navigate(PREFERENCES);
     navigate({ type: 'editProfile', userId });

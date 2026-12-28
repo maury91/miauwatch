@@ -1,4 +1,4 @@
-import { authApi } from '@features/auth/api/auth.api';
+import { authApi, sessionListSettled } from '@features/auth/api/auth.api';
 import type { PasswordResetCheck } from '@miauwatch/backend';
 import { request } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
@@ -35,9 +35,10 @@ export default function PasswordResetPage({
   const dispatch = useAppDispatch();
   const { phase, recheck } = useLinkCheck(token, checkReset);
   const [done, setDone] = useState(false);
-  const finish = () => {
+  const finish = async () => {
     setDone(true);
     // The profile was signed out everywhere, maybe on this device too
+    await dispatch(sessionListSettled());
     dispatch(authApi.endpoints.listSessions.initiate(undefined, { forceRefetch: true }));
   };
   return (
@@ -64,7 +65,11 @@ export default function PasswordResetPage({
           {phase.kind === 'ended' && <LinkEnded end={phase.end} onLeave={onLeave} />}
           {phase.kind === 'ready' && token && (
             <PageCard>
-              <NewPasswordForm token={token} onDone={finish} onEnded={() => void recheck()} />
+              <NewPasswordForm
+                token={token}
+                onDone={() => void finish()}
+                onEnded={() => void recheck()}
+              />
             </PageCard>
           )}
         </>

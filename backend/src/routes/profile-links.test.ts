@@ -4,6 +4,7 @@ jest.unmock('@database/database');
 import { createTestDatabase } from '@__test-utils__/database.helpers';
 import { noRateLimit } from '@__test-utils__/routes';
 import { Hono } from 'hono';
+import { join } from 'path';
 
 import type { Database } from '@database/database';
 import { PasswordReset } from '@entities/password-reset.entity';
@@ -18,7 +19,6 @@ import { ProfileLinksService } from '@services/auth/profile-links.service';
 import { ManagedProfilesService } from '@services/profile/managed-profiles.service';
 import { AuditLogService } from '@services/security/audit-log.service';
 
-import { createResetToken } from '../commands/reset-password';
 import { createAdminInvitationRoutes } from './admin-invitations.routes';
 import { createAuthRoutes } from './auth.routes';
 
@@ -417,10 +417,27 @@ describe('profile links', () => {
   });
 
   describe('reset-password command', () => {
+    // As it runs beside the server. In this process it would close the database file with an SQLite
+    // of its own, which drops the locks of the server's
+    const resetPassword = (email: string, dataDir = helper.getTestDir()) => {
+      const { exitCode, stdout, stderr } = Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, '../commands/reset-password.ts'), email],
+        { env: { ...process.env, DATA_DIR: dataDir } }
+      );
+      const output = stdout.toString();
+      return {
+        exitCode,
+        output,
+        error: stderr.toString(),
+        token: output.match(/^ *\/reset-password#(\S+)$/m)?.[1] ?? '',
+      };
+    };
+
     it('makes a link the server accepts, while the server has the database open', async () => {
       const { links, authService, actor, user } = await setupTest();
       const earlier = (await links.createResetLink(user.id, actor))!;
-      const token = createResetToken(helper.getDatabasePath(), 'USER@example.com');
+      const { output, token } = resetPassword('USER@example.com');
+      expect(output).toContain('a new password for user@example.com:');
       await expect(links.checkReset(earlier.token)).rejects.toMatchObject({ code: 'link_unknown' });
       const check = await links.checkReset(token);
       expect(check.state).toBe('pending');
@@ -441,13 +458,31 @@ describe('profile links', () => {
 
     it('explains what is wrong', async () => {
       const { lifecycle, actor, user } = await setupTest();
-      const path = helper.getDatabasePath();
-      expect(() => createResetToken(path, 'nobody@example.com')).toThrow(
+      const refusal = (...args: Parameters<typeof resetPassword>) => {
+        const { error, exitCode, token } = resetPassword(...args);
+        expect({ exitCode, token }).toEqual({ exitCode: 1, token: '' });
+        return error;
+      };
+      expect(refusal('nobody@example.com')).toMatch(
         /No profile uses nobody@example\.com\. Administrators: .*admin@example\.com/
       );
       await lifecycle.block(user.id, actor);
-      expect(() => createResetToken(path, user.email)).toThrow('blocked');
-      expect(() => createResetToken('/nowhere/database.sqlite', user.email)).toThrow('DATA_DIR');
+      expect(refusal(user.email)).toContain('blocked');
+      expect(refusal(user.email, '/nowhere')).toContain('DATA_DIR');
+    });
+
+    it('asks which profile is meant when addresses differ only in case', async () => {
+      const { authService, links } = await setupTest();
+      const other = await authService.createUser('User@example.com', 'password');
+      const unclear = resetPassword('USER@example.com');
+      expect(unclear.exitCode).toBe(1);
+      expect(unclear.error).toContain('user@example.com');
+      expect(unclear.error).toContain('User@example.com');
+
+      const { token } = resetPassword('User@example.com');
+      await links.resetPassword(token, 'new password');
+      expect((await authService.validateUser(other.email, 'new password'))?.id).toBe(other.id);
+      expect(await authService.validateUser('user@example.com', 'password')).not.toBeNull();
     });
   });
 });

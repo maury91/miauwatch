@@ -278,7 +278,7 @@ The token goes in the URL **fragment**. Browsers never send fragments, so it can
 - The full link is shown once. "Copy link" on an older invitation isn't possible, only "Create a new link", which replaces the hash.
 - The frontend builds the link from its own origin, since the server doesn't know its public address. The TV app has no such origin and can't copy text, so it shows a QR code from its configured server address.
 - Warn when the origin is `localhost` or a private address: the recipient may not be able to open it.
-- The web router ignores fragments today; `parseRoute` needs the token handed to the page, which then removes it from the address bar with `replaceState`.
+- The web router ignored fragments before this phase; `parseRoute` needs the token handed to the page, which then removes it from the address bar with `replaceState`.
 
 ### API
 

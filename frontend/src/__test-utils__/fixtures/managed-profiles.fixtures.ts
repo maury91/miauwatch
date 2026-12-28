@@ -80,7 +80,7 @@ export const profileActivity = (): ProfileActivity[] => [
   { id: 'activity-3', action: 'deleted', at: ago(9 * DAY_MS), actor: null, target: null },
 ];
 
-/** An invitation in every state: only the first two can still be managed. */
+/** Invitations that wait, expired and were accepted: only the first two can still be managed. */
 export const invitations = (): Invitation[] => [
   {
     id: '2f6b5f0e-0000-4000-8000-000000000001',

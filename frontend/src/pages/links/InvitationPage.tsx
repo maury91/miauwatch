@@ -1,3 +1,4 @@
+import { sessionListSettled } from '@features/auth/api/auth.api';
 import type { InvitationCheck, LoginResponse } from '@miauwatch/backend';
 import { request } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
@@ -6,7 +7,7 @@ import { Button, FormSection, Message, PasswordField, TextField } from '@shared/
 import { t as translate, useT } from '@shared/i18n';
 import { useNavigation } from '@shared/navigation';
 import { useAppDispatch } from '@store/hooks';
-import { addSession, setSession } from '@store/slices/auth';
+import { addSession } from '@store/slices/auth';
 import { useRef, useState } from 'react';
 
 import { LinkCheckFailed, LinkEnded } from './LinkProblem';
@@ -30,8 +31,8 @@ const checkInvitation = (token: string) =>
 
 interface InvitationPageProps {
   token: string | null;
-  /** The profile exists and is watching on this device. */
-  onAccepted: (userId: string) => void;
+  /** The profile exists and is on this device, maybe after this page was left. */
+  onAccepted: (accepted: { session: string; userId: string }) => void;
   onLeave: () => void;
 }
 
@@ -68,7 +69,7 @@ function InvitationForm({
 }: {
   token: string;
   invitation: PendingInvitation;
-  onAccepted: (userId: string) => void;
+  onAccepted: InvitationPageProps['onAccepted'];
   onEnded: () => void;
 }) {
   const t = useT();
@@ -106,12 +107,12 @@ function InvitationForm({
         }),
       t('links.acceptFailed')
     );
+    if (!('error' in result)) await dispatch(sessionListSettled());
     setBusy(false);
     if (!('error' in result)) {
       const { session, user } = result.data;
       dispatch(addSession({ session, user }));
-      dispatch(setSession(session));
-      onAccepted(user.id);
+      onAccepted({ session, userId: user.id });
     } else if (linkEnded(result.error.status)) onEnded();
     else if (result.error.details?.code === 'email_taken') refuse('email', t('links.emailTaken'));
     else setError(result.error.data);
