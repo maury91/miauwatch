@@ -2,7 +2,7 @@ import type { Database } from '@database/database';
 import type { EpisodeLayout } from '@services/catalog/catalog.types';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
 
-import { EpisodeNumberingService } from './episode-numbering.service';
+import { EpisodeNumberingService, StaleLayoutError } from './episode-numbering.service';
 
 /** Show 7 is renumbered: TMDB S1E1-3 stay, S1E4-5 are AniList season 2. */
 const LAYOUT: EpisodeLayout = {
@@ -51,6 +51,16 @@ describe('EpisodeNumberingService', () => {
     expect(catalogClient.getEpisodeLayout).toHaveBeenCalledTimes(1);
   });
 
+  it('reads a layout once for all who ask meanwhile, and again after a failure', async () => {
+    const { service, catalogClient } = setupTest();
+    const ask = () => Promise.allSettled([1, 4, 5].map(n => service.importRef(episode(7, 1, n))));
+    catalogClient.getEpisodeLayout.mockRejectedValueOnce(new Error('catalog is away'));
+    expect((await ask()).map(({ status }) => status)).toEqual(Array(3).fill('rejected'));
+    expect(catalogClient.getEpisodeLayout).toHaveBeenCalledTimes(1);
+    expect((await ask()).map(({ status }) => status)).toEqual(Array(3).fill('fulfilled'));
+    expect(catalogClient.getEpisodeLayout).toHaveBeenCalledTimes(2);
+  });
+
   it('drops imported episodes it cannot place and rejects unknown exports', async () => {
     const { service } = setupTest();
 
@@ -65,6 +75,16 @@ describe('EpisodeNumberingService', () => {
 
     await expect(service.toProvider(episode(7, 2, 1))).rejects.toThrow('unavailable');
     await expect(service.fromProvider(episode(7, 1, 5))).resolves.toBeNull();
+  });
+
+  it('tells an episode without a counterpart from one it cannot place now', async () => {
+    const { service, catalogClient } = setupTest();
+    catalogClient.getEpisodeLayout.mockRejectedValueOnce(new Error('catalog is away'));
+    await expect(service.importRef(episode(7, 1, 5))).rejects.toThrow('catalog is away');
+    catalogClient.getEpisodeLayout.mockResolvedValueOnce({ ...LAYOUT, version: 'v2' });
+    await expect(service.importRef(episode(7, 1, 5))).rejects.toBeInstanceOf(StaleLayoutError);
+    await expect(service.importRef(episode(7, 1, 5))).resolves.toEqual(episode(7, 2, 2));
+    await expect(service.importRef(episode(7, 1, 9))).resolves.toBeNull();
   });
 
   it('passes movies and shows on TMDB seasons through without a catalog call', async () => {

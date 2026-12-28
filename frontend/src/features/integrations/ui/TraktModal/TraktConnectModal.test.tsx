@@ -1,12 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { beginAuthorization, pollAuthorization } = vi.hoisted(() => ({
+const { answerMove, beginAuthorization, pollAuthorization } = vi.hoisted(() => ({
+  answerMove: vi.fn(),
   beginAuthorization: vi.fn(),
   pollAuthorization: vi.fn(),
 }));
 
 vi.mock('@features/integrations/api/trakt.api', () => ({
+  answerTraktMove: answerMove,
   beginTraktAssociation: beginAuthorization,
   pollTraktAssociation: pollAuthorization,
 }));
@@ -36,7 +38,7 @@ const setupTest = () => {
     </NavigationProvider>
   );
   cleanups.push(() => window.removeEventListener('keydown', backgroundKeyDown));
-  return { ...view, onDismiss, backgroundKeyDown };
+  return { ...view, onConnected, onDismiss, backgroundKeyDown };
 };
 
 const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document, { key });
@@ -44,6 +46,7 @@ const press = (key: string) => fireEvent.keyDown(document.activeElement ?? docum
 describe('Trakt dialog dismissal', () => {
   beforeEach(() => {
     // Not resetAllMocks: that would also reset the test setup's matchMedia
+    answerMove.mockReset();
     beginAuthorization.mockReset();
     pollAuthorization.mockReset();
     // jsdom lays nothing out: give every element a box, so the navigation layer can focus it
@@ -192,4 +195,57 @@ describe('Trakt dialog dismissal', () => {
     expect(pollAuthorization).toHaveBeenCalledExactlyOnceWith('device-id', 'test-session');
     view.unmount();
   }, 10000);
+
+  describe('an account another profile uses', () => {
+    const signIn = async () => {
+      beginAuthorization.mockResolvedValue({
+        data: {
+          authorizationId: 'device-id',
+          userCode: 'ABCD',
+          verificationUrl: 'https://trakt.tv/activate',
+          interval: 5,
+        },
+      });
+      pollAuthorization.mockResolvedValue({ data: { state: 'in_use', username: 'alice' } });
+      vi.useFakeTimers();
+      const view = setupTest();
+      fireEvent.click(screen.getByRole('button', { name: 'Connect Trakt' }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(screen.getByText(/connected to @alice/)).toBeInTheDocument();
+      return view;
+    };
+    afterEach(() => vi.useRealTimers());
+    const choose = (name: string) =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }));
+      });
+
+    it('moves only once the user says so, starting on Cancel', async () => {
+      const { onConnected, onDismiss } = await signIn();
+      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('data-focused');
+      expect(answerMove).not.toHaveBeenCalled();
+      answerMove.mockResolvedValue({ data: { state: 'connected' } });
+      await choose('Move it here');
+      expect(answerMove).toHaveBeenCalledExactlyOnceWith('device-id', true, 'test-session');
+      expect(onConnected).toHaveBeenCalledTimes(1);
+      expect(onDismiss).not.toHaveBeenCalled();
+    });
+
+    it('leaves it where it is, also with Back', async () => {
+      const { onDismiss, onConnected } = await signIn();
+      press('Escape');
+      expect(answerMove).toHaveBeenCalledExactlyOnceWith('device-id', false, 'test-session');
+      expect(onDismiss).toHaveBeenCalledExactlyOnceWith(false);
+      expect(onConnected).not.toHaveBeenCalled();
+    });
+
+    it('starts again when the answer comes too late', async () => {
+      await signIn();
+      answerMove.mockResolvedValue({ data: { state: 'expired' } });
+      await choose('Move it here');
+      expect(screen.getByText('The Trakt authorization expired. Try again.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Connect Trakt' })).toBeInTheDocument();
+    });
+  });
 });

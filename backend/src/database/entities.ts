@@ -31,6 +31,7 @@ import { SyncMap } from '@entities/sync-map.entity';
 import { TVShow } from '@entities/tvshow.entity';
 import { UnitSourceProvider } from '@entities/unit-source-provider.entity';
 import { User } from '@entities/user.entity';
+import { WatchEvent } from '@entities/watch-event.entity';
 
 /** Every entity in the backend database. Schema changes to them need a schema migration. */
 export const ENTITIES = [
@@ -57,6 +58,7 @@ export const ENTITIES = [
   StorageFile,
   StorageFileClaim,
   Progress,
+  WatchEvent,
   PlaybackGrant,
   MediaProbe,
   MediaVariant,

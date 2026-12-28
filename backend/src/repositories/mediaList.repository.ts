@@ -172,6 +172,10 @@ export class MediaListRepository {
     });
   }
 
+  getAll(listId: number, generation: string): Promise<MediaListItem[]> {
+    return this.itemRepository.find({ where: { listId, generation } });
+  }
+
   countItems(listId: number, generation: string): Promise<number> {
     return this.itemRepository.countBy({ listId, generation });
   }

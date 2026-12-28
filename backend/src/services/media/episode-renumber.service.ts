@@ -10,6 +10,7 @@ import { PlaybackGrant } from '@entities/playback-grant.entity';
 import { Progress } from '@entities/progress.entity';
 import { Season } from '@entities/season.entity';
 import { TVShow } from '@entities/tvshow.entity';
+import { WatchEvent } from '@entities/watch-event.entity';
 import type { EpisodeLayout, TVShowDetail } from '@services/catalog/catalog.types';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
 
@@ -24,7 +25,7 @@ const key = (show: number, { season, episode }: Numbers) => `e:${show}:${season}
  * Keeps the local seasons and episodes of a show in the catalog's numbering. When the catalog
  * starts (or stops) numbering an anime by AniList entry, its episodes move to their new seasons
  * and numbers (keeping their sources), and everything stored by episode number moves with them:
- * progress, availability requests, playback grants and notifications.
+ * progress, watch history, availability requests, playback grants and notifications.
  */
 export class EpisodeRenumberService {
   constructor(
@@ -192,7 +193,7 @@ export class EpisodeRenumberService {
     moves: Map<string, Numbers>
   ): Promise<void> {
     if (!moves.size) return;
-    for (const entity of [Progress, AvailabilityRequest, PlaybackGrant] as const) {
+    for (const entity of [Progress, WatchEvent, AvailabilityRequest, PlaybackGrant] as const) {
       // Equality lookups go through the repository: availability keys are encrypted.
       const repository = manager.getRepository<{ id: number; userId: string; playableKey: string }>(
         entity
@@ -217,8 +218,8 @@ export class EpisodeRenumberService {
           taken.add(`${row.userId}\n${to}`);
       for (const row of moving) {
         const target = `${row.userId}\n${row.to}`;
-        // A user who already has the target key keeps that record.
-        if (taken.has(target)) await repository.delete(row.id);
+        // A user who already has the target key keeps that record. Every viewing is one of its own.
+        if (entity !== WatchEvent && taken.has(target)) await repository.delete(row.id);
         else {
           taken.add(target);
           await repository.update(row.id, { playableKey: row.to });

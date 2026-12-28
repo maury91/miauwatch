@@ -49,6 +49,21 @@ function onInvalidSession(dispatch: Dispatch, session: string) {
   };
 }
 
+/** A request as the session's profile. */
+export function profileRequest<T>(
+  session: string,
+  dispatch: Dispatch,
+  errorContext: string,
+  send: (options: { headers: Record<string, string> }) => Promise<Response>
+): Promise<ApiRequestResult<T>> {
+  return authenticatedRequest<T>({
+    requestFn: () => send({ headers: sessionHeaders(session) }),
+    session,
+    errorContext,
+    onInvalidSession: onInvalidSession(dispatch, session),
+  });
+}
+
 /** Upload the pre-rendered avatar of the session's profile. */
 function uploadAvatarImage(
   session: string,

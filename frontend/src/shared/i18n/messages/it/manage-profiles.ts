@@ -162,4 +162,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.password_reset': '{target} ha scelto una nuova password con un link',
   'manageProfiles.action.reset_link_created':
     '{actor} ha creato un link per la password di {target}',
+  'manageProfiles.traktConnected': 'Trakt collegato',
+  'manageProfiles.traktNeedsReconnect': 'Trakt da ricollegare',
+  'manageProfiles.traktNotConnected': 'Trakt non collegato',
 };

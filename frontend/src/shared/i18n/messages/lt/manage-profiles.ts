@@ -181,4 +181,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.password_reset': '{target}: pasirinktas naujas slaptažodis su nuoroda',
   'manageProfiles.action.reset_link_created':
     '{actor}: sukurta slaptažodžio keitimo nuoroda ({target})',
+  'manageProfiles.traktConnected': '„Trakt“ susieta',
+  'manageProfiles.traktNeedsReconnect': '„Trakt“ reikia susieti iš naujo',
+  'manageProfiles.traktNotConnected': '„Trakt“ nesusieta',
 };

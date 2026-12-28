@@ -93,6 +93,7 @@ const setupTest = () => {
   });
 
   registerBackgroundJobHandlers({
+    syncTrakt: jest.fn(),
     backgroundJobs: backgroundJobs as never,
     cacheService: {} as never,
     securityCleanup: jest.fn(),

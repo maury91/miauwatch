@@ -3,6 +3,7 @@ import { backfillProbedLanguages } from './backfill-probed-languages.migration';
 import { backfillProviderLanguageStats } from './backfill-provider-language-stats.migration';
 import { backfillSourceVideoVerdicts } from './backfill-source-video-verdicts.migration';
 import { backfillStreamingScores } from './backfill-streaming-scores.migration';
+import { backfillWatchEvents } from './backfill-watch-events.migration';
 import { clearBrokenTorrentFiles } from './clear-broken-torrent-files.migration';
 import { dropAssumedDirectAudio } from './drop-assumed-direct-audio.migration';
 import { dropOtherWorkLinks } from './drop-other-work-links.migration';
@@ -53,4 +54,5 @@ export const migrations: readonly Migration[] = [
   reestimateDutchAudio,
   mergeLanguageAliases,
   resetPackMovieFiles,
+  backfillWatchEvents,
 ];

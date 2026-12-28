@@ -33,6 +33,7 @@ import {
 import { SourceJourneyService } from '@services/diagnostics/source-journey.service';
 import { ListClientService } from '@services/list/list-client.service';
 import { SuspendedProfilesSync } from '@services/list/suspended-profiles.sync';
+import { TraktSyncService } from '@services/list/trakt-sync.service';
 import { EpisodeNumberingService } from '@services/media/episode-numbering.service';
 import { HomeTasteService } from '@services/media/home-taste.service';
 import { ListService } from '@services/media/list.service';
@@ -330,10 +331,19 @@ try {
     mediaLoad: mediaLoadClient,
     canReachPeers: () => sourceService.canRunPeerJobs(),
   });
+  const episodeNumbering = new EpisodeNumberingService(db, catalogClient);
+  const traktSyncService = new TraktSyncService(
+    listClient,
+    listService,
+    db.getWatchEventRepository(),
+    episodeNumbering,
+    mediaService,
+    backgroundJobs
+  );
   const progressService = new ProgressService(
     db,
     listClient,
-    new EpisodeNumberingService(db, catalogClient),
+    episodeNumbering,
     db.getPlaybackGrantRepository(),
     watchOnceCleanup
   );
@@ -458,6 +468,7 @@ try {
     availability: sourceAvailabilityService,
     pieces: playbackPiecesService,
     network: mediaLoadClient,
+    trakt: traktSyncService,
     limits: profileService,
   });
   const aiSubtitlesService = new AiSubtitlesService({
@@ -522,6 +533,7 @@ try {
     logger.info('App', 'Starting background tasks...');
 
     registerBackgroundJobHandlers({
+      syncTrakt: subjectId => traktSyncService.sync(subjectId),
       backgroundJobs,
       cacheService,
       listService,
@@ -640,6 +652,7 @@ try {
     sourceAvailabilityService,
     listService,
     listClient,
+    traktSyncService,
     sourcesClientService,
     magnetService,
     qrLoginService,

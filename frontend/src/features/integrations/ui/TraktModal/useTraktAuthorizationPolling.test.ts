@@ -12,6 +12,8 @@ import { useTraktAuthorizationPolling } from './useTraktAuthorizationPolling';
 const setupTest = () => {
   const onConnected = vi.fn();
   const onError = vi.fn();
+  const onInUse = vi.fn();
+  const onEnded = vi.fn();
   const authorization = {
     authorizationId: 'device-id',
     interval: 2,
@@ -22,9 +24,11 @@ const setupTest = () => {
       sessionId: 'test-session',
       onConnected,
       onError,
+      onInUse,
+      onEnded,
     })
   );
-  return { ...view, onConnected, onError };
+  return { ...view, onConnected, onError, onInUse, onEnded };
 };
 
 describe('Trakt authorization polling', () => {
@@ -69,12 +73,23 @@ describe('Trakt authorization polling', () => {
 
   it('reports expiration and stops polling', async () => {
     pollAuthorization.mockResolvedValue({ data: { state: 'expired' } });
-    const { unmount, onError } = setupTest();
+    const { unmount, onEnded } = setupTest();
     await act(() => vi.advanceTimersByTimeAsync(6000));
-    expect(onError).toHaveBeenLastCalledWith('The Trakt authorization expired. Try again.');
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith('The Trakt authorization expired. Try again.');
     expect(pollAuthorization).toHaveBeenCalledTimes(1);
     unmount();
   });
+
+  it('asks once about an account another profile uses', async () => {
+    pollAuthorization.mockResolvedValue({ data: { state: 'in_use', username: 'alice' } });
+    const { unmount, onInUse, onEnded } = setupTest();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(onInUse).toHaveBeenCalledExactlyOnceWith('alice');
+    expect(onEnded).not.toHaveBeenCalled();
+    expect(pollAuthorization).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
   it('backs off repeated 429 responses and clears the error after success', async () => {
     pollAuthorization
       .mockResolvedValueOnce({ error: { status: 429, data: 'Too Many Requests' } })
@@ -109,7 +124,14 @@ describe('Trakt authorization polling', () => {
     const onError = vi.fn();
     const { rerender, unmount } = renderHook(
       ({ onConnected }) =>
-        useTraktAuthorizationPolling({ authorization, sessionId: 'session', onConnected, onError }),
+        useTraktAuthorizationPolling({
+          authorization,
+          sessionId: 'session',
+          onConnected,
+          onError,
+          onInUse: vi.fn(),
+          onEnded: vi.fn(),
+        }),
       { initialProps: { onConnected: firstCallback } }
     );
     await act(() => vi.advanceTimersByTimeAsync(5000));

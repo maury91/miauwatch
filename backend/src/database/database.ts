@@ -35,6 +35,7 @@ import { SyncMapRepository } from '@repositories/sync-map.repository';
 import { TitleEngagementRepository } from '@repositories/title-engagement.repository';
 import { TVShowRepository } from '@repositories/tvshow.repository';
 import { UserRepository } from '@repositories/user.repository';
+import { WatchEventRepository } from '@repositories/watch-event.repository';
 import type { ConfigurationService } from '@services/configuration/configuration.service';
 import { EncryptionService } from '@services/encryption/encryption.service';
 import { EncryptedColumns } from '@utils/encrypted-column.util';
@@ -133,6 +134,7 @@ export class Database {
   private storageRepository: StorageRepository;
   private storageFileRepository: StorageFileRepository;
   private progressRepository: ProgressRepository;
+  private watchEventRepository: WatchEventRepository;
   private titleEngagementRepository: TitleEngagementRepository;
   private playbackGrantRepository: PlaybackGrantRepository;
   private mediaProbeRepository: MediaProbeRepository;
@@ -192,7 +194,8 @@ export class Database {
     this.storageRepository = new StorageRepository(this);
     this.storageFileRepository = new StorageFileRepository(this);
     await this.storageRepository.resetActiveStreams();
-    this.progressRepository = new ProgressRepository(this);
+    this.watchEventRepository = new WatchEventRepository(this);
+    this.progressRepository = new ProgressRepository(this, this.watchEventRepository);
     this.titleEngagementRepository = new TitleEngagementRepository(this);
     this.playbackGrantRepository = new PlaybackGrantRepository(this);
     this.mediaProbeRepository = new MediaProbeRepository(this);
@@ -325,6 +328,10 @@ export class Database {
 
   public getStorageRepository() {
     return this.storageRepository;
+  }
+
+  public getWatchEventRepository() {
+    return this.watchEventRepository;
   }
 
   public getProgressRepository() {

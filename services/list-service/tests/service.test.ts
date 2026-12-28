@@ -195,7 +195,7 @@ describe('list service', () => {
     });
     expect(tables.length).toBeGreaterThanOrEqual(6);
     for (const { name, columns } of tables)
-      for (const subject of ['gone', 'kept'])
+      for (const [index, subject] of ['gone', 'kept'].entries())
         database
           .query(
             `INSERT INTO ${name} (${columns.map(column => column.name).join(', ')})
@@ -206,7 +206,7 @@ describe('list service', () => {
               column.name === 'subject_id'
                 ? subject
                 : column.type === 'INTEGER'
-                  ? 1
+                  ? index
                   : `${subject}-x`
             )
           );
@@ -360,6 +360,10 @@ describe('list service', () => {
       async paths => {
         const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
         await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+        await client.updateTraktSettings({
+          subjectId: 'user',
+          settings: { syncWatchlist: true },
+        });
         database.run('UPDATE associations SET expires_at = 0');
         const before = stored();
 
@@ -389,12 +393,13 @@ describe('list service', () => {
     database.close();
   }, 15_000);
 
-  it('drops a watchlist change still waiting for Trakt when the user is suspended', async () => {
+  it('keeps a watchlist change still waiting for Trakt when the user is suspended, for their return', async () => {
     const { client, admin } = setup();
     await makeReady(admin);
     await withTrakt(traktAnswers, async paths => {
       const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
       await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+      await client.updateTraktSettings({ subjectId: 'user', settings: { syncWatchlist: true } });
       // The lane spaces requests out, so this one waits behind the last
       const change = client.syncWatchlist({
         subjectId: 'user',
@@ -409,6 +414,9 @@ describe('list service', () => {
       expect(await client.traktAssociation({ subjectId: 'user' })).toMatchObject({
         connected: true,
       });
+      await client.setSuspendedSubjects({ subjectIds: [] });
+      await client.traktWatchlist({ subjectId: 'user' }).catch(() => undefined);
+      expect(paths).toContain('/sync/watchlist');
     });
   });
 
@@ -496,6 +504,199 @@ describe('list service', () => {
     await stops.splice(0)[0]!();
     setup(dataDir);
     expect(database.query('SELECT id FROM authorizations').values()).toEqual([['waiting']]);
+    database.close();
+  });
+
+  describe('an account another user has', () => {
+    /** `first` has the account Trakt answers with; stored directly, as sign-ins take seconds. */
+    const seedFirst = (dataDir: string) => {
+      const database = new Database(join(dataDir, 'list-service.sqlite'));
+      database
+        .query(
+          `INSERT INTO associations (subject_id, account_id, username, access_token,
+             refresh_token, expires_at, connection_id, refused_at)
+           VALUES ('first', 'user', 'User', 'x', 'x', ?1, 'c', NULL)`
+        )
+        .run(Date.now() + 86_400_000);
+      database.close();
+    };
+    const connect = async (client: ReturnType<typeof setup>['client'], subjectId: string) => {
+      const { authorizationId } = await client.beginTraktConnection({ subjectId });
+      return {
+        authorizationId,
+        result: await client.checkTraktConnection({ subjectId, authorizationId }),
+      };
+    };
+
+    it('moves only once the user says so, and tells the other one', async () => {
+      const { client, admin, dataDir } = setup();
+      await makeReady(admin);
+      seedFirst(dataDir);
+      await withTrakt(traktAnswers, async paths => {
+        const { authorizationId, result } = await connect(client, 'second');
+        expect(result).toEqual({ state: 'in_use', username: 'User' });
+        expect((await client.traktAssociation({ subjectId: 'first' })).connected).toBe(true);
+        expect((await client.traktAssociation({ subjectId: 'second' })).connected).toBe(false);
+        // Asked again, the question stands and Trakt isn't bothered
+        paths.length = 0;
+        expect(await client.checkTraktConnection({ subjectId: 'second', authorizationId })).toEqual(
+          result
+        );
+        expect(paths).toEqual([]);
+
+        // Only the user who signed in can answer
+        const move = (subjectId: string) =>
+          client.moveTraktConnection({ subjectId, authorizationId, accept: true });
+        expect(await move('first')).toEqual({ state: 'expired' });
+        expect(await move('second')).toMatchObject({ state: 'connected' });
+        expect(await client.traktAssociation({ subjectId: 'first' })).toEqual({
+          connected: false,
+          provider: 'trakt',
+          accountId: null,
+          username: 'User',
+          state: 'moved',
+        });
+        expect(await client.traktConnections()).toEqual([
+          { subjectId: 'second', lostAt: null, syncWatchlist: false, hasPlays: false },
+          {
+            subjectId: 'first',
+            lostAt: expect.any(String),
+            syncWatchlist: false,
+            hasPlays: false,
+          },
+        ]);
+        // Disconnecting is how the other one puts the matter aside
+        await client.disconnectTrakt({ subjectId: 'first' });
+        expect(await client.traktAssociation({ subjectId: 'first' })).not.toHaveProperty('state');
+      });
+    }, 20_000);
+
+    it('stays where it is when the user declines or never answers', async () => {
+      const { client, admin, dataDir } = setup();
+      await makeReady(admin);
+      seedFirst(dataDir);
+      await withTrakt(traktAnswers, async paths => {
+        const { authorizationId } = await connect(client, 'second');
+        expect(
+          await client.moveTraktConnection({
+            subjectId: 'second',
+            authorizationId,
+            accept: false,
+          })
+        ).toEqual({ state: 'denied' });
+        expect(paths.at(-1)).toBe('/oauth/revoke');
+
+        const late = await connect(client, 'second');
+        const database = new Database(join(dataDir, 'list-service.sqlite'));
+        const stored = database.query('SELECT access_token FROM pending_moves').get() as {
+          access_token: string;
+        };
+        expect(stored.access_token).not.toBe('a');
+        database.run('UPDATE pending_moves SET expires_at = 1');
+        database.close();
+        expect(
+          await client.moveTraktConnection({
+            subjectId: 'second',
+            authorizationId: late.authorizationId,
+            accept: true,
+          })
+        ).toEqual({ state: 'expired' });
+        expect((await client.traktAssociation({ subjectId: 'first' })).connected).toBe(true);
+      });
+    }, 20_000);
+  });
+
+  it('gives back every access Trakt gave an erased user, also one waiting for their answer', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    const revoked: string[] = [];
+    let signIns = 0;
+    await withTrakt(
+      (path, body) => {
+        if (path === '/oauth/revoke') revoked.push(JSON.parse(body).token);
+        return path === '/oauth/device/token'
+          ? { access_token: `token-${signIns++}`, refresh_token: 'r', expires_in: 86_400 }
+          : traktAnswers(path);
+      },
+      async () => {
+        const signIn = async (subjectId: string) => {
+          const { authorizationId } = await client.beginTraktConnection({ subjectId });
+          return client.checkTraktConnection({ subjectId, authorizationId });
+        };
+        expect(await signIn('user')).toMatchObject({ state: 'connected' });
+        const database = new Database(join(dataDir, 'list-service.sqlite'));
+        // The account they sign in to next is another user's
+        database.run("UPDATE associations SET account_id = 'mine'");
+        database.run(
+          `INSERT INTO associations (subject_id, account_id, access_token, refresh_token, expires_at)
+           VALUES ('other', 'user', 'x', 'x', 1)`
+        );
+        expect(await signIn('user')).toMatchObject({ state: 'in_use' });
+        await client.purgeSubject({ subjectId: 'user' });
+        expect(revoked.sort()).toEqual(['token-0', 'token-1']);
+        expect(database.query('SELECT subject_id FROM pending_moves').all()).toEqual([]);
+        database.close();
+      }
+    );
+  }, 20_000);
+
+  it('changes settings and synchronizes on request, once a minute', async () => {
+    const { client, admin } = setup();
+    await makeReady(admin);
+    expect(await client.syncTrakt({ subjectId: 'user' })).toBe('not_connected');
+    await withTrakt(traktAnswers, async () => {
+      const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+      const result = await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+      expect(result).toMatchObject({
+        association: {
+          state: 'ok',
+          settings: { scrobble: true, syncHistory: true, syncWatchlist: false },
+        },
+      });
+      const changed = await client.updateTraktSettings({
+        subjectId: 'user',
+        settings: { scrobble: false, syncHistory: false, syncWatchlist: true },
+      });
+      expect(changed.settings).toEqual({
+        scrobble: false,
+        syncHistory: false,
+        syncWatchlist: true,
+      });
+      const settings = (syncWatchlist: boolean) =>
+        client.updateTraktSettings({
+          subjectId: 'user',
+          settings: { scrobble: !syncWatchlist, syncWatchlist },
+        });
+      await settings(false);
+      expect(await client.syncTrakt({ subjectId: 'user' })).toBe('nothing_to_sync');
+      await settings(true);
+      expect(await client.syncTrakt({ subjectId: 'user' })).toBe('started');
+      expect(await client.syncTrakt({ subjectId: 'user' })).toBe('too_soon');
+      await client.setSuspendedSubjects({ subjectIds: ['user'] });
+      expect(await client.syncTrakt({ subjectId: 'user' })).toBe('not_connected');
+      expect(await client.traktConnections()).toEqual([]);
+    });
+  });
+
+  it('shows a connection as failing only after an hour, and as lost once refused', async () => {
+    const { client, admin, dataDir } = setup();
+    await makeReady(admin);
+    await withTrakt(traktAnswers, async () => {
+      const { authorizationId } = await client.beginTraktConnection({ subjectId: 'user' });
+      await client.checkTraktConnection({ subjectId: 'user', authorizationId });
+    });
+    const database = new Database(join(dataDir, 'list-service.sqlite'));
+    const state = async (column: string, minutesAgo: number) => {
+      database
+        .query(`UPDATE associations SET ${column} = ?1`)
+        .run(Date.now() - minutesAgo * 60_000);
+      return (await client.traktAssociation({ subjectId: 'user' })).state;
+    };
+    expect(await state('export_failing_since', 50)).toBe('ok');
+    // One kind is enough, whatever the others do
+    expect(await state('import_failing_since', 61)).toBe('error');
+    expect(await state('refused_at', 0)).toBe('needs_reconnect');
+    expect(await client.traktConnections()).toMatchObject([{ lostAt: expect.any(String) }]);
     database.close();
   });
 });

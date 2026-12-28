@@ -37,20 +37,44 @@ export function toManagedProfile(user: User): ManagedProfile {
 export class ManagedProfilesService {
   constructor(
     private readonly db: Pick<Database, 'getAuditLogRepository' | 'getUserRepository'>,
-    private readonly lists: Pick<ListClientService, 'getTraktAssociation'>,
+    private readonly lists: Pick<
+      ListClientService,
+      'getTraktAssociation' | 'getTraktConnections' | 'isReady'
+    >,
     private readonly auditLogService: Pick<AuditLogService, 'flush'>
   ) {}
 
   async list(): Promise<ManagedProfileListItem[]> {
     const users = this.db.getUserRepository();
-    const [profiles, lastActive] = await Promise.all([users.findAll(), users.findLastActive()]);
+    const [profiles, lastActive, trakt] = await Promise.all([
+      users.findAll(),
+      users.findLastActive(),
+      this.traktStates(),
+    ]);
     return profiles.map(user => {
       const at = lastActive.get(user.id);
       return {
         ...toManagedProfile(user),
         lastActiveAt: at === undefined ? null : new Date(at).toISOString(),
+        // Nothing is said of those Trakt is paused for
+        trakt: trakt && user.status === 'active' ? (trakt.get(user.id) ?? 'not_connected') : null,
       };
     });
+  }
+
+  /** By profile, without its Trakt account's name; null when the list service can't say. */
+  private async traktStates(): Promise<Map<string, 'connected' | 'needs_reconnect'> | null> {
+    if (!this.lists.isReady()) return null;
+    const connections = await this.lists.getTraktConnections().catch(() => null);
+    return (
+      connections &&
+      new Map(
+        connections.map(({ subjectId, lostAt }) => [
+          subjectId,
+          lostAt ? ('needs_reconnect' as const) : ('connected' as const),
+        ])
+      )
+    );
   }
 
   /** What deleting the profile erases; null when there is no such profile. */

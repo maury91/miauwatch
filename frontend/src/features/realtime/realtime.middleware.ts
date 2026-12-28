@@ -1,3 +1,4 @@
+import { traktDataChanged } from '@features/integrations/api/trakt-connection.api';
 import { listsApi } from '@features/media/api/lists.api';
 import { mediaApi } from '@features/media/api/media.api';
 import { notificationsApi } from '@features/notifications/api/notifications.api';
@@ -148,6 +149,9 @@ export const realtimeMiddleware: Middleware = api => next => action => {
         message => {
           if (isCurrentClient())
             api.dispatch(realtimeActions.serverNetworkChanged(message.protected));
+        },
+        () => {
+          if (isCurrentClient()) traktDataChanged(api.dispatch);
         }
       );
       activeClient = client;

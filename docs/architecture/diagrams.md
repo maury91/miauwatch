@@ -211,7 +211,9 @@ sequenceDiagram
 ```
 
 Trakt proves access to a Trakt account; it never authenticates a Miauwatch user. Disconnecting asks
-the List Service to revoke the provider token and remove the association.
+the List Service to revoke the provider token and remove the association. If another profile already
+uses the account, the poll answers `in_use` and the user decides
+[whether to move it](trakt-playback-sync.md#an-account-another-profile-uses).
 
 ## 5. Playback and streaming path
 

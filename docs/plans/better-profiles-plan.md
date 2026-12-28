@@ -1,6 +1,6 @@
 # Better profiles plan
 
-Status: Phases 1 to 3 are built (unreleased); the other phases are a proposal.
+Status: Phases 1 to 3 and 6 are built (unreleased); the other phases are a proposal.
 
 Every profile manages its own account, storage, media and Trakt connection without affecting anyone else's. Administrators keep control of access, invitations and server resources.
 
@@ -192,7 +192,7 @@ Inside the same transaction, count `role = admin AND status = active`, excluding
 
 Built. See [accounts](../features/accounts.md#manage-profiles) and [authentication](../../backend/docs/authentication.md#deleting-a-profile) for the behavior. Differences from the design below:
 
-- **Not there yet:** the storage and Trakt columns, quota and download permission (Phase 5), and invitations and reset links (built in Phase 3). The deletion preview counts devices, watchlist, progress and ratings, without storage.
+- **Not there yet:** the storage column, quota and download permission (Phase 5). Invitations and reset links came in Phase 3, and Trakt's state, without the account name, in Phase 6. The deletion preview counts devices, watchlist, progress and ratings, without storage.
 - **Immediate deletion** is `POST /:id/erase`, because a body on `DELETE` is unreliable. It is offered only once a profile is deleted.
 - **Watched claims** are released from the profile's playback grants, so `listClaims` waits for Phase 5. There are no library claims to release yet.
 - **Your own profile** can only be edited on the page, not blocked, deleted or demoted.
@@ -320,15 +320,15 @@ Size: small to medium. Needs Phase 1.
 
 Most of these settings exist on `/profile/preferences` and in the profile editor. Group them under `/profile`, and keep the old routes working.
 
-| Section       | Contents                                                                | State                                      |
-| ------------- | ----------------------------------------------------------------------- | ------------------------------------------ |
-| General       | Name, Plushie, email, interface language                                | Email change is new; it needs the password |
-| Security      | Change password, devices, sign out everywhere                           | New                                        |
-| Playback      | Quality, bitrate, watch once, dual source, audio and subtitle languages | Exists                                     |
-| Autoplay      | Next episode countdown on or off                                        | New preference; the countdown exists       |
-| Storage       | Usage and library                                                       | Phase 5                                    |
-| Trakt         | Connection and settings                                                 | Dialog exists; the page comes in Phase 6   |
-| Notifications | One switch per type                                                     | Phase 7                                    |
+| Section       | Contents                                                                | State                                       |
+| ------------- | ----------------------------------------------------------------------- | ------------------------------------------- |
+| General       | Name, Plushie, email, interface language                                | Email change is new; it needs the password  |
+| Security      | Change password, devices, sign out everywhere                           | New                                         |
+| Playback      | Quality, bitrate, watch once, dual source, audio and subtitle languages | Exists                                      |
+| Autoplay      | Next episode countdown on or off                                        | New preference; the countdown exists        |
+| Storage       | Usage and library                                                       | Phase 5                                     |
+| Trakt         | Connection and settings                                                 | Built in Phase 6, in Preferences until then |
+| Notifications | One switch per type                                                     | Phase 7                                     |
 
 Show a section only once its phase has landed.
 
@@ -461,6 +461,19 @@ The TV layout needs a selection mode that works with a remote; checkboxes on eve
 | Zero                               | Can play, can't keep                                                         |
 
 ## Phase 6: Trakt settings, history and reliability
+
+Built. See [accounts](../features/accounts.md#trakt-integration) and [Trakt synchronization](../architecture/trakt-playback-sync.md) for the behavior. Differences from the design below:
+
+- **`sync_watchlist`** is enforced in the list service when it sends, not in the backend, so there is one place that decides.
+- **New connections** start with watchlist sync off; existing ones keep everything on.
+- **Turning watchlist sync on** doesn't send titles that were only on the local watchlist.
+- **Watch events** are unique per `(userId, externalId)`, without the origin: a play sent from here has a Trakt id too, and must not be imported again.
+- **The history id** does come back from a finish scrobble, so plays aren't matched by time.
+- **After a move** the other profile is `moved`, not `needs_reconnect`, so it can say what happened.
+- **A refused refresh** because of the server's own Trakt app (`invalid_client`) doesn't ask anyone to reconnect.
+- **No page shows `watch_event`** yet.
+- **Its section is in Preferences** until My profile exists (Phase 4).
+- **No `trakt_reconnect` notification** yet; it comes with Phase 7. Preferences and Manage profiles say it.
 
 Size: medium to large. Needs Phase 1. Independent of Phase 5, except for auto-download.
 

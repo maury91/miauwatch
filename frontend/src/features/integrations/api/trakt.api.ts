@@ -60,18 +60,20 @@ export const getTraktAssociation = (
   });
 
 /**
- * Disconnect the current user’s Trakt account and return its resulting association status.
- * The session ID is used for authentication refresh; request failures are returned as error results.
+ * Answer whether an account another profile uses moves to this one; see `in_use`. Request failures
+ * are returned as error results.
  */
-export const disconnectTrakt = (
+export const answerTraktMove = (
+  authorizationId: string,
+  accept: boolean,
   session: string
-): Promise<{ data: ProviderAssociation } | { error: { status: number; data: string } }> =>
+): Promise<{ data: ConnectionResult } | { error: { status: number; data: string } }> =>
   authenticatedRequest({
     requestFn: () =>
-      backendClient.api.integrations.trakt.association.$delete(
-        {},
+      backendClient.api.integrations.trakt.authorization[':authorizationId'].move.$post(
+        { param: { authorizationId }, json: { accept } },
         { headers: { 'X-Session-Id': session } }
       ),
     session,
-    errorContext: t('api.unableToDisconnectTrakt'),
+    errorContext: t('api.unableToCheckTraktAssociation'),
   });

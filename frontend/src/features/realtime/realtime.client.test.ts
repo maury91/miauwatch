@@ -192,6 +192,20 @@ describe('RealtimeClient', () => {
     client.stop();
   });
 
+  it('says when Trakt changed something', () => {
+    const onTraktSynced = vi.fn();
+    const rest = Array.from({ length: 8 }, () => undefined) as [];
+    const client = new RealtimeClient('session-1', 'tab-1', vi.fn(), ...rest, onTraktSynced);
+    client.start();
+    const socket = FakeWebSocket.instances[0]!;
+    socket.open();
+    socket.message({ type: 'trakt' });
+    expect(onTraktSynced).not.toHaveBeenCalled();
+    socket.message({ type: 'trakt-synced', v: 1 });
+    expect(onTraktSynced).toHaveBeenCalledOnce();
+    client.stop();
+  });
+
   it('batches artwork subscriptions, replays them after reconnect, and delivers artwork updates', () => {
     const onArtwork = vi.fn();
     const client = new RealtimeClient('session-1', 'tab-1', vi.fn(), undefined, onArtwork);

@@ -391,7 +391,9 @@ export class RealtimeClient {
     private readonly onSource?: (message: RealtimeSourceMessage) => void,
     private readonly onPlaybackPieces?: (message: RealtimePlaybackPieces) => void,
     private readonly onPlaybackStage?: (message: RealtimePlaybackStage) => void,
-    private readonly onServerNetwork?: (message: RealtimeServerNetwork) => void
+    private readonly onServerNetwork?: (message: RealtimeServerNetwork) => void,
+    /** The profile's history or watchlist changed at Trakt. */
+    private readonly onTraktSynced?: () => void
   ) {}
 
   start(): void {
@@ -542,10 +544,11 @@ export class RealtimeClient {
       if (isPlaybackPieces(message)) this.onPlaybackPieces?.(message);
       if (isPlaybackStage(message)) this.onPlaybackStage?.(message);
       if (isServerNetwork(message)) this.onServerNetwork?.(message);
+      if (hasType(message, 'trakt-synced')) this.onTraktSynced?.();
       const search = parseSearchMessage(message);
       if (search) this.onSearch?.(search);
       if (isSourceMessage(message)) this.onSource?.(message);
-      if (isReady(message)) {
+      if (hasType(message, 'ready')) {
         this.ready = true;
         this.onConnectionChange?.(true);
         this.refreshLatestSequences();
@@ -652,10 +655,8 @@ export class RealtimeClient {
   }
 }
 
-function isReady(value: unknown): value is { type: 'ready' } {
-  return (
-    typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'ready'
-  );
+function hasType(value: unknown, type: string): boolean {
+  return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === type;
 }
 
 function isStatusMessage(value: unknown): value is RealtimeStatusMessage {

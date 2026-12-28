@@ -14,6 +14,7 @@ import { Progress } from '@entities/progress.entity';
 import { QrLoginRequest } from '@entities/qr-login-request.entity';
 import { RecentSearch } from '@entities/recent-search.entity';
 import { User, UserRole } from '@entities/user.entity';
+import { WatchEvent } from '@entities/watch-event.entity';
 import { ManagedProfilesService } from '@services/profile/managed-profiles.service';
 import { ProfileService } from '@services/profile/profile.service';
 import { AuditLogService } from '@services/security/audit-log.service';
@@ -49,6 +50,8 @@ describe('ProfilePurgeService', () => {
     const lists = {
       purgeSubject: jest.fn().mockResolvedValue(undefined),
       getTraktAssociation: jest.fn().mockResolvedValue({ connected: true }),
+      isReady: jest.fn(() => true),
+      getTraktConnections: jest.fn().mockResolvedValue(null),
     };
     const mediaLoad = { releaseClaims: jest.fn().mockResolvedValue(undefined) };
     const onPurged = jest.fn();
@@ -116,6 +119,12 @@ describe('ProfilePurgeService', () => {
       positionSeconds: 1,
       durationSeconds: 2,
       state: 'paused',
+    });
+    await database.getRepository(WatchEvent).insert({
+      userId: user.id,
+      playableKey: 'm:1',
+      watchedAt: new Date(),
+      origin: 'local',
     });
     await database
       .getRepository(MediaRating)
@@ -220,6 +229,7 @@ describe('ProfilePurgeService', () => {
       'progress',
       'source_journey',
       'users',
+      'watch_event',
     ])
       expect(keyed).toContain(table);
     const keptBefore = await tablesWith(kept.id);
@@ -290,10 +300,15 @@ describe('ProfilePurgeService', () => {
 
   it('lists profiles with their last use, counts what deletion erases and pages the activity', async () => {
     const { purge, lifecycle, managed, lists, gone, kept, actor } = await setupTest();
+    lists.getTraktConnections.mockResolvedValueOnce([{ subjectId: gone.id, lostAt: 'then' }]);
     const listed = await managed.list();
     const of = (list: typeof listed, email: string) =>
       list.find(profile => profile.email === email)!;
     expect(listed).toHaveLength(3);
+    expect([gone, kept].map(({ email }) => of(listed, email).trakt)).toEqual([
+      'needs_reconnect',
+      'not_connected',
+    ]);
     expect(of(listed, actor.email).lastActiveAt).toBeNull();
     const lastActive = Date.parse(of(listed, gone.email).lastActiveAt!);
     expect(Math.abs(lastActive - Date.now())).toBeLessThan(5_000);
@@ -312,7 +327,11 @@ describe('ProfilePurgeService', () => {
     // Signed out and without progress, the last use is still known
     await database.getRepository(Progress).delete({ userId: kept.id });
     await lifecycle.signOut(kept.id, actor);
-    expect(of(await managed.list(), kept.email).lastActiveAt).not.toBeNull();
+    // From a list service that can't say how its connections do
+    expect(of(await managed.list(), kept.email)).toMatchObject({
+      lastActiveAt: expect.any(String),
+      trakt: null,
+    });
 
     // Events of the same millisecond have no order of their own
     await Bun.sleep(2);

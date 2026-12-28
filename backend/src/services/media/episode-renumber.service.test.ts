@@ -11,6 +11,7 @@ import { Notification } from '@entities/notification.entity';
 import { Progress } from '@entities/progress.entity';
 import { Season } from '@entities/season.entity';
 import { User, UserRole } from '@entities/user.entity';
+import { WatchEvent } from '@entities/watch-event.entity';
 import type { EpisodeLayout, SeasonSummary } from '@services/catalog/catalog.types';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
 
@@ -102,6 +103,15 @@ describe('EpisodeRenumberService', () => {
     await db
       .getRepository(AvailabilityRequest)
       .save({ userId: user.id, playableKey: `e:${SHOW}:1:4` });
+    // Watched twice, and once an episode whose new number another one had
+    await db.getRepository(WatchEvent).insert(
+      [5, 5, 4].map((episode, day) => ({
+        userId: user.id,
+        playableKey: `e:${SHOW}:1:${episode}`,
+        watchedAt: new Date(Date.UTC(2026, 0, day + 1)),
+        origin: 'local' as const,
+      }))
+    );
     await db.getRepository(Notification).save(
       db.getRepository(Notification).create({
         userId: user.id,
@@ -183,7 +193,30 @@ describe('EpisodeRenumberService', () => {
     expect(
       await db.getRepository(Notification).findOneByOrFail({ dedupeKey: 'episode-6' })
     ).toEqual(expect.objectContaining({ seasonNumber: 2, episodeNumber: 3 }));
+    const watched = await db.getRepository(WatchEvent).find({ order: { watchedAt: 'ASC' } });
+    expect(watched.map(event => event.playableKey)).toEqual([
+      `e:${SHOW}:2:2`,
+      `e:${SHOW}:2:2`,
+      `e:${SHOW}:2:1`,
+    ]);
     expect((await db.getTVShowRepository().findByMediaId(SHOW))?.seasonLayoutVersion).toBe('v1');
+  });
+
+  it('moves plays imported before the show was known here once it is first stored', async () => {
+    const { db, anilistDetail, service, catalogClient } = await setupTest();
+    const other = 901;
+    const user = await db.getRepository(User).findOneByOrFail({});
+    await db
+      .getWatchEventRepository()
+      .importPlays(user.id, [
+        { id: '1', playableKey: `e:${other}:1:5`, watchedAt: new Date(), sent: false },
+      ]);
+    catalogClient.getEpisodeLayout.mockResolvedValue({ ...LAYOUT, tvMediaId: other });
+    const detail = { ...anilistDetail, mediaId: other };
+    const show = await db.getTVShowRepository().upsertTVShowDetail(detail);
+    await service.reconcile(show, detail);
+    const event = await db.getRepository(WatchEvent).findOneByOrFail({ externalId: '1' });
+    expect(event.playableKey).toBe(`e:${other}:2:2`);
   });
 
   it('does nothing when the stored layout already matches', async () => {

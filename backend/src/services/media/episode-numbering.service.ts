@@ -12,6 +12,9 @@ type Numbering = {
 };
 type Numbers = { seasonNumber: number; episodeNumber: number };
 
+/** The catalog's numbering isn't the one the local episodes follow, until the show is refreshed. */
+export class StaleLayoutError extends Error {}
+
 const MAX_SHOWS = 200;
 const at = (season: number, episode: number) => `${season}:${episode}`;
 
@@ -22,6 +25,8 @@ const at = (season: number, episode: number) => `${season}:${episode}`;
  */
 export class EpisodeNumberingService {
   private readonly cache = new Map<number, Numbering>();
+  /** Layouts being read, by show and version: whoever asks meanwhile waits for the same one. */
+  private readonly loading = new Map<string, Promise<Numbering>>();
 
   constructor(
     private readonly db: Database,
@@ -30,7 +35,9 @@ export class EpisodeNumberingService {
 
   /** The episode in TMDB's numbering. Rejects when a renumbered show's layout is unavailable. */
   async toProvider<T extends PlaybackRef>(ref: T): Promise<T> {
-    return this.translate(ref, 'toProvider');
+    const provider = await this.lookUp(ref, 'toProvider');
+    if (!provider) throw new Error(`${JSON.stringify(ref)} has no toProvider numbering`);
+    return provider;
   }
 
   /**
@@ -38,13 +45,29 @@ export class EpisodeNumberingService {
    * episode (or its layout is unavailable): showing it at TMDB's numbers would be wrong.
    */
   async fromProvider<T extends PlaybackRef>(ref: T): Promise<T | null> {
-    return this.translate(ref, 'fromProvider').catch(() => null);
+    return this.importRef(ref).catch(() => null);
   }
 
-  private async translate<T extends PlaybackRef>(
+  /**
+   * `fromProvider` for what is kept: null only when there is no such episode. Rejects when that
+   * can't be told now, with `StaleLayoutError` if refreshing the show may help.
+   */
+  async importRef<T extends PlaybackRef>(ref: T): Promise<T | null> {
+    return this.lookUp(ref, 'fromProvider');
+  }
+
+  /** The layout the show's local episodes follow; null for one that keeps TMDB's seasons. */
+  async layoutVersion(showMediaId: number): Promise<string | null> {
+    const show = await this.db
+      .getRepository(TVShow)
+      .findOne({ select: { seasonLayoutVersion: true }, where: { mediaId: showMediaId } });
+    return show?.seasonLayoutVersion || null;
+  }
+
+  private async lookUp<T extends PlaybackRef>(
     ref: T,
     direction: 'fromProvider' | 'toProvider'
-  ): Promise<T> {
+  ): Promise<T | null> {
     if (ref.kind !== 'episode') return ref;
     const episode = ref as EpisodeRef;
     const numbering = await this.numbering(episode.showMediaId);
@@ -52,25 +75,29 @@ export class EpisodeNumberingService {
     const to = numbering[direction].get(at(episode.seasonNumber, episode.episodeNumber));
     if (to) return { ...ref, ...to };
     // Specials (season 0) keep TMDB's numbers in both.
-    if (episode.seasonNumber === 0) return ref;
-    throw new Error(
-      `Episode ${at(episode.seasonNumber, episode.episodeNumber)} of show ${episode.showMediaId} has no ${direction} numbering`
-    );
+    return episode.seasonNumber === 0 ? ref : null;
   }
 
   private async numbering(showMediaId: number): Promise<Numbering | null> {
-    const show = await this.db
-      .getRepository(TVShow)
-      .findOne({ select: { seasonLayoutVersion: true }, where: { mediaId: showMediaId } });
-    const version = show?.seasonLayoutVersion;
+    const version = await this.layoutVersion(showMediaId);
     if (!version) return null;
     const cached = this.cache.get(showMediaId);
     if (cached?.version === version) return cached;
+    const key = `${showMediaId}:${version}`;
+    // A failed one is forgotten, so the next to ask tries again
+    const load =
+      this.loading.get(key) ??
+      this.load(showMediaId, version).finally(() => this.loading.delete(key));
+    this.loading.set(key, load);
+    return load;
+  }
+
+  private async load(showMediaId: number, version: string): Promise<Numbering> {
     const layout = await this.catalogClient.getEpisodeLayout(showMediaId);
     // The local episodes follow `version`; a newer catalog layout applies only once the show is
     // renumbered, so until then there is no numbering to translate with.
     if (!layout?.version || layout.version !== version)
-      throw new Error(`Episode layout ${version} of show ${showMediaId} unavailable`);
+      throw new StaleLayoutError(`Episode layout ${version} of show ${showMediaId} unavailable`);
     const numbering: Numbering = {
       version: layout.version,
       toProvider: new Map(),

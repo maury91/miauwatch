@@ -61,11 +61,62 @@ export interface ProviderAssociation {
   provider: string;
   accountId: string | null;
   username: string | null;
+  /** Absent before 2.2, as are the fields below. */
+  state?: ProviderConnectionState;
+  /** When something was last exchanged with the provider, as an ISO date-time; null if never. */
+  lastSuccessAt?: string | null;
+  /** Only while connected. */
+  settings?: TraktSettings;
+}
+
+/**
+ * How a connection does. `error`: the provider has been failing for a while, and is tried again.
+ * `needs_reconnect`: it refuses the tokens, and isn't asked any more. `moved`: another user took
+ * the account over, so this one is not connected; `username` still names the account.
+ */
+export type ProviderConnectionState = 'error' | 'moved' | 'needs_reconnect' | 'ok';
+
+/** What a connected user exchanges with Trakt. */
+export interface TraktSettings {
+  /** Send what the user watches. */
+  scrobble: boolean;
+  /** Import the watched history and paused titles. */
+  syncHistory: boolean;
+  /** Exchange watchlist changes. */
+  syncWatchlist: boolean;
+}
+
+/** A connection as the backend looks after it. */
+export interface TraktConnectionSummary {
+  subjectId: string;
+  /** Since when the user has to connect again, as an ISO date-time; null while that isn't so. */
+  lostAt: string | null;
+  syncWatchlist: boolean;
+  /** Whether `traktPlays` has any. */
+  hasPlays: boolean;
+}
+
+/** A play in the user's Trakt history. */
+export interface TraktPlay {
+  /** Trakt's history id. */
+  id: string;
+  playable: PlaybackRef;
+  /** ISO date-time. For a play sent from here, when it was reported here. */
+  watchedAt: string;
+  /** Whether it was sent from here, rather than found in the history. */
+  sent: boolean;
+}
+
+export interface WatchlistRef {
+  mediaType: 'movie' | 'tv';
+  mediaId: number;
 }
 
 export type ConnectionResult =
   | { state: 'pending' }
   | { state: 'connected'; association: ProviderAssociation }
+  /** Another user has this account: `moveTraktConnection` decides, within ten minutes. Since 2.2. */
+  | { state: 'in_use'; username: string }
   | { state: 'denied' | 'expired' | 'invalid' };
 
 export interface ListStatusDetails {
@@ -92,10 +143,13 @@ export interface PlaybackEntry extends PlaybackProgress {
   nextEpisode?: true;
 }
 
+/** `nothing_to_sync`: the user only sends, and nothing is waiting. */
+export type TraktSyncAnswer = 'not_connected' | 'nothing_to_sync' | 'started' | 'too_soon';
+
 /** Most definitions a popular-lists page returns. */
 export const MAX_POPULAR_PAGE_SIZE = 20;
 
-export const lists = contract('lists', '2.1', {
+export const lists = contract('lists', '2.2', {
   definitions: call<{ subjectId?: string }, ListServiceDefinition[]>(),
   popularDefinitions: call<
     { page: number; limit: number },
@@ -108,6 +162,37 @@ export const lists = contract('lists', '2.1', {
   checkTraktConnection: call<{ subjectId: string; authorizationId: string }, ConnectionResult>(),
   traktAssociation: call<{ subjectId: string }, ProviderAssociation>(),
   disconnectTrakt: call<{ subjectId: string }, void>(),
+  /** Answers `in_use`: takes the account over from the other user, or drops the new sign-in. */
+  moveTraktConnection: call<
+    { subjectId: string; authorizationId: string; accept: boolean },
+    ConnectionResult
+  >({ since: 2 }),
+  /** Changes the settings given; without a connection nothing changes. */
+  updateTraktSettings: call<
+    { subjectId: string; settings: Partial<TraktSettings> },
+    ProviderAssociation
+  >({ since: 2 }),
+  /** Import and export at once, instead of when it is next due; at most once a minute. */
+  syncTrakt: call<{ subjectId: string }, TraktSyncAnswer>({ since: 2 }),
+
+  /** Every connection but those of suspended users, and the users who lost theirs. */
+  traktConnections: call<void, TraktConnectionSummary[]>({ since: 2 }),
+  /** The oldest plays not acknowledged yet. */
+  traktPlays: call<{ subjectId: string; limit: number }, { plays: TraktPlay[]; through: number }>({
+    since: 2,
+  }),
+  /** The plays up to `through` are recorded, and not returned again. */
+  acknowledgeTraktPlays: call<{ subjectId: string; through: number }, void>({ since: 2 }),
+  /**
+   * The user's whole Trakt watchlist, read now, and what it held when last acknowledged (null if
+   * never). Null when it isn't to be synchronized, or changed while it was read.
+   */
+  traktWatchlist: call<
+    { subjectId: string },
+    { items: WatchlistRef[]; previous: WatchlistRef[] | null; revision: string } | null
+  >({ since: 2 }),
+  /** The items of that revision were taken over; ignored when something was changed since. */
+  acknowledgeTraktWatchlist: call<{ subjectId: string; revision: string }, void>({ since: 2 }),
 
   /**
    * The users nothing is exchanged with the provider for (blocked profiles); replaces the
@@ -122,10 +207,13 @@ export const lists = contract('lists', '2.1', {
    */
   purgeSubject: call<{ subjectId: string }, void>({ since: 1, ungated: true }),
 
-  /** Queues the update for export; resolves whether an account is connected. */
+  /** Queues the update for export; resolves whether an account is connected and wants it. */
   syncPlayback: call<{ subjectId: string; progress: PlaybackProgress }, boolean>(),
   playback: call<{ subjectId: string }, PlaybackEntry[]>(),
-  /** Resolves false when the user has no connected account. */
+  /**
+   * Resolves false when the user has no connected account or keeps the watchlists apart. Also when
+   * the change can't be sent now (a refused connection, a suspended user): it is kept until it can.
+   */
   syncWatchlist: call<
     { subjectId: string; mediaType: 'movie' | 'tv'; mediaId: number; operation: 'add' | 'remove' },
     boolean

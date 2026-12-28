@@ -158,4 +158,7 @@ export const manageProfiles = {
   'manageProfiles.action.invitation_updated': '{actor} changed an invitation',
   'manageProfiles.action.password_reset': '{target} chose a new password with a reset link',
   'manageProfiles.action.reset_link_created': '{actor} created a password reset link for {target}',
+  'manageProfiles.traktConnected': 'Trakt connected',
+  'manageProfiles.traktNeedsReconnect': 'Trakt needs connecting again',
+  'manageProfiles.traktNotConnected': 'Trakt not connected',
 } satisfies MessageSection;

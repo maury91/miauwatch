@@ -17,12 +17,28 @@ import { Database } from 'bun:sqlite';
 
 import { ListConfigService } from './config/config.service';
 import { aniListListDefinitions, AniListLists } from './anilist';
-import { disconnectAssociation, replaceAssociation } from './association-store';
+import {
+  accountInUse,
+  type AssociationRow,
+  createAssociationTables,
+  disconnectAssociation,
+  FAILING_COLUMNS,
+  replaceAssociation,
+  updateSettings,
+} from './association-store';
 import { listPage } from './list-page-cache';
 import { PlaybackSync } from './playback-sync';
 import { TraktClient } from './trakt-client';
+import { TraktConnections } from './trakt-connections';
+import { WatchlistSync } from './watchlist-sync';
 
 const POPULAR_LIST_TTL_MS = 15 * 60 * 1000;
+/** A connection failing for this long is shown as such; shorter outages pass unnoticed. */
+const ERROR_AFTER_MS = 60 * 60 * 1000;
+/** How long the user has to say whether an account in use moves to them. */
+const MOVE_DECISION_MS = 10 * 60 * 1000;
+const SYNC_AGAIN_AFTER_MS = 60 * 1000;
+const MAX_PLAYS = 1_000;
 
 export interface ListServiceOptions {
   dataDir: string;
@@ -71,7 +87,7 @@ const personalDefinitions = [
  * Trakt device-token responses that are outcomes, not failures: 400 and 429 mean keep polling
  * (429 also slows down), the rest end the authorization.
  */
-const DEVICE_TOKEN_STATES: Record<number, Exclude<ConnectionResult['state'], 'connected'>> = {
+const DEVICE_TOKEN_STATES: Record<number, 'denied' | 'expired' | 'invalid' | 'pending'> = {
   400: 'pending',
   429: 'pending',
   404: 'invalid',
@@ -90,27 +106,25 @@ const RETIRED_LISTS = [
 
 const communitySlug = (listId: number) => `trakt-community-${listId}`;
 
+const isoDate = (time: number | null): string | null =>
+  time === null ? null : new Date(time).toISOString();
+
 const isPositiveSafeInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
-
-type AssociationRow = {
-  subject_id: string;
-  account_id: string;
-  username: string | null;
-  access_token: string;
-  refresh_token: string;
-  expires_at: number;
-  connection_id: string;
-};
 
 /** Every table that holds a user's data, by `subject_id`. */
 const SUBJECT_TABLES = [
   'associations',
   'authorizations',
   'list_pages',
+  'moved_associations',
+  'pending_moves',
   'playback_outbox',
   'playback_snapshots',
   'suspended_subjects',
+  'trakt_plays',
+  'watchlist_outbox',
+  'watchlist_snapshots',
 ] as const;
 
 /**
@@ -141,17 +155,7 @@ export const createListService = (
   };
 
   const database = new Database(`${dataDir}/list-service.sqlite`);
-  database.run(`
-    CREATE TABLE IF NOT EXISTS associations (
-      subject_id TEXT PRIMARY KEY,
-      account_id TEXT NOT NULL UNIQUE,
-      username TEXT,
-      access_token TEXT NOT NULL,
-      refresh_token TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      connection_id TEXT NOT NULL DEFAULT ''
-    )
-  `);
+  createAssociationTables(database);
   database.run(`
     CREATE TABLE IF NOT EXISTS authorizations (
       id TEXT PRIMARY KEY,
@@ -165,19 +169,6 @@ export const createListService = (
   `);
   // Abandoned ones, also of users erased by a version that had no `purgeSubject`
   database.query('DELETE FROM authorizations WHERE expires_at <= ?1').run(Date.now());
-  const associationColumns = database.query('PRAGMA table_info(associations)').all() as Array<{
-    name: string;
-  }>;
-  if (!associationColumns.some(column => column.name === 'connection_id')) {
-    database.run("ALTER TABLE associations ADD COLUMN connection_id TEXT NOT NULL DEFAULT ''");
-  }
-  for (const record of database
-    .query("SELECT subject_id FROM associations WHERE connection_id = ''")
-    .all() as Array<{ subject_id: string }>) {
-    database
-      .query('UPDATE associations SET connection_id = ?1 WHERE subject_id = ?2')
-      .run(crypto.randomUUID(), record.subject_id);
-  }
   database.run(`
     CREATE TABLE IF NOT EXISTS list_pages (
       subject_id TEXT NOT NULL,
@@ -228,55 +219,6 @@ export const createListService = (
     activate: async () => ({ success: true, message: lastProbeMessage }),
   });
 
-  const association = (subjectId: string) =>
-    database
-      .query('SELECT * FROM associations WHERE subject_id = ?1')
-      .get(subjectId) as AssociationRow | null;
-
-  /**
-   * Return the connection's token, refreshing and persisting encrypted credentials if expiry is
-   * within five minutes. Reject if the user's connection changed, or if they are suspended before the
-   * refresh is sent (once sent, the new credentials are kept); provider, database, and
-   * encryption errors propagate.
-   */
-  const refreshAccessToken = async (subjectId: string, connectionId: string): Promise<string> => {
-    const record = association(subjectId);
-    if (!record || record.connection_id !== connectionId)
-      throw new Error('Trakt account connection changed');
-    if (record.expires_at > Date.now() + 5 * 60 * 1000) return open(record.access_token);
-    const access = activeAccess(subjectId);
-    if (!access) throw new Error('The user is suspended');
-    const refreshed = await client().refreshToken(open(record.refresh_token), access);
-    const update = database
-      .query(
-        'UPDATE associations SET access_token = ?1, refresh_token = ?2, expires_at = ?3 WHERE subject_id = ?4 AND connection_id = ?5'
-      )
-      .run(
-        seal(refreshed.access_token),
-        seal(refreshed.refresh_token),
-        Date.now() + refreshed.expires_in * 1000,
-        subjectId,
-        connectionId
-      );
-    if (!update.changes || association(subjectId)?.connection_id !== connectionId)
-      throw new Error('Trakt account connection changed');
-    return refreshed.access_token;
-  };
-
-  // Refresh tokens are single-use: share one refresh across list reads and the worker.
-  const tokenFlights = new Map<string, Promise<string>>();
-  /** Share an in-flight token lookup/refresh per user and connection. */
-  const accessToken = (subjectId: string, connectionId: string): Promise<string> => {
-    const key = `${subjectId}:${connectionId}`;
-    const existing = tokenFlights.get(key);
-    if (existing) return existing;
-    const flight = refreshAccessToken(subjectId, connectionId).finally(() =>
-      tokenFlights.delete(key)
-    );
-    tokenFlights.set(key, flight);
-    return flight;
-  };
-
   // Persisted, so a restart doesn't resume a blocked user's sync before the backend reconnects
   database.run('CREATE TABLE IF NOT EXISTS suspended_subjects (subject_id TEXT PRIMARY KEY)');
   const suspended = (subjectId: string): boolean =>
@@ -296,15 +238,79 @@ export const createListService = (
   const activeAccess = (subjectId: string): AbortSignal | null =>
     suspended(subjectId) ? null : accessSignal(subjectId);
 
-  const playbackSync = new PlaybackSync(
-    database,
-    client,
-    association,
-    accessToken,
-    seal,
-    open,
-    activeAccess
-  );
+  const connections = new TraktConnections(database, client, seal, open, activeAccess);
+  const association = (subjectId: string) => connections.find(subjectId);
+  const syncOptions = { database, client, connections, seal, open, access: activeAccess };
+  const playbackSync = new PlaybackSync(syncOptions);
+  const watchlistSync = new WatchlistSync(syncOptions);
+
+  /** Ask Trakt to end an access nobody will use; it may refuse or be unavailable. */
+  const revoke = async (token: string): Promise<void> => {
+    await client()
+      .revoke(token)
+      .catch(() => undefined);
+  };
+
+  const describeAssociation = (subjectId: string): ProviderAssociation => {
+    const record = association(subjectId);
+    if (!record) {
+      const moved = database
+        .query('SELECT username FROM moved_associations WHERE subject_id = ?1')
+        .get(subjectId) as { username: string | null } | null;
+      return {
+        connected: false,
+        provider: 'trakt',
+        accountId: null,
+        username: moved?.username ?? null,
+        ...(moved && { state: 'moved' }),
+      };
+    }
+    // One kind failing is told, even while the others work
+    const failing = Object.values(FAILING_COLUMNS).some(column => {
+      const since = record[column];
+      return since !== null && since + ERROR_AFTER_MS <= Date.now();
+    });
+    return {
+      connected: true,
+      provider: 'trakt',
+      accountId: record.account_id,
+      username: record.username,
+      state: record.refused_at !== null ? 'needs_reconnect' : failing ? 'error' : 'ok',
+      lastSuccessAt: isoDate(record.last_success_at),
+      settings: {
+        scrobble: !!record.scrobble,
+        syncHistory: !!record.sync_history,
+        syncWatchlist: !!record.sync_watchlist,
+      },
+    };
+  };
+
+  type PendingMove = {
+    id: string;
+    account_id: string;
+    username: string;
+    access_token: string;
+    refresh_token: string;
+    token_expires_at: number;
+    expires_at: number;
+  };
+  const pendingMove = (id: string, subjectId: string): PendingMove | null =>
+    database
+      .query('SELECT * FROM pending_moves WHERE id = ?1 AND subject_id = ?2 AND expires_at > ?3')
+      .get(id, subjectId, Date.now()) as PendingMove | null;
+  /** Drop the sign-ins nobody decided about, and the access they gave. */
+  const dropExpiredMoves = (): void => {
+    const expired = database
+      .query('DELETE FROM pending_moves WHERE expires_at <= ?1 RETURNING access_token')
+      .all(Date.now()) as Array<{ access_token: string }>;
+    for (const move of expired) void revoke(open(move.access_token));
+  };
+  /** When each user last asked to synchronize at once. */
+  const askedToSync = new Map<string, number>();
+  const synchronize = (): void => {
+    if (config.ready)
+      void playbackSync.tick().catch(() => console.warn('Trakt background playback sync failed'));
+  };
 
   const count = (table: 'associations' | 'list_pages'): number =>
     Number(
@@ -457,7 +463,7 @@ export const createListService = (
           subjectId: subjectId || undefined,
           page,
           association,
-          accessToken,
+          accessToken: (user, connection) => connections.accessToken(user, connection),
           activeAccess,
           fetchPage: (path, token, pageOptions) => client().page(path, token, pageOptions),
           aniList,
@@ -503,6 +509,9 @@ export const createListService = (
     },
 
     checkTraktConnection: async ({ subjectId, authorizationId }): Promise<ConnectionResult> => {
+      // The device code is spent by then: asking again only repeats the question
+      const move = pendingMove(authorizationId, subjectId);
+      if (move) return { state: 'in_use', username: move.username };
       const pending = database
         .query('SELECT * FROM authorizations WHERE id = ?1 AND subject_id = ?2')
         .get(authorizationId, subjectId) as { device_code: string; expires_at: number } | null;
@@ -513,10 +522,7 @@ export const createListService = (
       /** The user was suspended or erased while Trakt answered: nothing of the connection stays. */
       const abandon = async (): Promise<ConnectionResult> => {
         database.query('DELETE FROM authorizations WHERE id = ?1').run(authorizationId);
-        if (token)
-          await client()
-            .revoke(token.access_token)
-            .catch(() => undefined);
+        if (token) await revoke(token.access_token);
         return { state: 'expired' };
       };
       try {
@@ -526,29 +532,37 @@ export const createListService = (
           const { changes } = database
             .query('DELETE FROM authorizations WHERE id = ?1 AND subject_id = ?2')
             .run(authorizationId, subjectId);
-          if (!changes || access.aborted) return false;
-          replaceAssociation(database, {
+          if (!changes || access.aborted) return 'abandoned';
+          const credentials = {
             subjectId,
             accountId: profile.ids.slug,
             username: profile.username,
             accessToken: seal(granted.access_token),
             refreshToken: seal(granted.refresh_token),
             expiresAt: Date.now() + granted.expires_in * 1000,
-            connectionId: crypto.randomUUID(),
-          });
-          return true;
+          };
+          if (!accountInUse(database, credentials.accountId, subjectId)) {
+            replaceAssociation(database, credentials);
+            return 'connected';
+          }
+          database
+            .query('INSERT INTO pending_moves VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+            .run(
+              authorizationId,
+              subjectId,
+              credentials.accountId,
+              credentials.username,
+              credentials.accessToken,
+              credentials.refreshToken,
+              credentials.expiresAt,
+              Date.now() + MOVE_DECISION_MS
+            );
+          return 'in_use';
         })();
-        if (!connected) return await abandon();
+        if (connected === 'abandoned') return await abandon();
+        if (connected === 'in_use') return { state: 'in_use', username: profile.username };
         service.notifyStatus();
-        return {
-          state: 'connected',
-          association: {
-            connected: true,
-            provider: 'trakt',
-            accountId: profile.ids.slug,
-            username: profile.username,
-          },
-        };
+        return { state: 'connected', association: describeAssociation(subjectId) };
       } catch (error) {
         if (access.aborted) return abandon();
         const state = DEVICE_TOKEN_STATES[(error as { status?: number }).status ?? 0];
@@ -559,22 +573,108 @@ export const createListService = (
       }
     },
 
-    traktAssociation: ({ subjectId }): ProviderAssociation => {
-      const record = association(subjectId);
-      return {
-        connected: !!record,
-        provider: 'trakt',
-        accountId: record?.account_id ?? null,
-        username: record?.username ?? null,
-      };
+    moveTraktConnection: async ({
+      subjectId,
+      authorizationId,
+      accept,
+    }): Promise<ConnectionResult> => {
+      const move = pendingMove(authorizationId, subjectId);
+      if (!move) return { state: 'expired' };
+      const drop = () =>
+        database.query('DELETE FROM pending_moves WHERE id = ?1').run(authorizationId).changes > 0;
+      if (!accept) {
+        if (drop()) await revoke(open(move.access_token));
+        return { state: 'denied' };
+      }
+      if (!activeAccess(subjectId)) return { state: 'expired' };
+      database.transaction(() => {
+        drop();
+        replaceAssociation(database, {
+          subjectId,
+          accountId: move.account_id,
+          username: move.username,
+          accessToken: move.access_token,
+          refreshToken: move.refresh_token,
+          expiresAt: move.token_expires_at,
+        });
+      })();
+      service.notifyStatus();
+      return { state: 'connected', association: describeAssociation(subjectId) };
     },
+
+    traktAssociation: ({ subjectId }) => describeAssociation(subjectId),
+
+    updateTraktSettings: ({ subjectId, settings }) => {
+      updateSettings(database, subjectId, settings);
+      return describeAssociation(subjectId);
+    },
+
+    syncTrakt: ({ subjectId }) => {
+      const record = association(subjectId);
+      if (!record || record.refused_at !== null || !activeAccess(subjectId)) return 'not_connected';
+      if (!record.sync_history && !record.sync_watchlist && !playbackSync.hasPending(subjectId))
+        return 'nothing_to_sync';
+      const now = Date.now();
+      for (const [user, at] of askedToSync)
+        if (at + SYNC_AGAIN_AFTER_MS <= now) askedToSync.delete(user);
+      if (askedToSync.has(subjectId)) return 'too_soon';
+      askedToSync.set(subjectId, now);
+      playbackSync.hurry(subjectId);
+      // A run under way may be past this user; the timer's next one isn't
+      synchronize();
+      return 'started';
+    },
+
+    traktConnections: () => {
+      const connected = database
+        .query(
+          `SELECT subject_id, refused_at, sync_watchlist,
+                  EXISTS (SELECT 1 FROM trakt_plays p WHERE p.subject_id = a.subject_id) AS plays
+           FROM associations a
+           WHERE subject_id NOT IN (SELECT subject_id FROM suspended_subjects)`
+        )
+        .all() as Array<
+        Pick<AssociationRow, 'refused_at' | 'subject_id' | 'sync_watchlist'> & { plays: number }
+      >;
+      const moved = database
+        .query(
+          `SELECT subject_id, moved_at FROM moved_associations
+           WHERE subject_id NOT IN (SELECT subject_id FROM suspended_subjects)`
+        )
+        .all() as Array<{ subject_id: string; moved_at: number }>;
+      return [
+        ...connected.map(row => ({
+          subjectId: row.subject_id,
+          lostAt: isoDate(row.refused_at),
+          syncWatchlist: !!row.sync_watchlist && row.refused_at === null,
+          hasPlays: !!row.plays,
+        })),
+        ...moved.map(row => ({
+          subjectId: row.subject_id,
+          lostAt: isoDate(row.moved_at),
+          syncWatchlist: false,
+          hasPlays: false,
+        })),
+      ];
+    },
+
+    traktPlays: ({ subjectId, limit }, ctx) => {
+      if (!isPositiveSafeInteger(limit) || limit > MAX_PLAYS)
+        return ctx.fail('bad_request', `limit must be between 1 and ${MAX_PLAYS}`);
+      return playbackSync.plays(subjectId, limit);
+    },
+
+    acknowledgeTraktPlays: ({ subjectId, through }) =>
+      playbackSync.acknowledgePlays(subjectId, through),
+
+    traktWatchlist: ({ subjectId }) => watchlistSync.read(subjectId),
+
+    acknowledgeTraktWatchlist: ({ subjectId, revision }) =>
+      watchlistSync.acknowledge(subjectId, revision),
 
     disconnectTrakt: async ({ subjectId }) => {
       const record = association(subjectId);
-      if (record)
-        await client()
-          .revoke(open(record.access_token))
-          .catch(() => undefined);
+      if (record) await revoke(open(record.access_token));
       disconnectAssociation(database, subjectId);
       service.notifyStatus();
     },
@@ -593,13 +693,16 @@ export const createListService = (
       database.query('INSERT OR IGNORE INTO suspended_subjects VALUES (?1)').run(subjectId);
       endAccess(subjectId);
       // Before the tokens go, so a purge cut short here asks again when it is repeated
-      const record = association(subjectId);
-      if (record)
-        try {
-          await client().revoke(open(record.access_token));
-        } catch {
-          // Trakt refused, is away or was never configured: our copy of the tokens goes either way
-        }
+      const tokens = database
+        .query(
+          `SELECT access_token FROM associations WHERE subject_id = ?1
+           UNION SELECT access_token FROM pending_moves WHERE subject_id = ?1`
+        )
+        .all(subjectId) as Array<{ access_token: string }>;
+      // Trakt refused, is away or was never configured: our copy of the tokens goes either way
+      await Promise.allSettled(
+        tokens.map(async ({ access_token }) => client().revoke(open(access_token)))
+      );
       database.transaction(() => {
         for (const table of SUBJECT_TABLES)
           database.query(`DELETE FROM ${table} WHERE subject_id = ?1`).run(subjectId);
@@ -615,28 +718,13 @@ export const createListService = (
 
     playback: ({ subjectId }) => playbackSync.read(subjectId),
 
-    syncWatchlist: async ({ subjectId, mediaType, mediaId, operation }) => {
-      const record = association(subjectId);
-      const access = activeAccess(subjectId);
-      if (!record || !access) return false;
-      const media = { mediaType, tmdbId: mediaId };
-      try {
-        const token = await accessToken(subjectId, record.connection_id);
-        access.throwIfAborted();
-        if (operation === 'add') await client().addToWatchlist(media, token, access);
-        else await client().removeFromWatchlist(media, token, access);
-        return true;
-      } catch (error) {
-        // Suspended before it was sent: the change is dropped
-        if (access.aborted) return false;
-        throw error;
-      }
-    },
+    syncWatchlist: ({ subjectId, mediaType, mediaId, operation }) =>
+      watchlistSync.send(subjectId, { mediaType, mediaId }, operation),
   });
 
   const playbackTimer = setInterval(() => {
-    if (config.ready)
-      void playbackSync.tick().catch(() => console.warn('Trakt background playback sync failed'));
+    if (config.ready) dropExpiredMoves();
+    synchronize();
   }, 5_000);
 
   return { service, stop: () => service.stop() };

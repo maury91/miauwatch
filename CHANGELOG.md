@@ -14,6 +14,11 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Administrators can turn AI subtitles off for a profile, in Manage profiles or in an invitation.
 - Administrators can block a profile. This signs it out everywhere, stops what it's watching and pauses its Trakt sync, but keeps its watchlist and progress. The Trakt pause needs the updated list service, and starts later if that service is unavailable.
 - Administrators can delete a profile. It loses access at once and can be restored for 7 days, or deleted for good right away. If another Miauwatch service is unavailable, erasing its data waits and is tried again daily. Server backups made before then still contain it.
+- **Trakt** has its own section in Preferences. Choose whether to send what you watch, import your history and keep the watchlists in sync, see when it last synced, or press **Sync now**. Existing connections keep syncing everything; for new ones the watchlist starts off.
+- When watchlists are kept in sync, titles you add or remove on Trakt's website change here too.
+- If Trakt stops accepting your connection, Preferences says so, and Miauwatch sends what you watched and changed on your watchlist meanwhile once you connect again.
+- Connecting a Trakt account that another profile on the server uses asks first, instead of taking it over.
+- Update the list service together with the main server: these Trakt changes need both.
 - **If you go back to an older version** by restoring a backup, blocks and deletions made since that backup are undone. [What to do](docs/setup/docker-setup.md#going-back-to-an-older-version)
 - The server API also lets you see and sign out your devices and change your password. Changing it signs out your other devices.
 

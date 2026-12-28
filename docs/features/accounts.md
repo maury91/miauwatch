@@ -12,7 +12,7 @@ The first administrator account can be created in the browser during initial set
 
 ## Manage profiles
 
-Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state and when it was last active, but not what anyone watches. Choose a profile to:
+Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state, whether Trakt is connected and when it was last active, but not what anyone watches. Choose a profile to:
 
 - **Edit** its name, email address, whether it is an administrator and whether it can use [AI subtitles](audio-subtitles.md#ai-translation).
 - **Sign out everywhere**, for example after a lost phone. It can sign in again.
@@ -68,7 +68,17 @@ See [Watching](watching.md) for playback and episode controls.
 
 ## Trakt integration
 
-Trakt is an optional service for keeping track of what you watch. Linking an account lets Miauwatch synchronize your Trakt watchlist and playback progress. Synchronization has retries so a temporary connection problem does not immediately discard an update.
+Trakt is an optional service for keeping track of what you watch. Connect your account in **Preferences**, under Trakt, and choose what is synced:
+
+- **Send what I watch to Trakt:** what you play here shows up in your Trakt history.
+- **Import my Trakt history:** what you watch elsewhere counts as watched here, and can be continued from Home.
+- **Keep watchlists in sync:** adding or removing a title in one place does the same in the other. It is off when you first connect. Turning it on adds your Trakt watchlist to this one; titles that were only here aren't sent to Trakt.
+
+Preferences shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched meanwhile once it's back. If Trakt no longer accepts the connection, Preferences says so: connect the same account again, and what you watched in the last 90 days is still sent.
+
+A Trakt account belongs to one profile on a server. If another profile uses the one you sign in to, Miauwatch asks before moving it. That profile then stops syncing, and its Preferences say why.
+
+**Disconnect** keeps your progress, watchlist and imported history.
 
 You can also browse Trakt's popular and trending titles, personal watchlists, favorites and history, and community lists. Personal Trakt features require a connected Trakt account and configured integration.
 
@@ -90,5 +100,5 @@ The [UI task list](../../ToDo.md#ui) also proposes using the same form controls 
 - [Profile name and avatar routes](../../backend/src/routes/profile.routes.ts)
 - [Who's watching](../../frontend/src/pages/profiles/WhosWatchingPage.tsx) and [the profile editor](../../frontend/src/pages/profiles/ProfileEditorPage.tsx)
 - [Personal ratings and watchlist controls](../../frontend/src/features/details/ui/MediaDetails.tsx)
-- [Trakt playback synchronization](../../services/list-service/src/playback-sync.ts)
+- [Trakt synchronization](../architecture/trakt-playback-sync.md)
 - [Notification behavior](../../backend/src/services/notifications/notification.service.ts)

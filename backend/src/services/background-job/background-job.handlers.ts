@@ -69,6 +69,7 @@ export function registerBackgroundJobHandlers({
   storageCleanup,
   worker,
   journeys,
+  syncTrakt,
 }: {
   backgroundJobs: BackgroundJobService;
   cacheService: CacheService;
@@ -85,6 +86,8 @@ export function registerBackgroundJobHandlers({
   securityCleanup: () => Promise<void>;
   storageCleanup: Pick<StorageCleanupService, 'cleanup'>;
   worker: BackgroundJobWorker;
+  /** Take over what the list service brought from Trakt. */
+  syncTrakt: (subjectId?: string) => Promise<void>;
   /** Records watchlist downloads as `watchlist` journeys, for a later Watch to link to. */
   journeys?: Pick<SourceJourneyRecorder, 'begin'>;
 }): void {
@@ -572,6 +575,11 @@ export function registerBackgroundJobHandlers({
         if (stop) return;
       }
     },
+  });
+  worker.register('trakt.sync', {
+    concurrency: 1,
+    leaseMs: 10 * 60 * 1000,
+    run: ({ subjectId }) => syncTrakt(subjectId),
   });
   worker.register('watchlist.sync', {
     concurrency: 2,
