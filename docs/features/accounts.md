@@ -55,7 +55,7 @@ Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colou
 - **Audio** and **Subtitles:** the languages titles start with, with a separate choice for anime, and whether subtitles turn on by themselves.
 - **Trakt:** [connect your Trakt account](#trakt-integration) and choose what is synced.
 - **Security:** change your password, which signs out your other devices.
-- **Devices:** where you're signed in and when each device was last used. You can sign out one of them, or all but the one you're on. A video already playing there can go on until its streaming access expires.
+- **Devices:** where you're signed in and when each device was last used. You can sign out another device, or all the others at once; to sign out the one you're on, use **Logout** in the profile menu. A video already playing there can go on until its streaming access expires.
 
 Forgot your password? An administrator can [create a link to choose a new one](#manage-profiles).
 

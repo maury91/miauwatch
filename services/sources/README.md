@@ -1,6 +1,6 @@
 # Sources service
 
-Bun service implementing the `sources` 1.7 contract on port 3003. It owns source website access; the backend owns persisted candidates, peer metadata, verification, tracker stats, playback and notifications.
+Bun service implementing the `sources` 1.12 contract on port 3003. It owns source website access; the backend owns persisted candidates, peer metadata, verification, tracker stats, playback and notifications.
 
 Indexers run through supported Cardigann definitions fetched at runtime, external Torznab endpoints, or Stremio addons (see below). A search tries indexers that search by IMDb id first, then falls back to episode-title and paginated season-pack queries, which find older seasons omitted from newest-first results. Candidates are validated and deduplicated by info hash.
 
@@ -166,12 +166,12 @@ Unreadable provider settings quarantine that provider without interrupting other
 
 `sourceFile` finds the `.torrent` of an info hash: at the provider that listed it, then at the sites in [`file-sites.ts`](src/torrent-file/file-sites.ts). [`SiteHealth`](src/torrent-file/site-health.ts) learns how each site is doing from its answers:
 
-| What a site does                            | What happens                                                                                                                        |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Answers, with or without the file           | Its answer time and hit rate are updated.                                                                                           |
-| Limits us (429, or 503 with `Retry-After`)  | It pauses for as long as it asks (else 1 minute, doubling to 6 hours) and is asked half as often after. The rate grows back slowly. |
-| Times out 3 times in a row, or fails        | It pauses for 30 seconds, doubling to 15 minutes. A single timeout is taken to be about the file.                                   |
-| Refuses (401, 403, a bot check, not a file) | It pauses for 1 minute, five times longer each time, up to a day.                                                                   |
+| What a site does                            | What happens                                                                                                                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Answers, with or without the file           | Its answer time and hit rate are updated.                                                                                                                                        |
+| Limits us (429, or 503 with `Retry-After`)  | It pauses for as long as it asks, but at least 5 seconds and at most 24 hours (else 1 minute, doubling to 6 hours) and is asked half as often after. The rate grows back slowly. |
+| Times out 3 times in a row, or fails        | It pauses for 30 seconds, doubling to 15 minutes. A single timeout is taken to be about the file.                                                                                |
+| Refuses (401, 403, a bot check, not a file) | It pauses for 1 minute, five times longer each time, up to a day.                                                                                                                |
 
 After a pause, one request tries the site out before others follow. The next site to ask is the one with the lowest (wait + answer time) ÷ hit rate. For a viewer, the next site is asked as well when one takes more than twice its usual time, and the first file wins. Background lookups ask one site at a time, spread over the minute, and leave a fifth of each site's requests to viewers. Health is kept across restarts. Bot checks are never passed to FlareSolverr here.
 

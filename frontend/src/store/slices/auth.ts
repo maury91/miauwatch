@@ -52,11 +52,11 @@ function upsertSession(state: AuthState, entry: SessionInfo): void {
 }
 
 /** Keep every copy of a user (in each of its sessions) up to date. */
-function updateUser(state: AuthState, user: UserDto): void {
+function updateUser(state: AuthState, user: Partial<UserDto> & Pick<UserDto, 'id'>): void {
   state.availableSessions.forEach(entry => {
-    if (entry.user.id === user.id) entry.user = user;
+    if (entry.user.id === user.id) entry.user = { ...entry.user, ...user };
   });
-  if (state.currentUser?.id === user.id) state.currentUser = user;
+  if (state.currentUser?.id === user.id) state.currentUser = { ...state.currentUser, ...user };
 }
 
 /** Responses meaning the session is gone (or was never valid), so the profile can go too. */
@@ -91,8 +91,8 @@ export const authSlice = createSlice({
     addSession: (state, action: PayloadAction<SessionInfo>) => {
       upsertSession(state, action.payload);
     },
-    /** A profile's name or look changed. */
-    profileUpdated: (state, action: PayloadAction<UserDto>) => {
+    /** Something of a profile changed: the fields given. */
+    profileUpdated: (state, action: PayloadAction<Partial<UserDto> & Pick<UserDto, 'id'>>) => {
       updateUser(state, action.payload);
     },
     /** A session stopped being valid (its refresh was refused): only that profile leaves. */

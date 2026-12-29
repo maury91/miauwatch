@@ -82,6 +82,27 @@ it('tries a site out with one request after a pause', () => {
   expect(health.waitMs('interactive')).toBe(0);
 });
 
+it('keeps a pause when a request from before it is answered', () => {
+  const { clock, health } = setup();
+  health.begin();
+  health.begin();
+  clock.now += 100;
+  health.limited(120_000);
+  clock.now += 100;
+  health.answered(200, true);
+  expect(health.status).toBe('limited');
+  expect(health.waitMs('interactive')).toBe(119_900);
+  // Nor once the pause is over: only the request trying it out tells
+  health.begin();
+  clock.now += 119_900;
+  health.answered(120_100, true);
+  expect(health.status).toBe('limited');
+  health.begin();
+  clock.now += 200;
+  health.answered(200, true);
+  expect(health.status).toBe('healthy');
+});
+
 it('spreads background requests and keeps some of each minute for viewers', () => {
   const { clock, health, ask } = setup();
   ask(h => h.answered(200, true));

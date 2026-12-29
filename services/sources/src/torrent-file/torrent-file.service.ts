@@ -67,25 +67,45 @@ export class TorrentFileService {
     const hash = normalizeHash(request.hash);
     if (!hash) return Promise.resolve({ outcome: 'missing', file: null, retryInMs: null });
     const purpose = request.purpose ?? 'interactive';
-    // A viewer never waits for a background lookup of the same file, which takes its time
-    return this.flights.runCancelable(`${purpose}:${hash}`, signal, async shared => {
+    // The sites know v1 hashes only
+    const sites =
+      hash.length === 40
+        ? this.sites.filter(({ site }) => site.mayHave?.(request.name) ?? true)
+        : [];
+    // A viewer never waits for a background lookup of the same file, which takes its time; nor
+    // does one lookup answer for another that may ask more sites
+    const key = [purpose, hash, ...sites.map(({ site }) => site.id)].join(':');
+    return this.flights.runCancelable(key, signal, async shared => {
       const listed = request.fileRef
         ? await this.fromProvider(hash, request.fileRef, purpose, shared)
         : null;
-      if (listed) return { outcome: 'found', file: listed.toString('base64'), retryInMs: null };
-      return this.fromSites(hash, request.name, purpose, shared);
+      if (Buffer.isBuffer(listed))
+        return { outcome: 'found', file: listed.toString('base64'), retryInMs: null };
+      const result = await this.fromSites(hash, sites, purpose, shared);
+      // No site has it, but its provider, which may be the only one that does, did not answer
+      return result.outcome === 'missing' && listed === 'failed'
+        ? { outcome: 'pending', file: null, retryInMs: PARTIAL_RETRY_MS }
+        : result;
     });
   }
 
-  /** The file at the provider that listed the source, which may be the only one to have it. */
+  /**
+   * The file at the provider that listed the source, which may be the only one to have it; null
+   * when it gives none, `failed` when it could not be asked or did not answer.
+   */
   private async fromProvider(
     hash: string,
     fileRef: string,
     purpose: LookupPurpose,
     signal: AbortSignal
-  ): Promise<Buffer | null> {
+  ): Promise<Buffer | 'failed' | null> {
+    let data: { url: string; provider: string };
     try {
-      const data = JSON.parse(this.open(fileRef)) as { url: string; provider: string };
+      data = JSON.parse(this.open(fileRef));
+    } catch {
+      return null; // A legacy or invalid reference
+    }
+    try {
       const provider = (await this.registry.providers()).find(p => p.id === data.provider);
       if (!provider) return null;
       const response = await this.http.request(data.url, {
@@ -99,26 +119,23 @@ export class TorrentFileService {
         timeoutMs: ANSWER_TIMEOUT_MS[purpose],
         beforeRequest: () => this.store.reserve(provider.id, provider.rate.dailyBudget, purpose),
       });
-      if (!response.ok) return null;
+      if (!response.ok) return response.status === 429 || response.status >= 500 ? 'failed' : null;
       const bytes = Buffer.from(await response.arrayBuffer());
       const found = torrentInfoHash(bytes);
       // Only a v1 hash can be compared here; the backend checks every file again
       return found && (found === hash || hash.length !== 40) ? bytes : null;
     } catch {
       signal.throwIfAborted();
-      return null; // A legacy or invalid reference, or a provider that does not answer
+      return 'failed';
     }
   }
 
   private async fromSites(
     hash: string,
-    name: string | undefined,
+    sites: readonly TrackedSite[],
     purpose: LookupPurpose,
     signal: AbortSignal
   ): Promise<SourceFileResult> {
-    // The sites know v1 hashes only
-    const sites =
-      hash.length === 40 ? this.sites.filter(({ site }) => site.mayHave?.(name) ?? true) : [];
     const left = new Set(sites);
     const race = new AbortController();
     const raceSignal = AbortSignal.any([signal, race.signal]);
@@ -185,7 +202,10 @@ export class TorrentFileService {
     }
   }
 
-  /** The site expected to give a file soonest, once it may be asked; none within `maxWaitMs`. */
+  /**
+   * The site expected to give a file soonest, once it may be asked; none within `maxWaitMs`. Its
+   * turn is taken here (`begin`), before another lookup can choose it too: `ask` it.
+   */
   private async choose(
     left: ReadonlySet<TrackedSite>,
     maxWaitMs: number,
@@ -199,7 +219,10 @@ export class TorrentFileService {
         .sort((a, b) => a.health.cost(purpose) - b.health.cost(purpose))[0];
       if (!best) return undefined;
       const wait = best.health.waitMs(purpose);
-      if (wait <= 0) return best;
+      if (wait <= 0) {
+        best.health.begin();
+        return best;
+      }
       // Another lookup may take the turn meanwhile: look again after it
       await delay(Math.ceil(wait), undefined, { signal });
     }
@@ -215,7 +238,6 @@ export class TorrentFileService {
     const before = health.status;
     const startedAt = this.store.now();
     const elapsed = () => this.store.now() - startedAt;
-    health.begin();
     const answer = await this.request(site, url, options, hash, purpose, signal).catch(error => {
       // The race is over (another site had the file), or the caller left
       if (signal.aborted) health.overtaken(elapsed());

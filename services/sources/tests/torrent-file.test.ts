@@ -123,6 +123,17 @@ it('asks the YTS site for its own releases only', async () => {
   expect(calls).toContain(YTS);
 });
 
+it('does not answer for a YTS release with a lookup that left its site out', async () => {
+  const { client } = await setup(url =>
+    url.host === YTS ? new Response(file) : later(20, url.host === ITORRENTS ? miss : queued)
+  );
+  const [other, own] = await Promise.all([
+    client.sourceFile({ hash }),
+    client.sourceFile({ hash, name: 'Film (1968) [1080p] [YTS.MX]' }),
+  ]);
+  expect([other.outcome, own.outcome]).toEqual(['pending', 'found']);
+});
+
 it('never accepts the file of another source', async () => {
   const { client } = await setup(() => new Response('d4:infod4:name5:otheree'));
   expect(await client.sourceFile({ hash })).toEqual({
@@ -180,6 +191,46 @@ it('says when to ask again if every site refuses or fails', async () => {
   expect(down.retryInMs).toBeLessThanOrEqual(30_000);
   await client.sourceFile({ hash });
   expect(calls).toHaveLength(2);
+});
+
+it('tries a site out after a pause with one of the lookups that start together', async () => {
+  let status = 503;
+  /** How often the site had been asked at each of its answers. */
+  const askedByAnswer: number[] = [];
+  const { client, calls, clock } = await setup(url =>
+    url.host === ITORRENTS
+      ? later(20, () => {
+          askedByAnswer.push(calls.filter(host => host === ITORRENTS).length);
+          return new Response('oops', { status });
+        })
+      : queued()
+  );
+  await client.sourceFile({ hash });
+  clock.skip += 31_000;
+  status = 404;
+  const hashes = ['1', '2', '3', '4'].map(digit => digit.repeat(40));
+  await Promise.all(hashes.map(each => client.sourceFile({ hash: each })));
+  // The others wait for how the second request goes
+  expect(askedByAnswer.slice(0, 2)).toEqual([1, 2]);
+});
+
+it('asks again later for a file only its provider can have when that one failed', async () => {
+  let status = 503;
+  const { client, codec } = await setup(() => new Response(file, { status }));
+  const fileRef = codec.seal(
+    JSON.stringify({ provider: 'test-files', url: 'https://provider.invalid/source' })
+  );
+  // The sites know no v2 hashes
+  const request = { hash: 'a'.repeat(64), fileRef };
+  expect(await client.sourceFile(request)).toEqual({
+    outcome: 'pending',
+    file: null,
+    retryInMs: 1_800_000,
+  });
+  status = 404;
+  expect((await client.sourceFile(request)).outcome).toBe('missing');
+  status = 200;
+  expect((await client.sourceFile(request)).outcome).toBe('found');
 });
 
 it('rejects invalid hashes without asking anyone', async () => {

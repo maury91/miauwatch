@@ -121,7 +121,9 @@ describe('ContentSourceRepository', () => {
   it('never stores bytes that are no torrent file, keeping the magnet link', async () => {
     const { repository } = await setupTest();
     const stored = await repository.upsertByHash(sourceInput());
-    await repository.updateSourceFile(stored.id, Buffer.from('100,56,58,97', 'base64'));
+    expect(
+      await repository.updateSourceFile(stored.id, Buffer.from('100,56,58,97', 'base64'))
+    ).toBe(false);
 
     const after = await repository.findById(stored.id);
     expect(after?.file).toBeUndefined();
@@ -668,9 +670,35 @@ describe('ContentSourceRepository', () => {
         { id: due.id, fileLookups: 2 },
       ]);
 
-      await setup.repository.updateSourceFile(due.id, torrentFile());
+      expect(await setup.repository.updateSourceFile(due.id, torrentFile())).toBe(true);
+      // A lookup that ends without a file after another one stored it changes nothing
+      await setup.repository.recordFileMiss(due.id, new Date(Date.now() + 3_600_000));
       const found = await setup.repository.findById(due.id);
       expect(found).toMatchObject({ fileLookups: 0, nextFileLookupAt: null });
+    });
+
+    it('records a miss outside a transaction that is rolled back meanwhile', async () => {
+      const setup = await setupTest();
+      const movie = await setup.factory.createTestMovie();
+      const source = await setup.factory.createTestContentSource(movie.id);
+      let fail = () => {};
+      let failing: Promise<unknown> = Promise.resolve();
+      await new Promise<void>(started => {
+        failing = setup.database.transaction(
+          () =>
+            new Promise((_, reject) => {
+              fail = () => reject(new Error('rolled back'));
+              started();
+            })
+        );
+      });
+      const recorded = setup.repository.recordFileMiss(source.id, new Date());
+      // Reads are not queued: an update that is not either has run by the time this answers
+      await setup.repository.findById(source.id);
+      fail();
+      await expect(failing).rejects.toThrow('rolled back');
+      await recorded;
+      expect(await setup.repository.findById(source.id)).toMatchObject({ fileLookups: 1 });
     });
   });
 });

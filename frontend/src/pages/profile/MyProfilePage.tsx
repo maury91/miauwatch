@@ -120,7 +120,7 @@ export default function MyProfilePage({
   const [saveLimits] = useUpdatePlaybackLimitsMutation();
   const [savePlayback] = useUpdatePlaybackPreferencesMutation();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
-  /** The section last changed: what became of it shows there. */
+  /** The section last changed: a success shows only there, a failure stays in its own. */
   const [changed, setChanged] = useState<{ section: SectionName; notice?: string } | null>(null);
 
   // A server from before a setting sends no value for it, and has no route to save it
@@ -158,10 +158,15 @@ export default function MyProfilePage({
   );
   const preferences = languages.draft ?? languagePreferencesOf(user);
   const shownLimits = { ...user, ...limits.draft };
-  const saves = savesState([languages, watchOnce, sourceStats, dualSource, autoplay, limits]);
+  /** The sections whose changes the languages' newest save carries: they are saved together. */
+  const [languageSections, setLanguageSections] = useState<SectionName[]>([]);
 
   const update = (section: SectionName, next: LanguagePreferences) => {
     setChanged({ section });
+    setLanguageSections(sections => [
+      ...(languages.draft ? sections.filter(other => other !== section) : []),
+      section,
+    ]);
     languages.choose(next);
   };
   const toggle = (choice: Choice<boolean>, navId: string, saved: boolean) => ({
@@ -187,10 +192,21 @@ export default function MyProfilePage({
     setChanged({ section, notice });
   };
 
-  /** What became of the last change, if it was made in this section. */
+  const savesOf = (section: SectionName) => {
+    if (section === 'playback')
+      return savesState([watchOnce, sourceStats, dualSource, autoplay, limits]);
+    return languageSections.includes(section) ? languages.state : null;
+  };
+  /** What became of the changes made in this section. */
   const result = (section: SectionName) => {
-    if (changed?.section !== section) return null;
-    return <SaveResult notice={changed.notice} saves={saves} />;
+    const last = changed?.section === section ? changed : null;
+    const saves = savesOf(section);
+    return (
+      <>
+        {last?.notice && <SaveResult notice={last.notice} saves={null} />}
+        {saves && (saves !== 'saved' || (last && !last.notice)) && <SaveResult saves={saves} />}
+      </>
+    );
   };
   const fromValue = (value: string) => (value === AUTOMATIC ? null : value);
   const choose = (kind: Kind, audience: Audience) => (value: string) =>

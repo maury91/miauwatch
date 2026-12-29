@@ -1,11 +1,13 @@
 import { configureStore } from '@reduxjs/toolkit';
-import { authSlice } from '@store/slices/auth';
+import { addSession, authSlice, setSession } from '@store/slices/auth';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const backend = vi.hoisted(() => ({
   createUser: vi.fn(),
   login: vi.fn(),
   refresh: vi.fn(),
+  changeEmail: vi.fn(),
+  setWatchOnce: vi.fn(),
 }));
 
 vi.mock('@shared/api/backend-client', () => ({
@@ -15,6 +17,10 @@ vi.mock('@shared/api/backend-client', () => ({
         users: { $post: backend.createUser },
         login: { $post: backend.login },
         refresh: { ':session': { $post: backend.refresh } },
+        session: {
+          email: { $put: backend.changeEmail },
+          'watch-once': { $put: backend.setWatchOnce },
+        },
       },
     },
   },
@@ -83,5 +89,32 @@ describe('createProfile', () => {
       error: { status: 409, data: 'An account with this email already exists' },
     });
     expect(store.getState().auth.availableSessions).toEqual([]);
+  });
+});
+
+describe('changing a profile', () => {
+  it('keeps a new email address when an older preference save answers after it', async () => {
+    const { store } = setupTest();
+    const profile = { ...user, watchOnce: false } as unknown as Parameters<
+      typeof addSession
+    >[0]['user'];
+    store.dispatch(addSession({ session: 's', user: profile }));
+    store.dispatch(setSession('s'));
+    let answer: (response: Response) => void = () => {};
+    backend.setWatchOnce.mockReturnValue(new Promise(resolve => (answer = resolve)));
+    backend.changeEmail.mockResolvedValue(json(200, { ...profile, email: 'new@example.com' }));
+
+    const { updateWatchOnce, changeEmail } = profilesApi.endpoints;
+    const saving = store.dispatch(updateWatchOnce.initiate({ session: 's', watchOnce: true }));
+    await store.dispatch(
+      changeEmail.initiate({ session: 's', currentPassword: 'p', email: 'new@example.com' })
+    );
+    answer(json(200, { ...profile, watchOnce: true }));
+    await saving;
+
+    const { currentUser, availableSessions } = store.getState().auth;
+    // Everything else of the profile stays
+    expect(currentUser).toEqual({ ...profile, email: 'new@example.com', watchOnce: true });
+    expect(availableSessions[0]!.user).toEqual(currentUser);
   });
 });

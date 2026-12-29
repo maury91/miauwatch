@@ -212,6 +212,29 @@ describe('MyProfilePage', () => {
     expect(saves()[1]!.body).toMatchObject({ audio: { default: 'it', anime: 'ja' } });
   });
 
+  it("shows how each section's own changes were saved", async () => {
+    await setupTest();
+    const section = (name: string) =>
+      within(screen.getByRole('heading', { name }).closest('section')!);
+    const failed = "Couldn't save your preferences. Try again.";
+    failures['PUT /session/preferences'] = { status: 500 };
+    const audio = section('Audio').getAllByRole('combobox')[0]!;
+    type(audio, 'it');
+    expect(await section('Audio').findByText(failed)).toBeInTheDocument();
+
+    fireEvent.click(toggleOf('Watch-once downloads'));
+    expect(await section('Playback').findByText('Preferences saved')).toBeInTheDocument();
+    expect(section('Playback').queryByText(failed)).toBeNull();
+    expect(section('Audio').getByText(failed)).toBeInTheDocument();
+
+    // Languages are saved together: the next one that lands settles both sections
+    failures = {};
+    fireEvent.click(toggleOf('Automatic subtitles'));
+    expect(await section('Subtitles').findByText('Preferences saved')).toBeInTheDocument();
+    expect(screen.queryByText(failed)).toBeNull();
+    expect(screen.getAllByText('Preferences saved')).toHaveLength(1);
+  });
+
   it('opens the editor of the name and Plushie', async () => {
     const { onEdit } = await setupTest();
     fireEvent.click(screen.getByRole('button', { name: 'Name and Plushie Edit' }));

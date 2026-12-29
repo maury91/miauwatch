@@ -175,7 +175,9 @@ function NextEpisodePrompt({
   // Stopped before this prompt was drawn (the controls are drawn again when the player changes
   // engine): a plain button. Stopped here, the ProgressButton stays, its countdown ended, so the
   // focused element is not replaced.
-  const [countdownShown] = useState(!cancelled);
+  const [countdownShown, setCountdownShown] = useState(!cancelled);
+  // Autoplay turned on while the button is up: it plays by itself now, so it counts down
+  if (!cancelled && !countdownShown) setCountdownShown(true);
   return (
     <PlayerPrompt label={t('player.nextEpisode')}>
       {countdownShown ? (

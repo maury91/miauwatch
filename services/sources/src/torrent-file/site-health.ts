@@ -46,6 +46,8 @@ export class SiteHealth {
   private readonly state: SavedHealth;
   private readonly asked: number[] = [];
   private asking = 0;
+  /** When it was last paused. */
+  private pausedAt = -Infinity;
 
   constructor(
     private readonly site: { perMinute: number; typicalMs: number; typicalHitRate: number },
@@ -136,6 +138,8 @@ export class SiteHealth {
     const { state } = this;
     state.answers = state.answers * 0.98 + 1;
     state.hits = state.hits * 0.98 + (hit ? 1 : 0);
+    // Asked before the pause, it says nothing about whether the site is over it
+    if (this.now() - ms <= this.pausedAt) return;
     state.cooldownUntil = 0;
     state.timeouts = 0;
     state.refusedTimes = 0;
@@ -186,6 +190,7 @@ export class SiteHealth {
   }
 
   private pause(ms: number): void {
+    this.pausedAt = this.now();
     // Requests sent together fail together: a shorter pause never replaces a longer one
     this.state.cooldownUntil = Math.max(this.state.cooldownUntil, this.now() + ms);
   }

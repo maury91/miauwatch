@@ -1692,7 +1692,7 @@ export class SourceService {
     let file = source.file ?? null;
     if (!file && source.magnetLink) {
       file = await this.findSourceFile(source, 'background');
-      if (file) await this.contentSourceRepository.updateSourceFile(sourceId, file);
+      if (file && !(await this.storeSourceFile(source, file))) return null;
     }
     if (!file) return null;
     return await this.availability.recordTorrentFile(sourceId, file);
@@ -1839,7 +1839,7 @@ export class SourceService {
       logger.warn('SourceService', `Ignoring a file that is not the one of source ${source.id}`);
       return false;
     }
-    await this.contentSourceRepository.updateSourceFile(source.id, file);
+    if (!(await this.contentSourceRepository.updateSourceFile(source.id, file))) return false;
     await this.availability.recordTorrentFile(source.id, file);
     return true;
   }

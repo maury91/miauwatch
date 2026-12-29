@@ -66,13 +66,23 @@ export function profileRequest<T>(
   });
 }
 
-/** Change something of the session's profile; every copy of it on this device takes the answer. */
+/**
+ * Take what a request changed from its answer, and only that: answers can arrive out of order, and
+ * the rest of an older one would undo a newer change.
+ */
+function takeChanges(dispatch: Dispatch, user: UserDto, changed: ReadonlyArray<keyof UserDto>) {
+  const changes: Partial<UserDto> = Object.fromEntries(changed.map(field => [field, user[field]]));
+  dispatch(profileUpdated({ ...changes, id: user.id }));
+}
+
+/** Change these fields of the session's profile; every copy of it on this device takes them. */
 async function changeProfile(
+  changed: ReadonlyArray<keyof UserDto>,
   ...args: Parameters<typeof profileRequest>
 ): Promise<ApiRequestResult<UserDto>> {
   const [, dispatch] = args;
   const updated = await profileRequest<UserDto>(...args);
-  if ('data' in updated) dispatch(profileUpdated(updated.data));
+  if ('data' in updated) takeChanges(dispatch, updated.data, changed);
   return updated;
 }
 
@@ -159,7 +169,7 @@ export const profilesApi = createApi({
           const uploaded = await uploadAvatarImage(session, image, dispatch);
           if ('data' in uploaded) user = uploaded.data;
         }
-        dispatch(profileUpdated(user));
+        takeChanges(dispatch, user, ['displayName', 'avatar', 'avatarVersion']);
         return { data: user };
       },
     }),
@@ -169,7 +179,7 @@ export const profilesApi = createApi({
       async queryFn({ session, image }, { dispatch }) {
         const uploaded = await uploadAvatarImage(session, image, dispatch);
         if ('error' in uploaded) return uploaded;
-        dispatch(profileUpdated(uploaded.data));
+        takeChanges(dispatch, uploaded.data, ['avatarVersion']);
         return { data: uploaded.data };
       },
     }),
@@ -180,16 +190,25 @@ export const profilesApi = createApi({
       { session: string; preferences: LanguagePreferencesUpdate }
     >({
       queryFn: ({ session, preferences }, { dispatch }) =>
-        changeProfile(session, dispatch, t('api.failedToSaveThePreferences'), options =>
-          backendClient.api.auth.session.preferences.$put({ json: preferences }, options)
+        changeProfile(
+          ['languagePreferences'],
+          session,
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options => backendClient.api.auth.session.preferences.$put({ json: preferences }, options)
         ),
     }),
 
     /** Turn watch-once downloads on or off for the session's profile. */
     updateWatchOnce: builder.mutation<UserDto, { session: string; watchOnce: boolean }>({
       queryFn: ({ session, watchOnce }, { dispatch }) =>
-        changeProfile(session, dispatch, t('api.failedToSaveThePreferences'), options =>
-          backendClient.api.auth.session['watch-once'].$put({ json: { watchOnce } }, options)
+        changeProfile(
+          ['watchOnce'],
+          session,
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options =>
+            backendClient.api.auth.session['watch-once'].$put({ json: { watchOnce } }, options)
         ),
     }),
 
@@ -197,11 +216,16 @@ export const profilesApi = createApi({
     updateShowSourceStats: builder.mutation<UserDto, { session: string; showSourceStats: boolean }>(
       {
         queryFn: ({ session, showSourceStats }, { dispatch }) =>
-          changeProfile(session, dispatch, t('api.failedToSaveThePreferences'), options =>
-            backendClient.api.auth.session['source-stats'].$put(
-              { json: { showSourceStats } },
-              options
-            )
+          changeProfile(
+            ['showSourceStats'],
+            session,
+            dispatch,
+            t('api.failedToSaveThePreferences'),
+            options =>
+              backendClient.api.auth.session['source-stats'].$put(
+                { json: { showSourceStats } },
+                options
+              )
           ),
       }
     ),
@@ -210,11 +234,16 @@ export const profilesApi = createApi({
     updateDualSourceOffer: builder.mutation<UserDto, { session: string; dualSourceOffer: boolean }>(
       {
         queryFn: ({ session, dualSourceOffer }, { dispatch }) =>
-          changeProfile(session, dispatch, t('api.failedToSaveThePreferences'), options =>
-            backendClient.api.auth.session['dual-source'].$put(
-              { json: { dualSourceOffer } },
-              options
-            )
+          changeProfile(
+            ['dualSourceOffer'],
+            session,
+            dispatch,
+            t('api.failedToSaveThePreferences'),
+            options =>
+              backendClient.api.auth.session['dual-source'].$put(
+                { json: { dualSourceOffer } },
+                options
+              )
           ),
       }
     ),
@@ -225,8 +254,13 @@ export const profilesApi = createApi({
       { session: string; limits: Partial<Pick<UserDto, 'maxBitrateKbps' | 'maxVideoQuality'>> }
     >({
       queryFn: ({ session, limits }, { dispatch }) =>
-        changeProfile(session, dispatch, t('api.failedToSaveThePreferences'), options =>
-          backendClient.api.auth.session['playback-limits'].$put({ json: limits }, options)
+        changeProfile(
+          ['maxVideoQuality', 'maxBitrateKbps'],
+          session,
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options =>
+            backendClient.api.auth.session['playback-limits'].$put({ json: limits }, options)
         ),
     }),
 
@@ -239,8 +273,13 @@ export const profilesApi = createApi({
       { session: string; preferences: PreferenceChanges }
     >({
       queryFn: ({ session, preferences }, { dispatch }) =>
-        changeProfile(session, dispatch, t('api.failedToSaveThePreferences'), options =>
-          backendClient.api.auth.session.preferences.$patch({ json: preferences }, options)
+        changeProfile(
+          Object.keys(preferences) as Array<keyof PreferenceChanges>,
+          session,
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options =>
+            backendClient.api.auth.session.preferences.$patch({ json: preferences }, options)
         ),
     }),
 
@@ -250,7 +289,7 @@ export const profilesApi = createApi({
       { session: string; currentPassword: string; email: string }
     >({
       queryFn: ({ session, currentPassword, email }, { dispatch }) =>
-        changeProfile(session, dispatch, t('manageProfiles.actionFailed'), options =>
+        changeProfile(['email'], session, dispatch, t('manageProfiles.actionFailed'), options =>
           backendClient.api.auth.session.email.$put({ json: { currentPassword, email } }, options)
         ),
     }),
