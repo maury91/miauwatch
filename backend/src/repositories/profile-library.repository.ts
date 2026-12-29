@@ -37,6 +37,8 @@ export interface ReservationRequest {
   playable: PlayableRef;
   file: LibraryFile;
   origin: LibraryOrigin;
+  /** The waiting copy this starts: refused (`gone`) once that is no longer waiting. */
+  retryOf?: string;
 }
 
 /**
@@ -48,7 +50,7 @@ export interface ReservationRequest {
  */
 export type Reservation =
   | { status: 'kept'; item: ProfileLibraryItem; promoted: boolean }
-  | { status: 'refused'; reason: 'declined' | 'permission' }
+  | { status: 'refused'; reason: 'declined' | 'gone' | 'permission' }
   | { status: 'refused'; reason: 'quota'; missingBytes: number }
   | { status: 'reserved' | 'waiting'; item: ProfileLibraryItem };
 
@@ -162,7 +164,7 @@ export class ProfileLibraryRepository {
 
   /** Check a copy against its profile's permission and quota, and charge it. */
   reserve(
-    { userId, playable, file, origin }: ReservationRequest,
+    { userId, playable, file, origin, retryOf }: ReservationRequest,
     now = new Date()
   ): Promise<Reservation> {
     const automatic = origin === 'watchlist';
@@ -172,6 +174,8 @@ export class ProfileLibraryRepository {
         return { status: 'refused', reason: 'permission' };
       const key = playableKey(playable);
       const found = await em.findOneBy(ProfileLibraryItem, { userId, playableKey: key });
+      if (retryOf && (found?.id !== retryOf || found.state !== 'awaiting_storage'))
+        return { status: 'refused', reason: 'gone' };
       // Its claims may still be being released under its id: this copy is a new one
       const replaced = found?.state === 'removing' || (found?.state === 'declined' && !automatic);
       const existing = replaced ? null : found;
@@ -290,18 +294,22 @@ export class ProfileLibraryRepository {
 
   /**
    * Stop charging these copies at once: `declined` ones are remembered, the others wait to be
-   * deleted until media-load let their files go. Returns them as they were.
+   * deleted until media-load let their files go. `automatic` leaves out those the profile saved
+   * meanwhile. Returns the ones marked, as they were.
    */
   async markRemoved(
     ids: string[],
-    state: Extract<LibraryState, 'declined' | 'removing'>
+    state: Extract<LibraryState, 'declined' | 'removing'>,
+    automatic = false
   ): Promise<ProfileLibraryItem[]> {
     if (!ids.length) return [];
     return this.database.transaction(async em => {
-      const items = await em.findBy(ProfileLibraryItem, { id: In(ids) });
+      const items = (await em.findBy(ProfileLibraryItem, { id: In(ids) })).filter(
+        item => !automatic || isFromWatchlist(item)
+      );
       await em.update(
         ProfileLibraryItem,
-        { id: In(ids) },
+        { id: In(items.map(item => item.id)) },
         { state, stateReason: null, stateChangedAt: new Date(), completedAt: null }
       );
       return items;

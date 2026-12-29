@@ -4,6 +4,7 @@ import EncryptedChunkStore from '../../chunk-stores/encrypted-chunk-store/encryp
 import { logger } from '../../lib/logger';
 import type { PieceRange, StorageService } from '../../storage/storage.service';
 import type { Storage } from '../../storage/types';
+import { isPieceInBitfield, pieceRangeOf } from '../download.utils';
 import type { EngineConfig } from '../engine-config';
 import type { ClaimSelection } from './claim-selection';
 import type { CompletionTracker } from './completion-tracker';
@@ -49,8 +50,12 @@ export class StorageHooks {
     this.storageService.registerDeleteHandler(storage => this.cleanupStorage(storage, true));
     this.storageService.on('delete', storage => this.cleanupStorage(storage, false));
     this.storageService.registerReclaimHandler({
-      reclaim: (storage, paths, pieces, shared) =>
-        this.reclaimStoredFiles(storage, paths, pieces, shared),
+      verifiedPieces: storage => {
+        const live = this.liveTorrent(storage);
+        return live && new Uint8Array(live.bitfield.buffer);
+      },
+      reclaim: (storage, paths, pieces, boundary) =>
+        this.reclaimStoredFiles(storage, paths, pieces, boundary),
       reselect: storage => this.reselectAfterReclaim(storage),
     });
   }
@@ -85,12 +90,19 @@ export class StorageHooks {
     this.bandwidth.forget(storage.sourceId);
   }
 
+  /** The torrent attached to a storage, once it knows which pieces it has. */
+  private liveTorrent(storage: Storage) {
+    const torrent = this.torrents.torrentAt(storage.location);
+    return torrent && !torrent.destroyed && torrent.bitfield ? torrent : undefined;
+  }
+
   /**
    * Delete the encrypted files of `paths` and clear every piece overlapping them, boundary pieces
    * shared with a neighbor included, from the attached torrent (WebTorrent forgets the piece and
    * fetches it again if a claimed file still selects it). Runs under the source lock, inside
    * StorageService.reclaimFiles, so it cannot interleave with torrent startup, detach or removal.
-   * The data of the `shared` pieces is written back once their file is gone, so they stay verified.
+   * The data of the verified `boundary` pieces is written back once their file is gone, and they
+   * stay verified; one file at a time, to hold only its two boundary pieces in memory.
    *
    * @returns The attached torrent's bitfield after clearing, or nothing when none is attached.
    */
@@ -98,15 +110,14 @@ export class StorageHooks {
     storage: Storage,
     paths: string[],
     pieces: PieceRange[],
-    shared: number[] = []
+    boundary: number[] = []
   ): Promise<Uint8Array | void> {
     const layout = storage.encryptedLayout;
     if (!layout) throw new Error(`Storage ${storage.id} has no file layout to reclaim from`);
     // The claims on these files are already gone; this drops their selections before the data.
     await this.selection.reconcileSelection(storage.sourceId);
 
-    const torrent = this.torrents.torrentAt(storage.location);
-    const live = torrent && !torrent.destroyed && torrent.bitfield ? torrent : null;
+    const live = this.liveTorrent(storage);
     const liveStore = live && findEncryptedStore(live.store);
     const store =
       liveStore ??
@@ -121,21 +132,41 @@ export class StorageHooks {
         padFiles: this.config.getOrThrow('STORAGE_PAD_FILE_SIZES'),
       });
     try {
-      const kept = new Map<number, Buffer>();
-      for (const piece of shared) kept.set(piece, await called<Buffer>(cb => store.get(piece, cb)));
-      if (live) {
+      // The torrent knows more than the record: its progress is saved a little later
+      const kept = new Set(
+        boundary.filter(piece =>
+          live ? live.bitfield.get(piece) : isPieceInBitfield(storage.downloadedPieces, piece)
+        )
+      );
+      const unverify = () => {
+        if (!live) return;
         for (const { first, last } of pieces) {
           for (let piece = first; piece <= last; piece++) {
             if (live.bitfield.get(piece) && !kept.has(piece)) unverifyPiece(live, piece);
           }
         }
         live.done = false;
-      }
+      };
+      unverify();
       try {
-        await store.removeFiles(paths);
-        for (const [piece, data] of kept) await called<void>(cb => store.put(piece, data, cb));
+        if (!kept.size) await store.removeFiles(paths);
+        else
+          for (const path of paths) {
+            const { offset, length } = layout.files.find(file => file.path === path)!;
+            const range = pieceRangeOf(layout.pieceLength, offset, length);
+            const own = [...kept].filter(
+              piece => range && range.first <= piece && piece <= range.last
+            );
+            const data: Buffer[] = [];
+            for (const piece of own) data.push(await called<Buffer>(cb => store.get(piece, cb)));
+            await store.removeFiles([path]);
+            for (const [index, piece] of own.entries())
+              await called<void>(cb => store.put(piece, data[index]!, cb));
+          }
+        // A saved neighbor may have fetched one while its file was being deleted
+        unverify();
       } catch (error) {
-        if (live) for (const piece of kept.keys()) unverifyPiece(live, piece);
+        if (live) for (const piece of kept) unverifyPiece(live, piece);
         throw error;
       }
     } finally {

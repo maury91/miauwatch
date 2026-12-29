@@ -314,5 +314,9 @@ describe('StorageCleanupService abandoned', () => {
       [1, { allowClaims: ['watched', 'watchlist'], unusedSince: daysAgo(3) }],
       [2, { allowClaims: ['watched'], unusedSince: daysAgo(14) }],
     ]);
+
+    // A profile keeps it, though its claim may not be there yet
+    const { storage: keeping } = service(items, sources, {}, {}, new Map([[2, 1]]));
+    expect((await keeping.cleanup(NOW)).abandoned).toEqual({ removed: 0, bytes: 0 });
   });
 });

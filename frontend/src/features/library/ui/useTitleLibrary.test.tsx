@@ -3,7 +3,7 @@ import type { LibraryStatus, PlayableRef, SaveResult } from '@miauwatch/backend'
 import { configureStore } from '@reduxjs/toolkit';
 import { NavigationProvider } from '@shared/navigation';
 import { authSlice } from '@store/slices/auth';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -85,7 +85,15 @@ const setupTest = async (kind: 'movie' | 'show' = 'movie') => {
   );
   const dialog = () => within(screen.getByRole('dialog'));
   const press = (name: string) => fireEvent.click(dialog().getByRole('button', { name }));
-  return { onOpenStorage, dialog, press };
+  /** The answer about the title is in. */
+  const answered = () =>
+    waitFor(() => {
+      const queries = Object.values(store.getState()[libraryApi.reducerPath].queries);
+      expect(queries.map(query => query?.status)).toEqual([
+        expect.stringMatching(/fulfilled|rejected/),
+      ]);
+    });
+  return { onOpenStorage, dialog, press, answered };
 };
 
 describe('useTitleLibrary', () => {
@@ -147,6 +155,7 @@ describe('useTitleLibrary', () => {
         status: 'confirm',
         total: 10,
         alreadySaved: 1,
+        automatic: 0,
         unavailable: 2,
         fits: 4,
         fitsBytes: 8 * GIB,
@@ -168,9 +177,61 @@ describe('useTitleLibrary', () => {
     expect(await screen.findByText('4 episodes saved.')).toBeInTheDocument();
     const target = { kind: 'season', showMediaId: 7, seasonNumber: 2 };
     expect(saves).toEqual([
-      { target, preferences, confirmed: false },
-      { target, preferences, confirmed: true },
+      { target, preferences },
+      { target, preferences, confirmed: 4 },
     ]);
+  });
+
+  it('offers to keep what the watchlist downloaded, though nothing else fits', async () => {
+    const { press, dialog } = await setupTest('show');
+    await screen.findByText('offered');
+    fireEvent.click(screen.getByText('episodes'));
+    answers = [
+      {
+        status: 'confirm',
+        total: 2,
+        alreadySaved: 0,
+        automatic: 2,
+        unavailable: 0,
+        fits: 0,
+        fitsBytes: 0,
+        bytes: 0,
+        missingBytes: 0,
+      },
+      { status: 'saved', saved: 2 },
+    ];
+    press('Season 2');
+    expect(
+      await dialog().findByText('2 downloaded for your watchlist will be kept for good.')
+    ).toBeInTheDocument();
+    press('Save 2 episodes');
+    expect(await screen.findByText('2 episodes saved.')).toBeInTheDocument();
+    expect(saves.at(-1)).toMatchObject({ confirmed: 0 });
+  });
+
+  it('keeps reading copies that download or wait, also after a failed read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      status!.items = [copy({ state: 'downloading' })];
+      await setupTest();
+      await screen.findByText('kept');
+      status = null;
+      await act(() => vi.advanceTimersByTimeAsync(11_000));
+      expect(screen.getByText('kept')).toBeInTheDocument();
+      status = {
+        available: true,
+        canDownload: true,
+        items: [copy({ state: 'awaiting_storage', reason: 'disk' })],
+      };
+      await act(() => vi.advanceTimersByTimeAsync(11_000));
+      const reads = vi.mocked(fetch).mock.calls.length;
+      status.items = [];
+      await act(() => vi.advanceTimersByTimeAsync(61_000));
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(reads);
+      expect(screen.getByText('not kept')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('can be left while the episodes are looked up', async () => {
@@ -193,9 +254,8 @@ describe('useTitleLibrary', () => {
     ['a download service that cannot', { available: false, canDownload: true, items: [] }],
   ])('offers nothing with %s', async (_, answer) => {
     status = answer;
-    await setupTest();
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    await Promise.resolve();
+    const { answered } = await setupTest();
+    await answered();
     expect(screen.getByText('not offered')).toBeInTheDocument();
   });
 });

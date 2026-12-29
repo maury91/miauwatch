@@ -102,6 +102,8 @@ export type SaveResult =
       /** Aired episodes. */
       total: number;
       alreadySaved: number;
+      /** Those the watchlist downloaded, which saving keeps for good. */
+      automatic: number;
       /** Episodes without a source to download. */
       unavailable: number;
       /** Episodes that can be saved, and what they add to the usage. */

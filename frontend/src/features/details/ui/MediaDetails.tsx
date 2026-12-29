@@ -575,7 +575,12 @@ function DetailsScreen({
             },
           ]
         : [];
-  const libraryText = library.notice || (movieCopy ? stateLabel(t, movieCopy) : '');
+  const movieState = movieCopy ? stateLabel(t, movieCopy) : '';
+  // What was done is said until the copy stops or waits, which is news
+  const libraryText =
+    movieCopy?.state === 'failed' || movieCopy?.state === 'awaiting_storage'
+      ? movieState
+      : library.notice || movieState;
 
   const ratingItems: IconButtonGroupItem[] = [
     {

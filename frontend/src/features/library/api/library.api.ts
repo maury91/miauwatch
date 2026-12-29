@@ -86,7 +86,7 @@ export const libraryApi = createApi({
 
     saveToLibrary: builder.mutation<
       SaveResult,
-      Owned & { target: LibraryTarget; preferences: SavePreferences; confirmed?: boolean }
+      Owned & { target: LibraryTarget; preferences: SavePreferences; confirmed?: number }
     >({
       invalidatesTags: result => (result?.status === 'saved' ? ['Library'] : []),
       queryFn: ({ session, ...body }, { dispatch }) =>

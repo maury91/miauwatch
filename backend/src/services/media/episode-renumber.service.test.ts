@@ -123,6 +123,17 @@ describe('EpisodeRenumberService', () => {
         stateChangedAt: new Date(),
       })
     );
+    // Removed before, under the number that episode gets
+    await db.getRepository(ProfileLibraryItem).save(
+      db.getRepository(ProfileLibraryItem).create({
+        userId: user.id,
+        playableKind: 'episode',
+        playableKey: `e:${SHOW}:2:2`,
+        origin: 'watchlist',
+        state: 'declined',
+        stateChangedAt: new Date(),
+      })
+    );
     await db.getRepository(Notification).save(
       db.getRepository(Notification).create({
         userId: user.id,
@@ -210,9 +221,9 @@ describe('EpisodeRenumberService', () => {
       `e:${SHOW}:2:2`,
       `e:${SHOW}:2:1`,
     ]);
-    expect((await db.getRepository(ProfileLibraryItem).find())[0]!.playableKey).toBe(
-      `e:${SHOW}:2:2`
-    );
+    expect(await db.getRepository(ProfileLibraryItem).find()).toEqual([
+      expect.objectContaining({ playableKey: `e:${SHOW}:2:2`, origin: 'manual', state: 'ready' }),
+    ]);
     expect((await db.getTVShowRepository().findByMediaId(SHOW))?.seasonLayoutVersion).toBe('v1');
   });
 

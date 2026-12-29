@@ -68,16 +68,18 @@ const withoutPieces = (ranges: PieceRange[], taken: number[]): PieceRange[] =>
 
 /** What the download layer does physically when files of a storage are reclaimed. */
 export interface ReclaimHandler {
+  /** The attached torrent's bitfield, ahead of the saved one; nothing when none is attached. */
+  verifiedPieces(storage: Storage): Uint8Array | undefined;
   /**
    * Delete the encrypted files of `paths` and clear `pieces` (which include boundary pieces shared
-   * with neighbors) from any attached torrent, except the `shared` ones, whose data must stay.
-   * Returns the torrent's bitfield when one is attached.
+   * with neighbors) from any attached torrent. Of the `boundary` ones, shared with a saved file,
+   * those verified by now keep their data. Returns the torrent's bitfield when one is attached.
    */
   reclaim(
     storage: Storage,
     paths: string[],
     pieces: PieceRange[],
-    shared: number[]
+    boundary: number[]
   ): Promise<Uint8Array | void>;
   /** Called after the lock is released: reapply selection and refetch what claimed files lost. */
   reselect(storage: Storage): Promise<void>;
@@ -358,7 +360,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
             : nextReservation;
           const delta = nextCharge - currentCharge;
 
-          if (claim?.input.kind === 'saved') await this.assertSavedCapacity(current, nextCharge);
+          if (claim?.input.kind === 'saved')
+            await this.assertSavedCapacity(current, nextCharge, claim.path);
           if (delta > 0) {
             await this.cleanupWithinAdmission(
               true,
@@ -901,7 +904,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
           // Drop the weak claims first so nothing reselects these files while they are removed.
           for (const path of plan.reclaim)
             await this.storageFiles.deleteClaims(storage.id, { path });
-          const live = await handler.reclaim(storage, plan.reclaim, plan.pieces, plan.shared);
+          const live = await handler.reclaim(storage, plan.reclaim, plan.pieces, plan.boundary);
           await this.commitReclaim(storage, plan, live ?? storage.downloadedPieces);
         } catch (error) {
           failed = true;
@@ -964,7 +967,12 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       const storage = await this.storageRepository.findById(id);
       if (!storage || this.isBusy(storage.sourceId)) continue;
       const plan = await this.planReclaim(storage, maxClaimRank);
-      const left = plan.kept.length ? this.chargeAfterReclaim(storage, plan) : 0;
+      // Counted from the pieces the reclaim will go by, or it could keep more than expected here
+      const downloadedPieces =
+        this.reclaimHandler?.verifiedPieces(storage) ?? storage.downloadedPieces;
+      const left = plan.kept.length
+        ? this.chargeAfterReclaim({ ...storage, downloadedPieces }, plan)
+        : 0;
       freed += BigInt(Math.max(0, chargeOf(storage) - left));
       if (freed >= missing) return true;
     }
@@ -977,7 +985,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     plan: Awaited<ReturnType<StorageService['planReclaim']>>
   ): number {
     const layout = storage.encryptedLayout;
-    const { kept, reclaim, shared } = plan;
+    const { kept, reclaim, boundary } = plan;
     if (!layout || !reclaim.length) return chargeOf(storage);
     const remuxBytes = storage.remuxBytes ?? 0;
     const staying =
@@ -986,7 +994,13 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         plan,
         layout.files.filter(file => !reclaim.includes(file.path))
       ) +
-      shared.length * layout.pieceLength;
+      // Writing a shared piece back creates the reclaimed file it belongs to again
+      this.heldBytes(
+        storage,
+        plan,
+        layout.files.filter(file => reclaim.includes(file.path)),
+        new Set(boundary.filter(piece => isPieceInBitfield(storage.downloadedPieces, piece)))
+      );
     return chargeOf({
       ...storage,
       allocatedBytes: remuxBytes + Math.min((storage.allocatedBytes ?? 0) - remuxBytes, staying),
@@ -994,11 +1008,15 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     });
   }
 
-  /** Bytes files hold on disk: all of a complete one, else its verified pieces. */
+  /**
+   * Bytes files hold on disk: all of a complete one, else its verified pieces; of `only` these
+   * pieces, when given.
+   */
   private heldBytes(
     storage: Storage,
     { rangeOf, rows }: Awaited<ReturnType<StorageService['planReclaim']>>,
-    files: EncryptedStorageLayout['files']
+    files: EncryptedStorageLayout['files'],
+    only?: ReadonlySet<number>
   ): number {
     const layout = storage.encryptedLayout;
     if (!layout) return 0;
@@ -1010,11 +1028,11 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       if (!range) return 0;
       let held = 0;
       for (let piece = range.first; piece <= range.last; piece++)
-        if (isPieceInBitfield(storage.downloadedPieces, piece))
+        if (only ? only.has(piece) : isPieceInBitfield(storage.downloadedPieces, piece))
           held +=
             Math.min(offset + length, (piece + 1) * layout.pieceLength) -
             Math.max(offset, piece * layout.pieceLength);
-      if (rows.get(path)?.completedAt || (held && !sparse)) held = length;
+      if ((!only && rows.get(path)?.completedAt) || (held && !sparse)) held = length;
       return held && padded ? held + paddedLength(length) - length : held;
     };
     return files.reduce((total, file) => total + onDisk(file), 0);
@@ -1091,7 +1109,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     const savedRanges = kept
       .filter(path => rank.get(path) === CLAIM_RANK.saved)
       .flatMap(path => rangeOf(path) ?? []);
-    const shared = new Set<number>();
+    const boundary = new Set<number>();
     for (const range of pieces)
       for (const saved of savedRanges)
         for (
@@ -1099,8 +1117,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
           piece <= Math.min(range.last, saved.last);
           piece++
         )
-          if (isPieceInBitfield(storage.downloadedPieces, piece)) shared.add(piece);
-    return { kept, reclaim, pieces, shared: [...shared], rangeOf, rows };
+          boundary.add(piece);
+    return { kept, reclaim, pieces, boundary: [...boundary], rangeOf, rows };
   }
 
   /** Persist a reclaim: bitfield, per-file completion, accounting and the source's open state. */
@@ -1110,7 +1128,11 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     liveBitfield: Uint8Array
   ): Promise<void> {
     const layout = storage.encryptedLayout;
-    const cleared = withoutPieces(plan.pieces, plan.shared);
+    // A piece verified after the plan was made counts too: its progress may not be saved yet
+    const cleared = withoutPieces(
+      plan.pieces,
+      plan.boundary.filter(piece => isPieceInBitfield(liveBitfield, piece))
+    );
     const bitfield = clearPiecesInBitfield(liveBitfield, cleared);
     const packBytes = layout?.files.reduce((total, file) => total + file.length, 0) ?? 0;
     const totalPieces =
@@ -1562,11 +1584,26 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
 
   /**
    * What profiles saved is never evicted, so together it must leave the playback reserve free, or
-   * playback would stop fitting for everyone. A storage saved already is refused only for growing.
+   * playback would stop fitting for everyone. What is saved already is refused only for growing;
+   * `path`, a file about to be claimed, counts as that only when it is saved itself, as a viewer
+   * may have reserved its room beside a saved one.
    */
-  private async assertSavedCapacity(storage: Storage | null, nextCharge: number): Promise<void> {
+  private async assertSavedCapacity(
+    storage: Storage | null,
+    nextCharge: number,
+    path?: string
+  ): Promise<void> {
     const saved = new Set(await this.storageFiles.findStorageIdsClaimed('saved'));
-    if (storage && saved.has(storage.id) && nextCharge <= chargeOf(storage)) return;
+    if (
+      storage &&
+      saved.has(storage.id) &&
+      nextCharge <= chargeOf(storage) &&
+      (path === undefined ||
+        (await this.storageFiles.findLiveClaims(storage.id)).some(
+          claim => claim.kind === 'saved' && claim.path === path
+        ))
+    )
+      return;
     const others = (await this.storageRepository.findAll()).reduce(
       (total, item) =>
         saved.has(item.id) && item.id !== storage?.id ? total + chargeOf(item) : total,

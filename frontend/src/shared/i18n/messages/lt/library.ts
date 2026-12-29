@@ -116,6 +116,12 @@ export const library: Translation<typeof english> = {
     many: 'Galima išsaugoti {count} serijos. Jos užima {size}.',
     other: 'Galima išsaugoti {count} serijų. Jos užima {size}.',
   },
+  'library.automaticToo': {
+    one: '{count} atsisiųsta iš sąrašo „Žiūrėti vėliau“ ir liks išsaugota.',
+    few: '{count} atsisiųstos iš sąrašo „Žiūrėti vėliau“ ir liks išsaugotos.',
+    many: '{count} atsisiųsta iš sąrašo „Žiūrėti vėliau“ ir liks išsaugota.',
+    other: '{count} atsisiųsta iš sąrašo „Žiūrėti vėliau“ ir liks išsaugota.',
+  },
   'library.alreadySaved': {
     one: '{count} jau išsaugota.',
     few: '{count} jau išsaugotos.',

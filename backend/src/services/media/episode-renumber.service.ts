@@ -218,6 +218,15 @@ export class EpisodeRenumberService {
       // Park first: keys are unique per user and moves can form chains.
       for (const row of moving)
         await repository.update(row.id, { playableKey: `${PARKED}${row.id}` });
+      // A title saved by hand outweighs the memory of one removed
+      if (entity === ProfileLibraryItem)
+        for (const row of moving)
+          if (await manager.existsBy(ProfileLibraryItem, { id: String(row.id), origin: 'manual' }))
+            await manager.delete(ProfileLibraryItem, {
+              userId: row.userId,
+              playableKey: row.to,
+              state: In(['declined', 'removing']),
+            });
       const taken = new Set<string>();
       for (const to of new Set(moving.map(row => row.to)))
         for (const row of await repository.find({

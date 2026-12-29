@@ -91,6 +91,10 @@ function keptOutcome(
       return { status: 'failed', reason: 'size_unknown', sourceId };
     case 'no_room':
       return { status: 'failed', reason: 'insufficient_storage', sourceId };
+    case 'no_source':
+      return { status: 'failed', reason: 'no_playable_source', sourceId };
+    case 'paused':
+      return { status: 'skipped', reason: 'peers_unavailable', sourceId };
   }
 }
 
@@ -631,6 +635,11 @@ export function registerBackgroundJobHandlers({
             )
           );
           const completeMatch = usable.find((_, index) => completeFlags[index]);
+          // Asked again after discovery: the list or the setting may have changed
+          const findTakers = async () => {
+            const still = new Set(await findOwners());
+            return wanting.filter(userId => still.has(userId));
+          };
           if (completeMatch) {
             // Kept as it is, so storage cleanup does not reclaim the completed file.
             // Layout resolution may itself fetch metadata from peers.
@@ -639,7 +648,9 @@ export function registerBackgroundJobHandlers({
             const target = (await playbackTargets.forEpisode(completeMatch))!;
             if (!(await sourceService.canRunPeerJobs()))
               return { status: 'skipped', reason: 'peers_unavailable' };
-            const kept = await library.keepAutomatically(playable, wanting, target, true);
+            const takers = await findTakers();
+            if (!takers.length) return { status: 'skipped', reason: 'no_interest' };
+            const kept = await library.keepAutomatically(playable, takers, target, true);
             stop = kept !== 'started';
             if (!stop) await noteWaiting();
             return keptOutcome(kept, completeMatch.source.id, true);
@@ -651,8 +662,7 @@ export function registerBackgroundJobHandlers({
           const best = [...(viable.length ? viable : usable)].sort(
             (a, b) => qualityRank(b.source) - qualityRank(a.source)
           );
-          const still = new Set(await findOwners());
-          const takers = wanting.filter(userId => still.has(userId));
+          const takers = await findTakers();
           if (!takers.length) return { status: 'skipped', reason: 'no_interest' };
           if (!(await sourceService.canRunPeerJobs()))
             return { status: 'skipped', reason: 'peers_unavailable' };

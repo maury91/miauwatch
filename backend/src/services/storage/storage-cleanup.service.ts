@@ -209,7 +209,10 @@ export class StorageCleanupService {
 
     const abandonedMs =
       this.config.get('DOWNLOAD_ABANDONED_AFTER') ?? DEFAULT_DOWNLOAD_ABANDONED_AFTER_MS;
-    const left = items.filter(item => !duplicates.ids.has(item.sourceId));
+    // A copy being kept has no claim until its download starts
+    const left = items.filter(
+      item => !duplicates.ids.has(item.sourceId) && !kept.has(item.sourceId)
+    );
     const titles = [...new Set(sources.flatMap(titlesOf))];
     const [lastPlayed, lastGranted, watchlisted] = await Promise.all([
       this.titleEngagement.findLastPlayed(titles),

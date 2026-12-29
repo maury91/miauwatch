@@ -144,7 +144,7 @@ export class LibraryReconciler {
     const watchlists = await library.findWatchlistKeys();
     await service.removeItems(
       items.filter(item => !isListed(item, watchlists)),
-      'removing'
+      { automatic: true }
     );
   }
 
@@ -165,7 +165,7 @@ export class LibraryReconciler {
     const keys = new Set(watched.map(row => `${row.userId}|${row.playableKey}`));
     await this.options.service.removeItems(
       items.filter(item => keys.has(`${item.userId}|${item.playableKey}`)),
-      'removing'
+      { automatic: true }
     );
   }
 
@@ -199,6 +199,11 @@ export class LibraryReconciler {
         await service.release(item);
         return;
       }
+    }
+    // Claimed while the network was cut off, or its start was cut short: nothing downloads it
+    if (item.state === 'reserved' && !claim.complete) {
+      if (!starting) await service.restart(item);
+      return;
     }
     const state = claim.complete ? 'ready' : 'downloading';
     if (item.state !== state)
@@ -287,6 +292,8 @@ export class LibraryReconciler {
           complete: await mediaLoad.isFileComplete(target.source.id, target.filePath),
         },
         origin: item.origin,
+        // Removed or saved meanwhile: that stands
+        retryOf: item.id,
       },
       new Date(this.now())
     );

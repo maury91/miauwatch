@@ -100,7 +100,9 @@ describe('createRateLimitMiddlewareFactory', () => {
       { logRateLimitExceeded: jest.fn() } as unknown as AuditLogService,
       { get: jest.fn(() => undefined) } as unknown as ConfigService
     );
-    const auth = new Hono().post('/login', rateLimitGuard(1), c => c.text('ok'));
+    const auth = new Hono()
+      .post('/login', rateLimitGuard(1), c => c.text('ok'))
+      .get('/login', rateLimitGuard(2), c => c.text('ok'));
     const integrations = new Hono().post('/trakt/poll', rateLimitGuard(1), c => c.text('ok'));
     const app = new Hono().route('/auth', auth).route('/integrations', integrations);
     // What Bun's server gives getConnInfo: one client for every request.
@@ -110,5 +112,8 @@ describe('createRateLimitMiddlewareFactory', () => {
     expect((await post('/integrations/trakt/poll')).status).toBe(200);
     expect((await post('/integrations/trakt/poll')).status).toBe(429);
     expect((await post('/auth/login')).status).toBe(200);
+    // So does each method of a route
+    const get = async () => (await app.request('/auth/login', {}, server)).status;
+    expect([await get(), await get(), await get()]).toEqual([200, 200, 429]);
   });
 });

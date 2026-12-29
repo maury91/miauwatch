@@ -615,6 +615,26 @@ describe('StorageService', () => {
       );
     });
 
+    it('counts a file whose room a viewer reserved beside a saved one', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '1MB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '400KB';
+      await storageService.reload();
+      const source = await admit(storageService, 'saved', 500);
+      const other = (kind: ClaimKind) =>
+        storageService.createStorage({
+          sourceId: source,
+          location: `/tmp/test/saved-${source}`,
+          size: 800 * 1024,
+          reservedBytes: 800 * 1024,
+          claim: { path: 'other.mkv', input: { kind, ownerKey: 'other', expiresAt: null } },
+        });
+      await other('playback');
+      await expect(other('saved')).rejects.toThrow('Insufficient storage capacity');
+      // The one saved already may be claimed again
+      await admit(storageService, 'saved', 500, source);
+    });
+
     it('gives back the room of a file a viewer opened beside a saved one', async () => {
       const { storageService } = setupTest();
       process.env.STORAGE_THRESHOLD = '100KB';
@@ -782,6 +802,101 @@ describe('StorageService', () => {
       });
     });
 
+    it('counts the files that keeping a shared piece creates again', async () => {
+      const storageService = new StorageService(
+        database,
+        testConfig({ STORAGE_PAD_FILE_SIZES: true })
+      );
+      const { id } = await testDataFactory.createTestContentSource(0);
+      await storageService.createStorage({ sourceId: id, location: '/tmp/test/again', size: 26 });
+      await storageService.updateEncryptedLayout(id, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        contentSalt: 'salt',
+        encryptionVersion: 2,
+        pieceLength: 4,
+        files: [6, 14, 6].map((length, index) => ({
+          path: `E${index + 1}.mkv`,
+          length,
+          offset: [0, 6, 20][index]!,
+        })),
+      });
+      await storageService.updateDownloadProgress({
+        sourceId: id,
+        downloadedPieces: new Uint8Array([0xff]),
+        totalPieces: 7,
+      });
+      await claim(storageService, id, 'saved', { path: 'E2.mkv', ownerKey: 'library:a' });
+      const plans = storageService as unknown as {
+        planReclaim: (storage: unknown, rank: number) => Promise<unknown>;
+        chargeAfterReclaim: (storage: unknown, plan: unknown) => number;
+      };
+      const storage = {
+        ...(await storageService.getStorageBySource(id))!,
+        allocatedBytes: 3 * 65_536,
+      };
+      const plan = await plans.planReclaim(storage, 4);
+      // The saved file, and the first one again for the piece they share
+      expect(plans.chargeAfterReclaim(storage, plan)).toBe(2 * 65_536);
+    });
+
+    it.each([
+      ['refuses, before deleting anything, when only the torrent has the shared piece', true],
+      ['admits when nobody has the shared piece', false],
+    ])('%s', async (_, verifiedLive) => {
+      const MB = 1024 ** 2;
+      const pieceLength = 16 * 1024;
+      // The last byte of the big file shares its piece with the small saved one
+      const lengths = [64 * MB + 1, pieceLength];
+      const charge = lengths[0]! + lengths[1]!;
+      const totalPieces = Math.ceil(charge / pieceLength);
+      const recorded = createBitfield(totalPieces, 100);
+      const sharedPiece = (64 * MB) / pieceLength;
+      recorded[sharedPiece >> 3]! &= ~(0x80 >> (sharedPiece & 7));
+      const storageService = new StorageService(
+        database,
+        testConfig({ STORAGE_THRESHOLD: BigInt(charge), STORAGE_PAD_FILE_SIZES: false })
+      );
+      const reclaim = jest.fn(async () => undefined);
+      storageService.registerReclaimHandler({
+        verifiedPieces: () => (verifiedLive ? createBitfield(totalPieces, 100) : undefined),
+        reclaim,
+        reselect: async () => undefined,
+      });
+      const pack = await testDataFactory.createTestContentSource(0);
+      const storage = await storageService.createStorage({
+        sourceId: pack.id,
+        location: '/tmp/test/evict-live-piece',
+        size: charge,
+        pieceLength,
+        totalPieces,
+        downloadedPieces: recorded,
+      });
+      await storageService.updateEncryptedLayout(pack.id, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        pieceLength,
+        files: [
+          { path: 'gone.mkv', length: lengths[0]!, offset: 0 },
+          { path: 'saved.mkv', length: lengths[1]!, offset: lengths[0]! },
+        ],
+      });
+      await claim(storageService, pack.id, 'saved', { path: 'saved.mkv', ownerKey: 'library:a' });
+      await database
+        .getStorageRepository()
+        .update(storage.id, { allocatedBytes: charge, reservedBytes: 0 });
+      const next = await testDataFactory.createTestContentSource(0);
+      const admission = storageService.createStorage({
+        sourceId: next.id,
+        location: '/tmp/test/evict-beside-live-piece',
+        size: 32 * MB,
+        reservedBytes: 32 * MB,
+      });
+      if (verifiedLive) await expect(admission).rejects.toThrow('Insufficient storage capacity');
+      else await admission;
+      expect(reclaim).toHaveBeenCalledTimes(verifiedLive ? 0 : 1);
+    });
+
     it('counts what a pack is really left with, its padding included', async () => {
       const MB = 1024 ** 2;
       const pieceLength = 16 * 1024;
@@ -796,7 +911,11 @@ describe('StorageService', () => {
           testConfig({ STORAGE_THRESHOLD: BigInt(charge), STORAGE_PAD_FILE_SIZES: true })
         );
         const reclaim = jest.fn(async () => undefined);
-        storageService.registerReclaimHandler({ reclaim, reselect: async () => undefined });
+        storageService.registerReclaimHandler({
+          verifiedPieces: () => undefined,
+          reclaim,
+          reselect: async () => undefined,
+        });
         const pack = await testDataFactory.createTestContentSource(0);
         const storage = await storageService.createStorage({
           sourceId: pack.id,

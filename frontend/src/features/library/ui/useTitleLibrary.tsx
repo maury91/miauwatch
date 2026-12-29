@@ -15,8 +15,9 @@ import { refusalText } from '../lib/library-copy';
 import { RemoveDialog } from './RemoveDialog';
 import { SaveEpisodesDialog } from './SaveEpisodesDialog';
 
-/** While something downloads, how often its progress is read again. */
-const POLL_MS = 10_000;
+/** How often the copies are read again: while something downloads, or only waits for room. */
+const DOWNLOADING_POLL_MS = 10_000;
+const WAITING_POLL_MS = 60_000;
 
 export type SavedCopy = LibraryStatus['items'][number];
 
@@ -63,14 +64,19 @@ export function useTitleLibrary({
 }): TitleLibrary {
   const t = useT();
   const session = useAppSelector(selectCurrentSessionId);
-  const [downloading, setDownloading] = useState(false);
-  const { currentData, isError } = useGetLibraryStatusQuery(
+  const [pollingInterval, setPollingInterval] = useState(0);
+  // After a failed read this is still the last answer
+  const { currentData: status } = useGetLibraryStatusQuery(
     session ? { session, kind, mediaId } : skipToken,
-    { refetchOnMountOrArgChange: true, pollingInterval: downloading ? POLL_MS : 0 }
+    { refetchOnMountOrArgChange: true, pollingInterval }
   );
-  const status = isError ? undefined : currentData;
-  const stillDownloading = status?.items.some(({ state }) => state === 'downloading') ?? false;
-  if (stillDownloading !== downloading) setDownloading(stillDownloading);
+  const has = (wanted: SavedCopy['state']) => status?.items.some(({ state }) => state === wanted);
+  const interval = has('downloading')
+    ? DOWNLOADING_POLL_MS
+    : has('awaiting_storage')
+      ? WAITING_POLL_MS
+      : 0;
+  if (interval !== pollingInterval) setPollingInterval(interval);
 
   const [save] = useSaveToLibraryMutation();
   const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());

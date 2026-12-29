@@ -45,7 +45,7 @@ export function SaveEpisodesDialog({
     onClose();
   };
 
-  const ask = async (target: LibraryTarget, confirmed = false) => {
+  const ask = async (target: LibraryTarget, confirmed?: number) => {
     setError('');
     try {
       const result = await save({ session, target, preferences, confirmed }).unwrap();
@@ -59,13 +59,15 @@ export function SaveEpisodesDialog({
   };
 
   const busy = saving.isLoading;
+  const answer = question?.answer;
+  /** What the watchlist downloaded needs no room, only to be kept. */
+  const count = answer ? answer.fits + answer.automatic : 0;
+  const all = answer && count === answer.total - answer.alreadySaved - answer.unavailable;
   const cancel = (
     <Button navId="save-episodes-cancel" fullWidth onClick={close}>
-      {t(question?.answer.fits === 0 ? 'common.close' : 'common.cancel')}
+      {t(answer && !count ? 'common.close' : 'common.cancel')}
     </Button>
   );
-  const answer = question?.answer;
-  const all = answer && answer.fits === answer.total - answer.alreadySaved - answer.unavailable;
   return (
     <Dialog
       open
@@ -77,14 +79,14 @@ export function SaveEpisodesDialog({
       actions={
         answer ? (
           <>
-            {answer.fits > 0 && (
+            {count > 0 && (
               <Button
                 navId="save-episodes-confirm"
                 fullWidth
                 loading={busy}
-                onClick={() => void ask(question.target, true)}
+                onClick={() => void ask(question.target, answer.fits)}
               >
-                {t(all ? 'library.saveCount' : 'library.saveFitting', { count: answer.fits })}
+                {t(all ? 'library.saveCount' : 'library.saveFitting', { count })}
               </Button>
             )}
             {answer.missingBytes > 0 && onOpenStorage && (
@@ -134,6 +136,9 @@ export function SaveEpisodesDialog({
               <Text>
                 {t('library.takes', { count: answer.fits, size: formatBytes(answer.fitsBytes) })}
               </Text>
+            )}
+            {answer.automatic > 0 && (
+              <Text>{t('library.automaticToo', { count: answer.automatic })}</Text>
             )}
             {answer.alreadySaved > 0 && (
               <Text tone="secondary">

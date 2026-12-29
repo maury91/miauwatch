@@ -82,6 +82,10 @@ export const library = {
     one: '{count} episode can be saved. It takes {size}.',
     other: '{count} episodes can be saved. They take {size}.',
   },
+  'library.automaticToo': {
+    one: '{count} downloaded for your watchlist will be kept for good.',
+    other: '{count} downloaded for your watchlist will be kept for good.',
+  },
   'library.alreadySaved': { one: '{count} is already saved.', other: '{count} are already saved.' },
   'library.unavailable': {
     one: '{count} has no source to download.',

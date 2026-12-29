@@ -328,6 +328,16 @@ describe('watchlist TV acquisition', () => {
     expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a completed match only for who still wants it', async () => {
+    const { library, handlers, downloadService } = setupTest();
+    downloadService.isFileComplete.mockImplementationOnce(async () => {
+      library.automaticProfiles.mockResolvedValue([]);
+      return true;
+    });
+    await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+    expect(library.keepAutomatically).not.toHaveBeenCalled();
+  });
+
   it.each(['playing', 'paused'] as const)(
     'retries the latest episode when its progress is %s',
     async state => {

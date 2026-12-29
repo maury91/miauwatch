@@ -37,6 +37,9 @@ class FakeMediaLoad {
   /** Thrown by the next claim, or by every call while it is unreachable. */
   refuse: Error | null = null;
   unreachable = false;
+  /** The network is cut off: files are claimed, and nothing downloads them. */
+  fenced = false;
+  downloading = 0;
 
   constructor(private readonly now: () => number) {}
 
@@ -59,6 +62,8 @@ class FakeMediaLoad {
       createdAt: new Date(this.now()).toISOString(),
       bytes: this.sizes.get(`${source.id}|${filePath}`) ?? null,
     } as never);
+    if (this.fenced) return false;
+    this.downloading++;
     return true;
   };
   releaseClaims = async (sourceId: number, ownerKey?: string, kind?: string) => {
@@ -193,8 +198,10 @@ describe('profile library', () => {
       onRoom,
       downloadMovie,
       movieOwners,
-      save: async (user: User, target: LibraryTarget, confirmed = false) => {
-        const result = await service.save(user.id, target, PREFERENCES, { confirmed });
+      save: async (user: User, target: LibraryTarget, confirmed?: number) => {
+        const result = await service.save(user.id, target, PREFERENCES, {
+          ...(confirmed !== undefined && { confirmed }),
+        });
         await settled();
         return result;
       },
@@ -339,6 +346,7 @@ describe('profile library', () => {
         status: 'confirm',
         total: 3,
         alreadySaved: 0,
+        automatic: 0,
         unavailable: 0,
         fits: 2,
         fitsBytes: 80,
@@ -346,7 +354,7 @@ describe('profile library', () => {
         missingBytes: 20,
       });
       expect(await test.states(test.ann)).toEqual({});
-      expect(await test.save(test.ann, season, true)).toEqual({ status: 'saved', saved: 2 });
+      expect(await test.save(test.ann, season, 2)).toEqual({ status: 'saved', saved: 2 });
       expect(await test.states(test.ann)).toEqual({
         'e:9:1:1': 'downloading',
         'e:9:1:2': 'downloading',
@@ -358,9 +366,81 @@ describe('profile library', () => {
       });
     });
 
+    it('asks again when more would be saved than was confirmed', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null });
+      expect(await test.save(test.ann, season, 2)).toMatchObject({ status: 'confirm', fits: 3 });
+      expect(await test.states(test.ann)).toEqual({});
+    });
+
+    it('keeps for good what the watchlist downloaded', async () => {
+      const test = await setupTest();
+      for (const number of [1, 2])
+        await test.service.keepAutomatically(
+          episode(number),
+          [test.bob.id],
+          test.offer(episode(number), 9, 40),
+          false
+        );
+      expect(await test.save(test.bob, season)).toMatchObject({
+        alreadySaved: 0,
+        automatic: 2,
+        fits: 0,
+      });
+      expect(await test.save(test.bob, season, 0)).toEqual({ status: 'saved', saved: 2 });
+      expect(test.mediaLoad.claims.map(({ kind }) => kind)).toEqual(['saved', 'saved']);
+    });
+
+    it('says what is missing: a source, or how much room', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: 30 });
+      expect(await test.save(test.ann, season, 0)).toMatchObject({
+        reason: 'quota',
+        missingBytes: 90,
+      });
+      expect(
+        await test.save(test.ann, { kind: 'season', showMediaId: 8, seasonNumber: 1 }, 0)
+      ).toEqual({ status: 'refused', reason: 'no_source', missingBytes: null });
+    });
+
+    it('keeps the file its watchlist reserved while the save looked for one', async () => {
+      const test = await setupTest();
+      const { library } = test;
+      const other = test.offer(movie(1), 5, 60);
+      test.offer(movie(1), 1, 60);
+      const reserve = library.reserve.bind(library);
+      // The watchlist's reservation comes just before the one of the save
+      library.reserve = async request => {
+        library.reserve = reserve;
+        await test.service.keepAutomatically(movie(1), [test.bob.id], other, false);
+        return reserve(request);
+      };
+      await test.save(test.bob, movie(1));
+      const item = await test.item(test.bob, movie(1));
+      expect(item).toMatchObject({ origin: 'manual', sourceId: 5 });
+      expect(test.mediaLoad.claims).toEqual([
+        expect.objectContaining({ kind: 'saved', sourceId: 5 }),
+      ]);
+
+      library.reserve = async request => {
+        library.reserve = reserve;
+        await test.service.keepAutomatically(
+          episode(1),
+          [test.ann.id],
+          test.offer(episode(1), 9, 40),
+          false
+        );
+        return reserve(request);
+      };
+      await test.save(test.ann, season, 2);
+      expect(claimsOf(test, await test.item(test.ann, episode(1)))).toEqual([
+        expect.objectContaining({ kind: 'saved' }),
+      ]);
+    });
+
     it('keeps the other episodes of a pack when one is removed', async () => {
       const test = await setupTest();
-      await test.save(test.ann, season, true);
+      await test.save(test.ann, season, 2);
       const first = await test.item(test.ann, episode(1));
       await test.service.remove(test.ann.id, [first.id]);
       expect(test.mediaLoad.claims.map(({ filePath }) => filePath)).toEqual(['e:9:1:2.mkv']);
@@ -447,6 +527,45 @@ describe('profile library', () => {
       await test.setUser(test.bob, { storageQuotaBytes: 10 });
       expect(await test.save(test.bob, movie(1))).toMatchObject({ reason: 'quota' });
       expect(await test.states(test.bob)).toEqual({ 'm:1': 'declined' });
+    });
+
+    it('stay when they are saved while the watchlist clears up', async () => {
+      const test = await setupTest();
+      await keep(test, test.bob, movie(1), 1);
+      const findKeys = test.library.findWatchlistKeys.bind(test.library);
+      test.library.findWatchlistKeys = async () => {
+        await test.save(test.bob, movie(1));
+        return findKeys();
+      };
+      await test.reconciler.reconcile();
+      const item = await test.item(test.bob, movie(1));
+      expect(item).toMatchObject({ origin: 'manual', state: 'downloading' });
+      expect(claimsOf(test, item)).toEqual([expect.objectContaining({ kind: 'saved' })]);
+    });
+
+    it('stay removed when that comes while they are started', async () => {
+      const test = await setupTest();
+      await test.watchlist(test.bob, 'movie', 2);
+      await test.save(test.bob, movie(1));
+      await keep(test, test.bob, movie(2), 2);
+      await test.service.remove(test.bob.id, [(await test.item(test.bob, movie(1))).id]);
+      const waiting = await test.item(test.bob, movie(2));
+      const storedTarget = test.service.storedTarget.bind(test.service);
+      test.service.storedTarget = async item => {
+        await test.library.markRemoved([waiting.id], 'removing');
+        return storedTarget(item);
+      };
+      await test.reconciler.reconcile();
+      expect(await test.states(test.bob)).toEqual({ 'm:2': 'removing' });
+      expect(test.mediaLoad.claims).toEqual([]);
+    });
+
+    it('tell a lost file from a full disk', async () => {
+      const test = await setupTest();
+      test.mediaLoad.refuse = Object.assign(new Error('gone'), { code: 'source_file_unavailable' });
+      expect(await keep(test, test.bob, movie(1), 1)).toBe('no_source');
+      test.mediaLoad.refuse = new Error('Insufficient storage capacity');
+      expect(await keep(test, test.bob, movie(2), 2)).toBe('no_room');
     });
 
     it('go later when nobody noticed that the watchlist entry went', async () => {
@@ -587,6 +706,34 @@ describe('profile library', () => {
       test.clock.now += 25 * HOUR;
       await test.reconciler.reconcile();
       expect((await test.item(test.bob, movie(2))).state).toBe('downloading');
+    });
+
+    it('starts again what was claimed while the network was cut off', async () => {
+      const test = await setupTest();
+      test.mediaLoad.fenced = true;
+      await test.save(test.ann, movie(1));
+      const item = await test.item(test.ann, movie(1));
+      expect(item.state).toBe('reserved');
+      expect(claimsOf(test, item)).toHaveLength(1);
+      test.mediaLoad.fenced = false;
+      test.clock.now += HOUR;
+      await test.reconciler.reconcile();
+      expect(await test.states(test.ann)).toEqual({ 'm:1': 'downloading' });
+      expect(test.mediaLoad.downloading).toBe(1);
+    });
+
+    it('releases the claim of a copy removed while the network was cut off', async () => {
+      const test = await setupTest();
+      test.mediaLoad.fenced = true;
+      const { predownload } = test.mediaLoad;
+      test.mediaLoad.predownload = async (...args) => {
+        const [item] = await test.library.findByUser(test.ann.id);
+        await test.service.remove(test.ann.id, [item!.id]);
+        return predownload(...args);
+      };
+      await test.save(test.ann, movie(1));
+      expect(await test.states(test.ann)).toEqual({});
+      expect(test.mediaLoad.claims).toEqual([]);
     });
 
     it('stops charging a finished copy whose file is gone and has no room to come back', async () => {

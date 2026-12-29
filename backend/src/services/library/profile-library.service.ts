@@ -87,6 +87,9 @@ export const isNoRoom = (error: unknown): boolean =>
 const isFileGone = (error: unknown): boolean =>
   (error as { code?: unknown } | null)?.code === 'source_file_unavailable';
 
+/** What came of claiming a copy's file. */
+type StartOutcome = 'no_room' | 'no_source' | 'paused' | 'removed' | 'started';
+
 /** Whether a title is still to be downloaded for a profile; see `automaticNeed`. */
 type AutomaticNeed = 'downloading' | 'kept' | 'waiting' | 'wanted';
 
@@ -127,14 +130,14 @@ export class ProfileLibraryService {
   }
 
   /**
-   * Keep a title. Several episodes are only counted the first time (`confirm`); `confirmed`
-   * saves the ones that fit.
+   * Keep a title. Several episodes are only counted the first time (`confirm`); `confirmed`,
+   * how many fitted then, saves them, or asks again when more would be saved by now.
    */
   async save(
     userId: string,
     target: LibraryTarget,
     preferences: SavePreferences,
-    { confirmed = false, sourceId }: { confirmed?: boolean; sourceId?: number } = {}
+    { confirmed, sourceId }: { confirmed?: number; sourceId?: number } = {}
   ): Promise<SaveResult> {
     const user = await this.options.db.getRepository(User).findOneBy({ id: userId });
     if (!user || user.canDownload === false) return refused('permission');
@@ -162,7 +165,8 @@ export class ProfileLibraryService {
           ? { status: 'refused', reason: 'quota', missingBytes: reservation.missingBytes }
           : refused('permission');
       case 'kept':
-        if (reservation.promoted) this.startInBackground(reservation.item, found.target);
+        // Its watchlist got there first, maybe with another file: that one is kept
+        if (reservation.promoted) this.restartInBackground(reservation.item);
         break;
       default:
         this.startInBackground(reservation.item, found.target);
@@ -174,7 +178,7 @@ export class ProfileLibraryService {
     user: User,
     target: Extract<LibraryTarget, { kind: 'season' | 'show' }>,
     preferences: SavePreferences,
-    confirmed: boolean
+    confirmed: number | undefined
   ): Promise<SaveResult> {
     const episodes = await this.airedEpisodes(target);
     if (!episodes.length) return refused('no_source');
@@ -202,11 +206,15 @@ export class ProfileLibraryService {
     const bytes =
       chargeOf([...kept, ...wanted.map(({ file }) => ({ ...file, chargedBytes: file.bytes }))]) -
       usage;
-    if (!confirmed)
+    const automatic = episodes.filter(
+      episode => keptByKey.get(playableKey(episode))?.origin === 'watchlist'
+    ).length;
+    if (confirmed === undefined || fitting.length > confirmed)
       return {
         status: 'confirm',
         total: episodes.length,
-        alreadySaved: episodes.length - missing.length,
+        alreadySaved: episodes.length - missing.length - automatic,
+        automatic,
         unavailable: missing.length - wanted.length,
         fits: fitting.length,
         fitsBytes: chargeOf(charged) - usage,
@@ -215,6 +223,9 @@ export class ProfileLibraryService {
       };
 
     let saved = 0;
+    let refusal = wanted.length
+      ? ({ status: 'refused', reason: 'quota', missingBytes: usage + bytes - quota } as const)
+      : refused('no_source');
     const starting: Array<{ item: ProfileLibraryItem; target: PlaybackTarget }> = [];
     for (const episode of episodes) {
       const item = keptByKey.get(playableKey(episode));
@@ -229,13 +240,20 @@ export class ProfileLibraryService {
         file,
         origin: 'manual',
       });
-      if (reservation.status === 'refused') break;
+      if (reservation.status === 'refused') {
+        refusal =
+          reservation.reason === 'quota'
+            ? { status: 'refused', reason: 'quota', missingBytes: reservation.missingBytes }
+            : refused('permission');
+        break;
+      }
       saved++;
       if (reservation.status === 'reserved')
         starting.push({ item: reservation.item, target: source });
-      else if (reservation.status === 'kept') await this.keepForGood(reservation.item);
+      else if (reservation.status === 'kept' && reservation.promoted)
+        this.restartInBackground(reservation.item);
     }
-    if (!saved) return { status: 'refused', reason: 'quota', missingBytes: usage + bytes - quota };
+    if (!saved) return refusal;
     // One at a time: they are often files of one source
     void (async () => {
       for (const { item, target: source } of starting) await this.startQuietly(item, source);
@@ -358,14 +376,20 @@ export class ProfileLibraryService {
 
   /**
    * Claim a reserved copy's file, which downloads it. No room puts the copy back to waiting; any
-   * other failure is thrown, leaving it reserved for the reconciler.
+   * other failure is thrown, leaving it reserved for the reconciler. So is a copy claimed while
+   * the network is cut off (`paused`): nothing would download it once the network is back.
    */
-  async start(item: ProfileLibraryItem, target: PlaybackTarget): Promise<boolean> {
+  async start(item: ProfileLibraryItem, target: PlaybackTarget): Promise<StartOutcome> {
     const { library, mediaLoad } = this.options;
     const ownerKey = libraryClaimKey(item.id);
     const kind = item.origin === 'manual' ? 'saved' : 'watchlist';
     try {
-      await mediaLoad.predownload(target, { kind, ownerKey, ttlMs: null });
+      if (!(await mediaLoad.predownload(target, { kind, ownerKey, ttlMs: null }))) {
+        if (await library.transition(item.id, CHARGED_STATES, 'reserved')) return 'paused';
+        // Removed meanwhile, as below
+        await mediaLoad.releaseClaims(target.source.id, ownerKey);
+        return 'removed';
+      }
     } catch (error) {
       const noRoom = isNoRoom(error);
       if (!noRoom && !isFileGone(error)) throw error;
@@ -374,7 +398,7 @@ export class ProfileLibraryService {
       });
       // Admission may have recorded the claim before it was refused
       await mediaLoad.releaseClaims(target.source.id, ownerKey);
-      return false;
+      return noRoom ? 'no_room' : 'no_source';
     }
     const complete = await mediaLoad
       .isFileComplete(target.source.id, target.filePath)
@@ -388,20 +412,20 @@ export class ProfileLibraryService {
     // Removed meanwhile: that release may have come before this claim
     if (!started) {
       await mediaLoad.releaseClaims(target.source.id, ownerKey);
-      return false;
+      return 'removed';
     }
     if (kind === 'saved') await mediaLoad.releaseClaims(target.source.id, ownerKey, 'watchlist');
-    return true;
+    return 'started';
   }
 
   /** `start` for a stored copy, whose source is read back; a missing one fails it. */
-  async restart(item: ProfileLibraryItem): Promise<boolean> {
+  async restart(item: ProfileLibraryItem): Promise<StartOutcome> {
     const target = await this.storedTarget(item);
     if (target) return this.start(item, target);
     await this.options.library.transition(item.id, CHARGED_STATES, 'failed', {
       stateReason: 'no_source',
     });
-    return false;
+    return 'no_source';
   }
 
   async storedTarget(item: ProfileLibraryItem): Promise<PlaybackTarget | null> {
@@ -427,6 +451,12 @@ export class ProfileLibraryService {
     void this.startQuietly(item, target);
   }
 
+  private restartInBackground(item: ProfileLibraryItem): void {
+    void this.restart(item).catch(error =>
+      logger.warn('Library', `Could not start keeping ${item.id}; trying again later`, error)
+    );
+  }
+
   /** Turn an automatic download into one that stays. */
   private async keepForGood(item: ProfileLibraryItem): Promise<void> {
     if (item.origin === 'manual') return;
@@ -440,9 +470,7 @@ export class ProfileLibraryService {
       origin: 'manual',
     });
     if (reservation.status === 'refused' || reservation.status === 'waiting') return;
-    void this.restart(reservation.item).catch(error =>
-      logger.warn('Library', `Could not start keeping ${item.id}; trying again later`, error)
-    );
+    this.restartInBackground(reservation.item);
   }
 
   /* ---------- watchlist downloads ---------- */
@@ -487,10 +515,10 @@ export class ProfileLibraryService {
     userIds: string[],
     target: PlaybackTarget,
     complete: boolean
-  ): Promise<'no_room' | 'size_unknown' | 'started' | 'waiting'> {
+  ): Promise<Exclude<StartOutcome, 'removed'> | 'size_unknown' | 'waiting'> {
     const file = await this.fileOf(target);
     if (!file) return 'size_unknown';
-    let outcome: 'no_room' | 'started' | 'waiting' = 'waiting';
+    let outcome: Exclude<StartOutcome, 'removed'> | 'waiting' = 'waiting';
     for (const userId of userIds) {
       const reservation = await this.options.library.reserve({
         userId,
@@ -499,8 +527,8 @@ export class ProfileLibraryService {
         origin: 'watchlist',
       });
       if (reservation.status !== 'reserved') continue;
-      if (await this.start(reservation.item, target)) outcome = 'started';
-      else if (outcome !== 'started') outcome = 'no_room';
+      const start = await this.start(reservation.item, target);
+      if (start !== 'removed' && outcome !== 'started') outcome = start;
     }
     return outcome;
   }
@@ -517,7 +545,7 @@ export class ProfileLibraryService {
         isFromWatchlist(item) &&
         (mediaType === 'movie' ? item.playableKey === prefix : item.playableKey.startsWith(prefix))
     );
-    await this.removeItems(items, 'removing');
+    await this.removeItems(items, { automatic: true });
   }
 
   /**
@@ -539,7 +567,7 @@ export class ProfileLibraryService {
     const items = (await this.options.library.findByUser(userId)).filter(
       ({ origin, state }) => origin === 'watchlist' && state === 'awaiting_storage'
     );
-    await this.removeItems(items, 'removing');
+    await this.removeItems(items, { automatic: true });
   }
 
   /* ---------- removing ---------- */
@@ -580,24 +608,25 @@ export class ProfileLibraryService {
 
   /**
    * Free the profile's space at once, then let media-load's files go. What its watchlist
-   * downloaded, or would download again, is remembered as declined.
+   * downloaded, or would download again, is remembered as declined. `automatic` clears up after the
+   * watchlist: nothing is remembered, and what the profile saved meanwhile stays.
    */
   async removeItems(
     items: ProfileLibraryItem[],
-    as?: Extract<LibraryState, 'declined' | 'removing'>
+    { automatic = false }: { automatic?: boolean } = {}
   ): Promise<void> {
     if (!items.length) return;
     const { library } = this.options;
-    const watchlists = as === undefined ? await library.findWatchlistKeys() : new Map();
-    const declined =
-      as === undefined
-        ? items.filter(item => isFromWatchlist(item) || isListed(item, watchlists))
-        : [];
-    const removing = items.filter(item => !declined.includes(item));
     const ids = (list: ProfileLibraryItem[]) => list.map(item => item.id);
-    await library.markRemoved(ids(declined), 'declined');
-    await library.markRemoved(ids(removing), as ?? 'removing');
-    for (const item of items) {
+    let going = items;
+    if (automatic) going = await library.markRemoved(ids(items), 'removing', true);
+    else {
+      const watchlists = await library.findWatchlistKeys();
+      const declined = items.filter(item => isFromWatchlist(item) || isListed(item, watchlists));
+      await library.markRemoved(ids(declined), 'declined');
+      await library.markRemoved(ids(items.filter(item => !declined.includes(item))), 'removing');
+    }
+    for (const item of going) {
       try {
         await this.release(item);
         await library.deleteRemoved(item.id);
@@ -605,7 +634,7 @@ export class ProfileLibraryService {
         logger.warn('Library', `Could not let ${item.id} go yet; trying again later`, error);
       }
     }
-    if (items.some(isCharged)) this.options.onRoom();
+    if (going.some(isCharged)) this.options.onRoom();
   }
 
   async release({ id, sourceId }: Pick<ProfileLibraryItem, 'id' | 'sourceId'>): Promise<void> {

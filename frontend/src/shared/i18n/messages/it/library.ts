@@ -82,6 +82,10 @@ export const library: Translation<typeof english> = {
     one: 'Si può salvare {count} episodio. Occupa {size}.',
     other: 'Si possono salvare {count} episodi. Occupano {size}.',
   },
+  'library.automaticToo': {
+    one: '{count} scaricato per la tua watchlist resterà salvato.',
+    other: '{count} scaricati per la tua watchlist resteranno salvati.',
+  },
   'library.alreadySaved': { one: '{count} è già salvato.', other: '{count} sono già salvati.' },
   'library.unavailable': {
     one: '{count} non ha una fonte da scaricare.',
