@@ -108,6 +108,7 @@ const createMockContentSourceRepository = (): jest.Mocked<ContentSourceRepositor
     findSurplusFileIds: jest.fn(() => Promise.resolve([])),
     dropSurplusFiles: jest.fn(() => Promise.resolve(0)),
     clearSourceFiles: jest.fn(() => Promise.resolve(0)),
+    updateSourceFile: jest.fn(() => Promise.resolve(true)),
     updateStats: jest.fn(() => Promise.resolve()),
   } as unknown as jest.Mocked<ContentSourceRepository>;
 };

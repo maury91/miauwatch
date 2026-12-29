@@ -82,6 +82,8 @@ export const manageProfiles = {
   'manageProfiles.error.profile_pending_deletion':
     'This belongs to a profile waiting to be deleted. Restore that profile, or delete it now.',
   'manageProfiles.error.profile_being_deleted': 'This profile is already being deleted.',
+  'manageProfiles.error.wrong_password': "That isn't your current password.",
+  'manageProfiles.error.too_many_attempts': 'Too many wrong passwords. Try again in a few minutes.',
   'manageProfiles.error.email_mismatch': "That isn't this profile's email address.",
   'manageProfiles.activity': 'Recent activity',
   'manageProfiles.activityDescription': 'What administrators changed in the last 90 days.',
@@ -96,6 +98,7 @@ export const manageProfiles = {
   'manageProfiles.action.signed_out': '{actor} signed out {target} everywhere',
   'manageProfiles.action.renamed': '{actor} renamed {target}',
   'manageProfiles.action.email_changed': '{actor} changed the email address of {target}',
+  'manageProfiles.action.own_email_changed': '{actor} changed their own email address',
   'manageProfiles.action.role_changed': '{actor} changed the role of {target}',
   'manageProfiles.action.ai_subtitles_changed': '{actor} changed the AI subtitles of {target}',
   'manageProfiles.action.deletion_requested': '{actor} deleted {target}',

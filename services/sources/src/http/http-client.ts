@@ -33,6 +33,8 @@ export class RateLimitError extends Error {
     super('Provider request rate limit reached');
   }
 }
+/** A bot check that this request may not be passed on to the solver for. */
+export class ChallengeError extends Error {}
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
@@ -203,7 +205,8 @@ export class HttpClient {
       const endpoint = this.config.flareSolverr();
       if (endpoint) {
         // The external solver follows redirects and resolves DNS outside our pinned connection.
-        if (guarded) throw new Error('FlareSolverr is unavailable for guarded provider URLs');
+        if (guarded)
+          throw new ChallengeError('FlareSolverr is unavailable for guarded provider URLs');
         // Checked before paying for a solve: the first request used the stream up.
         if (method !== 'GET' && options.body instanceof ReadableStream)
           throw new Error('A streamed request body cannot be replayed after a challenge');

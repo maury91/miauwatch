@@ -3,6 +3,7 @@ import type {
   ManagedProfile,
   ManagedProfileListItem,
   ProfileAction,
+  ProfileActivity,
 } from '@miauwatch/backend';
 import type { ApiRequestError } from '@shared/api/authenticated-request';
 import { type MessageKey, t } from '@shared/i18n';
@@ -80,6 +81,8 @@ const ERROR_KEYS: Record<string, MessageKey> = {
   email_taken: 'manageProfiles.error.email_taken',
   profile_pending_deletion: 'manageProfiles.error.profile_pending_deletion',
   profile_being_deleted: 'manageProfiles.error.profile_being_deleted',
+  wrong_password: 'manageProfiles.error.wrong_password',
+  too_many_attempts: 'manageProfiles.error.too_many_attempts',
   email_mismatch: 'manageProfiles.error.email_mismatch',
   profile_inactive: 'manageProfiles.error.profile_inactive',
   invitation_accepted: 'manageProfiles.error.invitation_accepted',
@@ -93,7 +96,7 @@ export function profileErrorMessage(error: unknown): string {
   return t((code && ERROR_KEYS[code]) || 'manageProfiles.actionFailed');
 }
 
-export const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
+const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
   ai_subtitles_changed: 'manageProfiles.action.ai_subtitles_changed',
   blocked: 'manageProfiles.action.blocked',
   created: 'manageProfiles.action.created',
@@ -113,5 +116,11 @@ export const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
   signed_out: 'manageProfiles.action.signed_out',
   unblocked: 'manageProfiles.action.unblocked',
 };
+
+/** The sentence of an activity entry; people also change their own address, in My profile. */
+export const activityKey = ({ action, actor, target }: ProfileActivity): MessageKey =>
+  action === 'email_changed' && actor && actor.id === target?.id
+    ? 'manageProfiles.action.own_email_changed'
+    : ACTION_KEYS[action];
 
 export const isEmail = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());

@@ -31,6 +31,7 @@ describe('application routes', () => {
     [{ type: 'diagnostics' }, '/settings/diagnostics'],
     [{ type: 'sources' }, '/settings/sources'],
     [{ type: 'manageProfiles' }, '/settings/profiles'],
+    [{ type: 'myProfile' }, '/profile'],
     [{ type: 'qrApproval', approvalToken: 'approval token' }, '/auth/qr/approval%20token'],
     [{ type: 'invitation', token: null }, '/invite'],
     [{ type: 'passwordReset', token: null }, '/reset-password'],
@@ -58,6 +59,10 @@ describe('application routes', () => {
 
   it('sends the old settings page to Home, where Settings is a panel on the rail', () => {
     expect(parseRoute('/settings')).toEqual({ type: 'home' });
+  });
+
+  it('keeps the address My profile had as Preferences', () => {
+    expect(parseRoute('/profile/preferences')).toEqual({ type: 'myProfile' });
   });
 
   it('remembers that details were opened from search', () => {

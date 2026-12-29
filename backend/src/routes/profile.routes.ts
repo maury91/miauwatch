@@ -15,12 +15,16 @@ import {
   dualSourceOfferSchema,
   languagePreferencesSchema,
   playbackLimitsSchema,
+  playbackPreferencesSchema,
   showSourceStatsSchema,
   updateProfileSchema,
   watchOnceSchema,
 } from './profile.schema';
 
-/** Profile routes, mounted under `/api/auth`: each session edits its own profile. */
+/**
+ * Profile routes, mounted under `/api/auth`: each session edits its own profile. The routes that
+ * save one preference each are for the TV apps that know only those.
+ */
 export const createProfileRoutes = ({
   rateLimitGuard,
   profileService,
@@ -46,6 +50,21 @@ export const createProfileRoutes = ({
       async c => {
         const { user } = c.get('sessionInfo');
         const updated = await profileService.updateLanguagePreferences(
+          user.id,
+          c.req.valid('json')
+        );
+        if (!updated) throw new InvalidTokenError();
+        return c.json(toUserDto(updated) satisfies UserDto);
+      }
+    )
+    .patch(
+      '/session/preferences',
+      rateLimitGuard(2),
+      authGuard(),
+      zValidator('json', playbackPreferencesSchema),
+      async c => {
+        const { user } = c.get('sessionInfo');
+        const updated = await profileService.updatePlaybackPreferences(
           user.id,
           c.req.valid('json')
         );

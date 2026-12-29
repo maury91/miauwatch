@@ -407,6 +407,13 @@ export class AuthService {
     return others.length;
   }
 
+  /** The hash the user's password matches, or null when it is wrong. */
+  @traced('AuthService', NO_ARGS)
+  async checkPassword(userId: string, password: string): Promise<string | null> {
+    const user = await this.userRepository.findById(userId);
+    return user && (await verifyPassword(password, user.passwordHash)) ? user.passwordHash : null;
+  }
+
   /**
    * Replace the user's password and sign them out everywhere but the session asking. False when
    * `currentPassword` is wrong, or when the password or the session asking was gone by then.
@@ -418,11 +425,11 @@ export class AuthService {
     currentPassword: string,
     newPassword: string
   ): Promise<boolean> {
-    const user = await this.userRepository.findById(userId);
-    if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) return false;
+    const passwordHash = await this.checkPassword(userId, currentPassword);
+    if (!passwordHash) return false;
     const ended = await this.userRepository.replacePassword(
       userId,
-      user.passwordHash,
+      passwordHash,
       await hashPassword(newPassword),
       currentSession
     );

@@ -10,10 +10,12 @@ import {
   LoginError,
   ProfileInactiveError,
   UserAlreadyExistsError,
+  WrongPasswordError,
 } from '@errors/auth.errors';
 import { HttpError } from '@errors/http.error';
 import { authGuard } from '@middleware/auth.middleware';
 import type { InvitationCheck, PasswordResetCheck } from '@mytypes/profile-link.types';
+import type { LifecycleActor } from '@services/auth/account-lifecycle.service';
 import type { AuthResult, AuthService } from '@services/auth/auth.service';
 import { LoginThrottle } from '@services/auth/login-throttle';
 import { toUserDto } from '@services/auth/user-dto.util';
@@ -27,6 +29,7 @@ import type {
   LogoutResponse,
   RefreshResponse,
   SessionResponse,
+  UserDto,
 } from './auth.types';
 import type { RouteDeps } from './common.types';
 import { avatarLookSchema, displayNameSchema } from './profile.schema';
@@ -52,10 +55,44 @@ export const createAuthRoutes = ({
   auditLogService,
   qrLoginService,
   profileLinksService,
+  accountLifecycleService,
 }: RouteDeps) => {
   const loginThrottle = new LoginThrottle();
   // Apart from the login's, so a stolen session guessing here can't lock its owner out of signing in
   const passwordChangeThrottle = new LoginThrottle();
+
+  /** Run a change that needs the user's password, counting and reporting the wrong ones. */
+  const withCurrentPassword = async <T>(
+    c: Context,
+    user: LifecycleActor,
+    what: string,
+    change: () => Promise<T>
+  ): Promise<T> => {
+    const retryAfter = passwordChangeThrottle.begin(user.id);
+    if (retryAfter > 0) {
+      c.header('Retry-After', String(retryAfter));
+      throw new HttpError(429, 'Too many wrong passwords. Try again later.', {
+        code: 'too_many_attempts',
+      });
+    }
+    try {
+      const result = await change();
+      passwordChangeThrottle.succeed(user.id);
+      return result;
+    } catch (error) {
+      if (!(error instanceof WrongPasswordError)) {
+        passwordChangeThrottle.release(user.id);
+        throw error;
+      }
+      passwordChangeThrottle.fail(user.id);
+      await auditLogService.logSuspiciousActivity({
+        userEmail: user.email,
+        context: c,
+        description: `${what} change refused: wrong current password`,
+      });
+      throw error;
+    }
+  };
 
   return new Hono()
     .get('/setup', rateLimitGuard(0.5), async c => {
@@ -449,34 +486,10 @@ export const createAuthRoutes = ({
       async c => {
         const { user, sessionId } = c.get('sessionInfo');
         const { currentPassword, newPassword } = c.req.valid('json');
-        const retryAfter = passwordChangeThrottle.begin(user.id);
-        if (retryAfter > 0) {
-          c.header('Retry-After', String(retryAfter));
-          throw new HttpError(429, 'Too many wrong passwords. Try again later.');
-        }
-        let changed: boolean;
-        try {
-          changed = await authService.changePassword(
-            user.id,
-            sessionId,
-            currentPassword,
-            newPassword
-          );
-        } catch (error) {
-          passwordChangeThrottle.release(user.id);
-          throw error;
-        }
-        if (!changed) {
-          passwordChangeThrottle.fail(user.id);
-          await auditLogService.logSuspiciousActivity({
-            userEmail: user.email,
-            context: c,
-            description: 'Password change refused: wrong current password',
-          });
-          // Not 401, which clients take for an expired session
-          throw new HttpError(403, 'The current password is wrong', { code: 'wrong_password' });
-        }
-        passwordChangeThrottle.succeed(user.id);
+        await withCurrentPassword(c, user, 'Password', async () => {
+          if (!(await authService.changePassword(user.id, sessionId, currentPassword, newPassword)))
+            throw new WrongPasswordError();
+        });
         await auditLogService.logSecurityEvent({
           eventType: AuditEventType.PASSWORD_CHANGE,
           description: 'Password changed; other sessions ended',
@@ -484,6 +497,23 @@ export const createAuthRoutes = ({
           context: c,
         });
         return c.json({ success: true as const });
+      }
+    )
+    .put(
+      '/session/email',
+      rateLimitGuard(1),
+      authGuard(),
+      zValidator(
+        'json',
+        z.object({ currentPassword: z.string().min(1), email: z.email() }).strict()
+      ),
+      async c => {
+        const { user } = c.get('sessionInfo');
+        const { currentPassword, email } = c.req.valid('json');
+        const updated = await withCurrentPassword(c, user, 'Email address', () =>
+          accountLifecycleService.changeOwnEmail(user, currentPassword, email)
+        );
+        return c.json(toUserDto(updated) satisfies UserDto);
       }
     )
     .get('/session', authGuard(), async c => {

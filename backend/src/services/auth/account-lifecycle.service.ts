@@ -8,9 +8,11 @@ import { RefreshToken } from '@entities/refresh-token.entity';
 import { User, UserRole, type UserStatus } from '@entities/user.entity';
 import {
   EmailTakenError,
+  InvalidTokenError,
   LastAdministratorError,
   ProfileBeingDeletedError,
   ProfilePendingDeletionError,
+  WrongPasswordError,
 } from '@errors/auth.errors';
 import { HttpError } from '@errors/http.error';
 import type { ProfileAction } from '@mytypes/managed-profile.types';
@@ -20,7 +22,7 @@ import type { AuditLogService } from '@services/security/audit-log.service';
 import type { AuthService } from './auth.service';
 import { endLinksOf } from './end-links.util';
 
-/** The administrator who asked for a change. */
+/** Who asked for a change: an administrator, or the profile itself for its own email address. */
 export interface LifecycleActor {
   id: string;
   email: string;
@@ -28,7 +30,7 @@ export interface LifecycleActor {
 
 export interface AccountLifecycleServiceOptions {
   db: Pick<Database, 'transaction'>;
-  authService: Pick<AuthService, 'forgetSessionChecks' | 'sessionsRevoked'>;
+  authService: Pick<AuthService, 'checkPassword' | 'forgetSessionChecks' | 'sessionsRevoked'>;
   playback: Pick<PlaybackSessionService, 'endUser'>;
   auditLogService: Pick<AuditLogService, 'flush' | 'logSecurityEvent'>;
   /** Called after a profile's access ended or came back, to pause or resume what runs for it. */
@@ -175,14 +177,24 @@ export class AccountLifecycleService {
     return result.user;
   }
 
+  /** Change one's own email address, which needs the password: it is what signs in. */
+  async changeOwnEmail(actor: LifecycleActor, password: string, email: string): Promise<User> {
+    const passwordHash = await this.options.authService.checkPassword(actor.id, password);
+    if (!passwordHash) throw new WrongPasswordError();
+    const user = await this.update(actor.id, { email }, actor, passwordHash);
+    if (!user) throw new InvalidTokenError();
+    return user;
+  }
+
   /**
    * Change a profile's name, email address, role or AI subtitles together; its sessions follow at
-   * once.
+   * once. With `passwordHash`, only while that is still its password.
    */
   async update(
     userId: string,
     { displayName, email, role, canUseAiSubtitles }: ProfileChanges,
-    actor: LifecycleActor
+    actor: LifecycleActor,
+    passwordHash?: string
   ): Promise<User | null> {
     // Written now, so queued events with the old address follow the change below too
     if (email !== undefined && !(await this.options.auditLogService.flush()))
@@ -192,6 +204,7 @@ export class AccountLifecycleService {
     const result = await this.options.db.transaction(async em => {
       const user = await em.findOneBy(User, { id: userId });
       if (!user) return null;
+      if (passwordHash && user.passwordHash !== passwordHash) throw new WrongPasswordError();
       const previousRole = user.role;
       const changes: Partial<User> = {};
       if (displayName !== undefined && displayName !== user.displayName)

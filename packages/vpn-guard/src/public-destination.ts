@@ -86,5 +86,6 @@ export async function publicAddress(
     addresses.some(({ address }) => !isIP(address) || isInternalHost(address))
   )
     throw new Error('Provider URL resolves to an internal or invalid address');
-  return addresses[0]!.address;
+  // IPv4 first: many VPNs and home networks carry no IPv6, and only one address is tried
+  return (addresses.find(({ address }) => isIP(address) === 4) ?? addresses[0]!).address;
 }

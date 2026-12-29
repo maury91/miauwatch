@@ -364,6 +364,19 @@ test('detectGluetun is absent outside a container, whatever answers', async () =
   }
 });
 
+test('publicAddress picks an IPv4 address when a site has both', async () => {
+  const v6 = { address: '2606:4700:3030::6815:3064', family: 6 };
+  const v4 = { address: '172.67.183.202', family: 4 };
+  const pick = (...addresses: Array<{ address: string; family: number }>) =>
+    publicAddress(
+      new URL('https://cdn.example/a'),
+      async () => addresses,
+      new AbortController().signal
+    );
+  assert.equal(await pick(v6, v4), v4.address);
+  assert.equal(await pick(v6), v6.address);
+});
+
 test('publicAddress looks nothing up once cancelled, and handles a lookup failing after cancellation', async () => {
   let lookups = 0;
   const cancelled = new AbortController();

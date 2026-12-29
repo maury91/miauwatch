@@ -2,17 +2,15 @@
 
 [Back to all features](../features.md)
 
-This group describes **planned work** from [ToDo.md](../../ToDo.md). Automatic subtitle translation is available for some movies; the sections below say what is still planned.
+Only the section marked as planned is still to be built.
 
-## Interface translations — planned
+## Interface languages
 
-The plan is to make the app's buttons, menus, and messages available in more than one language. Italian and Lithuanian are specifically listed in the backlog. This would translate the app itself; it would not automatically translate a movie's dialogue.
+The app's buttons, menus, and messages are available in English, Italian and Lithuanian. It follows the device's language until you choose one in [My profile](accounts.md#my-profile); on a device set to another language, such as French, it is in English. This translates the app itself, not a movie's dialogue.
 
-## Language defaults — planned
+## Language defaults
 
-A language settings screen would let each user choose an interface language and preferred languages for audio and subtitles. It would also let the user decide whether subtitles should start enabled.
-
-Some language behavior already exists: playback can match audio to browser language preferences, the player lets you select tracks, and subtitle preferences can be remembered for an account and title. The planned work adds explicit, central settings. See [Audio, subtitles, and video compatibility](audio-subtitles.md) for what works today.
+In [My profile](accounts.md#my-profile), each profile chooses the languages titles start with, for audio and for subtitles, with a separate choice for anime. It also chooses whether subtitles turn on by themselves. You can still pick other tracks in the player. See [Audio, subtitles, and video compatibility](audio-subtitles.md).
 
 ## Automatic subtitle translation
 

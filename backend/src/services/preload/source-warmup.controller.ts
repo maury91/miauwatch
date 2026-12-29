@@ -139,7 +139,7 @@ export class SourceWarmupController {
           if (
             this.slot.state !== 'paused' &&
             !this.driver.isPlaybackActive(this.slot.sourceId) &&
-            (await this.driver.pauseSource(this.slot.sourceId))
+            (await this.pauseSource(this.slot.sourceId))
           ) {
             this.cancelPreparation();
             this.cancelReadinessCheck();
@@ -176,7 +176,7 @@ export class SourceWarmupController {
       if (previous && previous.state !== 'paused' && previous.state !== 'evicted') {
         this.cancelReadinessCheck();
         if (!this.driver.isPlaybackActive(previous.sourceId)) {
-          await this.driver.pauseSource(previous.sourceId);
+          await this.pauseSource(previous.sourceId);
         }
         if (this.slot?.generation === previous.generation) {
           this.setSlot({ ...previous, state: 'paused' });
@@ -221,7 +221,7 @@ export class SourceWarmupController {
           logger.debug('SourceWarmupController', 'Speculative playback inspection failed', error);
         });
         if (this.slot?.generation !== generation) {
-          await this.driver.pauseSource(source.id);
+          await this.pauseSource(source.id);
           return this.getState()!;
         }
         this.setSlot({
@@ -270,7 +270,7 @@ export class SourceWarmupController {
       if (expectedClaim !== undefined && this.claim !== expectedClaim) return false;
       const paused = this.driver.isPlaybackActive(this.slot.sourceId)
         ? false
-        : await this.driver.pauseSource(this.slot.sourceId);
+        : await this.pauseSource(this.slot.sourceId);
       if (paused) {
         this.cancelPreparation();
         this.cancelReadinessCheck();
@@ -331,7 +331,20 @@ export class SourceWarmupController {
     this.cancelReadinessCheck();
     const slot = this.slot;
     this.setSlot(null);
-    if (slot) void this.driver.pauseSource(slot.sourceId);
+    if (slot) void this.pauseSource(slot.sourceId);
+  }
+
+  /**
+   * Pause a source, or report it as still running when media-load can't be reached or takes too
+   * long: a pause only saves bandwidth, and nothing that waits for one depends on it.
+   */
+  private async pauseSource(sourceId: number): Promise<boolean> {
+    try {
+      return await this.driver.pauseSource(sourceId);
+    } catch (error) {
+      logger.warn('SourceWarmupController', `Could not pause source ${sourceId}`, error);
+      return false;
+    }
   }
 
   private async withTransition<T>(operation: () => Promise<T>): Promise<T> {

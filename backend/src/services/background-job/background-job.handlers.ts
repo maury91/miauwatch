@@ -18,7 +18,6 @@ import type { PlaybackTargetService } from '@services/playback/playback-target.s
 import { qualityRank } from '@services/playback/source-filters';
 import type { WatchOnceCleanupService } from '@services/playback/watch-once-cleanup.service';
 import type { ProgressService } from '@services/progress/progress.service';
-import type { SourceMetadataFileService } from '@services/source';
 import type { SourceService } from '@services/source/source.service';
 import { isUsableSource } from '@services/source/source-availability.service';
 import { isHttpSource, knowsFiles } from '@services/source/source-transport';
@@ -57,7 +56,6 @@ export function registerBackgroundJobHandlers({
   cacheService,
   listService,
   listClient,
-  magnetService,
   mediaService,
   notificationService,
   sourceService,
@@ -75,7 +73,6 @@ export function registerBackgroundJobHandlers({
   cacheService: CacheService;
   listService: ListService;
   listClient: ListClientService;
-  magnetService: SourceMetadataFileService;
   mediaService: MediaService;
   notificationService: Pick<NotificationService, 'requestedPlayableKeys'>;
   sourceService: SourceService;
@@ -197,7 +194,7 @@ export function registerBackgroundJobHandlers({
     },
   });
   worker.register('source.metadata', {
-    concurrency: Math.max(1, magnetService.getAvailableConcurrency()),
+    concurrency: 1,
     leaseMs: 2 * 60 * 1000,
     run: async ({ sourceId }) => {
       if (!(await sourceService.canRunMetadataJobs())) return;

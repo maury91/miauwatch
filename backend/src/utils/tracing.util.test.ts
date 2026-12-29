@@ -1,4 +1,6 @@
-import { traced, tracedApi, tracedDb, TracingUtil } from './tracing.util';
+import type { Span } from '@opentelemetry/api';
+
+import { initTracing, traced, tracedApi, tracedDb, TracingUtil } from './tracing.util';
 
 class Service {
   @traced('Service')
@@ -7,6 +9,11 @@ class Service {
   @traced('Service', { recordArgs: false })
   async secret(password: string) {
     return password.length;
+  }
+
+  @traced('Service')
+  async result() {
+    return 'stored-hash';
   }
 
   @tracedDb('users')
@@ -43,5 +50,23 @@ describe('traced arguments', () => {
     expect(recorded()).toContain('secret');
     expect(recorded()).not.toContain('method.args');
     expect(recorded()).not.toContain('hunter2');
+  });
+
+  it('never records what a method returns', async () => {
+    const { service } = setupTest();
+    const calls: unknown[] = [];
+    const span = Object.fromEntries(
+      ['addEvent', 'end', 'recordException', 'setAttribute', 'setAttributes', 'setStatus'].map(
+        method => [method, (...args: unknown[]) => void calls.push([method, ...args])]
+      )
+    ) as unknown as Span;
+    jest.spyOn(TracingUtil, 'createServiceSpan').mockReturnValue(span);
+    initTracing(true);
+    try {
+      expect(await service.result()).toBe('stored-hash');
+    } finally {
+      initTracing(false);
+    }
+    expect(calls).toEqual([['setStatus', { code: 1 }], ['end']]);
   });
 });

@@ -1,6 +1,6 @@
 # Better profiles plan
 
-Status: Phases 1 to 3 and 6 are built (unreleased); the other phases are a proposal.
+Status: Phases 1 to 4 and 6 are built (unreleased); the other phases are a proposal.
 
 Every profile manages its own account, storage, media and Trakt connection without affecting anyone else's. Administrators keep control of access, invitations and server resources.
 
@@ -316,19 +316,26 @@ If the only administrator is locked out, nobody can create a link. Add a server 
 
 ## Phase 4: My profile
 
+Built. See [accounts](../features/accounts.md#my-profile) and [authentication](../../backend/docs/authentication.md#authentication-api) for the behavior. Differences from the design below:
+
+- **One page** with sections, not a page for each.
+- **Autoplay** is a switch in Playback, not a section, and **Devices** has its own section.
+- **The page still saves the older preferences with their `PUT` routes**, so a newer TV app works with an older server. Only autoplay uses the `PATCH`.
+- **Changing the email address keeps the other devices signed in.** Only a password change ends their sessions.
+
 Size: small to medium. Needs Phase 1.
 
 Most of these settings exist on `/profile/preferences` and in the profile editor. Group them under `/profile`, and keep the old routes working.
 
-| Section       | Contents                                                                | State                                       |
-| ------------- | ----------------------------------------------------------------------- | ------------------------------------------- |
-| General       | Name, Plushie, email, interface language                                | Email change is new; it needs the password  |
-| Security      | Change password, devices, sign out everywhere                           | New                                         |
-| Playback      | Quality, bitrate, watch once, dual source, audio and subtitle languages | Exists                                      |
-| Autoplay      | Next episode countdown on or off                                        | New preference; the countdown exists        |
-| Storage       | Usage and library                                                       | Phase 5                                     |
-| Trakt         | Connection and settings                                                 | Built in Phase 6, in Preferences until then |
-| Notifications | One switch per type                                                     | Phase 7                                     |
+| Section       | Contents                                                                | State                                      |
+| ------------- | ----------------------------------------------------------------------- | ------------------------------------------ |
+| General       | Name, Plushie, email, interface language                                | Email change is new; it needs the password |
+| Security      | Change password, devices, sign out everywhere                           | New                                        |
+| Playback      | Quality, bitrate, watch once, dual source, audio and subtitle languages | Exists                                     |
+| Autoplay      | Next episode countdown on or off                                        | New preference; the countdown exists       |
+| Storage       | Usage and library                                                       | Phase 5                                    |
+| Trakt         | Connection and settings                                                 | Built in Phase 6                           |
+| Notifications | One switch per type                                                     | Phase 7                                    |
 
 Show a section only once its phase has landed.
 
@@ -472,8 +479,7 @@ Built. See [accounts](../features/accounts.md#trakt-integration) and [Trakt sync
 - **After a move** the other profile is `moved`, not `needs_reconnect`, so it can say what happened.
 - **A refused refresh** because of the server's own Trakt app (`invalid_client`) doesn't ask anyone to reconnect.
 - **No page shows `watch_event`** yet.
-- **Its section is in Preferences** until My profile exists (Phase 4).
-- **No `trakt_reconnect` notification** yet; it comes with Phase 7. Preferences and Manage profiles say it.
+- **No `trakt_reconnect` notification** yet; it comes with Phase 7. My profile and Manage profiles say it.
 
 Size: medium to large. Needs Phase 1. Independent of Phase 5, except for auto-download.
 

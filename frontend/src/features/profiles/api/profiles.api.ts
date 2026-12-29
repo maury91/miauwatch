@@ -1,8 +1,10 @@
 import { authApi } from '@features/auth/api/auth.api';
 import type {
   AvatarLook,
+  DeviceSession,
   LanguagePreferencesUpdate,
   LoginResponse,
+  PreferenceChanges,
   UserDto,
   UserRole,
 } from '@miauwatch/backend';
@@ -64,6 +66,26 @@ export function profileRequest<T>(
   });
 }
 
+/**
+ * Take what a request changed from its answer, and only that: answers can arrive out of order, and
+ * the rest of an older one would undo a newer change.
+ */
+function takeChanges(dispatch: Dispatch, user: UserDto, changed: ReadonlyArray<keyof UserDto>) {
+  const changes: Partial<UserDto> = Object.fromEntries(changed.map(field => [field, user[field]]));
+  dispatch(profileUpdated({ ...changes, id: user.id }));
+}
+
+/** Change these fields of the session's profile; every copy of it on this device takes them. */
+async function changeProfile(
+  changed: ReadonlyArray<keyof UserDto>,
+  ...args: Parameters<typeof profileRequest>
+): Promise<ApiRequestResult<UserDto>> {
+  const [, dispatch] = args;
+  const updated = await profileRequest<UserDto>(...args);
+  if ('data' in updated) takeChanges(dispatch, updated.data, changed);
+  return updated;
+}
+
 /** Upload the pre-rendered avatar of the session's profile. */
 function uploadAvatarImage(
   session: string,
@@ -87,6 +109,7 @@ function uploadAvatarImage(
 
 export const profilesApi = createApi({
   reducerPath: 'profilesApi',
+  tagTypes: ['Device'],
   baseQuery: async () => ({ error: { status: 501, data: 'Not implemented' } }),
   endpoints: builder => ({
     /**
@@ -146,7 +169,7 @@ export const profilesApi = createApi({
           const uploaded = await uploadAvatarImage(session, image, dispatch);
           if ('data' in uploaded) user = uploaded.data;
         }
-        dispatch(profileUpdated(user));
+        takeChanges(dispatch, user, ['displayName', 'avatar', 'avatarVersion']);
         return { data: user };
       },
     }),
@@ -156,7 +179,7 @@ export const profilesApi = createApi({
       async queryFn({ session, image }, { dispatch }) {
         const uploaded = await uploadAvatarImage(session, image, dispatch);
         if ('error' in uploaded) return uploaded;
-        dispatch(profileUpdated(uploaded.data));
+        takeChanges(dispatch, uploaded.data, ['avatarVersion']);
         return { data: uploaded.data };
       },
     }),
@@ -166,81 +189,62 @@ export const profilesApi = createApi({
       UserDto,
       { session: string; preferences: LanguagePreferencesUpdate }
     >({
-      async queryFn({ session, preferences }, { dispatch }) {
-        const updated = await authenticatedRequest<UserDto>({
-          requestFn: () =>
-            backendClient.api.auth.session.preferences.$put(
-              { json: preferences },
-              { headers: sessionHeaders(session) }
-            ),
+      queryFn: ({ session, preferences }, { dispatch }) =>
+        changeProfile(
+          ['languagePreferences'],
           session,
-          errorContext: t('api.failedToSaveThePreferences'),
-          onInvalidSession: onInvalidSession(dispatch, session),
-        });
-        if ('error' in updated) return updated;
-        dispatch(profileUpdated(updated.data));
-        return { data: updated.data };
-      },
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options => backendClient.api.auth.session.preferences.$put({ json: preferences }, options)
+        ),
     }),
 
     /** Turn watch-once downloads on or off for the session's profile. */
     updateWatchOnce: builder.mutation<UserDto, { session: string; watchOnce: boolean }>({
-      async queryFn({ session, watchOnce }, { dispatch }) {
-        const updated = await authenticatedRequest<UserDto>({
-          requestFn: () =>
-            backendClient.api.auth.session['watch-once'].$put(
-              { json: { watchOnce } },
-              { headers: sessionHeaders(session) }
-            ),
+      queryFn: ({ session, watchOnce }, { dispatch }) =>
+        changeProfile(
+          ['watchOnce'],
           session,
-          errorContext: t('api.failedToSaveThePreferences'),
-          onInvalidSession: onInvalidSession(dispatch, session),
-        });
-        if ('error' in updated) return updated;
-        dispatch(profileUpdated(updated.data));
-        return { data: updated.data };
-      },
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options =>
+            backendClient.api.auth.session['watch-once'].$put({ json: { watchOnce } }, options)
+        ),
     }),
 
     /** Show or hide the playing source's live peers and speeds in the player. */
     updateShowSourceStats: builder.mutation<UserDto, { session: string; showSourceStats: boolean }>(
       {
-        async queryFn({ session, showSourceStats }, { dispatch }) {
-          const updated = await authenticatedRequest<UserDto>({
-            requestFn: () =>
+        queryFn: ({ session, showSourceStats }, { dispatch }) =>
+          changeProfile(
+            ['showSourceStats'],
+            session,
+            dispatch,
+            t('api.failedToSaveThePreferences'),
+            options =>
               backendClient.api.auth.session['source-stats'].$put(
                 { json: { showSourceStats } },
-                { headers: sessionHeaders(session) }
-              ),
-            session,
-            errorContext: t('api.failedToSaveThePreferences'),
-            onInvalidSession: onInvalidSession(dispatch, session),
-          });
-          if ('error' in updated) return updated;
-          dispatch(profileUpdated(updated.data));
-          return { data: updated.data };
-        },
+                options
+              )
+          ),
       }
     ),
 
     /** Offer, or not, a better picture from another release with the audio playing, synced. */
     updateDualSourceOffer: builder.mutation<UserDto, { session: string; dualSourceOffer: boolean }>(
       {
-        async queryFn({ session, dualSourceOffer }, { dispatch }) {
-          const updated = await authenticatedRequest<UserDto>({
-            requestFn: () =>
+        queryFn: ({ session, dualSourceOffer }, { dispatch }) =>
+          changeProfile(
+            ['dualSourceOffer'],
+            session,
+            dispatch,
+            t('api.failedToSaveThePreferences'),
+            options =>
               backendClient.api.auth.session['dual-source'].$put(
                 { json: { dualSourceOffer } },
-                { headers: sessionHeaders(session) }
-              ),
-            session,
-            errorContext: t('api.failedToSaveThePreferences'),
-            onInvalidSession: onInvalidSession(dispatch, session),
-          });
-          if ('error' in updated) return updated;
-          dispatch(profileUpdated(updated.data));
-          return { data: updated.data };
-        },
+                options
+              )
+          ),
       }
     ),
 
@@ -249,21 +253,91 @@ export const profilesApi = createApi({
       UserDto,
       { session: string; limits: Partial<Pick<UserDto, 'maxBitrateKbps' | 'maxVideoQuality'>> }
     >({
-      async queryFn({ session, limits }, { dispatch }) {
-        const updated = await authenticatedRequest<UserDto>({
-          requestFn: () =>
-            backendClient.api.auth.session['playback-limits'].$put(
-              { json: limits },
-              { headers: sessionHeaders(session) }
-            ),
+      queryFn: ({ session, limits }, { dispatch }) =>
+        changeProfile(
+          ['maxVideoQuality', 'maxBitrateKbps'],
           session,
-          errorContext: t('api.failedToSaveThePreferences'),
-          onInvalidSession: onInvalidSession(dispatch, session),
-        });
-        if ('error' in updated) return updated;
-        dispatch(profileUpdated(updated.data));
-        return { data: updated.data };
-      },
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options =>
+            backendClient.api.auth.session['playback-limits'].$put({ json: limits }, options)
+        ),
+    }),
+
+    /**
+     * Change any of the playback preferences. Servers from before My profile lack it: the
+     * preferences they know keep the requests above.
+     */
+    updatePlaybackPreferences: builder.mutation<
+      UserDto,
+      { session: string; preferences: PreferenceChanges }
+    >({
+      queryFn: ({ session, preferences }, { dispatch }) =>
+        changeProfile(
+          Object.keys(preferences) as Array<keyof PreferenceChanges>,
+          session,
+          dispatch,
+          t('api.failedToSaveThePreferences'),
+          options =>
+            backendClient.api.auth.session.preferences.$patch({ json: preferences }, options)
+        ),
+    }),
+
+    /** Change the address the session's profile signs in with, given its password. */
+    changeEmail: builder.mutation<
+      UserDto,
+      { session: string; currentPassword: string; email: string }
+    >({
+      queryFn: ({ session, currentPassword, email }, { dispatch }) =>
+        changeProfile(['email'], session, dispatch, t('manageProfiles.actionFailed'), options =>
+          backendClient.api.auth.session.email.$put({ json: { currentPassword, email } }, options)
+        ),
+    }),
+
+    /** Change the password; every other device of the profile is signed out. */
+    changePassword: builder.mutation<
+      { success: true },
+      { session: string; currentPassword: string; newPassword: string }
+    >({
+      invalidatesTags: ['Device'],
+      queryFn: ({ session, currentPassword, newPassword }, { dispatch }) =>
+        profileRequest<{ success: true }>(
+          session,
+          dispatch,
+          t('manageProfiles.actionFailed'),
+          options =>
+            backendClient.api.auth.session.password.$put(
+              { json: { currentPassword, newPassword } },
+              options
+            )
+        ),
+    }),
+
+    /** Where the session's profile is signed in. */
+    getDevices: builder.query<DeviceSession[], string>({
+      providesTags: ['Device'],
+      queryFn: (session, { dispatch }) =>
+        profileRequest<DeviceSession[]>(session, dispatch, t('myProfile.devicesFailed'), options =>
+          backendClient.api.auth.devices.$get({}, options)
+        ),
+    }),
+
+    /** Sign out one device, or with no `id` all of them but this one. */
+    signOutDevices: builder.mutation<{ revoked: number }, { session: string; id?: string }>({
+      // Also after a failure: the device may have signed out by itself
+      invalidatesTags: ['Device'],
+      queryFn: ({ session, id }, { dispatch }) =>
+        profileRequest<{ revoked: number }>(
+          session,
+          dispatch,
+          t('manageProfiles.actionFailed'),
+          options => {
+            const { devices } = backendClient.api.auth;
+            return id
+              ? devices[':id'].$delete({ param: { id } }, options)
+              : devices.$delete({}, options);
+          }
+        ),
     }),
   }),
 });
@@ -276,6 +350,11 @@ export const {
   useUpdateShowSourceStatsMutation,
   useUpdateDualSourceOfferMutation,
   useUpdatePlaybackLimitsMutation,
+  useUpdatePlaybackPreferencesMutation,
+  useChangeEmailMutation,
+  useChangePasswordMutation,
+  useGetDevicesQuery,
+  useSignOutDevicesMutation,
 } = profilesApi;
 
 const avatarImages = new Map<string, Promise<string | null>>();

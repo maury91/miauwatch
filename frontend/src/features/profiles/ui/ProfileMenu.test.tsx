@@ -22,7 +22,7 @@ const setupTest = (focused = true) => {
   const handlers = {
     onSwitch: vi.fn(),
     onEdit: vi.fn(),
-    onPreferences: vi.fn(),
+    onMyProfile: vi.fn(),
     onLogout: vi.fn(),
     onExit: vi.fn(),
     onPointerEnter: vi.fn(),
@@ -58,16 +58,16 @@ describe('ProfileMenu', () => {
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([
       'Switch profile',
       'Edit profile',
-      'Preferences',
+      'My profile',
       'Sign out',
     ]);
   });
 
   it('lands on Switch profile, moves with Up and Down and confirms with Enter', () => {
-    const { onSwitch, onEdit, onPreferences, onLogout } = setupTest();
+    const { onSwitch, onEdit, onMyProfile, onLogout } = setupTest();
     const switchProfile = screen.getByRole('button', { name: 'Switch profile' });
     const editProfile = screen.getByRole('button', { name: 'Edit profile' });
-    const preferences = screen.getByRole('button', { name: 'Preferences' });
+    const myProfile = screen.getByRole('button', { name: 'My profile' });
     const logout = screen.getByRole('button', { name: 'Sign out' });
     expect(switchProfile).toHaveFocus();
 
@@ -76,9 +76,9 @@ describe('ProfileMenu', () => {
     press('Enter');
     expect(onEdit).toHaveBeenCalledTimes(1);
     press('ArrowDown');
-    expect(preferences).toHaveFocus();
+    expect(myProfile).toHaveFocus();
     press('Enter');
-    expect(onPreferences).toHaveBeenCalledTimes(1);
+    expect(onMyProfile).toHaveBeenCalledTimes(1);
     press('ArrowDown');
     expect(logout).toHaveFocus();
     // The last option stays put

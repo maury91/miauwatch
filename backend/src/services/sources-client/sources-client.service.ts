@@ -1,3 +1,4 @@
+import { isContractError } from '@miauwatch/contract';
 import {
   type AddCatalogRequest,
   type CardigannCatalog,
@@ -11,6 +12,8 @@ import {
   type ProviderSearchHour,
   type ProviderView,
   type RepositoryView,
+  type SourceFileRequest,
+  type SourceFileResult,
   sources,
   type SourceSearchItem,
   type SourceSearchRequest,
@@ -54,6 +57,23 @@ export class SourcesClientService extends RemoteService<typeof sources> {
   /** A fresh link for an http source whose link expired: its provider is asked again. */
   renewHttp(ref: string): Promise<HttpLink> {
     return this.client.renewHttp({ ref });
+  }
+
+  /**
+   * A source's file. A sources service older than contract 1.12 can't tell why it has none:
+   * asked again as for any file no site has.
+   */
+  async sourceFile(
+    request: SourceFileRequest
+  ): Promise<Omit<SourceFileResult, 'file'> & { file: Buffer | null }> {
+    try {
+      const { file, ...result } = await this.client.sourceFile(request);
+      return { ...result, file: file === null ? null : Buffer.from(file, 'base64') };
+    } catch (error) {
+      if (!isContractError(error, 'unsupported')) throw error;
+      const file = await this.torrentFile(request.hash, request.fileRef);
+      return { outcome: file ? 'found' : 'missing', file, retryInMs: null };
+    }
   }
 
   async torrentFile(hash: string, fileRef?: string): Promise<Buffer | null> {

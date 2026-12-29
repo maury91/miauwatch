@@ -21,7 +21,7 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - Reuse already downloaded files.
 - Pause, seek, change volume, and enter fullscreen.
 - Resume where you left off with Continue watching.
-- Prepare and automatically move to the next episode.
+- Prepare and automatically move to the next episode, or only offer it.
 - Skip chapter-marked intros manually; skip credits to a chapter-marked scene after them, or continue to the next episode with a countdown.
 - **Planned:** choose quality from Watch Now and see the highest available quality more clearly.
 - **Planned:** correctly handle two or more episodes combined in one video.
@@ -94,11 +94,11 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - Use the supplied automatic container updates and unhealthy-container recovery.
 - Enable request tracing to investigate slow operations.
 
-## [Languages, translation, and learning — planned](features/languages.md)
+## [Languages, translation, and learning](features/languages.md)
 
-- **Planned:** translate the interface, including Italian and Lithuanian.
-- **Planned:** choose an interface language and account-level default audio and subtitle languages.
-- **Planned:** choose whether subtitles should start enabled.
+- Use the interface in English, Italian or Lithuanian.
+- Choose each profile's interface language and the audio and subtitle languages titles start with.
+- Choose whether subtitles turn on by themselves.
 - Translate English subtitles of movies and TV episodes into 35 European languages with a language model, when the administrator sets it up.
 - **Planned:** use partially translated subtitles to help learn a language.
 

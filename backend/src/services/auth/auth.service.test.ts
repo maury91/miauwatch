@@ -388,6 +388,7 @@ describe('AuthService', () => {
         watchOnce: false,
         showSourceStats: false,
         dualSourceOffer: true,
+        autoplayNext: true,
         maxVideoQuality: null,
         maxBitrateKbps: null,
       });
@@ -509,6 +510,7 @@ describe('AuthService', () => {
             watchOnce: false,
             showSourceStats: false,
             dualSourceOffer: true,
+            autoplayNext: true,
             maxVideoQuality: null,
             maxBitrateKbps: null,
           },
@@ -569,6 +571,7 @@ describe('AuthService', () => {
             watchOnce: false,
             showSourceStats: false,
             dualSourceOffer: true,
+            autoplayNext: true,
             maxVideoQuality: null,
             maxBitrateKbps: null,
           },

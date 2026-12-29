@@ -9,18 +9,23 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - **Add profile** is now always shown on Who's watching, so anyone can sign in with their own account on a device that already has profiles. Administrators can choose between signing in and creating a new account.
 - After you add a profile, Miauwatch opens it straight away.
 - **Manage profiles**, in an administrator's settings, lists everyone with an account on the server. You can create accounts, change names, email addresses and roles, and sign a profile out everywhere.
-- Administrators can invite someone with a link that works once. Whoever opens it chooses their own name, email address and password, then their Plushie and languages. Miauwatch sends no email: you share the link, or its QR code, yourself.
+- Administrators can invite someone with a link that works once. Whoever opens it chooses their own name, email address and password, then their Plushie and preferences. Miauwatch sends no email: you share the link, or its QR code, yourself.
 - Forgot a password? An administrator can create a link to choose a new one, which works once within 24 hours. If no administrator can sign in, run [`reset-password`](docs/setup/docker-setup.md#nobody-can-sign-in-as-administrator) on the server.
 - Administrators can turn AI subtitles off for a profile, in Manage profiles or in an invitation.
 - Administrators can block a profile. This signs it out everywhere, stops what it's watching and pauses its Trakt sync, but keeps its watchlist and progress. The Trakt pause needs the updated list service, and starts later if that service is unavailable.
 - Administrators can delete a profile. It loses access at once and can be restored for 7 days, or deleted for good right away. If another Miauwatch service is unavailable, erasing its data waits and is tried again daily. Server backups made before then still contain it.
-- **Trakt** has its own section in Preferences. Choose whether to send what you watch, import your history and keep the watchlists in sync, see when it last synced, or press **Sync now**. Existing connections keep syncing everything; for new ones the watchlist starts off.
+- **My profile**, in the profile menu, replaces Preferences. Besides the languages and playback settings, you can change your email address and password there, and see and sign out the devices you're signed in on. Changing the password signs out your other devices.
+- You can stop the next episode from playing by itself: turn off **Play the next episode automatically** in My profile. It's still offered at the end of an episode.
+- **Trakt** has its own section in My profile. Choose whether to send what you watch, import your history and keep the watchlists in sync, see when it last synced, or press **Sync now**. Existing connections keep syncing everything; for new ones the watchlist starts off.
 - When watchlists are kept in sync, titles you add or remove on Trakt's website change here too.
-- If Trakt stops accepting your connection, Preferences says so, and Miauwatch sends what you watched and changed on your watchlist meanwhile once you connect again.
+- If Trakt stops accepting your connection, My profile says so, and Miauwatch sends what you watched and changed on your watchlist meanwhile once you connect again.
 - Connecting a Trakt account that another profile on the server uses asks first, instead of taking it over.
 - Update the list service together with the main server: these Trakt changes need both.
 - **If you go back to an older version** by restoring a backup, blocks and deletions made since that backup are undone. [What to do](docs/setup/docker-setup.md#going-back-to-an-older-version)
-- The server API also lets you see and sign out your devices and change your password. Changing it signs out your other devices.
+
+### Sources
+
+- Torrents are ready to play sooner and more often. Miauwatch looks for their files on more websites, starts with the one that is answering best and leaves alone any that is slow or asks it to slow down.
 
 ### Security
 

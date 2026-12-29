@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
 import { defineService, type Service } from '@miauwatch/contract';
-import { type HttpLink, sources } from '@miauwatch/service-contracts';
+import { type HttpLink, type SourceFileResult, sources } from '@miauwatch/service-contracts';
 import { VpnGuard, vpnSettingsFrom } from '@miauwatch/vpn-guard';
 import { z } from 'zod';
 
@@ -113,6 +113,8 @@ const withConnections = (link: HttpLink, provider: Provider | undefined): HttpLi
 const fileSchema = z.object({
   hash: z.string().regex(/^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$/),
   fileRef: z.string().max(16000).optional(),
+  name: z.string().max(1000).optional(),
+  purpose: z.enum(['interactive', 'background']).optional(),
 });
 export interface SourcesServiceOptions {
   dataDir: string;
@@ -258,6 +260,20 @@ export function createSourcesService(options: SourcesServiceOptions): {
         return (ctx.fail as (code: string, message: string) => never)(error.code, error.message);
       throw error;
     }
+  };
+  const findFile = async (
+    input: unknown,
+    ctx: { signal: AbortSignal; fail: unknown }
+  ): Promise<SourceFileResult> => {
+    const fail = ctx.fail as (code: string, message: string) => never;
+    const parsed = fileSchema.safeParse(input);
+    if (!parsed.success) return fail('bad_request', 'Invalid source file request');
+    return track(async () => {
+      const signal = AbortSignal.any([ctx.signal, stopping.signal]);
+      if (!(await vpn.isProtected(signal)))
+        return fail('vpn_required', 'Sources require a protected connection');
+      return files.find(parsed.data, signal);
+    });
   };
   const service = defineService({
     // Shared secret every connection must present (SERVICE_TOKEN, unset: no check)
@@ -415,17 +431,8 @@ export function createSourcesService(options: SourcesServiceOptions): {
           succeeded: row.succeeded,
           failed: row.failed,
         })),
-    torrentFile: async (input, ctx) => {
-      const parsed = fileSchema.safeParse(input);
-      if (!parsed.success) return ctx.fail('bad_request', 'Invalid source file request');
-      const { hash, fileRef } = parsed.data;
-      return track(async () => {
-        const signal = AbortSignal.any([ctx.signal, stopping.signal]);
-        if (!(await vpn.isProtected(signal)))
-          return ctx.fail('vpn_required', 'Sources require a protected connection');
-        return files.resolve(hash, fileRef, signal);
-      });
-    },
+    sourceFile: (input, ctx) => findFile(input, ctx),
+    torrentFile: async (input, ctx) => (await findFile(input, ctx)).file,
     // The link sealed into the candidate, while its provider is still configured. Links are not
     // re-fetched from the provider yet: one whose link expires is searched for again.
     resolveHttp: async (input, ctx) => {

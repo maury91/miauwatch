@@ -170,12 +170,7 @@ try {
       logger.warn('App', `Unable to record the file list of source ${sourceId}`, error);
     });
   });
-  const magnetService = new SourceMetadataFileService(
-    mediaLoadClient,
-    statsService,
-    configurationService,
-    { sourcesClient: sourcesClientService }
-  );
+  const magnetService = new SourceMetadataFileService(mediaLoadClient);
   const searchTitles = new SearchTitlesService(catalogClient, db.getUserRepository());
   const sourceService = new SourceService({
     db,
@@ -539,7 +534,6 @@ try {
       cacheService,
       listService,
       listClient,
-      magnetService,
       mediaService,
       notificationService,
       sourceService,

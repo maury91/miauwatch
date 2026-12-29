@@ -55,7 +55,7 @@ the exact local position.
 
 ## Settings
 
-Each connection has three settings, shown in Preferences and changed with `updateTraktSettings`:
+Each connection has three settings, shown in My profile and changed with `updateTraktSettings`:
 
 | Setting         | When off                                                                                                                                             |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,7 +87,7 @@ A connection in `needs_reconnect` isn't used until the user connects again; its 
 the same Trakt account continues the same connection, so what was waiting is sent. Another account starts
 a new one, and never receives the updates queued for the first.
 
-The profile's Preferences and the administrators' Manage profiles say when its connection is lost.
+The profile's own page, My profile, and the administrators' Manage profiles say when its connection is lost.
 
 ## An account another profile uses
 
@@ -95,7 +95,7 @@ A Trakt account belongs to one profile of a server. Signing in to one that anoth
 `in_use` and changes nothing. The new tokens are kept, encrypted, for ten minutes, in which the user can
 take the account over or cancel (`moveTraktConnection`). Cancelling, or letting the time run out, asks Trakt to revoke them.
 A backend from before this question can't ask it: there the account moves at once, as it did.
-After a move the other profile's connection is `moved`, which its Preferences say. The other profile isn't
+After a move the other profile's connection is `moved`, which its My profile page says. The other profile isn't
 named to the one taking over.
 
 ## Watch history

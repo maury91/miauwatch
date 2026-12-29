@@ -21,7 +21,7 @@ import HomePage from '@pages/home/HomePage';
 import InvitationPage from '@pages/links/InvitationPage';
 import PasswordResetPage from '@pages/links/PasswordResetPage';
 import LoginPage from '@pages/login/LoginPage';
-import PreferencesPage from '@pages/preferences/PreferencesPage';
+import MyProfilePage from '@pages/profile/MyProfilePage';
 import ProfileEditorPage from '@pages/profiles/ProfileEditorPage';
 import WhosWatchingPage from '@pages/profiles/WhosWatchingPage';
 import QrApprovalPage from '@pages/qr/QrApprovalPage';
@@ -39,6 +39,7 @@ import { useAppDispatch, useAppSelector } from '@store';
 import { dismissConfigWizard, dismissSourcesPrompt } from '@store/slices/appState';
 import {
   selectAdminSession,
+  selectCurrentUser,
   selectIsAdmin,
   selectIsAuthenticated,
   selectProfiles,
@@ -78,7 +79,7 @@ const STATIC_LOGO_SCREENS: ReadonlySet<AppScreen['kind']> = new Set([
   'sourcesSetup',
 ]);
 const PROFILES: AppRoute = { type: 'profiles' };
-const PREFERENCES: AppRoute = { type: 'preferences' };
+const MY_PROFILE: AppRoute = { type: 'myProfile' };
 const SIGN_IN_PROFILE: AppRoute = { type: 'signInProfile' };
 
 function LoadingContainer() {
@@ -90,6 +91,7 @@ export function AppShell() {
   const route = useRoute();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const isAdmin = useAppSelector(selectIsAdmin);
+  const currentUserId = useAppSelector(state => selectCurrentUser(state)?.id);
   const appState = useKeyboardClosedAppState(useAppState());
   const profiles = useAppSelector(selectProfiles);
   const adminSession = useAppSelector(selectAdminSession);
@@ -162,15 +164,15 @@ export function AppShell() {
   /** Leave a link's page for the app; Back doesn't return to it. */
   const leaveLink = () => navigate(HOME, { replace: true, parent: null });
   /**
-   * Someone accepted an invitation: they choose their Plushie, then their languages, then Home.
-   * Each is the page behind the one before, so going back moves on, and leaving halfway is fine.
+   * Someone accepted an invitation: they choose their Plushie, then see My profile, then Home. Each
+   * is the page behind the one before, so going back moves on, and leaving halfway is fine.
    */
   const welcomeInvited = ({ session, userId }: { session: string; userId: string }) => {
     // Left while the request was under way: the profile joins the list without switching
     if (getRouteSnapshot().type !== 'invitation') return;
     dispatch(setSession(session));
     leaveLink();
-    navigate(PREFERENCES);
+    navigate(MY_PROFILE);
     navigate({ type: 'editProfile', userId });
   };
 
@@ -327,11 +329,11 @@ export function AppShell() {
       case 'editProfile': {
         const profile = profiles.find(({ user }) => user.id === screen.userId);
         if (!profile) return <Redirect key="redirect" to={PROFILES} />;
-        // Opened from Home's profile panel it returns there; from Who's watching, to that list;
-        // after an invitation, to the languages.
+        // Back to where it was opened from: Home's profile panel, My profile (which also follows
+        // an accepted invitation) or Who's watching
         const parent = getRouteParent()?.type;
         const editParent =
-          parent === 'home' ? HOME : parent === 'preferences' ? PREFERENCES : PROFILES;
+          parent === 'home' ? HOME : parent === 'myProfile' ? MY_PROFILE : PROFILES;
         return (
           <ProfileEditorPage
             key={`edit-profile-${profile.user.id}`}
@@ -365,8 +367,16 @@ export function AppShell() {
         return <ManageProfilesPage key="route-manage-profiles" onDismiss={backTo(HOME)} />;
       case 'search':
         return <SearchPage key="search" onDismiss={backTo({ type: 'home' })} />;
-      case 'preferences':
-        return <PreferencesPage key="preferences" onDismiss={backTo(HOME)} />;
+      case 'myProfile':
+        return (
+          <MyProfilePage
+            key="my-profile"
+            onDismiss={backTo(HOME)}
+            onEdit={() => {
+              if (currentUserId) navigate({ type: 'editProfile', userId: currentUserId });
+            }}
+          />
+        );
       case 'redirect':
         return <Redirect key="redirect" to={screen.to} />;
       case 'notFound':

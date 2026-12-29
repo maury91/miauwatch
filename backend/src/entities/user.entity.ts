@@ -79,6 +79,10 @@ export class User {
   @Column({ default: true })
   dualSourceOffer?: boolean;
 
+  /** Play the next episode by itself when one ends, after its countdown; on unless turned off. */
+  @Column({ default: true })
+  autoplayNext?: boolean;
+
   /** The highest picture class sources are chosen within; any when null. */
   @Column({ type: 'varchar', length: 8, nullable: true })
   maxVideoQuality?: MaxVideoQuality | null;

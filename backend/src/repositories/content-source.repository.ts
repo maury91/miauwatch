@@ -390,17 +390,38 @@ export class ContentSourceRepository {
     );
   }
 
-  /**
-   * Update a movie source with source file data
-   */
-  async updateSourceFile(sourceId: number, sourceFile: Buffer) {
+  /** Keep a source's file; false when it was not stored. */
+  async updateSourceFile(sourceId: number, sourceFile: Buffer): Promise<boolean> {
     // Bytes that are no torrent file would replace the magnet link the source is fetched by.
-    if (!isTorrentFile(sourceFile)) return;
-    await this.repository.update(sourceId, {
+    if (!isTorrentFile(sourceFile)) return false;
+    const result = await this.repository.update(sourceId, {
       file: sourceFile,
       magnetLink: '', // This information is now in the source file we can clear it
       url: '', // We are not going to download it twice, we can clear it
+      fileLookups: 0,
+      nextFileLookupAt: null,
     });
+    return Boolean(result.affected);
+  }
+
+  /**
+   * Record that a background lookup found no file, and when the next one may run; nothing if the
+   * file was stored meanwhile (a viewer's lookup runs beside it).
+   */
+  async recordFileMiss(sourceId: number, nextFileLookupAt: Date): Promise<void> {
+    await this.db.write(() =>
+      this.repository
+        .createQueryBuilder()
+        .update(ContentSource)
+        // `updatedAt` stays: nothing about the source itself changed
+        .set({
+          nextFileLookupAt,
+          fileLookups: () => '"fileLookups" + 1',
+          updatedAt: () => '"updatedAt"',
+        })
+        .where('id = :sourceId AND file IS NULL', { sourceId })
+        .execute()
+    );
   }
 
   /**
@@ -574,7 +595,8 @@ ORDER BY nextStatsCheckAt ASC LIMIT ?`,
   }
 
   /**
-   * Get next batch of sources that need link processing
+   * The sources to fetch a torrent file for next, most urgent first. One whose last lookup found
+   * nothing waits until its next one is due, so it does not hold up the others.
    */
   async getNextSourcesToProcess(
     batchSize: number,
@@ -645,6 +667,7 @@ ranked AS (
     -- An http source has no torrent file to fetch: it would hold its place in every batch.
     AND cs.transport = 'torrent'
     AND cs.quality != ${THREED_QUALITY_INDEX}
+    AND (cs.nextFileLookupAt IS NULL OR cs.nextFileLookupAt <= ?)
 ),
 -- A source shared by several movies keeps only its most urgent ranking.
 deduped AS (
@@ -665,7 +688,13 @@ ORDER BY
   is_playable       DESC
 LIMIT ?
 `,
-      [minBrPerGb, minBcWcRatio, ...quotaParams(quota), batchSize]
+      [
+        minBrPerGb,
+        minBcWcRatio,
+        ...quotaParams(quota),
+        DateUtils.mixedDateToUtcDatetimeString(new Date()),
+        batchSize,
+      ]
     );
 
     /* === 2. Hydrate entities (runs all transformers) ============== */

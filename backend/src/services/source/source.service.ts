@@ -11,7 +11,6 @@ import type { ConfigService, ServiceInstanceStatus } from '@mytypes/configuratio
 import type {
   ContentSourceRepository,
   SourceFileQuota,
-  SourceProcessingResult,
 } from '@repositories/content-source.repository';
 import type { EpisodeSourceRepository } from '@repositories/episode-source.repository';
 import type { MovieRepository } from '@repositories/movie.repository';
@@ -51,6 +50,17 @@ import { effectiveTransportOf, isHttpSource, knowsFiles, sourceAllowed } from '.
 
 /** How long a source whose file list could not be fetched waits before another try. */
 const UNRESOLVED_RETRY_MS = 60 * 60_000;
+/**
+ * When a source whose file was not found is looked for again: doubled each time after every site
+ * said it has none, four times as long each time while one may still get it.
+ */
+const MISSING_FILE_RETRY_MS = 24 * 60 * 60_000;
+const PENDING_FILE_RETRY_MS = 5 * 60_000;
+const LONGEST_FILE_RETRY_MS = 30 * 24 * 60 * 60_000;
+/** How long background lookups pause when the sources service fails. */
+const LOOKUP_ERROR_PAUSE_MS = 60_000;
+/** How long the sites get for a viewer before peers are asked too: a file they have takes less. */
+const SITES_HEAD_START_MS = 2_000;
 /** How long title levels (who watches what) are reused before being read again. */
 const TITLE_LEVELS_TTL_MS = 10 * 60_000;
 /** How often, at most, all sources are gone through for the ones missing a torrent file. */
@@ -216,6 +226,8 @@ export class SourceService {
   /** Sources whose torrent file is to be fetched, from the last scan of all sources. */
   private metadataBacklog: number[] = [];
   private nextMetadataScanAt = 0;
+  /** No site can be asked for files until then. */
+  private fileLookupsPausedUntil = 0;
   private titleLevels: { at: number; levels: Promise<TitleLevels> } | null = null;
   private readonly backgroundJobs: BackgroundJobService;
   private readonly notifications: NotificationService;
@@ -802,26 +814,7 @@ export class SourceService {
           }
           // A torrent source the server's setting excludes is never fetched from peers.
           if (!this.offers(source)) return;
-          let torrentFile: Buffer | undefined =
-            source.file ??
-            (await this.sourcesClient
-              .torrentFile(source.hash, source.url ?? undefined)
-              .catch(error => {
-                logger.debug(
-                  'SourceService',
-                  `Sources lookup failed for TV source ${source.id}`,
-                  error
-                );
-                return null;
-              })) ??
-            undefined;
-          if (!torrentFile && source.magnetLink && (await this.canRunPeerJobs())) {
-            torrentFile =
-              (await this.magnetService.getPlaybackTorrentMetadataFile(
-                source.magnetLink,
-                source.hash
-              )) ?? undefined;
-          }
+          const torrentFile = source.file ?? (await this.findSourceFile(source, 'interactive'));
           if (!torrentFile) return;
 
           const parsed = await parseTorrent(torrentFile);
@@ -1236,6 +1229,7 @@ export class SourceService {
   public async seedSourceMetadataJobs(): Promise<void> {
     // Torrent metadata fetches are torrent traffic: http-only seeds none.
     if (this.effectiveTransport() === 'http') return;
+    if (Date.now() < this.fileLookupsPausedUntil) return;
     // Picking them ranks every source, which takes seconds on a large library, and this runs every
     // second: one scan serves many runs. A source found meanwhile is queued when it is stored.
     if (!this.metadataBacklog.length && Date.now() >= this.nextMetadataScanAt) {
@@ -1246,10 +1240,7 @@ export class SourceService {
       );
       this.metadataBacklog = next.map(source => source.id);
     }
-    const batch = this.metadataBacklog.splice(
-      0,
-      Math.max(2, this.magnetService.getAvailableConcurrency())
-    );
+    const batch = this.metadataBacklog.splice(0, 2);
     if (!batch.length) return;
     await this.backgroundJobs.enqueueBulk(
       batch.map(sourceId => ({
@@ -1282,7 +1273,39 @@ export class SourceService {
   public async processQueuedSourceMetadata(sourceId: number): Promise<void> {
     if (!(await this.contentSourceRepository.isAmongKeptFiles(sourceId, await this.fileQuota())))
       return;
-    await this.processSourceMetadata(sourceId);
+    const source = await this.contentSourceRepository.findById(sourceId);
+    if (!source || isHttpSource(source) || !this.offers(source) || knowsFiles(source)) return;
+    const now = Date.now();
+    if (now < this.fileLookupsPausedUntil || now < (source.nextFileLookupAt?.getTime() ?? 0))
+      return;
+    const { outcome, file, retryInMs } = await this.sourcesClient
+      .sourceFile(fileRequest(source, 'background'))
+      .catch(error => {
+        logger.warn('SourceService', 'Source files cannot be looked up now', error);
+        return { outcome: 'unavailable', file: null, retryInMs: LOOKUP_ERROR_PAUSE_MS } as const;
+      });
+    if (file && (await this.storeSourceFile(source, file))) return;
+    if (outcome === 'unavailable') {
+      // It says nothing about this source: the next scan finds it again
+      this.fileLookupsPausedUntil = Date.now() + (retryInMs ?? UNRESOLVED_RETRY_MS);
+      return;
+    }
+    const lookups = source.fileLookups ?? 0;
+    const wait =
+      outcome === 'pending'
+        ? Math.max(retryInMs ?? 0, PENDING_FILE_RETRY_MS * 4 ** lookups)
+        : MISSING_FILE_RETRY_MS * 2 ** lookups;
+    const next = new Date(Date.now() + Math.min(LONGEST_FILE_RETRY_MS, wait));
+    await this.contentSourceRepository.recordFileMiss(sourceId, next);
+    // A new release is often there minutes later. The scan covers movies only, so the first
+    // retry is queued here; an episode's file is looked for when its show is opened, too.
+    if (outcome === 'pending' && !lookups)
+      this.backgroundJobs.enqueueBestEffort({
+        type: 'source.metadata',
+        dedupeKey: `${sourceId}:retry`,
+        payload: { sourceId },
+        options: { priority: 40, runAfter: new Date(next.getTime() + 1000) },
+      });
   }
 
   /**
@@ -1311,7 +1334,8 @@ export class SourceService {
     // setting excludes is never fetched either (http-only means no torrent traffic).
     if (!source || isHttpSource(source) || !this.offers(source)) return;
     if (knowsFiles(source)) return source;
-    await this.downloadSourceFileForSource(source as unknown as SourceProcessingResult);
+    const { file } = await this.sourcesClient.sourceFile(fileRequest(source, 'interactive'));
+    if (file) await this.storeSourceFile(source, file);
     const updated = await this.contentSourceRepository.findById(sourceId);
     if (!updated?.file) throw new Error('Source metadata could not be resolved');
     return updated;
@@ -1441,19 +1465,8 @@ export class SourceService {
         if (isHttpSource(source) || source.file || !source.magnetLink || !this.offers(source))
           return;
         try {
-          const file =
-            (await this.sourcesClient
-              .torrentFile(source.hash, source.url ?? undefined)
-              .catch(() => null)) ??
-            (await this.magnetService.getPlaybackTorrentMetadataFile(
-              source.magnetLink,
-              source.hash
-            ));
-          if (!file) return;
-          const parsed = await parseTorrent(file);
-          if (parsed.infoHash?.toLowerCase() !== source.hash.toLowerCase()) return;
-          await this.contentSourceRepository.updateSourceFile(source.id, file);
-          await this.availability.recordTorrentFile(source.id, file);
+          const file = await this.findSourceFile(source, 'interactive');
+          if (file) await this.storeSourceFile(source, file);
         } catch (error) {
           logger.debug('SourceService', `Torrent file of source ${source.id} unavailable`, error);
         }
@@ -1659,8 +1672,8 @@ export class SourceService {
 
   /**
    * Learn whether a source holds real video by fetching its file list, without downloading
-   * any payload. Uses the bounded playback metadata lane (one torrent at a time, with a
-   * timeout), so background checks never pile up peer-discovery state.
+   * any payload. Only a file no site has is asked of peers, a few lookups at a time and with a
+   * timeout, so background checks never pile up peer-discovery state.
    */
   public async verifySource(sourceId: number): Promise<boolean | null> {
     const source = await this.contentSourceRepository.findById(sourceId);
@@ -1678,13 +1691,8 @@ export class SourceService {
         : null;
     let file = source.file ?? null;
     if (!file && source.magnetLink) {
-      file = await this.magnetService
-        .getPlaybackTorrentMetadataFile(source.magnetLink, source.hash)
-        .catch(error => {
-          logger.debug('SourceService', `File list of source ${sourceId} unavailable`, error);
-          return null;
-        });
-      if (file) await this.contentSourceRepository.updateSourceFile(sourceId, file);
+      file = await this.findSourceFile(source, 'background');
+      if (file && !(await this.storeSourceFile(source, file))) return null;
     }
     if (!file) return null;
     return await this.availability.recordTorrentFile(sourceId, file);
@@ -1788,56 +1796,66 @@ export class SourceService {
   }
 
   /**
-   * Search and save source file for a specific source
+   * A source's file: from the sites that have it, or else from peers. For a viewer peers are
+   * asked as soon as the sites take longer than they do when they have a file, and the first
+   * file wins; in the background only once the sites have none.
    */
-  private async downloadSourceFileForSource(source: SourceProcessingResult): Promise<void> {
-    logger.debug(
-      'SourceService',
-      `Searching file for source ${source.id} (quality: ${source.quality})`
-    );
-
-    try {
-      let file = await this.sourcesClient.torrentFile(source.hash, source.url ?? undefined);
-      // Asking the sources service a second time, through the resolver's one-at-a-time queue,
-      // only doubled a miss (and queued a viewer's choice behind background jobs).
-      if (!file && this.magnetService.resolvesBeyondSources()) {
-        file = await this.magnetService.getSourceMetadataFile(source.magnetLink, source.hash);
-      }
-
-      if (!file) {
-        logger.warn(
-          'SourceService',
-          `No file found for source ${source.id} (quality: ${source.quality})`
-        );
-        return;
-      }
-
-      // The source service resolves untrusted files; identity verification stays here.
-      const parsed = await parseTorrent(file);
-      if (parsed.infoHash?.toLowerCase() !== source.hash.toLowerCase()) {
-        logger.warn(
-          'SourceService',
-          `Ignoring metadata with a mismatched hash for source ${source.id}`
-        );
-        return;
-      }
-
-      // Save the source file to the database
-      await this.contentSourceRepository.updateSourceFile(source.id, file);
-      await this.availability.recordTorrentFile(source.id, file);
-
-      logger.debug(
-        'SourceService',
-        `Successfully saved file for source ${source.id} (quality: ${source.quality}, size: ${file.length} bytes)`
-      );
-    } catch (error) {
-      logger.error(
-        'SourceService',
-        `Error searching file for source ${source.id} (quality: ${source.quality}):`,
-        error
-      );
-    }
+  private async findSourceFile(
+    source: ContentSource,
+    purpose: 'background' | 'interactive'
+  ): Promise<Buffer | null> {
+    const unavailable = (from: string) => (error: unknown) => {
+      logger.debug('SourceService', `No file of source ${source.id} from ${from}`, error);
+      return null;
+    };
+    const sites = this.sourcesClient
+      .sourceFile(fileRequest(source, purpose))
+      .then(result => result.file)
+      .catch(unavailable('sites'));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quick = await Promise.race([
+      sites,
+      ...(purpose === 'interactive'
+        ? [
+            new Promise<null>(resolve => {
+              timer = setTimeout(() => resolve(null), SITES_HEAD_START_MS);
+            }),
+          ]
+        : []),
+    ]).finally(() => clearTimeout(timer));
+    if (quick) return quick;
+    if (!source.magnetLink || !(await this.canRunPeerJobs())) return sites;
+    const found = (file: Buffer | null) => file ?? Promise.reject(new Error('No file'));
+    const peers = this.magnetService
+      .getPlaybackTorrentMetadataFile(source.magnetLink, source.hash)
+      .catch(unavailable('peers'));
+    return Promise.any([sites.then(found), peers.then(found)]).catch(() => null);
   }
+
+  /** Keep a found file, unless it is another source's: whoever sent it is not trusted. */
+  private async storeSourceFile(source: ContentSource, file: Buffer): Promise<boolean> {
+    const parsed = await parseTorrent(file).catch(() => null);
+    if (parsed?.infoHash?.toLowerCase() !== source.hash.toLowerCase()) {
+      logger.warn('SourceService', `Ignoring a file that is not the one of source ${source.id}`);
+      return false;
+    }
+    if (!(await this.contentSourceRepository.updateSourceFile(source.id, file))) return false;
+    await this.availability.recordTorrentFile(source.id, file);
+    return true;
+  }
+}
+
+/** What the sources service needs to find a source's file. */
+function fileRequest(source: ContentSource, purpose: 'background' | 'interactive') {
+  const name = source.magnetLink
+    ? new URLSearchParams(source.magnetLink.split('?')[1]).get('dn')
+    : null;
+  return {
+    hash: source.hash,
+    fileRef: source.url ?? undefined,
+    ...(name ? { name: name.slice(0, 1000) } : {}),
+    purpose,
+  };
 }
 
 /**

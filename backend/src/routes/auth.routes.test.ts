@@ -13,9 +13,11 @@ import { Hono } from 'hono';
 
 import { UserRole } from '@entities/user.entity';
 import {
+  EmailTakenError,
   InvalidTokenError,
   ProfileInactiveError,
   UserAlreadyExistsError,
+  WrongPasswordError,
 } from '@errors/auth.errors';
 import { handleError } from '@middleware/error-handler.middleware';
 import { DEFAULT_LANGUAGE_PREFERENCES } from '@mytypes/language-preferences.types';
@@ -56,6 +58,12 @@ const setupTest = () => {
     logSuspiciousActivity: jest.fn(),
     logSecurityEvent: jest.fn(),
   };
+  const accountLifecycleService = {
+    changeOwnEmail: jest.fn(async (_actor: object, _password: string, email: string) => ({
+      ...user,
+      email,
+    })),
+  };
   const app = new Hono();
   app.onError(handleError);
   app.route(
@@ -64,11 +72,12 @@ const setupTest = () => {
       rateLimitGuard: noRateLimit,
       authService,
       auditLogService,
+      accountLifecycleService,
       configurationService: { get: () => undefined },
       qrLoginService: {},
     } as never)
   );
-  return { app, authService, auditLogService };
+  return { app, authService, accountLifecycleService, auditLogService };
 };
 
 const login = (app: Hono, headers: Record<string, string> = {}) =>
@@ -226,6 +235,7 @@ describe('auth routes account creation', () => {
       watchOnce: false,
       showSourceStats: false,
       dualSourceOffer: true,
+      autoplayNext: true,
       maxVideoQuality: null,
       maxBitrateKbps: null,
     });
@@ -327,5 +337,41 @@ describe('auth routes devices and password', () => {
     expect(limited.status).toBe(429);
     expect(limited.headers.get('Retry-After')).not.toBeNull();
     expect((await login(app)).status).toBe(200);
+  });
+
+  it('changes the email address with the password, sharing its limit on guesses', async () => {
+    const { app, authService, accountLifecycleService, auditLogService } = setupTest();
+    const changeEmail = (body: object) =>
+      app.request('/auth/session/email', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const change = { currentPassword: 'old', email: 'new@example.com' };
+    const changed = await changeEmail(change);
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({ id: 'user-1', email: 'new@example.com' });
+    expect(accountLifecycleService.changeOwnEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      'old',
+      'new@example.com'
+    );
+    expect((await changeEmail({ email: 'new@example.com' })).status).toBe(400);
+    expect((await changeEmail({ ...change, email: 'nobody' })).status).toBe(400);
+
+    // A taken address isn't a guess
+    accountLifecycleService.changeOwnEmail.mockRejectedValue(new EmailTakenError());
+    for (let attempt = 0; attempt < 11; attempt++)
+      expect((await changeEmail(change)).status).toBe(409);
+    expect(auditLogService.logSuspiciousActivity).not.toHaveBeenCalled();
+
+    accountLifecycleService.changeOwnEmail.mockRejectedValue(new WrongPasswordError());
+    for (let attempt = 0; attempt < 10; attempt++)
+      expect((await changeEmail(change)).status).toBe(403);
+    expect(auditLogService.logSuspiciousActivity).toHaveBeenCalledTimes(10);
+    const limited = await changePassword(app, passwords);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ code: 'too_many_attempts' });
+    expect(authService.changePassword).not.toHaveBeenCalled();
   });
 });

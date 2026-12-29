@@ -77,6 +77,18 @@ describe('ProfileService', () => {
     expect(setup.userRepository.findById).toHaveBeenCalledTimes(1);
   });
 
+  it('changes only the playback preferences given, and applies new limits at once', async () => {
+    const setup = await setupTest();
+    dataDir = setup.dataDir;
+    await setup.service.updatePlaybackPreferences(USER_ID, {});
+    expect(setup.userRepository.update).not.toHaveBeenCalled();
+
+    const changes = { autoplayNext: false, maxBitrateKbps: 6_000 };
+    await setup.service.updatePlaybackPreferences(USER_ID, changes);
+    expect(setup.userRepository.update).toHaveBeenCalledWith(USER_ID, changes);
+    expect(setup.service.knownPlaybackLimits(USER_ID)).toEqual({ maxBitrateKbps: 6_000 });
+  });
+
   it('keeps limits saved while an older read was under way', async () => {
     const setup = await setupTest();
     dataDir = setup.dataDir;

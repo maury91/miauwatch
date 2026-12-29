@@ -239,6 +239,7 @@ export function createMockContentSource(overrides: Partial<ContentSource> = {}):
       overrides.sourceType ??
       faker.helpers.arrayElement([Source.BLURAY, Source.WEB, Source.HDTV, Source.CAM]),
     file: overrides.file ?? undefined,
+    fileLookups: overrides.fileLookups ?? 0,
     hasVideo: overrides.hasVideo ?? null,
     sourceUploadedAt: overrides.sourceUploadedAt ?? sourceMetadata.uploadDate,
     lastStatsCheck: overrides.lastStatsCheck ?? undefined,

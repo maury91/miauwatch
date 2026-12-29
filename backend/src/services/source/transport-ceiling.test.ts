@@ -38,18 +38,14 @@ const setup = (ceiling: string) => {
   mockConfigService.getOrThrow.mockReturnValue(false as never);
   const mockPeers = { getStatus: jest.fn().mockReturnValue({ status: 'ready', vpn: 'protected' }) };
   const mockSourceMetadataFileService = new SourceMetadataFileService(
-    {} as never,
-    {} as never,
-    mockConfigService
+    {} as never
   ) as jest.Mocked<SourceMetadataFileService>;
   mockSourceMetadataFileService.getStats.mockResolvedValue({ broadcasters: 100, watchers: 10 });
-  mockSourceMetadataFileService.getAvailableConcurrency.mockReturnValue(2);
-  mockSourceMetadataFileService.getSourceMetadataFile.mockResolvedValue(null);
   const mockSourcesClient = {
     search: jest.fn().mockImplementation(async function* () {
       yield summaryItem;
     }),
-    torrentFile: jest.fn().mockResolvedValue(null),
+    sourceFile: jest.fn().mockResolvedValue({ outcome: 'missing', file: null, retryInMs: null }),
     isReady: jest.fn().mockReturnValue(true),
   };
   mockMovieRepository.findById.mockResolvedValue(mockMovie);

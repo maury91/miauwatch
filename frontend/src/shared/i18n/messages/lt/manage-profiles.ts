@@ -99,6 +99,9 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.error.profile_pending_deletion':
     'Tai priklauso profiliui, kuris laukia ištrynimo. Atkurkite jį arba ištrinkite dabar.',
   'manageProfiles.error.profile_being_deleted': 'Šis profilis jau trinamas.',
+  'manageProfiles.error.wrong_password': 'Tai ne jūsų dabartinis slaptažodis.',
+  'manageProfiles.error.too_many_attempts':
+    'Per daug neteisingų slaptažodžių. Pabandykite po kelių minučių.',
   'manageProfiles.error.email_mismatch': 'Tai ne šio profilio el. pašto adresas.',
   'manageProfiles.activity': 'Naujausia veikla',
   'manageProfiles.activityDescription': 'Ką administratoriai pakeitė per pastarąsias 90 dienų.',
@@ -113,6 +116,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.signed_out': '{actor}: profilis atjungtas visur ({target})',
   'manageProfiles.action.renamed': '{actor}: pakeistas profilio vardas ({target})',
   'manageProfiles.action.email_changed': '{actor}: pakeistas profilio el. pašto adresas ({target})',
+  'manageProfiles.action.own_email_changed': '{actor}: pakeistas savo el. pašto adresas',
   'manageProfiles.action.role_changed': '{actor}: pakeistas profilio vaidmuo ({target})',
   'manageProfiles.action.ai_subtitles_changed': '{actor}: pakeisti DI subtitrai ({target})',
   'manageProfiles.action.deletion_requested': '{actor}: profilis pažymėtas ištrinti ({target})',

@@ -55,6 +55,20 @@ describe('PlayerControls next-episode prompt', () => {
     expect(button).toHaveAttribute('data-progress', 'true');
   });
 
+  it('counts down once the next episode plays by itself after all', () => {
+    const { rerender } = render(<Player engine="video" nextPrompt={prompt(true)} />);
+    expect(screen.getByRole('button', { name: 'Next episode' })).not.toHaveAttribute(
+      'data-progress'
+    );
+    const active = prompt(false);
+    rerender(<Player engine="video" nextPrompt={active} />);
+    expect(screen.getByRole('button', { name: 'Play next episode (20s)' })).toHaveAttribute(
+      'data-progress',
+      'true'
+    );
+    expect(active.cancel).not.toHaveBeenCalled();
+  });
+
   it('stays stopped once the controls are drawn again, still playing on Confirm', () => {
     const stopped = prompt(true);
     const { rerender } = render(<Player engine="video" nextPrompt={stopped} />);

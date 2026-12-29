@@ -11,6 +11,7 @@ import {
   type LanguagePreferencesUpdate,
   withDefaultLanguagePreferences,
 } from '@mytypes/language-preferences.types';
+import type { PreferenceChanges } from '@mytypes/user.types';
 import type { UserRepository } from '@repositories/user.repository';
 import { applyLimits, type SourceLimits } from '@services/playback/source-filters';
 import { traced } from '@utils/tracing.util';
@@ -129,6 +130,18 @@ export class ProfileService {
     limits: { maxVideoQuality?: User['maxVideoQuality']; maxBitrateKbps?: number | null }
   ): Promise<User | null> {
     const updated = await this.userRepository.update(userId, limits);
+    if (updated) this.limits.set(userId, limitsOf(updated));
+    return updated;
+  }
+
+  /** Change the preferences given, keeping the others. */
+  @traced('ProfileService')
+  async updatePlaybackPreferences(
+    userId: string,
+    changes: PreferenceChanges
+  ): Promise<User | null> {
+    if (!Object.keys(changes).length) return this.userRepository.findById(userId);
+    const updated = await this.userRepository.update(userId, changes);
     if (updated) this.limits.set(userId, limitsOf(updated));
     return updated;
   }

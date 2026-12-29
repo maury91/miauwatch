@@ -8,10 +8,10 @@ import type { FC, ReactNode } from 'react';
 
 import * as styles from './profileMenu.css';
 
+import MyProfileIcon from '~icons/mdi/account-cog-outline';
 import SwitchIcon from '~icons/mdi/account-switch-outline';
 import LogoutIcon from '~icons/mdi/logout';
 import EditIcon from '~icons/mdi/pencil-outline';
-import PreferencesIcon from '~icons/mdi/tune-variant';
 
 /** Marks the panel, so the rail can tell the pointer moved onto it rather than away. */
 export const PROFILE_PANEL_ATTRIBUTE = 'data-profile-panel';
@@ -24,7 +24,7 @@ const PROFILE_MENU_NAV = {
   scope: 'profile-menu',
   switch: 'profile-menu:switch',
   edit: 'profile-menu:edit',
-  preferences: 'profile-menu:preferences',
+  myProfile: 'profile-menu:my-profile',
   logout: 'profile-menu:logout',
 } as const;
 
@@ -37,8 +37,8 @@ export interface ProfileMenuProps {
   focused: boolean;
   onSwitch: () => void;
   onEdit: () => void;
-  /** Open the profile's language preferences. */
-  onPreferences: () => void;
+  /** Open My profile: the account, its preferences and its devices. */
+  onMyProfile: () => void;
   /** Sign this profile out of the device. */
   onLogout: () => void;
   /** Left or Back: hand the keyboard back to the rail, keeping the panel open. */
@@ -49,7 +49,7 @@ export interface ProfileMenuProps {
 
 /**
  * The profile panel beside the rail: who is watching, then Switch profile, Edit profile,
- * Preferences and Logout as ListItems. While it has the keyboard it is a contained scope of the navigation layer
+ * My profile and Logout as ListItems. While it has the keyboard it is a contained scope of the navigation layer
  * (Up/Down move, OK runs, the ends stay put); Left or Back hand the keyboard back to the rail.
  */
 export const ProfileMenu: FC<ProfileMenuProps> = ({
@@ -57,7 +57,7 @@ export const ProfileMenu: FC<ProfileMenuProps> = ({
   focused,
   onSwitch,
   onEdit,
-  onPreferences,
+  onMyProfile,
   onLogout,
   onExit,
   onPointerEnter,
@@ -97,10 +97,10 @@ export const ProfileMenu: FC<ProfileMenuProps> = ({
           onClick={onEdit}
         />
         <ListItem
-          navId={nav(PROFILE_MENU_NAV.preferences)}
-          leading={<PreferencesIcon />}
-          title={t('profileMenu.preferences')}
-          onClick={onPreferences}
+          navId={nav(PROFILE_MENU_NAV.myProfile)}
+          leading={<MyProfileIcon />}
+          title={t('profileMenu.myProfile')}
+          onClick={onMyProfile}
         />
       </List>
       <Divider />

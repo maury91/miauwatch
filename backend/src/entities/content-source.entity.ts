@@ -232,6 +232,14 @@ export class ContentSource {
   })
   file?: Buffer;
 
+  /** How many background lookups in a row found no file. */
+  @Column({ type: 'int', default: 0 })
+  fileLookups: number;
+
+  /** When the background looks for the file again; null for any time. */
+  @Column({ type: 'datetime', nullable: true })
+  nextFileLookupAt?: Date | null;
+
   /**
    * Whether the source's file list holds a playable video: null until the list is known,
    * false for fakes (an `.exe`, an archive, or a small sample beside other payload). Selection

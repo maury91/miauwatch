@@ -34,24 +34,27 @@ function renderPrompts(
   session: PlaybackSource['session'],
   currentTime: number,
   next: { playable: PlayableRef; title: string } | null = null,
-  audioLanguage?: string
+  { audioLanguage, autoplay = true }: { audioLanguage?: string; autoplay?: boolean } = {}
 ) {
   const videoRef = { current: { currentTime, duration: 1000 } as PlayerMedia };
   const seekTo = vi.fn();
   const completeOnce = vi.fn();
   const onPlayNext = vi.fn();
-  const view = renderHook(() =>
-    usePlaybackPrompts({
-      playable,
-      nextEpisode: next,
-      session,
-      avplay: false,
-      audioLanguage,
-      videoRef,
-      seekTo,
-      completeOnce,
-      onPlayNext,
-    })
+  const view = renderHook(
+    (props: { autoplay: boolean }) =>
+      usePlaybackPrompts({
+        playable,
+        nextEpisode: next,
+        session,
+        avplay: false,
+        audioLanguage,
+        autoplay: props.autoplay,
+        videoRef,
+        seekTo,
+        completeOnce,
+        onPlayNext,
+      }),
+    { initialProps: { autoplay } }
   );
   return { ...view, videoRef, seekTo, completeOnce, onPlayNext };
 }
@@ -119,7 +122,7 @@ describe('usePlaybackPrompts', () => {
   });
 
   it("prepares the next episode of the same show in the viewer's audio language", async () => {
-    renderPrompts(sessionWith({}), 950, nextEpisode, 'en');
+    renderPrompts(sessionWith({}), 950, nextEpisode, { audioLanguage: 'en' });
     await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
     expect(createNextSession.mock.calls[0]![0].preferences.audioLanguage).toBe('en');
 
@@ -129,7 +132,7 @@ describe('usePlaybackPrompts', () => {
       sessionWith({}),
       950,
       { playable: { ...nextEpisode.playable, showMediaId: 2 }, title: 'Other' },
-      'en'
+      { audioLanguage: 'en' }
     );
     await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
     expect(createNextSession.mock.calls[0]![0].preferences).not.toHaveProperty('audioLanguage');
@@ -142,7 +145,7 @@ describe('usePlaybackPrompts', () => {
     createNextSession.mockReturnValue({
       unwrap: () => Promise.resolve({ streamUrl: '/api/stream/next' }),
     });
-    const { result } = renderPrompts(sessionWith({}), 100, nextEpisode, 'en');
+    const { result } = renderPrompts(sessionWith({}), 100, nextEpisode, { audioLanguage: 'en' });
     await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
     await act(async () => {
       await Promise.resolve();
@@ -275,6 +278,58 @@ describe('usePlaybackPrompts', () => {
     act(() => result.current.updatePrompts());
     expect(onPlayNext).not.toHaveBeenCalled();
     expect(result.current.nextCountdown).toMatchObject({ cancelled: true });
+  });
+
+  it('offers the next episode without a countdown when it must not play by itself', async () => {
+    createNextSession.mockReturnValue({
+      unwrap: () => Promise.resolve({ streamUrl: '/api/stream/next' }),
+    });
+    const { result, videoRef, onPlayNext } = renderPrompts(sessionWith({}), 950, nextEpisode, {
+      autoplay: false,
+    });
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => result.current.updatePrompts());
+    const offer = result.current.nextCountdown;
+    expect(offer).toEqual({ remaining: 50, duration: 90, cancelled: true });
+
+    // Not at the end either; the offer stays the same one, so nothing is drawn again
+    videoRef.current.currentTime = 1000;
+    act(() => result.current.updatePrompts());
+    expect(result.current.nextCountdown).toBe(offer);
+    expect(onPlayNext).not.toHaveBeenCalled();
+
+    // Back before the end, it goes; chosen, it plays
+    videoRef.current.currentTime = 500;
+    act(() => result.current.updatePrompts());
+    expect(result.current.nextCountdown).toBeNull();
+    act(() => result.current.playNextEpisode());
+    expect(onPlayNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a countdown under way when the setting is turned off', async () => {
+    createNextSession.mockReturnValue({
+      unwrap: () => Promise.resolve({ streamUrl: '/api/stream/next' }),
+    });
+    const { result, rerender, videoRef, onPlayNext } = renderPrompts(
+      sessionWith({}),
+      950,
+      nextEpisode
+    );
+    await waitFor(() => expect(createNextSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => result.current.updatePrompts());
+    expect(result.current.nextCountdown).toEqual({ remaining: 50, duration: 90 });
+
+    rerender({ autoplay: false });
+    videoRef.current.currentTime = 1000;
+    act(() => result.current.updatePrompts());
+    expect(result.current.nextCountdown).toEqual({ remaining: 50, duration: 90, cancelled: true });
+    expect(onPlayNext).not.toHaveBeenCalled();
   });
 
   it('prepares a new next episode while the previous one is still being prepared', async () => {

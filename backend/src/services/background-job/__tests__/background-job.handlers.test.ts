@@ -99,7 +99,6 @@ const setupTest = () => {
     securityCleanup: jest.fn(),
     listService: listService as never,
     listClient: { isReady: () => true } as never,
-    magnetService: { getAvailableConcurrency: () => 1 } as never,
     mediaService: mediaService as never,
     sourceService: sourceService as never,
     mediaLoadClient: downloadService as never,

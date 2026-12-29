@@ -152,8 +152,8 @@ there is fast everywhere.
   CPU-heavy work (parsing large files, image processing, hashing) goes to a worker or its own
   service.
 - **Stream, don't buffer.** Media and large responses are piped with backpressure respected.
-- **Outgoing calls are rate-limited and bounded in concurrency** (the request budgets and
-  `dynamic-rate-limit`), with timeouts.
+- **Outgoing calls are rate-limited and bounded in concurrency** (the providers'
+  request budgets, `SiteHealth` in the sources service), with timeouts.
 - **Caching happens at service boundaries**, in one place per kind of data, with a bound and TTL.
 - **New external calls and slow paths get a tracing span** ([tracing](tracing.md)).
 

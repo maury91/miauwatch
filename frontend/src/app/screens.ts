@@ -15,8 +15,8 @@ export type AppScreen =
   /** Sign an existing account in next to the profiles already on the device. */
   | { kind: 'signInProfile' }
   | { kind: 'editProfile'; userId: string }
-  /** The watching profile's languages. */
-  | { kind: 'preferences' }
+  /** The watching profile's account and preferences. */
+  | { kind: 'myProfile' }
   /** Something is not configured, but the app can be used: the admin may skip it. */
   | { kind: 'optionalConfig' }
   /** Essential configuration is missing (or the admin is still finishing it). */
@@ -93,7 +93,7 @@ export function resolveScreen({
   )
     return isAdmin ? { kind: route.type } : { kind: 'redirect', to: HOME };
   if (route.type === 'search') return { kind: 'search' };
-  if (route.type === 'preferences') return { kind: 'preferences' };
+  if (route.type === 'myProfile') return { kind: 'myProfile' };
   if (route.type === 'notFound') return { kind: 'notFound' };
   return { kind: 'media' };
 }
