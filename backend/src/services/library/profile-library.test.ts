@@ -182,8 +182,24 @@ describe('profile library', () => {
       mediaLoad: mediaLoad as never,
       now,
     });
-    /** Saves start in the background. */
-    const settled = () => Bun.sleep(30);
+    /** Saves start in the background, one after another: wait until none is left. */
+    let starting = 0;
+    const counted =
+      <Args extends unknown[], Result>(run: (...args: Args) => Promise<Result>) =>
+      async (...args: Args) => {
+        starting++;
+        try {
+          return await run(...args);
+        } finally {
+          starting--;
+        }
+      };
+    service.start = counted(service.start.bind(service));
+    service.restart = counted(service.restart.bind(service));
+    const settled = async () => {
+      do await Bun.sleep(1);
+      while (starting);
+    };
     return {
       ann,
       bob,
