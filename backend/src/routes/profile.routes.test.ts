@@ -42,6 +42,10 @@ const setupTest = (authenticated = true) => {
       ...storedUser,
       dualSourceOffer,
     })),
+    updatePlaybackPreferences: jest.fn(async (_userId: string, changes: object) => ({
+      ...storedUser,
+      ...changes,
+    })),
     updatePlaybackLimits: jest.fn(
       async (
         _userId: string,
@@ -108,6 +112,7 @@ describe('profile routes', () => {
       watchOnce: false,
       showSourceStats: false,
       dualSourceOffer: true,
+      autoplayNext: true,
       maxVideoQuality: null,
       maxBitrateKbps: null,
     });
@@ -406,5 +411,23 @@ describe('profile routes', () => {
     profileService.getAvatarImage.mockResolvedValueOnce(null);
     expect((await app.request(`/auth/avatars/${USER_ID}`)).status).toBe(404);
     expect((await app.request('/auth/avatars/..%2Fconfig')).status).toBe(400);
+  });
+
+  it('changes any subset of the playback preferences, and nothing else', async () => {
+    const { app, profileService } = setupTest();
+    const patch = (body: object) =>
+      app.request('/auth/session/preferences', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const changes = { autoplayNext: false, maxVideoQuality: null, watchOnce: true };
+    const response = await patch(changes);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ...changes, dualSourceOffer: true });
+    expect(profileService.updatePlaybackPreferences).toHaveBeenCalledWith(USER_ID, changes);
+    expect((await patch({ role: 'admin' })).status).toBe(400);
+    expect((await patch({ autoplayNext: 'no' })).status).toBe(400);
+    expect(profileService.updatePlaybackPreferences).toHaveBeenCalledTimes(1);
   });
 });

@@ -76,19 +76,15 @@ const setupTest = () => {
   const mockPeers = { getStatus: jest.fn().mockReturnValue({ status: 'ready', vpn: 'protected' }) };
   const mockRequestService = { request: jest.fn() };
   const mockSourceMetadataFileService = new SourceMetadataFileService(
-    {} as never,
-    {} as never,
-    mockConfigService
+    {} as never
   ) as jest.Mocked<SourceMetadataFileService>;
   mockSourceMetadataFileService.getStats.mockResolvedValue({ broadcasters: 100, watchers: 10 });
-  mockSourceMetadataFileService.getAvailableConcurrency.mockReturnValue(2);
-  mockSourceMetadataFileService.getSourceMetadataFile.mockResolvedValue(null);
   const mockSourcesClient = {
     search: jest.fn().mockImplementation(async function* () {
       yield candidateItem(mockSource1);
       yield summaryItem;
     }),
-    torrentFile: jest.fn().mockResolvedValue(null),
+    sourceFile: jest.fn().mockResolvedValue({ outcome: 'missing', file: null, retryInMs: null }),
     isReady: jest.fn().mockReturnValue(true),
   };
   mockMovieRepository.findMoviesPendingSourceSearch.mockResolvedValue([mockMovie]);
@@ -969,8 +965,7 @@ describe('SourceService', () => {
       expect(mockSourceMetadataFileService.getStats).not.toHaveBeenCalled();
 
       await service.processSourceMetadata(72);
-      expect(mockSourcesClient.torrentFile).not.toHaveBeenCalled();
-      expect(mockSourceMetadataFileService.getSourceMetadataFile).not.toHaveBeenCalled();
+      expect(mockSourcesClient.sourceFile).not.toHaveBeenCalled();
     });
 
     it('http-only ceiling: a torrent source is not verified from peers, an http one still is by name', async () => {
@@ -1179,15 +1174,15 @@ describe('SourceService', () => {
       // Each lookup only finishes once both have started: one after another would hang.
       let open!: () => void;
       const bothStarted = new Promise<void>(resolve => (open = resolve));
-      mockSourcesClient.torrentFile.mockImplementation(async () => {
-        if (mockSourcesClient.torrentFile.mock.calls.length === 2) open();
+      mockSourcesClient.sourceFile.mockImplementation(async () => {
+        if (mockSourcesClient.sourceFile.mock.calls.length === 2) open();
         await bothStarted;
-        return null;
+        return { outcome: 'missing', file: null, retryInMs: null };
       });
 
       await search();
 
-      expect(mockSourcesClient.torrentFile).toHaveBeenCalledTimes(2);
+      expect(mockSourcesClient.sourceFile).toHaveBeenCalledTimes(2);
     });
 
     it('waits for verification instead of announcing an unverified match', async () => {
@@ -1302,9 +1297,13 @@ describe('SourceService', () => {
         .mockResolvedValue([{ metadata: { season: 1, files: [] }, source }] as never);
       mockContentSourceRepository.findById.mockResolvedValue(source);
       if (outcome === 'rejected') {
-        mockSourcesClient.torrentFile.mockRejectedValue(new Error('Sources unavailable'));
+        mockSourcesClient.sourceFile.mockRejectedValue(new Error('Sources unavailable'));
       } else {
-        mockSourcesClient.torrentFile.mockResolvedValue(outcome === 'remote' ? torrentFile : null);
+        mockSourcesClient.sourceFile.mockResolvedValue({
+          outcome: outcome === 'remote' ? 'found' : 'missing',
+          file: outcome === 'remote' ? torrentFile : null,
+          retryInMs: null,
+        });
       }
       mockSourceMetadataFileService.getPlaybackTorrentMetadataFile.mockResolvedValue(torrentFile);
       (parseTorrent as unknown as jest.Mock).mockResolvedValue({
@@ -1334,7 +1333,7 @@ describe('SourceService', () => {
       } else {
         expect(mockSourceMetadataFileService.getPlaybackTorrentMetadataFile).not.toHaveBeenCalled();
       }
-      if (outcome === 'stored') expect(mockSourcesClient.torrentFile).not.toHaveBeenCalled();
+      if (outcome === 'stored') expect(mockSourcesClient.sourceFile).not.toHaveBeenCalled();
     }
   );
 
@@ -1514,33 +1513,101 @@ describe('SourceService', () => {
       ...mockContentSource1,
       file: undefined,
     });
-    mockSourcesClient.torrentFile.mockResolvedValue(Buffer.from('untrusted file'));
+    mockSourcesClient.sourceFile.mockResolvedValue({
+      outcome: 'found',
+      file: Buffer.from('untrusted file'),
+      retryInMs: null,
+    });
     (parseTorrent as unknown as jest.Mock).mockResolvedValue({ infoHash: 'mismatched-hash' });
     await service.processSourceMetadata(mockContentSource1.id).catch(() => undefined);
     expect(mockContentSourceRepository.updateSourceFile).not.toHaveBeenCalled();
   });
 
-  it('asks the sources service once for a missing file, unless peers can resolve it too', async () => {
-    const {
-      service,
-      mockContentSource1,
-      mockContentSourceRepository,
-      mockSourcesClient,
-      mockSourceMetadataFileService,
-    } = setupTest();
-    mockContentSourceRepository.findById.mockResolvedValue({
-      ...mockContentSource1,
-      file: undefined,
+  describe('looking for source files', () => {
+    const file = Buffer.from('the file');
+    const none = (outcome: string, retryInMs: number | null = null) => ({
+      outcome,
+      file: null,
+      retryInMs,
     });
-    mockSourcesClient.torrentFile.mockResolvedValue(null);
-    mockSourceMetadataFileService.resolvesBeyondSources.mockReturnValue(false);
-    await service.processSourceMetadata(mockContentSource1.id).catch(() => undefined);
-    expect(mockSourcesClient.torrentFile).toHaveBeenCalledTimes(1);
-    expect(mockSourceMetadataFileService.getSourceMetadataFile).not.toHaveBeenCalled();
+    const setupFiles = (overrides: Partial<ContentSource> = {}) => {
+      const setup = setupTest();
+      const source = { ...setup.mockContentSource1, id: 5, file: undefined, ...overrides };
+      setup.mockContentSourceRepository.findById.mockResolvedValue(source);
+      setup.mockContentSourceRepository.isAmongKeptFiles.mockResolvedValue(true);
+      (parseTorrent as unknown as jest.Mock).mockResolvedValue({ infoHash: source.hash });
+      return { ...setup, source };
+    };
+    const HOUR = 3_600_000;
 
-    mockSourceMetadataFileService.resolvesBeyondSources.mockReturnValue(true);
-    await service.processSourceMetadata(mockContentSource1.id).catch(() => undefined);
-    expect(mockSourceMetadataFileService.getSourceMetadataFile).toHaveBeenCalledTimes(1);
+    it.each([
+      ['a day after every site said it has none', none('missing'), 0, 24 * HOUR],
+      ['longer each time', none('missing'), 3, 8 * 24 * HOUR],
+      ['at least once a month', none('missing'), 20, 30 * 24 * HOUR],
+      ['soon while a site may still get it', none('pending', 600_000), 0, 600_000],
+      ['less often when that keeps failing', none('pending', 600_000), 3, 5.3333 * HOUR],
+    ])('looks for a file again %s', async (_when, result, fileLookups, wait) => {
+      jest.useFakeTimers();
+      const { service, mockContentSourceRepository, mockSourcesClient } = setupFiles({
+        fileLookups,
+      });
+      mockSourcesClient.sourceFile.mockResolvedValue(result);
+      await service.processQueuedSourceMetadata(5);
+      const [id, next] = mockContentSourceRepository.recordFileMiss.mock.calls[0];
+      expect(id).toBe(5);
+      expect((next.getTime() - Date.now()) / wait).toBeCloseTo(1, 3);
+    });
+
+    it('does not ask for a file before its next lookup is due', async () => {
+      const { service, mockSourcesClient } = setupFiles({
+        nextFileLookupAt: new Date(Date.now() + HOUR),
+      });
+      await service.processQueuedSourceMetadata(5);
+      expect(mockSourcesClient.sourceFile).not.toHaveBeenCalled();
+    });
+
+    it('pauses all background lookups while no site can be asked', async () => {
+      jest.useFakeTimers();
+      const { service, mockContentSourceRepository, mockSourcesClient } = setupFiles();
+      mockSourcesClient.sourceFile.mockResolvedValue(none('unavailable', 30_000));
+      await service.processQueuedSourceMetadata(5);
+      await service.processQueuedSourceMetadata(5);
+      await service.seedSourceMetadataJobs();
+      expect(mockSourcesClient.sourceFile).toHaveBeenCalledTimes(1);
+      expect(mockContentSourceRepository.getNextSourcesToProcess).not.toHaveBeenCalled();
+      expect(mockContentSourceRepository.recordFileMiss).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(30_000);
+      mockSourcesClient.sourceFile.mockResolvedValue({ outcome: 'found', file, retryInMs: null });
+      await service.processQueuedSourceMetadata(5);
+      expect(mockContentSourceRepository.updateSourceFile).toHaveBeenCalledWith(5, file);
+    });
+
+    it('asks peers for a viewer only when the sites are slow or have none', async () => {
+      jest.useFakeTimers();
+      const {
+        service,
+        source,
+        mockContentSourceRepository,
+        mockSourcesClient,
+        mockSourceMetadataFileService,
+      } = setupFiles();
+      const peers = mockSourceMetadataFileService.getPlaybackTorrentMetadataFile;
+      peers.mockResolvedValue(file);
+      mockSourcesClient.sourceFile.mockResolvedValue({ outcome: 'found', file, retryInMs: null });
+      await service.fetchTorrentFiles([source]);
+      expect(peers).not.toHaveBeenCalled();
+
+      mockSourcesClient.sourceFile.mockReturnValue(new Promise(() => undefined));
+      const slow = service.fetchTorrentFiles([source]);
+      await jest.advanceTimersByTimeAsync(2_000);
+      await slow;
+      expect(peers).toHaveBeenCalledTimes(1);
+
+      mockSourcesClient.sourceFile.mockResolvedValue(none('missing'));
+      await service.fetchTorrentFiles([source]);
+      expect(peers).toHaveBeenCalledTimes(2);
+      expect(mockContentSourceRepository.updateSourceFile).toHaveBeenCalledTimes(3);
+    });
   });
 
   it('fetches a queued source file only for a source that keeps one', async () => {
@@ -1630,7 +1697,7 @@ describe('SourceService', () => {
     const { infoHash } = (await parse(file)) as { infoHash?: string };
     const source = (id: number, rest = {}) =>
       createMockContentSource({ id, file: undefined, hash: infoHash ?? '', ...rest });
-    mockSourcesClient.torrentFile.mockResolvedValueOnce(file).mockResolvedValueOnce(null);
+    mockSourcesClient.sourceFile.mockResolvedValueOnce({ outcome: 'found', file, retryInMs: null });
     mocks.mockSourceMetadataFileService.getPlaybackTorrentMetadataFile.mockResolvedValue(file);
     await service.fetchTorrentFiles([
       source(1),
@@ -1638,7 +1705,7 @@ describe('SourceService', () => {
       source(3, { transport: 'http' }),
       source(4, { file }),
     ]);
-    expect(mockSourcesClient.torrentFile).toHaveBeenCalledTimes(2);
+    expect(mockSourcesClient.sourceFile).toHaveBeenCalledTimes(2);
     expect(mockContentSourceRepository.updateSourceFile.mock.calls).toEqual([[1, file]]);
   });
 

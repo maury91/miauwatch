@@ -1,5 +1,6 @@
 import { traktApi } from '@features/integrations/api/trakt-connection.api';
 import { profilesApi } from '@features/profiles/api/profiles.api';
+import type { DeviceSession } from '@miauwatch/backend';
 import type { ProviderAssociation } from '@miauwatch/service-contracts';
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
@@ -7,11 +8,31 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Provider } from 'react-redux';
 import { fn, screen, userEvent } from 'storybook/test';
 
-import PreferencesPage from './PreferencesPage';
+import MyProfilePage from './MyProfilePage';
 
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
 const [{ session, user }] = profilesFixture as [(typeof profilesFixture)[number]];
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+const devices = (): DeviceSession[] => [
+  {
+    id: 'device-1',
+    current: true,
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/140.0 Safari/537.36',
+    lastIpAddress: '192.0.2.10',
+    lastAccessedAt: ago(0),
+    createdAt: ago(9000),
+  },
+  {
+    id: 'device-2',
+    current: false,
+    userAgent: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) Chrome/69.0',
+    lastIpAddress: '192.0.2.23',
+    lastAccessedAt: ago(130),
+    createdAt: ago(9000),
+  },
+];
 
 const trakt = (): ProviderAssociation => ({
   connected: true,
@@ -19,14 +40,14 @@ const trakt = (): ProviderAssociation => ({
   accountId: 'alice',
   username: 'alice',
   state: 'ok',
-  lastSuccessAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  lastSuccessAt: ago(5),
   settings: { scrobble: true, syncHistory: true, syncWatchlist: false },
 });
 
 const meta = {
-  title: 'Settings/Preferences',
-  component: PreferencesPage,
-  args: { onDismiss: fn() },
+  title: 'Settings/My profile',
+  component: MyProfilePage,
+  args: { onDismiss: fn(), onEdit: fn() },
   parameters: { layout: 'fullscreen' },
   decorators: [
     Story => (
@@ -57,6 +78,7 @@ const meta = {
     const realFetch = window.fetch;
     window.fetch = async (input, init) => {
       const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('/api/auth/devices')) return Response.json(devices());
       if (url.includes('/api/integrations/trakt/association')) return Response.json(trakt());
       return realFetch(input, init);
     };
@@ -64,7 +86,7 @@ const meta = {
       window.fetch = realFetch;
     };
   },
-} satisfies Meta<typeof PreferencesPage>;
+} satisfies Meta<typeof MyProfilePage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -75,7 +97,28 @@ export const Default: Story = {
     a11y: { config: { rules: [{ id: 'label-title-only', enabled: false }] } },
   },
   play: async () => {
-    await screen.findByText('@alice');
+    await screen.findByText('Samsung TV');
+  },
+};
+
+export const ChangeEmail: Story = {
+  play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Email address Change' }));
+    await screen.findByRole('dialog');
+  },
+};
+
+export const ChangePassword: Story = {
+  play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Password Change' }));
+    await screen.findByRole('dialog');
+  },
+};
+
+export const SignOutDevice: Story = {
+  play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Samsung TV Sign out' }));
+    await screen.findByRole('dialog');
   },
 };
 

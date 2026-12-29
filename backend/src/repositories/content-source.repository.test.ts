@@ -653,5 +653,24 @@ describe('ContentSourceRepository', () => {
 
       expect(queued.map(source => source.id).sort()).toEqual([best.id, second.id].sort());
     });
+
+    it('leaves a source whose file was not found out of the queue until its next lookup', async () => {
+      const setup = await setupTest();
+      const movie = await setup.factory.createTestMovie();
+      const waiting = await setup.factory.createTestContentSource(movie.id);
+      const due = await setup.factory.createTestContentSource(movie.id);
+      await setup.repository.recordFileMiss(waiting.id, new Date(Date.now() + 3_600_000));
+      await setup.repository.recordFileMiss(due.id, new Date(Date.now() - 1_000));
+      await setup.repository.recordFileMiss(due.id, new Date(Date.now() - 1_000));
+
+      const queued = await setup.repository.getNextSourcesToProcess(10, flatFileQuota(5));
+      expect(queued.map(({ id, fileLookups }) => ({ id, fileLookups }))).toEqual([
+        { id: due.id, fileLookups: 2 },
+      ]);
+
+      await setup.repository.updateSourceFile(due.id, torrentFile());
+      const found = await setup.repository.findById(due.id);
+      expect(found).toMatchObject({ fileLookups: 0, nextFileLookupAt: null });
+    });
   });
 });

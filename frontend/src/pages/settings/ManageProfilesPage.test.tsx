@@ -114,6 +114,18 @@ describe('ManageProfilesPage', () => {
     vi.unstubAllGlobals();
   });
 
+  it('says that someone changed their own email address', async () => {
+    const alex = { id: 'alex', name: 'Alex' };
+    replies['GET /api/admin/profiles/activity'] = {
+      body: {
+        items: [{ ...profileActivity()[0], action: 'email_changed', actor: alex, target: alex }],
+        next: null,
+      },
+    };
+    await setupTest();
+    expect(await screen.findByText('Alex changed their own email address')).toBeInTheDocument();
+  });
+
   it('lists every profile with its state, your own first', async () => {
     await setupTest();
     const rows = within(screen.getByRole('list', { name: 'Profiles' })).getAllByRole('listitem');

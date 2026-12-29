@@ -14,7 +14,7 @@ import { calculateStreamingScore } from '@utils/streaming-score.util';
 type ProviderSourceRow = Omit<
   ContentSource,
   // hasVideo is learned from the file list, never reported by a provider.
-  'createdAt' | 'episodes' | 'hasVideo' | 'id' | 'movies' | 'updatedAt'
+  'createdAt' | 'episodes' | 'fileLookups' | 'hasVideo' | 'id' | 'movies' | 'updatedAt'
 >;
 
 /** A date no stats check reaches (year 9999). */

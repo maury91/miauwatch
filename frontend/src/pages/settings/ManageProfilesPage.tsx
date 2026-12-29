@@ -25,7 +25,7 @@ import { type ReactNode, useMemo, useState } from 'react';
 
 import { InvitationDialog, type InvitationView, InviteDialog } from './profiles/InvitationDialogs';
 import {
-  ACTION_KEYS,
+  activityKey,
   formatDay,
   invitationName,
   openInvitations,
@@ -325,7 +325,7 @@ function Activity() {
                 key={entry.id}
                 navId={`manage-profiles-activity:${entry.id}`}
                 readable
-                title={t(ACTION_KEYS[entry.action], {
+                title={t(activityKey(entry), {
                   actor: entry.actor?.name ?? t('manageProfiles.someone'),
                   target: entry.target?.name ?? t('manageProfiles.deletedProfile'),
                 })}

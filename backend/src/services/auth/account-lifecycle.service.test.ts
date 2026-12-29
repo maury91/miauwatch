@@ -7,10 +7,12 @@ import type { Context } from 'hono';
 import type { Database } from '@database/database';
 import { UserRole } from '@entities/user.entity';
 import {
+  EmailTakenError,
   InvalidTokenError,
   LastAdministratorError,
   LoginError,
   ProfileInactiveError,
+  WrongPasswordError,
 } from '@errors/auth.errors';
 
 import { AccountLifecycleService } from './account-lifecycle.service';
@@ -303,6 +305,50 @@ describe('AccountLifecycleService', () => {
     await service.signOut(user.id, actor);
     expect(await authService.resolveSession(user.id, session)).toBeNull();
     expect((await authService.generateTokens(user, context)).user.id).toBe(user.id);
+  });
+
+  it('changes its own email address only with its password, staying signed in', async () => {
+    const { service, authService, auditLogService, user } = await setupTest();
+    const signedIn = await authService.generateTokens(user, context);
+    const self = { id: user.id, email: user.email };
+    await expect(service.changeOwnEmail(self, 'wrong', 'new@example.com')).rejects.toThrow(
+      WrongPasswordError
+    );
+    await expect(service.changeOwnEmail(self, 'password', 'admin@example.com')).rejects.toThrow(
+      EmailTakenError
+    );
+    expect(auditLogService.logSecurityEvent).not.toHaveBeenCalled();
+
+    expect(await service.changeOwnEmail(self, 'password', 'new@example.com')).toMatchObject({
+      email: 'new@example.com',
+    });
+    expect(await authService.validateUser('new@example.com', 'password')).not.toBeNull();
+    expect(await authService.validateUser('user@example.com', 'password')).toBeNull();
+    expect(await authService.resolveSession(user.id, signedIn.session)).toMatchObject({
+      email: 'new@example.com',
+    });
+    expect(auditLogService.logSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userEmail: 'new@example.com',
+        metadata: { action: 'email_changed', actorUserId: user.id, targetUserId: user.id },
+      })
+    );
+  });
+
+  it('keeps the email address when the password was changed meanwhile', async () => {
+    const { service, authService, user } = await setupTest();
+    const check = authService.checkPassword.bind(authService);
+    jest.spyOn(authService, 'checkPassword').mockImplementationOnce(async (id, password) => {
+      const hash = await check(id, password);
+      await database.getUserRepository().update(id, { passwordHash: 'replaced' });
+      return hash;
+    });
+    await expect(
+      service.changeOwnEmail({ id: user.id, email: user.email }, 'password', 'new@example.com')
+    ).rejects.toThrow(WrongPasswordError);
+    expect(await database.getUserRepository().findById(user.id)).toMatchObject({
+      email: 'user@example.com',
+    });
   });
 
   it('changes a password and signs out the other devices only', async () => {

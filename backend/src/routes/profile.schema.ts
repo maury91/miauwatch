@@ -39,6 +39,16 @@ export const playbackLimitsSchema = z
   .partial()
   .strict();
 
+/** Any of the playback preferences; those left out stay as they are. */
+export const playbackPreferencesSchema = playbackLimitsSchema
+  .extend({
+    autoplayNext: z.boolean().optional(),
+    dualSourceOffer: z.boolean().optional(),
+    showSourceStats: z.boolean().optional(),
+    watchOnce: z.boolean().optional(),
+  })
+  .strict();
+
 export const updateProfileSchema = z.object({
   displayName: displayNameSchema.optional(),
   // Not null: every profile keeps a look (generated when it had none).

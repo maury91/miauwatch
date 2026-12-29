@@ -34,6 +34,8 @@ interface PlaybackPromptsOptions {
    * of the same show is prepared in it too, so its source is likely to have it.
    */
   audioLanguage?: string;
+  /** The next episode plays by itself after its countdown; otherwise only when chosen. */
+  autoplay: boolean;
   videoRef: RefObject<PlayerMedia | null>;
   /** Seek, restarting converted audio when needed. */
   seekTo: (position: number) => void;
@@ -44,9 +46,9 @@ interface PlaybackPromptsOptions {
 
 /**
  * The prompts over the end and start of an episode: "Skip intro" while the opening plays,
- * "Skip credits" with a countdown when a scene follows them, and "Play next episode" with a
- * countdown near the end. The next episode's session is prepared ahead (and retried once at
- * 70%), and its download starts from 70%, so it plays without a wait.
+ * "Skip credits" with a countdown when a scene follows them, and "Play next episode" near the
+ * end, with a countdown when it plays by itself. The next episode's session is prepared ahead (and
+ * retried once at 70%), and its download starts from 70%, so it plays without a wait.
  */
 export function usePlaybackPrompts({
   playable,
@@ -54,6 +56,7 @@ export function usePlaybackPrompts({
   session,
   avplay,
   audioLanguage,
+  autoplay,
   videoRef,
   seekTo,
   completeOnce,
@@ -207,11 +210,24 @@ export function usePlaybackPrompts({
       setNextCountdown(null);
       return;
     }
-    if (nextCancelled.current) return;
     const remaining = end - video.currentTime;
+    if (!autoplay) {
+      // Offered without a countdown, like one the viewer stopped; the same offer until it goes
+      setNextCountdown(current =>
+        current?.cancelled
+          ? current
+          : {
+              // A countdown under way when the setting changed stops where it is
+              ...(current ?? { remaining: Math.max(0, remaining), duration: end - start }),
+              cancelled: true,
+            }
+      );
+      return;
+    }
+    if (nextCancelled.current) return;
     if (remaining <= 0) playNextEpisode();
     else setNextCountdown({ remaining, duration: end - start });
-  }, [nextEpisodeKey, playNextEpisode, session, videoRef]);
+  }, [autoplay, nextEpisodeKey, playNextEpisode, session, videoRef]);
 
   useEffect(() => () => void nextGeneration.current++, []);
 

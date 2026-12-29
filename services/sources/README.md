@@ -161,3 +161,18 @@ about 1 s when nothing changed). The service images install `git`. Without git, 
 Repository manifests and provider-supplied torrent URLs must resolve exclusively to public addresses. Each redirect is checked and connections are pinned to a checked address. Guarded requests cannot use FlareSolverr because its DNS and redirects cannot be pinned by this service.
 
 Unreadable provider settings quarantine that provider without interrupting other providers. The management response reports the failure; replacing settings keeps the provider disabled until an administrator explicitly enables it again. Preserve the old database and key if settings need recovery.
+
+## Source files
+
+`sourceFile` finds the `.torrent` of an info hash: at the provider that listed it, then at the sites in [`file-sites.ts`](src/torrent-file/file-sites.ts). [`SiteHealth`](src/torrent-file/site-health.ts) learns how each site is doing from its answers:
+
+| What a site does                            | What happens                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Answers, with or without the file           | Its answer time and hit rate are updated.                                                                                           |
+| Limits us (429, or 503 with `Retry-After`)  | It pauses for as long as it asks (else 1 minute, doubling to 6 hours) and is asked half as often after. The rate grows back slowly. |
+| Times out 3 times in a row, or fails        | It pauses for 30 seconds, doubling to 15 minutes. A single timeout is taken to be about the file.                                   |
+| Refuses (401, 403, a bot check, not a file) | It pauses for 1 minute, five times longer each time, up to a day.                                                                   |
+
+After a pause, one request tries the site out before others follow. The next site to ask is the one with the lowest (wait + answer time) ÷ hit rate. For a viewer, the next site is asked as well when one takes more than twice its usual time, and the first file wins. Background lookups ask one site at a time, spread over the minute, and leave a fifth of each site's requests to viewers. Health is kept across restarts. Bot checks are never passed to FlareSolverr here.
+
+To add a site, add an entry to `FILE_SITES` that tells a miss from a refusal. Test it with the info hash of a freely licensed film.

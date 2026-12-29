@@ -66,6 +66,7 @@ See [TV source support plan](docs/architecture/tv-source-support.md).
 - [x] Admins can create new accounts from the UI
 - [x] Admins can invite people and create password reset links
 - [x] Profile editor
+- [x] My profile: preferences, email address, password and devices
 - [x] Support for [plushies](https://github.com/prathje/plushies)
 - [x] Profile selector
 - [x] Logout

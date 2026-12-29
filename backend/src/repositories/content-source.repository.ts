@@ -400,7 +400,24 @@ export class ContentSourceRepository {
       file: sourceFile,
       magnetLink: '', // This information is now in the source file we can clear it
       url: '', // We are not going to download it twice, we can clear it
+      fileLookups: 0,
+      nextFileLookupAt: null,
     });
+  }
+
+  /** Record that a background lookup found no file, and when the next one may run. */
+  async recordFileMiss(sourceId: number, nextFileLookupAt: Date): Promise<void> {
+    await this.repository
+      .createQueryBuilder()
+      .update(ContentSource)
+      // `updatedAt` stays: nothing about the source itself changed
+      .set({
+        nextFileLookupAt,
+        fileLookups: () => '"fileLookups" + 1',
+        updatedAt: () => '"updatedAt"',
+      })
+      .where('id = :sourceId', { sourceId })
+      .execute();
   }
 
   /**
@@ -574,7 +591,8 @@ ORDER BY nextStatsCheckAt ASC LIMIT ?`,
   }
 
   /**
-   * Get next batch of sources that need link processing
+   * The sources to fetch a torrent file for next, most urgent first. One whose last lookup found
+   * nothing waits until its next one is due, so it does not hold up the others.
    */
   async getNextSourcesToProcess(
     batchSize: number,
@@ -645,6 +663,7 @@ ranked AS (
     -- An http source has no torrent file to fetch: it would hold its place in every batch.
     AND cs.transport = 'torrent'
     AND cs.quality != ${THREED_QUALITY_INDEX}
+    AND (cs.nextFileLookupAt IS NULL OR cs.nextFileLookupAt <= ?)
 ),
 -- A source shared by several movies keeps only its most urgent ranking.
 deduped AS (
@@ -665,7 +684,13 @@ ORDER BY
   is_playable       DESC
 LIMIT ?
 `,
-      [minBrPerGb, minBcWcRatio, ...quotaParams(quota), batchSize]
+      [
+        minBrPerGb,
+        minBcWcRatio,
+        ...quotaParams(quota),
+        DateUtils.mixedDateToUtcDatetimeString(new Date()),
+        batchSize,
+      ]
     );
 
     /* === 2. Hydrate entities (runs all transformers) ============== */

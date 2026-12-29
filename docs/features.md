@@ -21,7 +21,7 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - Reuse already downloaded files.
 - Pause, seek, change volume, and enter fullscreen.
 - Resume where you left off with Continue watching.
-- Prepare and automatically move to the next episode.
+- Prepare and automatically move to the next episode, or only offer it.
 - Skip chapter-marked intros manually; skip credits to a chapter-marked scene after them, or continue to the next episode with a countdown.
 - **Planned:** choose quality from Watch Now and see the highest available quality more clearly.
 - **Planned:** correctly handle two or more episodes combined in one video.

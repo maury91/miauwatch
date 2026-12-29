@@ -1,12 +1,13 @@
 import { traktApi } from '@features/integrations/api/trakt-connection.api';
 import { profilesApi } from '@features/profiles/api/profiles.api';
 import type { ProviderAssociation } from '@miauwatch/service-contracts';
-import PreferencesPage from '@pages/preferences/PreferencesPage';
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import MyProfilePage from './MyProfilePage';
 
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
@@ -33,9 +34,9 @@ const TRAKT: ProviderAssociation = {
 let trakt: ProviderAssociation;
 let syncAnswer: string;
 let calls: Call[];
-/** Failures for this test, by `METHOD /path`. */
 /** Holds back the answers to saves and syncs. */
 let held: Promise<void> | null;
+/** Failures for this test, by `METHOD /path`. */
 let failures: Record<string, { status: number; code?: string }>;
 
 const json = (status: number, body: unknown) =>
@@ -56,6 +57,7 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
       ...failure,
     });
   if (path === '/api/integrations/trakt/sync') return json(200, { state: syncAnswer });
+  if (path === '/api/auth/devices') return json(200, []);
   if (path !== TRAKT_PATH) throw new Error(`Unexpected request to ${path}`);
   if (method === 'DELETE') trakt = NO_TRAKT;
   if (method === 'PATCH') {
@@ -85,7 +87,7 @@ const setupTest = async () => {
   });
   render(
     <Provider store={store}>
-      <PreferencesPage onDismiss={vi.fn()} />
+      <MyProfilePage onDismiss={vi.fn()} onEdit={vi.fn()} />
     </Provider>
   );
   await waitFor(() => expect(calls).not.toEqual([]));
@@ -96,7 +98,7 @@ const setupTest = async () => {
 
 const toggleOf = (name: string) => screen.getByRole('switch', { name });
 
-describe('Trakt in Preferences', () => {
+describe('TraktSection', () => {
   beforeEach(() => {
     trakt = NO_TRAKT;
     syncAnswer = 'started';

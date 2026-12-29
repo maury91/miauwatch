@@ -13,6 +13,20 @@ export type {
   UserStatus,
 };
 
+/** The playback preferences saved one by one; the languages are saved together. */
+export type PlaybackPreferences = Pick<
+  UserDto,
+  | 'autoplayNext'
+  | 'dualSourceOffer'
+  | 'maxBitrateKbps'
+  | 'maxVideoQuality'
+  | 'showSourceStats'
+  | 'watchOnce'
+>;
+
+/** What a client changes: any of the preferences. */
+export type PreferenceChanges = Partial<PlaybackPreferences>;
+
 /** A user as the API and the services see it; never carries credentials. */
 export interface UserDto {
   id: string;
@@ -28,6 +42,8 @@ export interface UserDto {
   showSourceStats: boolean;
   /** Offer a better picture from another release with this one's audio, synced; on by default. */
   dualSourceOffer: boolean;
+  /** Play the next episode by itself when one ends, after its countdown; on by default. */
+  autoplayNext: boolean;
   /** The highest picture class sources are chosen within; null for any. */
   maxVideoQuality: MaxVideoQuality | null;
   /** The highest average bitrate sources are chosen within; null keeps the device's own. */

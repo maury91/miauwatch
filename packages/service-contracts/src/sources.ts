@@ -217,7 +217,7 @@ export interface SourceCandidate {
    * identifies the episode in packs whose file names do not.
    */
   streamFile?: { season: number; episode: number; index: number };
-  /** Opaque id the service resolves in torrentFile(); never a raw URL to the backend. */
+  /** Opaque id the service resolves in sourceFile(); never a raw URL to the backend. */
   fileRef?: string;
   trailerCode?: string; // only some indexers give one
 }
@@ -487,9 +487,33 @@ export interface ProviderSearchHour {
   failed: number;
 }
 
-export const sources = contract('sources', '1.11', {
+export interface SourceFileRequest {
+  hash: string;
+  /** The candidate's reference to the file at its provider. */
+  fileRef?: string;
+  /** The release name, which tells the sites that only have their own releases. */
+  name?: string;
+  /** `background` leaves the sites' quickest turns to viewers. `interactive` by default. */
+  purpose?: 'interactive' | 'background';
+}
+export interface SourceFileResult {
+  /**
+   * `missing`: every site answered and none has it. `pending`: it may be there later (a site is
+   * looking for it, or could not be asked). `unavailable`: no site could be asked, which says
+   * nothing about this file.
+   */
+  outcome: 'found' | 'missing' | 'pending' | 'unavailable';
+  /** Bytes of the .torrent (base64). */
+  file: string | null;
+  /** When asking again makes sense; null when found or missing. */
+  retryInMs: number | null;
+}
+
+export const sources = contract('sources', '1.12', {
   search: stream<SourceSearchRequest, SourceSearchItem, 'vpn_required'>(),
-  /** Bytes of the .torrent (base64), or null. Tries fileRef → torrage. */
+  /** A source's file: from its provider, then from the sites that have files by hash. */
+  sourceFile: call<SourceFileRequest, SourceFileResult, 'vpn_required'>({ since: 12 }),
+  /** `sourceFile` without the reason or the time to ask again, for older backends. */
   torrentFile: call<{ hash: string; fileRef?: string }, string | null, 'vpn_required'>(),
   providers: call<void, ProviderView[]>({ since: 1 }),
   updateProvider: call<

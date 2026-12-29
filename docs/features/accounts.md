@@ -34,25 +34,36 @@ The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles
 - The link uses the address you have Miauwatch open at. If that is `localhost` or an address of your home network, the page warns you, as people elsewhere can't open it.
 - Invitations nobody accepted are listed in Manage profiles, where you can change or withdraw them. They also end when the administrator who made them is blocked, deleted or no longer an administrator.
 
-After accepting, the new profile is on the device: it picks a Plushie, then its languages.
+After accepting, the new profile is on the device: it picks a Plushie, then sees **My profile** with its languages and other settings.
 
 If no administrator can sign in, whoever runs the server can [create a reset link there](../setup/docker-setup.md#nobody-can-sign-in-as-administrator).
 
 ## Profiles and Who's watching
 
-A profile is an account signed in on the device. After you sign in, and whenever the app starts fresh, **Who's watching?** lists the profiles on the device; choose one to open its Home. Reloading the page, coming back from a movie or resuming the TV app keeps the current profile. The avatar at the bottom of Home's sidebar opens a panel with **Switch profile** (Who's watching; Back returns to Home without switching) and **Edit profile** (your name and Plushie).
+A profile is an account signed in on the device. After you sign in, and whenever the app starts fresh, **Who's watching?** lists the profiles on the device; choose one to open its Home. Reloading the page, coming back from a movie or resuming the TV app keeps the current profile. The avatar at the bottom of Home's sidebar opens a panel with **Switch profile** (Who's watching; Back returns to Home without switching), **Edit profile** (your name and Plushie) and **My profile**.
 
 **Add profile** signs another account in on the device, next to the profiles already there, with a password or a QR code. While an administrator is signed in on the device, it first asks whether to sign in or to create an account with a name, email, password and avatar. Either way the added profile starts watching at once; cancelling returns to Who's watching. The profile under the highlight shows an edit button below it (Down reaches it); it opens that profile's editor, where its name and Plushie can be changed. The editor has the same back rail as the other inner pages, and so does Who's watching when opened from Home. **Logout**, in the profile panel of Home's sidebar, signs the watching profile out of the device: the account, its watchlist and progress are kept, and signing in again brings it back.
 
 Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colour, fabric, face and accessories, fine-tune them, or let Surprise me choose. Browsers show them live and animated; the TV shows a picture saved with the profile. Every profile starts with a Plushie chosen by Surprise me, including the first administrator and accounts from before profiles; its picture is saved the first time a browser shows it.
+
+## My profile
+
+**My profile**, in the profile menu, holds everything a profile decides for itself. It applies on every device, and each choice is saved when you make it.
+
+- **General:** your name and Plushie, your email address and the interface language. Changing the email address needs your password; you stay signed in everywhere.
+- **Playback:** whether [the next episode plays by itself](watching.md#next-episodes-and-credits), the highest picture quality and bitrate, the search for better video quality, watch-once downloads and live source details.
+- **Audio** and **Subtitles:** the languages titles start with, with a separate choice for anime, and whether subtitles turn on by themselves.
+- **Trakt:** [connect your Trakt account](#trakt-integration) and choose what is synced.
+- **Security:** change your password, which signs out your other devices.
+- **Devices:** where you're signed in and when each device was last used. You can sign out one of them, or all but the one you're on. A video already playing there can go on until its streaming access expires.
+
+Forgot your password? An administrator can [create a link to choose a new one](#manage-profiles).
 
 ## Password and QR-code sign-in
 
 You can sign in with your email address and password. On a TV, you can scan the sign-in QR code with your phone and approve the request from an account that is already signed in. This avoids typing a password with a TV remote.
 
 Miauwatch renews signed-in sessions in the background. QR sign-in creates a session on the new device; it is not a profile-switching menu.
-
-The server API also lets you see the devices you're signed in on, sign them out, and change your password, which signs out your other devices. The app has no screen for these yet.
 
 ## Watchlists and personal ratings
 
@@ -68,15 +79,15 @@ See [Watching](watching.md) for playback and episode controls.
 
 ## Trakt integration
 
-Trakt is an optional service for keeping track of what you watch. Connect your account in **Preferences**, under Trakt, and choose what is synced:
+Trakt is an optional service for keeping track of what you watch. Connect your account in **My profile**, under Trakt, and choose what is synced:
 
 - **Send what I watch to Trakt:** what you play here shows up in your Trakt history.
 - **Import my Trakt history:** what you watch elsewhere counts as watched here, and can be continued from Home.
 - **Keep watchlists in sync:** adding or removing a title in one place does the same in the other. It is off when you first connect. Turning it on adds your Trakt watchlist to this one; titles that were only here aren't sent to Trakt.
 
-Preferences shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched in the last 90 days once it's back. If Trakt no longer accepts the connection, Preferences says so: connect the same account again, and what you watched in the last 90 days is still sent.
+My profile shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched in the last 90 days once it's back. If Trakt no longer accepts the connection, My profile says so: connect the same account again, and what you watched in the last 90 days is still sent.
 
-A Trakt account belongs to one profile on a server. If another profile uses the one you sign in to, Miauwatch asks before moving it. That profile then stops syncing, and its Preferences say why.
+A Trakt account belongs to one profile on a server. If another profile uses the one you sign in to, Miauwatch asks before moving it. That profile then stops syncing, and its My profile page says why.
 
 **Disconnect** keeps your progress here, your watchlist and the imported history. Titles you paused elsewhere leave Continue watching.
 

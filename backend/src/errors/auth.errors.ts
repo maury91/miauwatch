@@ -63,6 +63,13 @@ export class EmailTakenError extends HttpError {
   }
 }
 
+/** Not 401, which clients take for an expired session. */
+export class WrongPasswordError extends HttpError {
+  constructor() {
+    super(403, 'The current password is wrong', { code: 'wrong_password' });
+  }
+}
+
 export class LastAdministratorError extends HttpError {
   constructor() {
     super(409, 'This is the only active administrator. Make another profile one first.', {

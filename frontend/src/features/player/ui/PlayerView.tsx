@@ -341,6 +341,7 @@ function PlayerScreen({
     session: timedSession,
     avplay: !!avplay,
     audioLanguage,
+    autoplay: currentUser?.autoplayNext ?? true,
     videoRef,
     seekTo: audio.seekTo,
     completeOnce: progress.completeOnce,
@@ -833,7 +834,7 @@ function PlayerScreen({
               }
               downloadedRanges={source.downloadedRanges}
               sourceStats={
-                // Off unless the profile turned it on in Preferences
+                // Off unless the profile turned it on in My profile
                 currentUser?.showSourceStats ? (
                   <>
                     <PeerCounts

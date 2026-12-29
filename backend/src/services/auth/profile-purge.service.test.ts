@@ -65,7 +65,11 @@ describe('ProfilePurgeService', () => {
     });
     const lifecycle = new AccountLifecycleService({
       db: database,
-      authService: { forgetSessionChecks: jest.fn(), sessionsRevoked: jest.fn() },
+      authService: {
+        forgetSessionChecks: jest.fn(),
+        checkPassword: jest.fn(),
+        sessionsRevoked: jest.fn(),
+      },
       playback: { endUser: jest.fn() },
       auditLogService,
       onStatusChanged: jest.fn(),

@@ -408,4 +408,13 @@ describe('SourceWarmupController', () => {
     expect(signals[1]!.aborted).toBe(false);
     controller.close();
   });
+
+  it('reports a source as still running when media-load does not answer a pause', async () => {
+    const { controller, driver } = setupTest();
+    await controller.warm(source(1), 'lease', 'm:1');
+    driver.pauseSource.mockRejectedValueOnce(new Error('The operation timed out'));
+    await expect(controller.pause('lease')).resolves.toBe(false);
+    expect(controller.getState()?.state).not.toBe('paused');
+    await expect(controller.pause('lease')).resolves.toBe(true);
+  });
 });

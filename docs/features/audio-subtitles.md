@@ -56,9 +56,7 @@ Subtitle choices and timing are remembered for the account and title. Moving to 
 
 ## Planned improvements
 
-[ToDo.md](../../ToDo.md) calls for an account-facing place to choose default audio and subtitle languages, and whether subtitles should turn on automatically. The existing player selections and remembered title preferences do not yet provide that complete settings page.
-
-Language-learning subtitles are also planned. They are not part of the current subtitle player; see the future language features in the [feature overview](../features.md).
+Language-learning subtitles are planned. They are not part of the current subtitle player; see the future language features in the [feature overview](../features.md).
 
 ## Implementation references
 

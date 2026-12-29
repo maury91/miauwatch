@@ -55,3 +55,9 @@ export function useChoice<T>(queue: SaveQueue, save: (value: T) => Promise<unkno
   };
   return { draft: draft && draft.value, state, choose, reset };
 }
+
+/** What became of several choices together. */
+export function savesState(choices: Array<{ state: SavesState }>): SavesState {
+  const states = choices.map(({ state }) => state);
+  return (['saving', 'failed', 'saved'] as const).find(state => states.includes(state)) ?? null;
+}

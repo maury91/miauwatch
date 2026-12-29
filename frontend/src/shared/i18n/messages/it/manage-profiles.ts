@@ -85,6 +85,8 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.error.profile_pending_deletion':
     'Appartiene a un profilo in attesa di eliminazione. Ripristinalo o eliminalo ora.',
   'manageProfiles.error.profile_being_deleted': 'Questo profilo è già in eliminazione.',
+  'manageProfiles.error.wrong_password': 'Non è la tua password attuale.',
+  'manageProfiles.error.too_many_attempts': 'Troppe password errate. Riprova tra qualche minuto.',
   'manageProfiles.error.email_mismatch': 'Non è l’indirizzo email di questo profilo.',
   'manageProfiles.activity': 'Attività recente',
   'manageProfiles.activityDescription': 'Le modifiche degli amministratori negli ultimi 90 giorni.',
@@ -99,6 +101,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.signed_out': '{actor} ha disconnesso ovunque {target}',
   'manageProfiles.action.renamed': '{actor} ha rinominato {target}',
   'manageProfiles.action.email_changed': '{actor} ha cambiato l’indirizzo email di {target}',
+  'manageProfiles.action.own_email_changed': '{actor} ha cambiato il proprio indirizzo email',
   'manageProfiles.action.role_changed': '{actor} ha cambiato il ruolo di {target}',
   'manageProfiles.action.ai_subtitles_changed':
     '{actor} ha modificato i sottotitoli AI di {target}',
