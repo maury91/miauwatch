@@ -99,6 +99,7 @@ interface MediaDetailsProps {
   preparation?: PreloadPreparationSnapshot | null;
   /** How this device plays: without it, titles can't be saved to the profile's storage. */
   savePreferences?: SavePreferences;
+  onOpenStorage?: () => void;
 }
 
 /** IDs in the navigation layer. */
@@ -190,6 +191,7 @@ function DetailsScreen({
   onEpisodeFocus,
   preparation = null,
   savePreferences,
+  onOpenStorage = () => undefined,
 }: MediaDetailsProps) {
   const t = useT();
   const dispatch = useDispatch();
@@ -547,6 +549,7 @@ function DetailsScreen({
     mediaId: media.mediaId,
     season: seasonOnScreen,
     preferences: savePreferences,
+    onOpenStorage,
   });
   const movieRef = { kind: 'movie', mediaId: media.mediaId } as const;
   const movieCopy = media._type === 'movie' ? library.copyOf(movieRef) : undefined;

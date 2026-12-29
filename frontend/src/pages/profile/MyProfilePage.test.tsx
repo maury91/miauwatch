@@ -1,5 +1,6 @@
 import { authApi } from '@features/auth/api/auth.api';
 import { traktApi } from '@features/integrations/api/trakt-connection.api';
+import { libraryApi } from '@features/library/api/library.api';
 import { profilesApi } from '@features/profiles/api/profiles.api';
 import type { DeviceSession, UserDto } from '@miauwatch/backend';
 import { configureStore } from '@reduxjs/toolkit';
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MyProfilePage from './MyProfilePage';
 
+import { librarySummary } from '@/__test-utils__/fixtures/library.fixtures';
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
 interface Call {
@@ -66,6 +68,7 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
       ...failure,
     });
   if (path === '/api/integrations/trakt/association') return json(200, NO_TRAKT);
+  if (path === '/api/library/summary') return json(200, librarySummary());
   if (path === '/devices' && method === 'GET') return json(200, devices);
   if (method === 'DELETE') {
     devices = devices.filter(
@@ -90,6 +93,7 @@ const setupTest = async ({ olderServer = false } = {}) => {
     delete older.showSourceStats;
     delete older.dualSourceOffer;
     delete older.maxVideoQuality;
+    delete older.autoDownloadWatchlist;
     stored = older as UserDto;
   }
   const store = configureStore({
@@ -97,10 +101,16 @@ const setupTest = async ({ olderServer = false } = {}) => {
       auth: authSlice.reducer,
       [authApi.reducerPath]: authApi.reducer,
       [profilesApi.reducerPath]: profilesApi.reducer,
+      [libraryApi.reducerPath]: libraryApi.reducer,
       [traktApi.reducerPath]: traktApi.reducer,
     },
     middleware: getDefault =>
-      getDefault().concat(authApi.middleware, profilesApi.middleware, traktApi.middleware),
+      getDefault().concat(
+        authApi.middleware,
+        profilesApi.middleware,
+        libraryApi.middleware,
+        traktApi.middleware
+      ),
     preloadedState: {
       auth: {
         currentSessionId: session,
@@ -110,15 +120,16 @@ const setupTest = async ({ olderServer = false } = {}) => {
     },
   });
   const onEdit = vi.fn();
+  const onOpenStorage = vi.fn();
   render(
     <Provider store={store}>
-      <MyProfilePage onDismiss={vi.fn()} onEdit={onEdit} />
+      <MyProfilePage onDismiss={vi.fn()} onEdit={onEdit} onOpenStorage={onOpenStorage} />
     </Provider>
   );
   if (!olderServer) await screen.findByText('This device');
   const saves = () => calls.filter(({ method }) => method !== 'GET');
   const dialog = () => within(screen.getByRole('dialog'));
-  return { store, onEdit, saves, dialog };
+  return { store, onEdit, onOpenStorage, saves, dialog };
 };
 
 const toggleOf = (name: string) => screen.getByRole('switch', { name });
@@ -210,6 +221,13 @@ describe('MyProfilePage', () => {
     type(anime!, 'ja');
     await screen.findByText('Preferences saved');
     expect(saves()[1]!.body).toMatchObject({ audio: { default: 'it', anime: 'ja' } });
+  });
+
+  it('says how much storage is used, and opens it', async () => {
+    const { onOpenStorage } = await setupTest();
+    expect(await screen.findByText('24 GiB of 25 GiB')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'My storage Open' }));
+    expect(onOpenStorage).toHaveBeenCalled();
   });
 
   it("shows how each section's own changes were saved", async () => {

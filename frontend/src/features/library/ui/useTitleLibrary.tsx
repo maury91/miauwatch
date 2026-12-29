@@ -59,8 +59,7 @@ export function useTitleLibrary({
   season?: { seasonNumber: number; name: string };
   /** How this device plays; without them nothing can be saved. */
   preferences: SavePreferences | undefined;
-  /** Without it, nothing leads to the profile's storage. */
-  onOpenStorage?: () => void;
+  onOpenStorage: () => void;
 }): TitleLibrary {
   const t = useT();
   const session = useAppSelector(selectCurrentSessionId);
@@ -166,7 +165,7 @@ export function useTitleLibrary({
                 <Button navId="library-refused-close" onClick={close}>
                   {t('common.close')}
                 </Button>
-                {dialog.quota && onOpenStorage && (
+                {dialog.quota && (
                   <Button navId="library-refused-storage" onClick={onOpenStorage}>
                     {t('library.openStorage')}
                   </Button>

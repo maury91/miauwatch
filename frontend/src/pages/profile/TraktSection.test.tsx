@@ -1,4 +1,5 @@
 import { traktApi } from '@features/integrations/api/trakt-connection.api';
+import { libraryApi } from '@features/library/api/library.api';
 import { profilesApi } from '@features/profiles/api/profiles.api';
 import type { ProviderAssociation } from '@miauwatch/service-contracts';
 import { configureStore } from '@reduxjs/toolkit';
@@ -9,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MyProfilePage from './MyProfilePage';
 
+import { librarySummary } from '@/__test-utils__/fixtures/library.fixtures';
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
 interface Call {
@@ -58,6 +60,7 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
     });
   if (path === '/api/integrations/trakt/sync') return json(200, { state: syncAnswer });
   if (path === '/api/auth/devices') return json(200, []);
+  if (path === '/api/library/summary') return json(200, librarySummary());
   if (path !== TRAKT_PATH) throw new Error(`Unexpected request to ${path}`);
   if (method === 'DELETE') trakt = NO_TRAKT;
   if (method === 'PATCH') {
@@ -74,9 +77,11 @@ const setupTest = async () => {
     reducer: {
       auth: authSlice.reducer,
       [profilesApi.reducerPath]: profilesApi.reducer,
+      [libraryApi.reducerPath]: libraryApi.reducer,
       [traktApi.reducerPath]: traktApi.reducer,
     },
-    middleware: getDefault => getDefault().concat(profilesApi.middleware, traktApi.middleware),
+    middleware: getDefault =>
+      getDefault().concat(profilesApi.middleware, libraryApi.middleware, traktApi.middleware),
     preloadedState: {
       auth: {
         currentSessionId: session,
@@ -87,7 +92,7 @@ const setupTest = async () => {
   });
   render(
     <Provider store={store}>
-      <MyProfilePage onDismiss={vi.fn()} onEdit={vi.fn()} />
+      <MyProfilePage onDismiss={vi.fn()} onEdit={vi.fn()} onOpenStorage={vi.fn()} />
     </Provider>
   );
   await waitFor(() => expect(calls).not.toEqual([]));

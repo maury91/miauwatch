@@ -57,12 +57,14 @@ describe('AccountLifecycleService', () => {
     const authService = new AuthService(database, auditLogService as never, config as never);
     const playback = { endUser: jest.fn() };
     const onStatusChanged = jest.fn();
+    const onStorageChanged = jest.fn();
     const service = new AccountLifecycleService({
       db: database,
       authService,
       playback,
       auditLogService,
       onStatusChanged,
+      onStorageChanged,
     });
     const admin = await authService.createUser('admin@example.com', 'password', UserRole.ADMIN);
     const user = await authService.createUser('user@example.com', 'password');
@@ -72,6 +74,7 @@ describe('AccountLifecycleService', () => {
       authService,
       playback,
       onStatusChanged,
+      onStorageChanged,
       auditLogService,
       admin,
       user,
@@ -297,6 +300,23 @@ describe('AccountLifecycleService', () => {
     expect(auditLogService.logSecurityEvent.mock.calls[0][0]).toMatchObject({
       metadata: { action: 'ai_subtitles_changed' },
     });
+  });
+
+  it('changes what a profile may keep, saying so once', async () => {
+    const { service, user, actor, auditLogService, onStorageChanged } = await setupTest();
+    const users = database.getUserRepository();
+    const limits = { storageQuotaBytes: 5_000, canDownload: false };
+    await service.update(user.id, limits, actor);
+    await service.update(user.id, limits, actor);
+    await service.update(user.id, { displayName: 'Eve' }, actor);
+    expect(await users.findById(user.id)).toMatchObject(limits);
+    expect(onStorageChanged.mock.calls).toEqual([[user.id]]);
+    expect(auditLogService.logSecurityEvent.mock.calls[0][0]).toMatchObject({
+      metadata: { action: 'storage_changed' },
+    });
+    await service.update(user.id, { storageQuotaBytes: null }, actor);
+    expect((await users.findById(user.id))?.storageQuotaBytes).toBeNull();
+    expect(onStorageChanged).toHaveBeenCalledTimes(2);
   });
 
   it('signs a profile out everywhere without blocking it', async () => {

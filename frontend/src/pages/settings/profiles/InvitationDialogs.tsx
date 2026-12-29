@@ -13,7 +13,14 @@ import { type ReactNode, useState } from 'react';
 import { AiSubtitlesField } from './AiSubtitlesField';
 import { ConfirmDialog, DialogForm, FormActions, RequestError } from './dialogParts';
 import { LinkDialog } from './LinkDialog';
-import { formatDay, invitationName, isEmail, supportsAiSubtitles } from './managedProfile';
+import {
+  formatDay,
+  invitationName,
+  isEmail,
+  supportsAiSubtitles,
+  supportsStorage,
+} from './managedProfile';
+import { StorageLimitFields } from './StorageLimitFields';
 import { useRequest } from './useRequest';
 
 const NAME_NAV = 'invitation-name';
@@ -191,8 +198,14 @@ function InvitationForm({
   const [email, setEmail] = useState(invitation?.email ?? '');
   const [lifetime, setLifetime] = useState(invitation ? KEEP : DEFAULT_LIFETIME);
   // As it was when the form opened: the list may load again meanwhile
-  const [wasAllowed] = useState(invitation?.canUseAiSubtitles ?? true);
-  const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(wasAllowed);
+  const [initial] = useState({
+    storageQuotaBytes: invitation?.storageQuotaBytes ?? null,
+    canDownload: invitation?.canDownload ?? true,
+    canUseAiSubtitles: invitation?.canUseAiSubtitles ?? true,
+  });
+  const [quota, setQuota] = useState(initial.storageQuotaBytes);
+  const [canDownload, setCanDownload] = useState(initial.canDownload);
+  const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(initial.canUseAiSubtitles);
   const valid = !email.trim() || isEmail(email);
   const cancel = () => {
     if (!busy) onCancel();
@@ -204,7 +217,9 @@ function InvitationForm({
         label: name.trim() || null,
         email: email.trim() || null,
         ...(lifetime !== KEEP && { expiresInDays: Number(lifetime) }),
-        ...(canUseAiSubtitles !== wasAllowed && { canUseAiSubtitles }),
+        ...(quota !== initial.storageQuotaBytes && { storageQuotaBytes: quota }),
+        ...(canDownload !== initial.canDownload && { canDownload }),
+        ...(canUseAiSubtitles !== initial.canUseAiSubtitles && { canUseAiSubtitles }),
       })
     );
   };
@@ -260,6 +275,14 @@ function InvitationForm({
             })),
           ]}
         />
+        {(!invitation || supportsStorage(invitation)) && (
+          <StorageLimitFields
+            quotaBytes={quota}
+            canDownload={canDownload}
+            onQuota={setQuota}
+            onCanDownload={setCanDownload}
+          />
+        )}
         {(!invitation || supportsAiSubtitles(invitation)) && (
           <AiSubtitlesField allowed={canUseAiSubtitles} onChange={setCanUseAiSubtitles} />
         )}

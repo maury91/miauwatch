@@ -11,6 +11,10 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
   /** When a deleted profile is erased; past while that is still being done. Null for the others. */
   purgeAfter: string | null;
   createdAt: string;
+  /** How much it may keep on the server; null is unlimited. */
+  storageQuotaBytes: number | null;
+  /** Whether it may keep titles on the server. */
+  canDownload: boolean;
   /** Whether it may use AI subtitles, when the server has them. */
   canUseAiSubtitles: boolean;
 }
@@ -18,6 +22,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
 export interface ManagedProfileListItem extends ManagedProfile {
   /** When the profile last used the server; null when it never did. */
   lastActiveAt: string | null;
+  /** What it keeps on the server. */
+  storageUsedBytes: number;
   /** Null when it isn't known, or the profile isn't active. */
   trakt: 'connected' | 'needs_reconnect' | 'not_connected' | null;
 }
@@ -30,6 +36,11 @@ export interface ProfileDeletionPreview {
   /** Movies and episodes with saved progress. */
   progress: number;
   ratings: number;
+  /** Titles it keeps on the server, and what they take of its storage. */
+  library: number;
+  libraryBytes: number;
+  /** Of `libraryBytes`, what nobody else keeps: it can be deleted when room is needed. */
+  reclaimableBytes: number;
   /** Null when the list service can't say. */
   traktConnected: boolean | null;
 }
@@ -57,6 +68,7 @@ export type ProfileAction =
   | 'restored'
   | 'role_changed'
   | 'signed_out'
+  | 'storage_changed'
   | 'unblocked';
 
 /** Someone in an activity entry; null when they no longer exist. */

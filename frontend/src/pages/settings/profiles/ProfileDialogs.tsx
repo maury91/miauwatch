@@ -23,6 +23,7 @@ import {
   TextField,
 } from '@shared/design-system';
 import { useT } from '@shared/i18n';
+import { formatBytes } from '@shared/lib/format-bytes';
 import { formatRelativeTime } from '@shared/lib/relative-time';
 import { type ReactNode, useState } from 'react';
 
@@ -34,8 +35,11 @@ import {
   isEmail,
   profileName,
   profileState,
+  storageUsage,
   supportsAiSubtitles,
+  supportsStorage,
 } from './managedProfile';
+import { StorageLimitFields } from './StorageLimitFields';
 import { useRequest } from './useRequest';
 
 const NAV = {
@@ -192,6 +196,10 @@ function DetailsDialog({
           <Text tone="secondary">
             {t('manageProfiles.since', { date: formatDay(profile.createdAt) })}
           </Text>
+          {supportsStorage(profile) && <Text tone="secondary">{storageUsage(profile)}</Text>}
+          {profile.canDownload === false && (
+            <Text tone="secondary">{t('manageProfiles.noDownloads')}</Text>
+          )}
           {profile.canUseAiSubtitles === false && (
             <Text tone="secondary">{t('manageProfiles.noAiSubtitles')}</Text>
           )}
@@ -211,6 +219,8 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
   const [name, setName] = useState(profile.displayName ?? '');
   const [email, setEmail] = useState(profile.email);
   const [administrator, setAdministrator] = useState(profile.role === 'admin');
+  const [quota, setQuota] = useState(profile.storageQuotaBytes);
+  const [canDownload, setCanDownload] = useState(profile.canDownload);
   const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(profile.canUseAiSubtitles);
   const back = () => {
     if (!busy) onView('details');
@@ -223,6 +233,8 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
     ...(administrator !== (initial.role === 'admin')
       ? { role: (administrator ? 'admin' : 'user') as UserRole }
       : {}),
+    ...(quota !== initial.storageQuotaBytes ? { storageQuotaBytes: quota } : {}),
+    ...(canDownload !== initial.canDownload ? { canDownload } : {}),
     ...(canUseAiSubtitles !== initial.canUseAiSubtitles ? { canUseAiSubtitles } : {}),
   };
   const valid = Object.keys(changes).length > 0 && isEmail(email);
@@ -269,6 +281,15 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
             description={t('manageProfiles.administratorHint')}
             checked={administrator}
             onCheckedChange={setAdministrator}
+          />
+        )}
+        {supportsStorage(profile) && (
+          <StorageLimitFields
+            quotaBytes={quota}
+            canDownload={canDownload}
+            usedBytes={profile.storageUsedBytes}
+            onQuota={setQuota}
+            onCanDownload={setCanDownload}
           />
         )}
         {supportsAiSubtitles(profile) && (
@@ -390,6 +411,21 @@ function DeleteDialog({ profile, onView, onDone }: ProfileDialogProps) {
           <li>{t('manageProfiles.preview.watchlist', { count: preview.watchlist })}</li>
           <li>{t('manageProfiles.preview.progress', { count: preview.progress })}</li>
           <li>{t('manageProfiles.preview.ratings', { count: preview.ratings })}</li>
+          {preview.library > 0 && (
+            <li>
+              {t('manageProfiles.preview.library', {
+                count: preview.library,
+                size: formatBytes(preview.libraryBytes),
+              })}
+            </li>
+          )}
+          {preview.reclaimableBytes > 0 && (
+            <li>
+              {t('manageProfiles.preview.reclaimable', {
+                size: formatBytes(preview.reclaimableBytes),
+              })}
+            </li>
+          )}
           {preview.traktConnected && <li>{t('manageProfiles.preview.trakt')}</li>}
         </Stack>
       )}

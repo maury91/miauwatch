@@ -7,6 +7,9 @@ export interface Invitation {
   /** Who it is for, as the administrator wrote it. */
   label: string | null;
   email: string | null;
+  /** The new profile's storage, as `ManagedProfile` has it. */
+  storageQuotaBytes: number | null;
+  canDownload: boolean;
   canUseAiSubtitles: boolean;
   state: InvitationState;
   expiresAt: string;

@@ -114,19 +114,19 @@ Login is also limited per account: after 10 failed attempts within 15 minutes (c
 
 ## Blocked profiles and roles
 
-Administrators manage access with the routes under `/api/admin/profiles`. The app's page for them is **Manage profiles** (`/settings/profiles`). They return account data only, never what a profile watches; see [managed-profile.types.ts](../src/types/managed-profile.types.ts).
+Administrators manage access with the routes under `/api/admin/profiles`. The app's page for them is **Manage profiles** (`/settings/profiles`). They return account data and storage totals, never what a profile watches or keeps; see [managed-profile.types.ts](../src/types/managed-profile.types.ts).
 
-| Method and path                                                     | Behavior                                                                                                                                                                                     |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /`                                                             | Every profile, with when it was last active                                                                                                                                                  |
-| `PATCH /:id` with `{ displayName, email, role, canUseAiSubtitles }` | Changes the fields given. A taken address answers 409 `email_taken`, and 503 `audit_log_busy` means events under the old address couldn't be written yet; sessions follow a new role at once |
-| `POST /:id/block`                                                   | Ends the profile's access. Repeating it is harmless                                                                                                                                          |
-| `POST /:id/unblock`                                                 | Lets it sign in again. Its earlier sessions and streaming keys stay ended                                                                                                                    |
-| `DELETE /:id/sessions`                                              | Signs it out everywhere                                                                                                                                                                      |
-| `GET /:id/deletion`                                                 | Counts what deleting it erases                                                                                                                                                               |
-| `DELETE /:id`, `POST /:id/restore`, `POST /:id/erase`               | See [deleting a profile](#deleting-a-profile)                                                                                                                                                |
-| `POST /:id/reset-link`                                              | See [invitations and password reset](#invitations-and-password-reset)                                                                                                                        |
-| `GET /activity?before=`                                             | What administrators did, latest first, 20 a page; `before` is the previous page's `next`                                                                                                     |
+| Method and path                                                                                     | Behavior                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                                                                                             | Every profile, with when it was last active and its storage use                                                                                                                              |
+| `PATCH /:id` with `{ displayName, email, role, storageQuotaBytes, canDownload, canUseAiSubtitles }` | Changes the fields given. A taken address answers 409 `email_taken`, and 503 `audit_log_busy` means events under the old address couldn't be written yet; sessions follow a new role at once |
+| `POST /:id/block`                                                                                   | Ends the profile's access. Repeating it is harmless                                                                                                                                          |
+| `POST /:id/unblock`                                                                                 | Lets it sign in again. Its earlier sessions and streaming keys stay ended                                                                                                                    |
+| `DELETE /:id/sessions`                                                                              | Signs it out everywhere                                                                                                                                                                      |
+| `GET /:id/deletion`                                                                                 | Counts what deleting it erases                                                                                                                                                               |
+| `DELETE /:id`, `POST /:id/restore`, `POST /:id/erase`                                               | See [deleting a profile](#deleting-a-profile)                                                                                                                                                |
+| `POST /:id/reset-link`                                                                              | See [invitations and password reset](#invitations-and-password-reset)                                                                                                                        |
+| `GET /activity?before=`                                                                             | What administrators did, latest first, 20 a page; `before` is the previous page's `next`                                                                                                     |
 
 Blocking, deleting or demoting the last active administrator, including oneself, is refused with 409 `last_administrator`. The check and the change share one transaction, and write transactions run one at a time, so two administrators demoting each other can't both succeed.
 
@@ -152,13 +152,13 @@ Miauwatch sends no email: an administrator creates a link and passes it on. Both
 
 Administrators manage invitations under `/api/admin/invitations`:
 
-| Method and path                                                        | Behavior                                                                                                     |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `GET /`                                                                | Every invitation with its state: `pending`, `accepted`, `expired` or `revoked`                               |
-| `POST /` with `{ label?, email?, expiresInDays?, canUseAiSubtitles? }` | Creates one (7 days by default, 1 to 30) and returns `{ invitation, token }`                                 |
-| `PATCH /:id` with the same fields                                      | Changes a pending one; its link stays the same                                                               |
-| `POST /:id/renew`                                                      | Replaces the link of a pending or expired one, for 7 days. The invitation then belongs to whoever renewed it |
-| `DELETE /:id`                                                          | Withdraws it                                                                                                 |
+| Method and path                                                                                          | Behavior                                                                                                     |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `GET /`                                                                                                  | Every invitation with its state: `pending`, `accepted`, `expired` or `revoked`                               |
+| `POST /` with `{ label?, email?, expiresInDays?, storageQuotaBytes?, canDownload?, canUseAiSubtitles? }` | Creates one (7 days by default, 1 to 30) and returns `{ invitation, token }`                                 |
+| `PATCH /:id` with the same fields                                                                        | Changes a pending one; its link stays the same                                                               |
+| `POST /:id/renew`                                                                                        | Replaces the link of a pending or expired one, for 7 days. The invitation then belongs to whoever renewed it |
+| `DELETE /:id`                                                                                            | Withdraws it                                                                                                 |
 
 Accepting creates a regular user, whatever the request says, in the transaction that marks the invitation used, so two people with one link can't both use it. Pending invitations end with their creator's administrator access. The invitation's email address is dropped once it is accepted.
 

@@ -18,6 +18,7 @@ export type AppRoute =
   | { type: 'signInProfile' }
   | { type: 'editProfile'; userId: string }
   | { type: 'myProfile' }
+  | { type: 'myStorage' }
   | { type: 'qrApproval'; approvalToken: string }
   /** Opened with a link from an administrator; the token is null when the link lost it. */
   | { type: 'invitation'; token: string | null }
@@ -51,6 +52,7 @@ export function parseRoute(pathname: string): AppRoute {
   if (path === '/profiles/sign-in') return { type: 'signInProfile' };
   // Its address before it grew into My profile still opens it
   if (path === '/profile' || path === '/profile/preferences') return { type: 'myProfile' };
+  if (path === '/profile/storage') return { type: 'myStorage' };
   const editProfile = path.match(/^\/profiles\/([0-9a-f-]{36})\/edit$/i);
   if (editProfile?.[1]) return { type: 'editProfile', userId: editProfile[1].toLowerCase() };
   const qr = path.match(/^\/auth\/qr\/([^/]+)$/);
@@ -122,6 +124,8 @@ export function routePath(route: AppRoute): string {
       return `/profiles/${route.userId}/edit`;
     case 'myProfile':
       return '/profile';
+    case 'myStorage':
+      return '/profile/storage';
     case 'qrApproval':
       return `/auth/qr/${encodeURIComponent(route.approvalToken)}`;
     case 'invitation':

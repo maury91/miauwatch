@@ -15,6 +15,7 @@ import { fn, mocked, screen, userEvent } from 'storybook/test';
 import ManageProfilesPage from './ManageProfilesPage';
 
 import {
+  GIB,
   invitations,
   managedProfiles,
   profileActivity,
@@ -103,7 +104,16 @@ const meta = {
       refetch: fn(),
     } as never);
     mocked(useGetDeletionPreviewQuery).mockReturnValue({
-      data: { devices: 2, watchlist: 34, progress: 121, ratings: 1, traktConnected: true },
+      data: {
+        devices: 2,
+        watchlist: 34,
+        progress: 121,
+        ratings: 1,
+        library: 12,
+        libraryBytes: 60 * GIB,
+        reclaimableBytes: 20 * GIB,
+        traktConnected: true,
+      },
       isLoading: false,
     } as never);
   },
@@ -119,6 +129,14 @@ export const Default: Story = {};
 export const Details: Story = {
   play: async () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Alex' }));
+  },
+};
+
+/** Changing what a profile may do and keep. */
+export const Edit: Story = {
+  play: async context => {
+    await Details.play!(context);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
   },
 };
 

@@ -17,6 +17,8 @@ export type AppScreen =
   | { kind: 'editProfile'; userId: string }
   /** The watching profile's account and preferences. */
   | { kind: 'myProfile' }
+  /** What the watching profile keeps on the server. */
+  | { kind: 'myStorage' }
   /** Something is not configured, but the app can be used: the admin may skip it. */
   | { kind: 'optionalConfig' }
   /** Essential configuration is missing (or the admin is still finishing it). */
@@ -93,7 +95,7 @@ export function resolveScreen({
   )
     return isAdmin ? { kind: route.type } : { kind: 'redirect', to: HOME };
   if (route.type === 'search') return { kind: 'search' };
-  if (route.type === 'myProfile') return { kind: 'myProfile' };
+  if (route.type === 'myProfile' || route.type === 'myStorage') return { kind: route.type };
   if (route.type === 'notFound') return { kind: 'notFound' };
   return { kind: 'media' };
 }

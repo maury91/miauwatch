@@ -9,6 +9,7 @@ export const library = {
   'library.loadFailed': "Couldn't load your storage.",
   'library.saveFailed': "Couldn't save this. Try again.",
   'library.removeFailed': "Couldn't remove this. Try again.",
+  'library.unlimited': 'Unlimited',
   'library.episode': 'S{season} E{episode}',
   'library.profileRow': 'My storage',
   'library.profileRowDescription': 'The movies and episodes kept on the server for you.',

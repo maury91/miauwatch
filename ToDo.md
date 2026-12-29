@@ -67,6 +67,7 @@ See [TV source support plan](docs/architecture/tv-source-support.md).
 - [x] Admins can invite people and create password reset links
 - [x] Profile editor
 - [x] My profile: preferences, email address, password and devices
+- [x] My storage: save titles on the server, with a limit for each profile
 - [x] Support for [plushies](https://github.com/prathje/plushies)
 - [x] Profile selector
 - [x] Logout

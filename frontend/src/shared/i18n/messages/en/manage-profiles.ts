@@ -22,6 +22,16 @@ export const manageProfiles = {
   'manageProfiles.lastActive': 'Last active: {when}',
   'manageProfiles.neverActive': 'Never signed in',
   'manageProfiles.since': 'Created: {date}',
+  'manageProfiles.quota': 'Storage limit',
+  'manageProfiles.quotaHint': 'How much the titles it keeps may take.',
+  'manageProfiles.quotaBelowUse':
+    'It already uses {used}. Nothing is deleted, but it saves nothing more.',
+  'manageProfiles.downloads': 'Can save titles',
+  'manageProfiles.downloadsHint':
+    'Keep movies and episodes on the server, and download its watchlist.',
+  'manageProfiles.usage': 'Storage: {used} of {quota}',
+  'manageProfiles.usageUnlimited': 'Storage: {used}, no limit',
+  'manageProfiles.noDownloads': "Can't save titles",
   'manageProfiles.aiSubtitles': 'Can use AI subtitles',
   'manageProfiles.aiSubtitlesHint':
     'Translations made by AI, when the server has them. They cost money to make.',
@@ -65,6 +75,11 @@ export const manageProfiles = {
     other: 'Progress of {count} movies and episodes',
   },
   'manageProfiles.preview.ratings': { one: '{count} rating', other: '{count} ratings' },
+  'manageProfiles.preview.library': {
+    one: '{count} saved title, {size}',
+    other: '{count} saved titles, {size}',
+  },
+  'manageProfiles.preview.reclaimable': '{size} can then be freed on the server',
   'manageProfiles.preview.trakt': 'The Trakt connection',
   'manageProfiles.deletedDone': '{name} will be deleted in 7 days.',
   'manageProfiles.restore': 'Restore',
@@ -100,6 +115,7 @@ export const manageProfiles = {
   'manageProfiles.action.email_changed': '{actor} changed the email address of {target}',
   'manageProfiles.action.own_email_changed': '{actor} changed their own email address',
   'manageProfiles.action.role_changed': '{actor} changed the role of {target}',
+  'manageProfiles.action.storage_changed': '{actor} changed the storage of {target}',
   'manageProfiles.action.ai_subtitles_changed': '{actor} changed the AI subtitles of {target}',
   'manageProfiles.action.deletion_requested': '{actor} deleted {target}',
   'manageProfiles.action.restored': '{actor} restored {target}',

@@ -1,0 +1,489 @@
+import {
+  libraryApi,
+  type LibraryFilters,
+  useGetLibraryInfiniteQuery,
+  useGetLibrarySummaryQuery,
+} from '@features/library/api/library.api';
+import { itemTitle, stateLabel } from '@features/library/lib/library-copy';
+import { RemoveDialog } from '@features/library/ui/RemoveDialog';
+import { useUpdatePlaybackPreferencesMutation } from '@features/profiles/api/profiles.api';
+import type { LibraryItem, LibrarySummary, PlayableRef } from '@miauwatch/backend';
+import { useChoice, useSaveQueue } from '@pages/profile/useChoices';
+import { skipToken } from '@reduxjs/toolkit/query';
+import {
+  ActionGroup,
+  Artwork,
+  Button,
+  Checkbox,
+  IconButton,
+  List,
+  ListItem,
+  Message,
+  ProgressBar,
+  ProgressSpinner,
+  Section,
+  Select,
+  SettingRow,
+  Stack,
+  Surface,
+  Text,
+} from '@shared/design-system';
+import { type Translate, useT } from '@shared/i18n';
+import { formatBytes } from '@shared/lib/format-bytes';
+import { artworkUrl } from '@shared/lib/media.utils';
+import { useAppDispatch, useAppSelector } from '@store/hooks';
+import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
+import { useState } from 'react';
+
+import { SettingsLayout } from '../settings/SettingsLayout';
+import * as styles from './myStoragePage.css';
+
+import DeleteIcon from '~icons/mdi/delete-outline';
+import MovieIcon from '~icons/mdi/movie-open-outline';
+
+const NAV = {
+  auto: 'my-storage-auto',
+  watched: 'my-storage-watched',
+  retry: 'my-storage-retry',
+  kind: 'my-storage-kind',
+  filterWatched: 'my-storage-filter-watched',
+  sort: 'my-storage-sort',
+  select: 'my-storage-select',
+  selectAll: 'my-storage-select-all',
+  remove: 'my-storage-remove',
+  done: 'my-storage-done',
+  more: 'my-storage-more',
+} as const;
+
+/** While something downloads or waits, how often the page is read again. */
+const POLL_MS = 10_000;
+/** From this share of the quota on, the page says what can be done about it. */
+const ALMOST_FULL = 0.95;
+
+const SHOW_PREFIX = 'show:';
+type Watched = 'any' | 'no' | 'yes';
+type Sort = LibraryFilters['sort'];
+/** Watched longest ago first: those are the ones to remove. */
+const ORDER: Record<Sort, LibraryFilters['order']> = {
+  added: 'desc',
+  size: 'desc',
+  lastWatched: 'asc',
+};
+
+/** The titles about to be removed; one alone goes by its name. */
+interface Removal {
+  ids: string[];
+  name?: string;
+}
+
+function filtersOf(kind: string, watched: Watched, sort: Sort): LibraryFilters {
+  return {
+    sort,
+    order: ORDER[sort],
+    ...(kind.startsWith(SHOW_PREFIX)
+      ? { showMediaId: Number(kind.slice(SHOW_PREFIX.length)) }
+      : kind !== 'all' && { kind: kind as 'episode' | 'movie' }),
+    ...(watched !== 'any' && { watched: watched === 'yes' }),
+  };
+}
+
+/** What the watching profile keeps on the server, how much it takes, and removing it. */
+export default function MyStoragePage({
+  onDismiss,
+  onOpenTitle,
+}: {
+  onDismiss: () => void;
+  onOpenTitle: (playable: PlayableRef) => void;
+}) {
+  const t = useT();
+  const dispatch = useAppDispatch();
+  const session = useAppSelector(selectCurrentSessionId) ?? '';
+  const user = useAppSelector(selectCurrentUser);
+  const [busy, setBusy] = useState(false);
+  const polling = { refetchOnMountOrArgChange: true, pollingInterval: busy ? POLL_MS : 0 };
+  const summary = useGetLibrarySummaryQuery(session || skipToken, polling);
+  const unfinished = Boolean(summary.data && summary.data.downloading + summary.data.waiting > 0);
+  if (unfinished !== busy) setBusy(unfinished);
+
+  const [kind, setKind] = useState('all');
+  const [watched, setWatched] = useState<Watched>('any');
+  const [sort, setSort] = useState<Sort>('added');
+  const list = useGetLibraryInfiniteQuery(
+    session ? { session, ...filtersOf(kind, watched, sort) } : skipToken,
+    polling
+  );
+  // Only the titles of these filters: the earlier ones would be selected and removed by mistake
+  const pages = list.currentData?.pages;
+  const items = pages?.flatMap(page => page.items) ?? [];
+
+  /** The titles ticked; null while not selecting. */
+  const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
+  // A title may leave the list while it is ticked
+  const ticked = items.filter(({ id }) => selected?.has(id)).map(({ id }) => id);
+  const [removal, setRemoval] = useState<Removal | null>(null);
+  /** What was just removed. */
+  const [notice, setNotice] = useState<string | null>(null);
+  const askToRemove = (next: Removal) => {
+    setNotice(null);
+    setRemoval(next);
+  };
+  const filter = (change: () => void) => {
+    setNotice(null);
+    if (selected) setSelected(new Set());
+    change();
+  };
+
+  const [savePlayback] = useUpdatePlaybackPreferencesMutation();
+  const auto = useChoice<boolean>(useSaveQueue(), async autoDownloadWatchlist => {
+    await savePlayback({ session, preferences: { autoDownloadWatchlist } }).unwrap();
+    // The server starts or stops waiting for the watchlist's titles
+    dispatch(libraryApi.util.invalidateTags(['Library']));
+  });
+
+  const { data } = summary;
+  const filtered = kind !== 'all' || watched !== 'any';
+  return (
+    <SettingsLayout
+      title={t('library.title')}
+      description={t('library.description')}
+      onBack={onDismiss}
+      backLabel={t('common.back')}
+      initialNavId={NAV.auto}
+      overlay={
+        removal && (
+          <RemoveDialog
+            session={session}
+            ids={removal.ids}
+            name={removal.name}
+            onDone={text => {
+              setRemoval(null);
+              setSelected(null);
+              setNotice(text);
+            }}
+            onClose={() => setRemoval(null)}
+          />
+        )
+      }
+    >
+      <div className={styles.sections}>
+        {summary.isLoading && <ProgressSpinner label={t('library.loading')} showLabel />}
+        {!data && summary.error && (
+          <Message
+            tone="danger"
+            toneLabel={t('common.error')}
+            live="assertive"
+            actions={
+              <Button
+                navId={NAV.retry}
+                loading={summary.isFetching}
+                onClick={() => {
+                  void summary.refetch();
+                  void list.refetch();
+                }}
+              >
+                {t('common.tryAgain')}
+              </Button>
+            }
+          >
+            {t('library.loadFailed')}
+          </Message>
+        )}
+        {data && <Usage summary={data} onShowWatched={() => filter(() => setWatched('yes'))} />}
+        <div>
+          <List>
+            <SettingRow
+              title={t('library.auto')}
+              description={t('library.autoDescription')}
+              toggle={{
+                navId: NAV.auto,
+                checked: auto.draft ?? user?.autoDownloadWatchlist ?? false,
+                onCheckedChange: auto.choose,
+              }}
+            />
+          </List>
+          {auto.state === 'failed' && (
+            <Message tone="danger" toneLabel={t('common.error')} live="assertive">
+              {t('preferences.saveFailed')}
+            </Message>
+          )}
+        </div>
+        {data && (
+          <Section title={t('library.kept')}>
+            <div className={styles.filters}>
+              <Select
+                navId={NAV.kind}
+                label={t('library.filterKind')}
+                value={kind}
+                items={[
+                  { value: 'all', label: t('library.all') },
+                  { value: 'movie', label: t('library.movies') },
+                  { value: 'episode', label: t('library.episodes') },
+                  ...data.shows.map(show => ({
+                    value: `${SHOW_PREFIX}${show.mediaId}`,
+                    label: show.title,
+                  })),
+                  // Its last episode was just removed: the choice stays until another is made
+                  ...(kind.startsWith(SHOW_PREFIX) &&
+                  !data.shows.some(show => `${SHOW_PREFIX}${show.mediaId}` === kind)
+                    ? [{ value: kind, label: t('library.episodes') }]
+                    : []),
+                ]}
+                onChange={value => filter(() => setKind(value))}
+              />
+              <Select
+                navId={NAV.filterWatched}
+                label={t('library.filterWatched')}
+                value={watched}
+                items={[
+                  { value: 'any', label: t('library.watchedAny') },
+                  { value: 'yes', label: t('library.watchedYes') },
+                  { value: 'no', label: t('library.watchedNo') },
+                ]}
+                onChange={value => filter(() => setWatched(value as Watched))}
+              />
+              <Select
+                navId={NAV.sort}
+                label={t('library.sortBy')}
+                value={sort}
+                items={(['added', 'size', 'lastWatched'] as const).map(value => ({
+                  value,
+                  label: t(`library.sort.${value}`),
+                }))}
+                onChange={value => filter(() => setSort(value as Sort))}
+              />
+            </div>
+            <div className={styles.status} role="status">
+              {notice && <Message tone="success">{notice}</Message>}
+            </div>
+            {list.isFetching && !pages && <ProgressSpinner label={t('library.loading')} />}
+            {!pages && !list.isFetching && list.error && (
+              <Message tone="danger" toneLabel={t('common.error')}>
+                {t('library.loadFailed')}
+              </Message>
+            )}
+            {pages && items.length === 0 && (
+              <Text tone="secondary">{t(filtered ? 'library.noMatches' : 'library.empty')}</Text>
+            )}
+            {pages && items.length > 0 && (
+              <>
+                <div className={styles.toolbar}>
+                  <Text tone="secondary">
+                    {selected
+                      ? t('library.selected', { count: ticked.length })
+                      : t('library.results', {
+                          count: pages[0]!.total,
+                          size: formatBytes(pages[0]!.totalBytes),
+                        })}
+                  </Text>
+                  <ActionGroup>
+                    {selected ? (
+                      <>
+                        <Button
+                          navId={NAV.selectAll}
+                          onClick={() => setSelected(new Set(items.map(({ id }) => id)))}
+                        >
+                          {t('library.selectAll')}
+                        </Button>
+                        <Button
+                          navId={NAV.remove}
+                          disabled={ticked.length === 0}
+                          onClick={() => askToRemove({ ids: ticked })}
+                        >
+                          {t('library.remove')}
+                        </Button>
+                        <Button navId={NAV.done} onClick={() => setSelected(null)}>
+                          {t('library.done')}
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        navId={NAV.select}
+                        onClick={() => {
+                          setNotice(null);
+                          setSelected(new Set());
+                        }}
+                      >
+                        {t('library.select')}
+                      </Button>
+                    )}
+                  </ActionGroup>
+                </div>
+                {selected ? (
+                  <Stack gap="xs">
+                    {items.map(item => (
+                      <Checkbox
+                        key={item.id}
+                        navId={`my-storage-tick:${item.id}`}
+                        label={itemTitle(t, item)}
+                        description={factsOf(t, item).join(' · ')}
+                        checked={selected.has(item.id)}
+                        onCheckedChange={checked => {
+                          const next = new Set(ticked);
+                          if (checked) next.add(item.id);
+                          else next.delete(item.id);
+                          setSelected(next);
+                        }}
+                      />
+                    ))}
+                  </Stack>
+                ) : (
+                  <List label={t('library.kept')} divided>
+                    {items.map(item => (
+                      <Row
+                        key={item.id}
+                        item={item}
+                        onOpen={() => onOpenTitle(item.playable)}
+                        onRemove={() => askToRemove({ ids: [item.id], name: itemTitle(t, item) })}
+                      />
+                    ))}
+                  </List>
+                )}
+                {list.hasNextPage && (
+                  <div className={styles.more}>
+                    <Button
+                      navId={NAV.more}
+                      loading={list.isFetchingNextPage}
+                      onClick={() => void list.fetchNextPage()}
+                    >
+                      {t('library.showMore')}
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </Section>
+        )}
+      </div>
+    </SettingsLayout>
+  );
+}
+
+/** How much of its space the profile uses, and what it can do when that runs out. */
+function Usage({ summary, onShowWatched }: { summary: LibrarySummary; onShowWatched: () => void }) {
+  const t = useT();
+  const { usedBytes, quotaBytes, movies, episodes, downloading, waiting, watched } = summary;
+  const used = formatBytes(usedBytes);
+  const share = quotaBytes ? usedBytes / quotaBytes : quotaBytes === 0 ? 1 : null;
+  return (
+    <Surface as="section" border radius="lg" padding="lg" aria-label={t('library.usage')}>
+      <div className={styles.usage}>
+        {share === null || quotaBytes === null ? (
+          <Text variant="heading">{t('library.usedUnlimited', { used })}</Text>
+        ) : (
+          <ProgressBar
+            label={t('library.usage')}
+            value={share}
+            valueText={t('library.usedOf', { used, quota: formatBytes(quotaBytes) })}
+            showLabel
+            size="lg"
+          />
+        )}
+        <div className={styles.facts}>
+          {movies.count > 0 && (
+            <Text tone="secondary">
+              {t('library.moviesTotal', { count: movies.count, size: formatBytes(movies.bytes) })}
+            </Text>
+          )}
+          {episodes.count > 0 && (
+            <Text tone="secondary">
+              {t('library.episodesTotal', {
+                count: episodes.count,
+                size: formatBytes(episodes.bytes),
+              })}
+            </Text>
+          )}
+          {downloading > 0 && (
+            <Text tone="secondary">{t('library.downloadingTotal', { count: downloading })}</Text>
+          )}
+          {waiting > 0 && (
+            <Text tone="secondary">{t('library.waitingTotal', { count: waiting })}</Text>
+          )}
+        </div>
+        {!summary.canDownload ? (
+          <Message>{t('library.notAllowed')}</Message>
+        ) : !summary.available ? (
+          <Message>{t('library.notAvailable')}</Message>
+        ) : (
+          share !== null &&
+          share >= ALMOST_FULL && (
+            <Message
+              tone="warning"
+              toneLabel={t('common.warning')}
+              actions={
+                watched.count > 0 ? (
+                  <Button navId={NAV.watched} onClick={onShowWatched}>
+                    {t('library.showWatched')}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {watched.count > 0
+                ? t('library.almostFullWatched', {
+                    count: watched.count,
+                    size: formatBytes(watched.bytes),
+                  })
+                : t('library.almostFull')}
+            </Message>
+          )
+        )}
+        <Text variant="caption" tone="secondary">
+          {t('library.sharedNote')}
+        </Text>
+      </div>
+    </Surface>
+  );
+}
+
+function factsOf(t: Translate, item: LibraryItem): string[] {
+  return [
+    stateLabel(t, item),
+    // A failed copy takes nothing
+    ...(item.state !== 'failed' && item.bytes > 0 ? [formatBytes(item.bytes)] : []),
+    ...(item.watched ? [t('library.watched')] : []),
+    ...(item.origin === 'watchlist' ? [t('library.fromWatchlist')] : []),
+  ];
+}
+
+function Row({
+  item,
+  onOpen,
+  onRemove,
+}: {
+  item: LibraryItem;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  const t = useT();
+  const name = itemTitle(t, item);
+  return (
+    <ListItem
+      navId={`my-storage-item:${item.id}`}
+      leading={
+        <span className={styles.poster}>
+          <Artwork
+            src={item.poster ? artworkUrl(item.poster, 'card', 96) : null}
+            ratio="portrait"
+            fallback={<MovieIcon />}
+          />
+        </span>
+      }
+      title={name}
+      description={
+        <span className={styles.details}>
+          {(item.episodeName ?? item.year) && <span>{item.episodeName ?? item.year}</span>}
+          <span>{factsOf(t, item).join(' · ')}</span>
+        </span>
+      }
+      onClick={onOpen}
+      trailing={
+        <IconButton
+          navId={`my-storage-remove:${item.id}`}
+          label={t('library.removeName', { name })}
+          tooltip={t('library.remove')}
+          icon={<DeleteIcon />}
+          onClick={onRemove}
+        />
+      }
+    />
+  );
+}

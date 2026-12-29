@@ -455,6 +455,12 @@ try {
     playback: playbackSessionService,
     auditLogService,
     onStatusChanged: () => void suspendedProfiles.sync(),
+    onStorageChanged: userId => {
+      profileLibraryService
+        .automaticChanged(userId)
+        .catch(error => logger.warn('App', 'Could not apply a storage change yet', error));
+      reconcileSoon();
+    },
   });
   const profileLinksService = new ProfileLinksService({
     db,
@@ -686,7 +692,13 @@ try {
     accountLifecycleService,
     profilePurgeService,
     profileLinksService,
-    managedProfilesService: new ManagedProfilesService(db, listClient, auditLogService),
+    managedProfilesService: new ManagedProfilesService(
+      db,
+      listClient,
+      auditLogService,
+      profileLibrary,
+      profileLibraryService
+    ),
     profileLibraryService,
     libraryViewService,
     auditLogService,

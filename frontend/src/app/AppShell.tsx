@@ -13,6 +13,7 @@ import { type AppScreen, resolveScreen } from '@app/screens';
 import { IntroAnimation } from '@app/shell/IntroAnimation';
 import { VersionBadge } from '@app/shell/VersionBadge';
 import { useMissingProfilePictures } from '@features/profiles/avatar/useMissingProfilePictures';
+import type { PlayableRef } from '@miauwatch/backend';
 import ConfigurationWizardPage from '@pages/config/ConfigurationWizardPage';
 import ConfigWizardPage from '@pages/config/ConfigWizardPage';
 import SourcesSetupPage from '@pages/config/SourcesSetupPage';
@@ -21,6 +22,7 @@ import HomePage from '@pages/home/HomePage';
 import InvitationPage from '@pages/links/InvitationPage';
 import PasswordResetPage from '@pages/links/PasswordResetPage';
 import LoginPage from '@pages/login/LoginPage';
+import MyStoragePage from '@pages/my-storage/MyStoragePage';
 import MyProfilePage from '@pages/profile/MyProfilePage';
 import ProfileEditorPage from '@pages/profiles/ProfileEditorPage';
 import WhosWatchingPage from '@pages/profiles/WhosWatchingPage';
@@ -375,6 +377,22 @@ export function AppShell() {
             onEdit={() => {
               if (currentUserId) navigate({ type: 'editProfile', userId: currentUserId });
             }}
+            onOpenStorage={() => navigate({ type: 'myStorage' })}
+          />
+        );
+      case 'myStorage':
+        return (
+          <MyStoragePage
+            key="my-storage"
+            // Also opened from a title's page
+            onDismiss={() => navigateBack(getRouteParent() ?? MY_PROFILE)}
+            onOpenTitle={(playable: PlayableRef) =>
+              navigate(
+                playable.kind === 'movie'
+                  ? { type: 'movieDetails', mediaId: playable.mediaId }
+                  : { type: 'showDetails', mediaId: playable.showMediaId }
+              )
+            }
           />
         );
       case 'redirect':

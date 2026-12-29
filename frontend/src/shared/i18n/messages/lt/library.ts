@@ -9,6 +9,7 @@ export const library: Translation<typeof english> = {
   'library.loadFailed': 'Nepavyko įkelti jūsų saugyklos.',
   'library.saveFailed': 'Nepavyko išsaugoti. Bandykite dar kartą.',
   'library.removeFailed': 'Nepavyko pašalinti. Bandykite dar kartą.',
+  'library.unlimited': 'Be ribos',
   'library.episode': '{season} sez. {episode} ser.',
   'library.profileRow': 'Mano saugykla',
   'library.profileRowDescription': 'Jums serveryje laikomi filmai ir serijos.',

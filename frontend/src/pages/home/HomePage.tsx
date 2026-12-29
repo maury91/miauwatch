@@ -519,6 +519,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   const onRowReady = useStableCallback((slug: string) => onRowDataReady(slug));
   // The rail is memoized: stable callbacks keep row moves from re-rendering it.
   const onSidebarSearch = useStableCallback(navigation.openSearch);
+  const openMyStorage = () => navigate({ type: 'myStorage' });
   const onOpenNotification = useStableCallback((notification: NotificationItem) => {
     const target = notificationPlayable(notification);
     if (target) navigation.openPlayer(target, { type: 'home' });
@@ -782,6 +783,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
             onEpisodeFocus={setDetailsEpisode}
             preparationInputs={preparationInputs}
             savePreferences={preferences}
+            onOpenStorage={openMyStorage}
           />
         ) : view === 'details' ? (
           <div className={styles.fullPageState}>

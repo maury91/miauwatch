@@ -8,6 +8,7 @@ import type {
 import { profilesFixture } from './profiles.fixtures';
 
 const DAY_MS = 86_400_000;
+export const GIB = 1024 ** 3;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 const managed = (
@@ -26,7 +27,10 @@ const managed = (
     statusChangedAt: null,
     purgeAfter: null,
     createdAt: '2026-03-02T10:00:00.000Z',
+    storageQuotaBytes: null,
+    canDownload: true,
     canUseAiSubtitles: true,
+    storageUsedBytes: 0,
     lastActiveAt: ago(2 * 3_600_000),
     trakt: 'not_connected',
     ...overrides,
@@ -87,6 +91,8 @@ export const invitations = (): Invitation[] => [
     id: '2f6b5f0e-0000-4000-8000-000000000001',
     label: 'Noa',
     email: 'noa@example.com',
+    storageQuotaBytes: 50 * GIB,
+    canDownload: true,
     canUseAiSubtitles: true,
     state: 'pending',
     expiresAt: '2031-05-04T10:00:00.000Z',
@@ -96,6 +102,8 @@ export const invitations = (): Invitation[] => [
     id: '2f6b5f0e-0000-4000-8000-000000000002',
     label: null,
     email: null,
+    storageQuotaBytes: null,
+    canDownload: true,
     canUseAiSubtitles: true,
     state: 'expired',
     expiresAt: '2026-01-04T10:00:00.000Z',
@@ -105,6 +113,8 @@ export const invitations = (): Invitation[] => [
     id: '2f6b5f0e-0000-4000-8000-000000000003',
     label: 'Alex',
     email: null,
+    storageQuotaBytes: null,
+    canDownload: true,
     canUseAiSubtitles: true,
     state: 'accepted',
     expiresAt: '2026-01-04T10:00:00.000Z',

@@ -17,7 +17,7 @@ import type { PasswordResetLink } from '@mytypes/profile-link.types';
 import { toManagedProfile } from '@services/profile/managed-profiles.service';
 
 import type { RouteDeps } from './common.types';
-import { displayNameSchema } from './profile.schema';
+import { displayNameSchema, storageQuotaSchema } from './profile.schema';
 
 const profileParam = z.object({ id: z.uuid() });
 
@@ -81,6 +81,8 @@ export const createAdminProfileRoutes = ({
             displayName: displayNameSchema.optional(),
             email: z.email().optional(),
             role: z.enum(UserRole).optional(),
+            storageQuotaBytes: storageQuotaSchema.nullable().optional(),
+            canDownload: z.boolean().optional(),
             canUseAiSubtitles: z.boolean().optional(),
           })
           .strict()

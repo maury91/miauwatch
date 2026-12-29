@@ -9,6 +9,7 @@ export const library: Translation<typeof english> = {
   'library.loadFailed': 'Impossibile caricare il tuo spazio.',
   'library.saveFailed': 'Impossibile salvare. Riprova.',
   'library.removeFailed': 'Impossibile rimuovere. Riprova.',
+  'library.unlimited': 'Senza limite',
   'library.episode': 'S{season} E{episode}',
   'library.profileRow': 'Il mio spazio',
   'library.profileRowDescription': 'I film e gli episodi conservati sul server per te.',

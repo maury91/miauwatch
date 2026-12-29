@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ManageProfilesPage from './ManageProfilesPage';
 
 import {
+  GIB,
   invitations,
   managedProfiles,
   profileActivity,
@@ -45,7 +46,18 @@ function answer({ method, path }: Call): Reply {
   }
   if (path === '/api/admin/invitations') return { body: invitations() };
   if (path.endsWith('/deletion')) {
-    return { body: { devices: 2, watchlist: 34, progress: 121, ratings: 1, traktConnected: true } };
+    return {
+      body: {
+        devices: 2,
+        watchlist: 34,
+        progress: 121,
+        ratings: 1,
+        library: 3,
+        libraryBytes: 12 * GIB,
+        reclaimableBytes: 4 * GIB,
+        traktConnected: true,
+      },
+    };
   }
   return { body: profiles[1] };
 }
@@ -253,6 +265,8 @@ describe('ManageProfilesPage', () => {
     press('Delete');
     const dialog = screen.getByRole('dialog');
     expect(await within(dialog).findByText('34 watchlist titles')).toBeInTheDocument();
+    expect(within(dialog).getByText('3 saved titles, 12 GiB')).toBeInTheDocument();
+    expect(within(dialog).getByText('4 GiB can then be freed on the server')).toBeInTheDocument();
     expect(within(dialog).getByText('1 rating')).toBeInTheDocument();
     expect(within(dialog).getByText('The Trakt connection')).toBeInTheDocument();
 
@@ -331,6 +345,39 @@ describe('ManageProfilesPage', () => {
     Object.assign(byName('Alex'), { trakt: 'needs_reconnect' });
     await setupTest();
     expect(screen.getByText('Trakt needs connecting again')).toBeInTheDocument();
+  });
+
+  it('changes how much a profile may keep, saying when that is less than it uses', async () => {
+    Object.assign(byName('Alex'), {
+      storageUsedBytes: 60 * GIB,
+      storageQuotaBytes: 100 * GIB,
+    });
+    const { open, press, sent } = await setupTest();
+    expect(screen.getByText('Storage: 60 GiB of 100 GiB')).toBeInTheDocument();
+    open('Alex');
+    press('Edit');
+    const quota = within(screen.getByRole('dialog')).getByLabelText('Storage limit');
+    fireEvent.change(quota, { target: { value: String(50 * GIB) } });
+    expect(screen.getByText(/It already uses 60 GiB/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Can save titles' }));
+    press('Save');
+    await screen.findByText('Saved.');
+    expect(sent('PATCH').map(({ body }) => body)).toEqual([
+      { storageQuotaBytes: 50 * GIB, canDownload: false },
+    ]);
+  });
+
+  it('leaves the storage out with a server from before it', async () => {
+    Object.assign(byName('Alex'), {
+      canDownload: undefined,
+      storageQuotaBytes: undefined,
+      storageUsedBytes: undefined,
+    });
+    const { open, press } = await setupTest();
+    open('Alex');
+    press('Edit');
+    expect(screen.queryByRole('switch', { name: 'Can save titles' })).toBeNull();
+    expect(screen.queryByLabelText('Storage limit')).toBeNull();
   });
 
   it('turns AI subtitles off for a profile', async () => {
@@ -496,6 +543,21 @@ describe('ManageProfilesPage', () => {
       expect(await screen.findByText('Saved.')).toBeInTheDocument();
       expect(sent('PATCH').map(({ body }) => body)).toEqual([
         { label: 'Noah', email: 'noa@example.com' },
+      ]);
+    });
+
+    it('changes how much the invited profile may keep', async () => {
+      const { open, press, sent } = await setupTest();
+      await screen.findByRole('list', { name: 'Invitations' });
+      replies[`PATCH /api/admin/invitations/${pending.id}`] = { body: pending };
+      open('Noa');
+      press('Edit');
+      fireEvent.change(screen.getByLabelText('Storage limit'), { target: { value: 'unlimited' } });
+      fireEvent.click(screen.getByRole('switch', { name: 'Can save titles' }));
+      submit();
+      expect(await screen.findByText('Saved.')).toBeInTheDocument();
+      expect(sent('PATCH').map(({ body }) => body)).toEqual([
+        { label: 'Noa', email: 'noa@example.com', storageQuotaBytes: null, canDownload: false },
       ]);
     });
 

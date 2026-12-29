@@ -7,6 +7,7 @@ import type {
 } from '@miauwatch/backend';
 import type { ApiRequestError } from '@shared/api/authenticated-request';
 import { type MessageKey, t } from '@shared/i18n';
+import { formatBytes } from '@shared/lib/format-bytes';
 
 const DAY_MS = 86_400_000;
 
@@ -49,6 +50,22 @@ export const formatDay = (iso: string): string =>
     month: 'long',
     year: 'numeric',
   });
+
+/** Whether the server lets administrators decide what a profile may keep on it. */
+export const supportsStorage = ({ canDownload }: { canDownload?: boolean }): boolean =>
+  typeof canDownload === 'boolean';
+
+/** "Storage: 12 GiB of 50 GiB". */
+export const storageUsage = ({
+  storageQuotaBytes,
+  storageUsedBytes,
+}: Pick<ManagedProfileListItem, 'storageQuotaBytes' | 'storageUsedBytes'>): string =>
+  storageQuotaBytes === null
+    ? t('manageProfiles.usageUnlimited', { used: formatBytes(storageUsedBytes) })
+    : t('manageProfiles.usage', {
+        used: formatBytes(storageUsedBytes),
+        quota: formatBytes(storageQuotaBytes),
+      });
 
 /** Whether the server lets administrators decide who may use AI subtitles. */
 export const supportsAiSubtitles = ({
@@ -114,6 +131,7 @@ const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
   restored: 'manageProfiles.action.restored',
   role_changed: 'manageProfiles.action.role_changed',
   signed_out: 'manageProfiles.action.signed_out',
+  storage_changed: 'manageProfiles.action.storage_changed',
   unblocked: 'manageProfiles.action.unblocked',
 };
 

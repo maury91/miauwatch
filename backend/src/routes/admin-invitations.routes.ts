@@ -8,7 +8,7 @@ import { authGuard } from '@middleware/auth.middleware';
 import type { Invitation, InvitationLink } from '@mytypes/profile-link.types';
 
 import type { RouteDeps } from './common.types';
-import { displayNameSchema } from './profile.schema';
+import { displayNameSchema, storageQuotaSchema } from './profile.schema';
 
 const invitationParam = z.object({ id: z.uuid() });
 
@@ -17,6 +17,8 @@ const invitationDetails = z
     label: displayNameSchema.nullable().optional(),
     email: z.email().nullable().optional(),
     expiresInDays: z.number().int().min(1).max(30).optional(),
+    storageQuotaBytes: storageQuotaSchema.nullable().optional(),
+    canDownload: z.boolean().optional(),
     canUseAiSubtitles: z.boolean().optional(),
   })
   .strict();
