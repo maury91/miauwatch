@@ -19,6 +19,7 @@ const { query, mutation, save, reset, ensureBackdropFocus, watchlist } = vi.hois
     return { unwrap: () => Promise.resolve({ backdropFocus: null }) };
   }),
 }));
+vi.mock('@features/library/api/library.api');
 vi.mock('@features/media/api/ratings.api', () => ({
   useGetMediaRatingQuery: () => query,
   useSetMediaRatingMutation: () => [save, { ...mutation, reset }],

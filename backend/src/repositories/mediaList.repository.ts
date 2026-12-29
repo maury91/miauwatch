@@ -229,18 +229,6 @@ export class MediaListRepository {
     return this.itemRepository.exist({ where: { listId, generation, ...item } });
   }
 
-  async hasAnyLocalMovie(mediaId: number): Promise<boolean> {
-    return this.itemRepository
-      .createQueryBuilder('item')
-      .innerJoin(MediaList, 'list', 'list.id = item.listId')
-      .where('item.generation = :generation', { generation: 'local' })
-      .andWhere('item.mediaType = :mediaType', { mediaType: 'movie' })
-      .andWhere('item.mediaId = :mediaId', { mediaId })
-      .andWhere('list.slug = :slug', { slug: LOCAL_WATCHLIST_SLUG })
-      .andWhere(OWNER_ACTIVE)
-      .getExists();
-  }
-
   async findLocalWatchlistOwners(mediaType: MediaListItemType, mediaId: number): Promise<string[]> {
     const rows = await this.itemRepository
       .createQueryBuilder('item')

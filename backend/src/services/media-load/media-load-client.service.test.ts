@@ -101,6 +101,7 @@ const startMediaLoad = async () => {
       return true;
     },
     isFileComplete: unused,
+    listClaims: unused,
     resolveLayout: unused,
     mediaFiles: unused,
     prepareSubtitleFiles: unused,

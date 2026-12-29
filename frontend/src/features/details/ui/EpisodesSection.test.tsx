@@ -1,3 +1,4 @@
+import type { TitleLibrary } from '@features/library/ui/useTitleLibrary';
 import type { ProgressEntry, SeasonResponse } from '@miauwatch/backend';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -121,5 +122,38 @@ describe('EpisodesSection', () => {
     const items = screen.getAllByRole('listitem');
     expect(items[0]).not.toHaveTextContent('No source available');
     expect(items[1]).toHaveTextContent('No source available');
+  });
+
+  it('says which episodes are kept, and saves or removes one', () => {
+    const toggle = vi.fn();
+    const library: TitleLibrary = {
+      offered: true,
+      copyOf: playable =>
+        playable.kind === 'episode' && playable.episodeNumber === 1
+          ? {
+              id: 'copy',
+              playable,
+              origin: 'manual',
+              state: 'downloading',
+              progressPercent: 42,
+              reason: null,
+            }
+          : undefined,
+      isSaving: () => false,
+      toggle,
+      saveEpisodes: vi.fn(),
+      notice: '',
+      dialogs: null,
+    };
+    renderSection({ sections: [season(1, [1, 2])], library });
+    expect(
+      screen.getByRole('button', { name: 'E1 · Episode title 1' })
+    ).toHaveAccessibleDescription('Downloading, 42%');
+    const name = 'E2 · Episode title 2';
+    fireEvent.click(screen.getByRole('button', { name: `Save ${name} to my storage` }));
+    expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ episodeNumber: 2 }), name);
+    expect(
+      screen.getByRole('button', { name: 'Remove E1 · Episode title 1 from my storage' })
+    ).toBeInTheDocument();
   });
 });

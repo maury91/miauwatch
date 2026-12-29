@@ -22,7 +22,7 @@ Administrators find **Manage profiles** in Home's settings menu. It lists every 
 
 You can't block or delete your own profile here, and Miauwatch always keeps at least one active administrator. **Recent activity** shows what administrators changed in the last 90 days.
 
-Deleting a profile doesn't change backups already made: until they are deleted, they still contain it, and restoring one brings back the profile and undoes later blocks. Downloads it started stay on the server until their space is needed or you delete them.
+Deleting a profile doesn't change backups already made: until they are deleted, they still contain it, and restoring one brings back the profile and undoes later blocks. What it saved is no longer kept for it, and the files go once their space is needed, unless someone else keeps them too.
 
 The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles) offers the same controls.
 
@@ -58,6 +58,16 @@ Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colou
 - **Devices:** where you're signed in and when each device was last used. You can sign out another device, or all the others at once; to sign out the one you're on, use **Logout** in the profile menu. A video already playing there can go on until its streaming access expires.
 
 Forgot your password? An administrator can [create a link to choose a new one](#manage-profiles).
+
+## Saving titles
+
+Press **Save** on a movie or an episode to keep it on the server for you. It downloads in the background, and isn't deleted when the server needs room. On a show's page, **Save episodes** saves a season or every season: Miauwatch first says how many episodes have a source and how much space they take, and saves nothing until you confirm.
+
+Press the button again to remove the title. Removing gives back the space at once; the title can still be watched, but may have to download again.
+
+- **A title others keep too** counts in full for each of you, although the server stores it once. You aren't told that someone else keeps it.
+- **Your watchlist** can download its movies, and new episodes of its shows. This is off for new profiles, and on for those from before; the apps can't change it yet. Unlike saved titles, these copies can be deleted when the server needs room. Save one to keep it. Taking a title off the watchlist removes what was downloaded for it, and an episode's copy goes once you watched it.
+- **What you only watch** isn't kept, and doesn't count.
 
 ## Password and QR-code sign-in
 
@@ -111,5 +121,6 @@ The [UI task list](../../ToDo.md#ui) also proposes using the same form controls 
 - [Profile name and avatar routes](../../backend/src/routes/profile.routes.ts)
 - [Who's watching](../../frontend/src/pages/profiles/WhosWatchingPage.tsx) and [the profile editor](../../frontend/src/pages/profiles/ProfileEditorPage.tsx)
 - [Personal ratings and watchlist controls](../../frontend/src/features/details/ui/MediaDetails.tsx)
+- [Saving and watchlist downloads](../../backend/src/services/library/profile-library.service.ts)
 - [Trakt synchronization](../architecture/trakt-playback-sync.md)
 - [Notification behavior](../../backend/src/services/notifications/notification.service.ts)

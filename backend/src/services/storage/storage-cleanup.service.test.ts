@@ -45,7 +45,8 @@ const service = (
   items: StorageItem[] = [],
   sources: ContentSource[] = [],
   config: Record<string, unknown> = {},
-  activity: Partial<DownloadActivity> = {}
+  activity: Partial<DownloadActivity> = {},
+  kept: Map<number, number> = new Map()
 ) => {
   const mediaLoadClient = {
     getInventory: jest.fn().mockResolvedValue({ items }),
@@ -67,6 +68,7 @@ const service = (
       contentSources,
       grants,
       titleEngagement,
+      library: { countProfilesBySource: async () => kept },
       mediaLoadClient: mediaLoadClient as never,
       config: { get: (key: string) => config[key] } as never,
     }),
@@ -205,6 +207,20 @@ describe('StorageCleanupService duplicates', () => {
     expect(mediaLoadClient.removeStorageWithResult.mock.calls.map(([id]) => id).sort()).toEqual([
       1, 2,
     ]);
+  });
+});
+
+describe('StorageCleanupService and what profiles keep', () => {
+  it('keeps a surplus copy a profile keeps', async () => {
+    const { storage, mediaLoadClient } = service(
+      [item(1), item(2)],
+      [source(1, { movies: [10] }), source(2, { movies: [10] }, { lastPlayedOn: '2026-12-09' })],
+      { DUPLICATE_DOWNLOAD_GRACE: DAY },
+      {},
+      new Map([[1, 1]])
+    );
+    expect((await storage.cleanup(NOW)).duplicates).toEqual({ removed: 0, bytes: 0 });
+    expect(mediaLoadClient.removeStorageWithResult).not.toHaveBeenCalled();
   });
 });
 

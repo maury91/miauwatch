@@ -1,3 +1,6 @@
+import type { SavePreferences } from '@features/library/api/library.api';
+import { stateLabel } from '@features/library/lib/library-copy';
+import { isSaved, useTitleLibrary } from '@features/library/ui/useTitleLibrary';
 import {
   useAddToWatchlistMutation,
   useGetWatchlistMembershipQuery,
@@ -80,6 +83,8 @@ import BookmarkOutlineIcon from '~icons/mdi/bookmark-outline';
 import HeartIcon from '~icons/mdi/cards-heart';
 import HeartOutlineIcon from '~icons/mdi/cards-heart-outline';
 import CheckIcon from '~icons/mdi/check';
+import SaveIcon from '~icons/mdi/download-outline';
+import SavedIcon from '~icons/mdi/harddisk';
 import StarIcon from '~icons/mdi/star';
 import ThumbDownIcon from '~icons/mdi/thumb-down';
 import ThumbDownOutlineIcon from '~icons/mdi/thumb-down-outline';
@@ -92,6 +97,8 @@ interface MediaDetailsProps {
   onEpisodeFocus?: (episode: Extract<PlayableRef, { kind: 'episode' }> | null) => void;
   onBack: () => void;
   preparation?: PreloadPreparationSnapshot | null;
+  /** How this device plays: without it, titles can't be saved to the profile's storage. */
+  savePreferences?: SavePreferences;
 }
 
 /** IDs in the navigation layer. */
@@ -182,6 +189,7 @@ function DetailsScreen({
   onWatch,
   onEpisodeFocus,
   preparation = null,
+  savePreferences,
 }: MediaDetailsProps) {
   const t = useT();
   const dispatch = useDispatch();
@@ -533,6 +541,42 @@ function DetailsScreen({
     onWatch({ kind: 'episode', showMediaId: media.mediaId, seasonNumber, episodeNumber });
   };
 
+  const seasonOnScreen = seasons.find(({ seasonNumber }) => seasonNumber === season);
+  const library = useTitleLibrary({
+    kind: media._type === 'movie' ? 'movie' : 'show',
+    mediaId: media.mediaId,
+    season: seasonOnScreen,
+    preferences: savePreferences,
+  });
+  const movieRef = { kind: 'movie', mediaId: media.mediaId } as const;
+  const movieCopy = media._type === 'movie' ? library.copyOf(movieRef) : undefined;
+  const movieSaved = isSaved(movieCopy);
+  const saveItems: IconButtonGroupItem[] =
+    media._type === 'tvshow'
+      ? library.offered && seasons.length > 0
+        ? [
+            {
+              id: 'save',
+              label: t('library.saveEpisodes'),
+              icon: <SaveIcon />,
+              onClick: library.saveEpisodes,
+            },
+          ]
+        : []
+      : library.offered || movieSaved
+        ? [
+            {
+              id: 'save',
+              label: t(movieSaved ? 'library.removeSaved' : 'library.saveMovie'),
+              icon: movieSaved ? <SavedIcon /> : <SaveIcon />,
+              pressed: movieSaved,
+              loading: library.isSaving(movieRef),
+              onClick: () => library.toggle(movieRef, title),
+            },
+          ]
+        : [];
+  const libraryText = library.notice || (movieCopy ? stateLabel(t, movieCopy) : '');
+
   const ratingItems: IconButtonGroupItem[] = [
     {
       id: 'watchlist',
@@ -546,6 +590,7 @@ function DetailsScreen({
         void (inWatchlist ? removeFromWatchlist(item) : addToWatchlist(item));
       },
     },
+    ...saveItems,
     ...(
       [
         ['dislike', t('details.dislike'), ThumbDownIcon, ThumbDownOutlineIcon],
@@ -675,6 +720,10 @@ function DetailsScreen({
               navId={NAV.actions}
               items={ratingItems}
             />
+          </div>
+          {/* Always there, so a change of it is announced */}
+          <div className={libraryText ? styles.block : undefined} role="status">
+            {libraryText && <Text tone="secondary">{libraryText}</Text>}
           </div>
           {savedRating.isError && (
             <div className={styles.block}>
@@ -817,6 +866,7 @@ function DetailsScreen({
                       onMore={loadNextSeason}
                       onNearEnd={loadNextSeason}
                       pushedAvailability={pushedEpisodeAvailability}
+                      library={library}
                     />
                   ) : undefined
                 }
@@ -825,6 +875,7 @@ function DetailsScreen({
           </div>
         </SurfaceContextProvider>
       </FocusScope>
+      <SurfaceContextProvider value="solid">{library.dialogs}</SurfaceContextProvider>
     </main>
   );
 }

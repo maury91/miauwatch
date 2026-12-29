@@ -6,6 +6,7 @@ import { AuditEventSeverity, AuditEventType, AuditLog } from '@entities/audit-lo
 import { PlaybackGrant } from '@entities/playback-grant.entity';
 import { ProfileInvitation } from '@entities/profile-invitation.entity';
 import { User } from '@entities/user.entity';
+import type { ProfileLibraryService } from '@services/library/profile-library.service';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import type { ProfileService } from '@services/profile/profile.service';
@@ -32,6 +33,7 @@ export interface ProfilePurgeServiceOptions {
   db: Pick<Database, 'getRepository' | 'getUserRepository' | 'transaction'>;
   lists: Pick<ListClientService, 'purgeSubject'>;
   mediaLoad: Pick<MediaLoadClientService, 'releaseClaims'>;
+  library: Pick<ProfileLibraryService, 'releaseAll'>;
   profiles: Pick<ProfileService, 'deleteAvatarImage'>;
   auditLogService: Pick<AuditLogService, 'flush' | 'logSecurityEvent'>;
   /** Called after a profile was erased. */
@@ -75,12 +77,13 @@ export class ProfilePurgeService {
   }
 
   private async erase(userId: string): Promise<boolean> {
-    const { db, lists, profiles, auditLogService, onPurged } = this.options;
+    const { db, library, lists, profiles, auditLogService, onPurged } = this.options;
     // Restoring is refused from `purgeAfter` on, so a due profile stays due
     if (!this.isDue(await db.getRepository(User).findOneBy({ id: userId }))) return false;
 
     await lists.purgeSubject(userId);
     await this.releaseClaims(userId);
+    await library.releaseAll(userId);
     await profiles.deleteAvatarImage(userId);
     // Queued events would otherwise be written with the address after it was replaced
     if (!(await auditLogService.flush()))

@@ -23,6 +23,8 @@ interface EpisodeContent {
   progress?: number;
   /** The share in words ("12 min left"), read with the description. */
   progressText?: string;
+  /** How the episode stands ("Downloading, 42%"), on its own line above the synopsis. */
+  status?: string;
   /** The episode playing or next up: a quiet fill and `aria-current`. */
   selected?: boolean;
   /**
@@ -61,6 +63,7 @@ export function EpisodeItem({
   badge,
   progress,
   progressText,
+  status,
   selected,
   trailing,
   focused,
@@ -87,8 +90,9 @@ export function EpisodeItem({
       </span>
     ) : undefined;
   const about =
-    description || progressText ? (
+    description || progressText || status ? (
       <>
+        {status && <span className={styles.status}>{status}</span>}
         {description}
         {description && progressText && ' '}
         {progressText && <span className={visuallyHidden}>{progressText}</span>}

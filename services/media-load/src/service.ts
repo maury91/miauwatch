@@ -259,6 +259,7 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
     },
     releaseClaims: ({ sourceId, ownerKey, kind }) =>
       engine().downloads.releaseClaims(sourceId, ownerKey, kind),
+    listClaims: ({ kinds, ownerPrefix }) => engine().storage.listClaims(kinds, ownerPrefix),
 
     warmSource: ({ target, targetBytes, leaseKey, startFraction }, ctx) =>
       peerEngineCall(ctx, async () =>

@@ -21,6 +21,12 @@ const unverifyPiece = (torrent: Download, index: number): void => {
   if (torrent._reservations) torrent._reservations[index] = [];
 };
 
+/** Wait for a store call that takes a callback. */
+const called = <T>(call: (cb: (error: Error | null, value?: T) => void) => void): Promise<T> =>
+  new Promise((resolve, reject) =>
+    call((error, value) => (error ? reject(error) : resolve(value as T)))
+  );
+
 /**
  * What StorageService calls back into when it deletes a storage or reclaims some of its files:
  * the torrent and the encrypted data on disk go with the record.
@@ -43,7 +49,8 @@ export class StorageHooks {
     this.storageService.registerDeleteHandler(storage => this.cleanupStorage(storage, true));
     this.storageService.on('delete', storage => this.cleanupStorage(storage, false));
     this.storageService.registerReclaimHandler({
-      reclaim: (storage, paths, pieces) => this.reclaimStoredFiles(storage, paths, pieces),
+      reclaim: (storage, paths, pieces, shared) =>
+        this.reclaimStoredFiles(storage, paths, pieces, shared),
       reselect: storage => this.reselectAfterReclaim(storage),
     });
   }
@@ -83,13 +90,15 @@ export class StorageHooks {
    * shared with a neighbor included, from the attached torrent (WebTorrent forgets the piece and
    * fetches it again if a claimed file still selects it). Runs under the source lock, inside
    * StorageService.reclaimFiles, so it cannot interleave with torrent startup, detach or removal.
+   * The data of the `shared` pieces is written back once their file is gone, so they stay verified.
    *
    * @returns The attached torrent's bitfield after clearing, or nothing when none is attached.
    */
   async reclaimStoredFiles(
     storage: Storage,
     paths: string[],
-    pieces: PieceRange[]
+    pieces: PieceRange[],
+    shared: number[] = []
   ): Promise<Uint8Array | void> {
     const layout = storage.encryptedLayout;
     if (!layout) throw new Error(`Storage ${storage.id} has no file layout to reclaim from`);
@@ -98,17 +107,9 @@ export class StorageHooks {
 
     const torrent = this.torrents.torrentAt(storage.location);
     const live = torrent && !torrent.destroyed && torrent.bitfield ? torrent : null;
-    if (live) {
-      for (const { first, last } of pieces) {
-        for (let piece = first; piece <= last; piece++) {
-          if (live.bitfield.get(piece)) unverifyPiece(live, piece);
-        }
-      }
-      live.done = false;
-    }
-
+    const liveStore = live && findEncryptedStore(live.store);
     const store =
-      (live && findEncryptedStore(live.store)) ??
+      liveStore ??
       new EncryptedChunkStore(layout.pieceLength, {
         path: storage.location,
         name: layout.storeName,
@@ -117,8 +118,30 @@ export class StorageHooks {
         encryptionVersion: layout.encryptionVersion ?? 1,
         filenameSalt: layout.filenameSalt,
         contentSalt: layout.contentSalt,
+        padFiles: this.config.getOrThrow('STORAGE_PAD_FILE_SIZES'),
       });
-    await store.removeFiles(paths);
+    try {
+      const kept = new Map<number, Buffer>();
+      for (const piece of shared) kept.set(piece, await called<Buffer>(cb => store.get(piece, cb)));
+      if (live) {
+        for (const { first, last } of pieces) {
+          for (let piece = first; piece <= last; piece++) {
+            if (live.bitfield.get(piece) && !kept.has(piece)) unverifyPiece(live, piece);
+          }
+        }
+        live.done = false;
+      }
+      try {
+        await store.removeFiles(paths);
+        for (const [piece, data] of kept) await called<void>(cb => store.put(piece, data, cb));
+      } catch (error) {
+        if (live) for (const piece of kept.keys()) unverifyPiece(live, piece);
+        throw error;
+      }
+    } finally {
+      // Opened here, for this alone
+      if (!liveStore) await called<void>(cb => store.close(cb));
+    }
     logger.info(
       'DownloadService',
       `Reclaimed ${paths.length} file(s) of source ${storage.sourceId}`

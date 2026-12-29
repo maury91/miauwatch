@@ -5,6 +5,7 @@ import type { ContentSource } from '@entities/content-source.entity';
 import type { ConfigService } from '@mytypes/configuration';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { PlaybackGrantRepository } from '@repositories/playback-grant.repository';
+import type { ProfileLibraryRepository } from '@repositories/profile-library.repository';
 import type { TitleEngagementRepository } from '@repositories/title-engagement.repository';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 
@@ -21,6 +22,7 @@ export interface StorageCleanupServiceOptions {
   grants: Pick<PlaybackGrantRepository, 'findLatestBySource'>;
   titleEngagement: Pick<TitleEngagementRepository, 'findLastPlayed' | 'findWatchlisted'>;
   mediaLoadClient: Pick<MediaLoadClientService, 'getInventory' | 'removeStorageWithResult'>;
+  library: Pick<ProfileLibraryRepository, 'countProfilesBySource'>;
   config: Pick<ConfigService, 'get'>;
 }
 
@@ -52,8 +54,8 @@ const time = (date: string | null | undefined) => (date ? Date.parse(date) : 0);
 
 /**
  * Claims that only ask for the title to be kept (someone watched it, or it is on a watchlist):
- * the copy kept for the title serves them. Any other live claim means the copy is in use or
- * being prepared.
+ * the copy kept for the title serves them. Any other live claim means the copy is saved, in use
+ * or being prepared.
  */
 const RETENTION_CLAIMS: readonly ClaimKind[] = ['watched', 'watchlist'];
 
@@ -103,6 +105,7 @@ export class StorageCleanupService {
   private readonly grants: StorageCleanupServiceOptions['grants'];
   private readonly titleEngagement: StorageCleanupServiceOptions['titleEngagement'];
   private readonly mediaLoadClient: StorageCleanupServiceOptions['mediaLoadClient'];
+  private readonly library: StorageCleanupServiceOptions['library'];
   private readonly config: StorageCleanupServiceOptions['config'];
 
   constructor(options: StorageCleanupServiceOptions) {
@@ -110,6 +113,7 @@ export class StorageCleanupService {
     this.grants = options.grants;
     this.titleEngagement = options.titleEngagement;
     this.mediaLoadClient = options.mediaLoadClient;
+    this.library = options.library;
     this.config = options.config;
   }
 
@@ -191,10 +195,13 @@ export class StorageCleanupService {
     const sourceIds = items.map(item => item.sourceId);
     const sources = await this.contentSources.findWithMedia(sourceIds);
 
+    const kept = await this.library.countProfilesBySource();
+
     const graceMs =
       this.config.get('DUPLICATE_DOWNLOAD_GRACE') ?? DEFAULT_DUPLICATE_DOWNLOAD_GRACE_MS;
     const duplicates = await this.remove(
-      this.findSurplusCopies(items, sources, graceMs, now),
+      // A copy a profile keeps may be a surplus one of its title, but it is the one it keeps
+      this.findSurplusCopies(items, sources, graceMs, now).filter(id => !kept.has(id)),
       RETENTION_CLAIMS,
       now - graceMs,
       'duplicate'

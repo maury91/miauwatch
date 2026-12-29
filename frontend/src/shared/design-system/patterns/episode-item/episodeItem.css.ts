@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css';
 
-import { radius, space } from '../../tokens';
+import { color, radius, space } from '../../tokens';
 
 /**
  * EpisodeItem (docs/plans/style-guide.md, section 8.6): the still in a ListItem's leading slot, a
@@ -37,4 +37,10 @@ export const metadataBadge = style({
   selectors: {
     '[dir="rtl"] &': { marginRight: 0, marginLeft: space.xs },
   },
+});
+
+/** The state's own line, above the synopsis. */
+export const status = style({
+  display: 'block',
+  color: color.text,
 });

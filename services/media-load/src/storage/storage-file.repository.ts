@@ -248,26 +248,37 @@ export class StorageFileRepository {
       .map(row => Number(row.id));
   }
 
-  /** Storages no admission may evict: an open stream, or a live playback claim. */
+  /** Storages holding a file with a live claim of this kind. */
+  async findStorageIdsClaimed(kind: ClaimKind, now = new Date()): Promise<number[]> {
+    return this.db
+      .query<{ id: number }, [string, number]>(
+        `SELECT DISTINCT storageId AS id FROM storage_file_claim
+         WHERE kind = ? AND (expiresAt IS NULL OR expiresAt > ?)`
+      )
+      .all(kind, now.getTime())
+      .map(row => Number(row.id));
+  }
+
+  /** Storages no admission may evict: an open stream, or a live playback or saved claim. */
   async findPinnedStorageIds(now = new Date()): Promise<number[]> {
     return this.db
       .query<{ id: number }, Record<string, number>>(
         `SELECT s.id AS id FROM storage s
          WHERE s.activeStreams > 0
-            OR EXISTS (SELECT 1 FROM storage_file_claim c WHERE ${LIVE_CLAIM} AND c.kind = 'playback')`
+            OR EXISTS (SELECT 1 FROM storage_file_claim c WHERE ${LIVE_CLAIM} AND c.kind IN ('playback', 'saved'))`
       )
       .all({ $now: now.getTime() })
       .map(row => Number(row.id));
   }
 
-  /** Sources whose live claims are all speculative (nobody is watching or has watched them). */
+  /** Sources whose live claims are all speculative (nobody watches, has watched or saved them). */
   async findSpeculativeSourceIds(now = new Date()): Promise<number[]> {
     return this.db
       .query<{ sourceId: number }, Record<string, number>>(
         `SELECT s.sourceId AS sourceId
          FROM storage s INNER JOIN storage_file_claim c ON ${LIVE_CLAIM}
          GROUP BY s.id
-         HAVING SUM(CASE WHEN c.kind IN ('playback', 'watched') THEN 1 ELSE 0 END) = 0`
+         HAVING SUM(CASE WHEN c.kind IN ('playback', 'watched', 'saved') THEN 1 ELSE 0 END) = 0`
       )
       .all({ $now: now.getTime() })
       .map(row => Number(row.sourceId));

@@ -235,6 +235,7 @@ describe('auth routes account creation', () => {
       watchOnce: false,
       showSourceStats: false,
       dualSourceOffer: true,
+      autoDownloadWatchlist: false,
       autoplayNext: true,
       maxVideoQuality: null,
       maxBitrateKbps: null,

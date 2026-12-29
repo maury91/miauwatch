@@ -61,9 +61,13 @@ const resolveStorageThreshold = (): bigint => {
 const mockConfig = testConfig();
 mockConfig.getOrThrow.mockImplementation(((key: string) => {
   if (key === 'STORAGE_THRESHOLD') return resolveStorageThreshold();
+  if (key === 'STORAGE_PAD_FILE_SIZES') return false;
   throw new Error(`${key} is not set`);
 }) as never);
-mockConfig.get.mockImplementation(() => undefined);
+mockConfig.get.mockImplementation(((key: string) =>
+  key === 'STORAGE_PLAYBACK_RESERVE' && process.env.STORAGE_PLAYBACK_RESERVE
+    ? parseStorageThreshold(process.env.STORAGE_PLAYBACK_RESERVE)
+    : undefined) as never);
 
 describe('StorageService', () => {
   let database: Awaited<ReturnType<typeof testDatabase>>;
@@ -550,6 +554,139 @@ describe('StorageService', () => {
       await claim(storageService, watched, 'watched');
 
       expect(await storageService.getSpeculativeSourceIds()).toEqual([warmed]);
+    });
+  });
+
+  describe('saved files', () => {
+    const originalEnv = { ...process.env };
+    afterEach(() => {
+      for (const key of ['STORAGE_THRESHOLD', 'STORAGE_PLAYBACK_RESERVE'])
+        if (originalEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = originalEnv[key];
+    });
+
+    const admit = async (
+      storageService: StorageService,
+      kind: ClaimKind,
+      kilobytes: number,
+      sourceId?: number
+    ) => {
+      const id = sourceId ?? (await testDataFactory.createTestContentSource(0)).id;
+      await storageService.createStorage({
+        sourceId: id,
+        location: `/tmp/test/saved-${id}`,
+        size: kilobytes * 1024,
+        reservedBytes: kilobytes * 1024,
+        claim: { path: 'movie.mkv', input: { kind, ownerKey: `library:${id}`, expiresAt: null } },
+      });
+      return id;
+    };
+
+    it('never evicts a saved file, for a viewer either', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '1MB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '100KB';
+      await storageService.reload();
+      const saved = await admit(storageService, 'saved', 700);
+
+      await expect(admit(storageService, 'playback', 600)).rejects.toThrow(
+        'Insufficient storage capacity'
+      );
+      expect(await storageService.getStorageBySource(saved)).not.toBeNull();
+    });
+
+    it('keeps the playback reserve out of what can be saved', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '1MB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '400KB';
+      await storageService.reload();
+      const saved = await admit(storageService, 'saved', 500);
+
+      await expect(admit(storageService, 'saved', 200)).rejects.toThrow(
+        'Insufficient storage capacity'
+      );
+      // What isn't pinned may still use the reserve, and repeating a save changes nothing
+      await admit(storageService, 'watched', 200);
+      await admit(storageService, 'saved', 500, saved);
+      // Saving what is stored already counts the same as downloading it
+      const watched = await admit(storageService, 'watched', 200);
+      await expect(admit(storageService, 'saved', 200, watched)).rejects.toThrow(
+        'Insufficient storage capacity'
+      );
+    });
+
+    it('gives back the room of a file a viewer opened beside a saved one', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '100KB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '20KB';
+      await storageService.reload();
+      const source = await admit(storageService, 'saved', 60);
+      await storageService.updateEncryptedLayout(source, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        pieceLength: 16,
+        files: [
+          { path: 'movie.mkv', length: 60 * 1024 - 32, offset: 0 },
+          { path: 'other.mkv', length: 30 * 1024, offset: 60 * 1024 - 32 },
+        ],
+      });
+      await claim(storageService, source, 'playback', { path: 'other.mkv', ownerKey: 'viewer' });
+      await storageService.reserveStorage(source, 90 * 1024);
+      await storageService.trimSavedReservation(source);
+      expect((await storageService.getStorageBySource(source))?.reservedBytes).toBe(90 * 1024);
+
+      await storageService.releaseClaims(source, { ownerKey: 'viewer' });
+      await storageService.trimSavedReservation(source);
+      expect((await storageService.getStorageBySource(source))?.reservedBytes).toBe(60 * 1024);
+      await admit(storageService, 'playback', 20);
+    });
+
+    it('lists the claims of an owner prefix with how far each file is', async () => {
+      const { storageService } = setupTest();
+      const source = await testDataFactory.createTestContentSource(0);
+      await storageService.createStorage({
+        sourceId: source.id,
+        location: '/tmp/test/saved-list',
+        size: 16,
+      });
+      await storageService.updateEncryptedLayout(source.id, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        pieceLength: 4,
+        files: [
+          { path: 'E01.mkv', length: 8, offset: 0 },
+          { path: 'E02.mkv', length: 8, offset: 8 },
+        ],
+      });
+      await storageService.markFilesComplete(source.id, ['E01.mkv']);
+      await claim(storageService, source.id, 'saved', { path: 'E01.mkv', ownerKey: 'library:a' });
+      await claim(storageService, source.id, 'watchlist', {
+        path: 'E02.mkv',
+        ownerKey: 'library:b',
+      });
+      await claim(storageService, source.id, 'watchlist', {
+        path: 'E02.mkv',
+        ownerKey: 'watchlist:tv:1',
+      });
+      await claim(storageService, source.id, 'watched', { path: 'E02.mkv', ownerKey: 'library:c' });
+
+      const claims = await storageService.listClaims(['saved', 'watchlist'], 'library:');
+
+      expect(
+        claims
+          .map(item => ({
+            owner: item.ownerKey,
+            file: item.filePath,
+            complete: item.complete,
+            bytes: item.bytes,
+            storedBytes: item.storedBytes,
+          }))
+          .sort((left, right) => left.owner.localeCompare(right.owner))
+      ).toEqual([
+        { owner: 'library:a', file: 'E01.mkv', complete: true, bytes: 8, storedBytes: 8 },
+        { owner: 'library:b', file: 'E02.mkv', complete: false, bytes: 8, storedBytes: 0 },
+      ]);
+      expect(await storageService.listClaims(['saved', 'watchlist'])).toHaveLength(3);
     });
   });
 

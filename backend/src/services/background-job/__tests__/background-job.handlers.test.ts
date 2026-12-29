@@ -5,6 +5,7 @@ jest.mock('@logger', () => ({
 import { configureFakerSeed } from '@__test-utils__/utils';
 
 import type { SourceJourney } from '@entities/source-journey.entity';
+import { ErrorWithStatus } from '@errors/error-with-status.error';
 import { SourceJourneyRecorder } from '@services/diagnostics/source-journey.recorder';
 import { PlaybackTargetService } from '@services/playback/playback-target.service';
 import { mainVideoPath } from '@services/source/video-files';
@@ -13,6 +14,8 @@ import { registerBackgroundJobHandlers } from '../background-job.handlers';
 import type { BackgroundJobWorker } from '../background-job.worker';
 
 type StoredHandler = { run: (payload: unknown) => Promise<void> };
+
+type Need = 'downloading' | 'kept' | 'waiting' | 'wanted';
 
 const setupTest = () => {
   const handlers = new Map<string, StoredHandler>();
@@ -26,7 +29,8 @@ const setupTest = () => {
   };
   const listService = {
     getLocalTVWatchlistOwners: jest.fn().mockResolvedValue(['user-1']),
-    hasAnyTVWatchlistInterest: jest.fn().mockResolvedValue(true),
+    getLocalMovieWatchlistOwners: jest.fn().mockResolvedValue(['user-1']),
+    getLocalTVWatchlistInterests: jest.fn().mockResolvedValue([{ mediaId: 9001, ownerCount: 2 }]),
     createRefreshPlan: jest.fn(),
     activateRefreshGeneration: jest.fn().mockResolvedValue(undefined),
   };
@@ -68,7 +72,7 @@ const setupTest = () => {
   };
   const downloadService = {
     isFileComplete: jest.fn().mockResolvedValue(false),
-    predownload: jest.fn().mockResolvedValue(true),
+    getStorageStates: jest.fn().mockResolvedValue([]),
     resolveLayout: jest
       .fn()
       .mockResolvedValue({ files: [{ path: 'Show.S01E08.mkv', length: 1_000_000 }] }),
@@ -92,7 +96,19 @@ const setupTest = () => {
     latestPreparations: async () => [],
   });
 
+  const library = {
+    automaticProfiles: jest.fn(async (userIds: string[]) => userIds),
+    automaticNeed: jest.fn().mockResolvedValue('wanted'),
+    automaticNeeds: jest.fn(
+      async (_playable: unknown, userIds: string[]) =>
+        new Map<string, Need>(userIds.map(userId => [userId, 'wanted']))
+    ),
+    keepAutomatically: jest.fn().mockResolvedValue('started'),
+  };
+
   registerBackgroundJobHandlers({
+    library,
+    reconcileLibrary: jest.fn(),
     syncTrakt: jest.fn(),
     backgroundJobs: backgroundJobs as never,
     cacheService: {} as never,
@@ -113,6 +129,8 @@ const setupTest = () => {
 
   return {
     backgroundJobs,
+    library,
+    playbackTargets,
     handlers,
     listService,
     mediaService,
@@ -195,20 +213,20 @@ describe('watchlist TV acquisition', () => {
   afterEach(() => jest.useRealTimers());
 
   it('does not search or download while backend peer jobs are blocked', async () => {
-    const { handlers, sourceService, downloadService } = setupTest();
+    const { library, handlers, sourceService, downloadService } = setupTest();
     sourceService.canRunPeerJobs.mockResolvedValue(false);
 
     await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
 
     expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).not.toHaveBeenCalled();
     expect(downloadService.resolveLayout).not.toHaveBeenCalled();
-    expect(downloadService.predownload).not.toHaveBeenCalled();
+    expect(library.keepAutomatically).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(
     'stops before target resolution if VPN disconnects during discovery (complete=%s)',
     async complete => {
-      const { handlers, sourceService, downloadService, episodeSource } = setupTest();
+      const { library, handlers, sourceService, downloadService, episodeSource } = setupTest();
       downloadService.isFileComplete.mockResolvedValue(complete);
       sourceService.getSourcesForEpisodeWithOnDemandSearch.mockImplementation(async () => {
         sourceService.canRunPeerJobs.mockResolvedValue(false);
@@ -218,14 +236,14 @@ describe('watchlist TV acquisition', () => {
       await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
 
       expect(downloadService.resolveLayout).not.toHaveBeenCalled();
-      expect(downloadService.predownload).not.toHaveBeenCalled();
+      expect(library.keepAutomatically).not.toHaveBeenCalled();
     }
   );
 
   it.each([false, true])(
     'stops before predownload if VPN disconnects during target resolution (complete=%s)',
     async complete => {
-      const { handlers, sourceService, downloadService } = setupTest();
+      const { library, handlers, sourceService, downloadService } = setupTest();
       downloadService.isFileComplete.mockResolvedValue(complete);
       downloadService.resolveLayout.mockImplementation(async () => {
         sourceService.canRunPeerJobs.mockResolvedValue(false);
@@ -235,7 +253,7 @@ describe('watchlist TV acquisition', () => {
       await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
 
       expect(downloadService.resolveLayout).toHaveBeenCalled();
-      expect(downloadService.predownload).not.toHaveBeenCalled();
+      expect(library.keepAutomatically).not.toHaveBeenCalled();
     }
   );
 
@@ -276,7 +294,7 @@ describe('watchlist TV acquisition', () => {
   });
 
   it('starts at the episode after the latest watched episode', async () => {
-    const { handlers, sourceService, downloadService, episodeSource } = setupTest();
+    const { library, handlers, sourceService, episodeSource } = setupTest();
     const acquisition = handlers.get('watchlist.tv.acquire');
     expect(acquisition).toBeDefined();
 
@@ -286,23 +304,27 @@ describe('watchlist TV acquisition', () => {
     expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).toHaveBeenCalledWith(
       expect.objectContaining({ episodeId: 108, seasonNumber: 1, episodeNumber: 8 })
     );
-    expect(downloadService.predownload).toHaveBeenCalledWith(
+    expect(library.keepAutomatically).toHaveBeenCalledWith(
+      { kind: 'episode', showMediaId: 9001, seasonNumber: 1, episodeNumber: 8 },
+      ['user-1'],
       { source: episodeSource.source, filePath: 'Show.S01E08.mkv', matchKind: 'single' },
-      { kind: 'watchlist', ownerKey: 'watchlist:tv:9001' }
+      false
     );
   });
 
-  it('renews the watchlist claim for a completed match and moves on', async () => {
-    const { handlers, downloadService, sourceService, episodeSource } = setupTest();
+  it('keeps a completed match and moves on', async () => {
+    const { library, handlers, downloadService, sourceService, episodeSource } = setupTest();
     downloadService.isFileComplete.mockResolvedValueOnce(true);
 
     await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
 
-    expect(downloadService.predownload).toHaveBeenCalledWith(
+    expect(library.keepAutomatically).toHaveBeenCalledWith(
+      { kind: 'episode', showMediaId: 9001, seasonNumber: 1, episodeNumber: 8 },
+      ['user-1'],
       { source: episodeSource.source, filePath: 'Show.S01E08.mkv', matchKind: 'single' },
-      { kind: 'watchlist', ownerKey: 'watchlist:tv:9001' }
+      true
     );
-    // Only episode 8 exists after the watched one, so the loop ends after renewing it.
+    // Only episode 8 exists after the watched one, so the loop ends after keeping it.
     expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).toHaveBeenCalledTimes(1);
   });
 
@@ -328,7 +350,7 @@ describe('watchlist TV acquisition', () => {
   );
 
   it('acquires the best picture that can arrive, not the best-ranked source', async () => {
-    const { handlers, sourceService, downloadService, episodeSource } = setupTest();
+    const { library, handlers, sourceService, episodeSource } = setupTest();
     const match = (id: number, quality: string, extra: object) => ({
       ...episodeSource,
       source: { id, quality, streamingScore: 0, ...extra },
@@ -341,13 +363,15 @@ describe('watchlist TV acquisition', () => {
       [[link, dead], 1],
       [[dead], 3],
     ] as const) {
-      downloadService.predownload.mockClear();
+      library.keepAutomatically.mockClear();
       sourceService.getSourcesForEpisodeWithOnDemandSearch.mockResolvedValue([...matches]);
       await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
-      expect(downloadService.predownload).toHaveBeenCalledTimes(1);
-      expect(downloadService.predownload).toHaveBeenCalledWith(
+      expect(library.keepAutomatically).toHaveBeenCalledTimes(1);
+      expect(library.keepAutomatically).toHaveBeenCalledWith(
+        expect.anything(),
+        ['user-1'],
         expect.objectContaining({ source: expect.objectContaining({ id: expected }) }),
-        expect.objectContaining({ kind: 'watchlist' })
+        false
       );
     }
   });
@@ -389,5 +413,153 @@ describe('watchlist TV acquisition', () => {
     await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
 
     expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).not.toHaveBeenCalled();
+  });
+});
+
+describe('watchlist downloads for profiles', () => {
+  it('downloads nothing for a show whose profiles download nothing by themselves', async () => {
+    const { backgroundJobs, handlers, library, sourceService } = setupTest();
+    library.automaticProfiles.mockResolvedValue([]);
+    await handlers.get('watchlist.tv.scan')!.run({});
+    expect(backgroundJobs.enqueueBulk).toHaveBeenCalledWith([]);
+    await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+    expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).not.toHaveBeenCalled();
+  });
+
+  it('searches nothing for an episode kept already or still downloading', async () => {
+    const { handlers, library, progressService, sourceService } = setupTest();
+    progressService.findEpisodeProgressForShow.mockResolvedValue([]);
+    for (const need of ['kept', 'downloading', 'waiting'] as const) {
+      library.automaticNeeds.mockImplementation(
+        async (_playable, userIds) => new Map(userIds.map(userId => [userId, need]))
+      );
+      await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+    }
+    expect(sourceService.getSourcesForEpisodeWithOnDemandSearch).not.toHaveBeenCalled();
+  });
+
+  it('goes on for the others while one profile has no room for an episode', async () => {
+    const { handlers, library, listService, mediaService, progressService } = setupTest();
+    const airDate = new Date(Date.now() - 86_400_000).toISOString();
+    mediaService.getSeason.mockResolvedValue({
+      episodes: [1, 2].map(episodeNumber => ({ id: episodeNumber, episodeNumber, airDate })),
+    });
+    progressService.findEpisodeProgressForShow.mockResolvedValue([]);
+    listService.getLocalTVWatchlistOwners.mockResolvedValue(['full', 'other']);
+    const episodeOf = (playable: unknown) => (playable as { episodeNumber: number }).episodeNumber;
+    library.automaticNeeds.mockImplementation(async (playable, userIds) => {
+      const first = (userId: string): Need => (userId === 'full' ? 'waiting' : 'kept');
+      return new Map(
+        userIds.map(userId => [userId, episodeOf(playable) === 1 ? first(userId) : 'wanted'])
+      );
+    });
+    await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+    expect(library.keepAutomatically).toHaveBeenCalledTimes(1);
+    const [playable, takers] = library.keepAutomatically.mock.calls[0]!;
+    expect(episodeOf(playable)).toBe(2);
+    expect(takers).toEqual(['other']);
+  });
+
+  it('does not bring an episode back for the profile that watched it', async () => {
+    const { handlers, library, listService, progressService } = setupTest();
+    listService.getLocalTVWatchlistOwners.mockResolvedValue(['user-1', 'user-2']);
+    const progress = (userId: string, episode: number, state: string) => ({
+      userId,
+      playableKey: `e:9001:1:${episode}`,
+      state,
+      updatedAt: new Date(),
+    });
+    progressService.findEpisodeProgressForShow.mockResolvedValue([
+      progress('user-2', 5, 'paused'),
+      progress('user-1', 5, 'completed'),
+    ]);
+    await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+    expect(library.keepAutomatically).toHaveBeenCalledWith(
+      expect.objectContaining({ episodeNumber: 5 }),
+      ['user-2'],
+      expect.anything(),
+      false
+    );
+  });
+});
+
+describe('watchlist downloads when a source does not work', () => {
+  const notTheMovie = () => new ErrorWithStatus('Not the movie', 'source_file_unavailable');
+  const movieSource = (id: number, streamingScore: number, file?: Buffer) => ({
+    id,
+    streamingScore,
+    hasVideo: null,
+    broadcasters: 10,
+    transport: 'torrent',
+    file,
+  });
+  const setupMovie = (sources: Array<ReturnType<typeof movieSource>>) => {
+    const setup = setupTest();
+    const fetchTorrentFiles = jest.fn(async (wanted: typeof sources) => {
+      for (const source of wanted) source.file = Buffer.from('file');
+    });
+    Object.assign(setup.sourceService, {
+      fetchTorrentFiles,
+      getSourcesForMovieWithOnDemandSearch: jest.fn().mockResolvedValue(sources),
+      getSourcesForMovie: jest.fn().mockResolvedValue(sources),
+      isOnDemandSearchPending: jest.fn().mockReturnValue(false),
+    });
+    const forMovie = jest
+      .spyOn(setup.playbackTargets, 'forMovie')
+      .mockImplementation(async (_movieId, source) => ({
+        source,
+        filePath: 'movie.mkv',
+        matchKind: 'movie',
+      }));
+    const run = () => setup.handlers.get('watchlist.movie.download')!.run({ movieMediaId: 7 });
+    const kept = () =>
+      setup.library.keepAutomatically.mock.calls.map(([, , target]) => target.source.id);
+    return { ...setup, fetchTorrentFiles, forMovie, run, kept };
+  };
+  const file = Buffer.from('file');
+
+  it('moves on to the next source when one does not hold the movie', async () => {
+    const { run, kept, forMovie, fetchTorrentFiles } = setupMovie([
+      movieSource(1, 900, file),
+      movieSource(2, 800, file),
+    ]);
+    forMovie.mockRejectedValueOnce(notTheMovie());
+    await run();
+    expect(kept()).toEqual([2]);
+    expect(fetchTorrentFiles).not.toHaveBeenCalled();
+  });
+
+  it('gets the files of the others when no source with a file is the movie', async () => {
+    const { run, kept, forMovie, fetchTorrentFiles } = setupMovie([
+      movieSource(1, 900, file),
+      movieSource(2, 700),
+      movieSource(3, 800),
+    ]);
+    forMovie.mockRejectedValueOnce(notTheMovie());
+    await run();
+    expect(fetchTorrentFiles.mock.calls[0][0].map(({ id }) => id)).toEqual([3, 2]);
+    expect(kept()).toEqual([3]);
+  });
+
+  it('gives up quietly when none works, and retries when media-load fails', async () => {
+    const { run, kept, forMovie, savedJourneys } = setupMovie([movieSource(1, 900, file)]);
+    forMovie.mockRejectedValueOnce(notTheMovie());
+    await run();
+    expect(kept()).toEqual([]);
+    expect((await savedJourneys())[0]).toMatchObject({
+      status: 'failed',
+      outcomeReason: 'no_playable_source',
+    });
+    forMovie.mockRejectedValueOnce(new Error('media-load is offline'));
+    await expect(run()).rejects.toThrow('media-load is offline');
+  });
+
+  it('moves on to the next source of an episode, too', async () => {
+    const { handlers, library, playbackTargets, sourceService, episodeSource } = setupTest();
+    const other = { ...episodeSource, source: { id: 46, streamingScore: 80 } };
+    sourceService.getSourcesForEpisodeWithOnDemandSearch.mockResolvedValue([episodeSource, other]);
+    jest.spyOn(playbackTargets, 'forEpisode').mockRejectedValueOnce(notTheMovie());
+    await handlers.get('watchlist.tv.acquire')!.run({ showMediaId: 9001 });
+    expect(library.keepAutomatically.mock.calls[0][2].source.id).toBe(46);
   });
 });

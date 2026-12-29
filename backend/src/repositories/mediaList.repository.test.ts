@@ -177,8 +177,8 @@ describe('MediaListRepository snapshots', () => {
     ]);
     await repository.stagePage(ours.id, 'local', 0, [{ mediaType: 'movie', mediaId: 2 }]);
 
-    expect(await repository.hasAnyLocalMovie(1)).toBe(false);
-    expect(await repository.hasAnyLocalMovie(2)).toBe(true);
+    expect(await repository.findLocalWatchlistOwners('movie', 1)).toEqual([]);
+    expect(await repository.findLocalWatchlistOwners('movie', 2)).toEqual([active.id]);
     expect(await repository.countLocalMovieInterests(2)).toBe(1);
     expect(await repository.findLocalWatchlistOwners('tv', 3)).toEqual([]);
     expect(await repository.getLocalTVWatchlistInterests()).toEqual([]);

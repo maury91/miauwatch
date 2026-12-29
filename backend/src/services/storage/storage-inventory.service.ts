@@ -14,6 +14,7 @@ import type {
   StorageMediaKind,
 } from '@mytypes/storage.types';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
+import type { ProfileLibraryRepository } from '@repositories/profile-library.repository';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import { isVideoFile } from '@services/source/video-files';
 import { matchingFilesBytes, sqliteFileBytes } from '@utils/sqlite-size.util';
@@ -25,6 +26,9 @@ export type StorageRemovalStatus = Awaited<
 export interface StorageInventoryServiceOptions {
   contentSources: Pick<ContentSourceRepository, 'findWithMedia'>;
   mediaLoadClient: Pick<MediaLoadClientService, 'getInventory' | 'removeStorageWithResult'>;
+  /** What profiles keep; deleting a download takes it from them. */
+  library: Pick<ProfileLibraryRepository, 'countProfilesBySource' | 'totalQuota' | 'totals'>;
+  onRemoved: (sourceId: number) => Promise<unknown>;
   /** The server's data folder, holding its database and backups; unmeasured when absent. */
   dataDir?: string;
   /** The server database, for its table-by-table breakdown. */
@@ -34,6 +38,18 @@ export interface StorageInventoryServiceOptions {
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
+
+/** What admission may delete for a viewer; null for a media-load that doesn't report claims. */
+function reclaimableBytes({ items }: StorageInventory): number | null {
+  let bytes = 0;
+  for (const { activeStreams, allocatedBytes, claimKinds } of items) {
+    if (!claimKinds) return null;
+    if (activeStreams > 0 || claimKinds.includes('saved') || claimKinds.includes('playback'))
+      continue;
+    bytes += allocatedBytes ?? 0;
+  }
+  return bytes;
+}
 
 /** Which episodes a source holds, in a few words. */
 function describeEpisodes(episodes: Episode[]): string {
@@ -88,6 +104,8 @@ function describeMedia(
 export class StorageInventoryService {
   private readonly contentSources: StorageInventoryServiceOptions['contentSources'];
   private readonly mediaLoadClient: StorageInventoryServiceOptions['mediaLoadClient'];
+  private readonly library: StorageInventoryServiceOptions['library'];
+  private readonly onRemoved: StorageInventoryServiceOptions['onRemoved'];
   private readonly dataDir: string | undefined;
   private readonly database: StorageInventoryServiceOptions['database'];
   private readonly bootIdPath: string;
@@ -95,6 +113,8 @@ export class StorageInventoryService {
   constructor({
     contentSources,
     mediaLoadClient,
+    library,
+    onRemoved,
     dataDir,
     database,
     bootIdPath = '/proc/sys/kernel/random/boot_id',
@@ -102,6 +122,8 @@ export class StorageInventoryService {
     this.bootIdPath = bootIdPath;
     this.contentSources = contentSources;
     this.mediaLoadClient = mediaLoadClient;
+    this.library = library;
+    this.onRemoved = onRemoved;
     this.dataDir = dataDir;
     this.database = database;
   }
@@ -175,7 +197,12 @@ export class StorageInventoryService {
 
   async getInventory(): Promise<StorageInventoryResponse> {
     const inventory = await this.mediaLoadClient.getInventory();
-    const databases = await this.databases(inventory);
+    const [databases, keptBy, { keptBytes, distinctBytes }, quotaBytes] = await Promise.all([
+      this.databases(inventory),
+      this.library.countProfilesBySource(),
+      this.library.totals(),
+      this.library.totalQuota(),
+    ]);
     const sources = new Map(
       (await this.contentSources.findWithMedia(inventory.items.map(item => item.sourceId))).map(
         source => [source.id, source]
@@ -197,6 +224,7 @@ export class StorageInventoryService {
         torrentLoaded: storage.torrentLoaded,
         activeStreams: storage.activeStreams,
         seedEndsAt: storage.seedEndsAt,
+        keptBy: keptBy.get(storage.sourceId) ?? 0,
         transfer:
           storage.torrentLoaded && storage.transfer
             ? {
@@ -216,6 +244,10 @@ export class StorageInventoryService {
         reservedBytes: inventory.reservedBytes,
         chargedBytes: inventory.chargedBytes,
         filesystem: inventory.filesystem,
+        keptByProfilesBytes: keptBytes,
+        sharedBytes: keptBytes - distinctBytes,
+        reclaimableBytes: reclaimableBytes(inventory),
+        quotaBytes,
         databases,
       },
       // Largest charge first (the service's order), then by title.
@@ -234,6 +266,9 @@ export class StorageInventoryService {
   }
 
   async remove(sourceId: number): Promise<StorageRemovalStatus> {
-    return (await this.mediaLoadClient.removeStorageWithResult(sourceId)).status;
+    const { status } = await this.mediaLoadClient.removeStorageWithResult(sourceId);
+    // Also when it was gone already: whoever kept it has it no more
+    if (status === 'removed' || status === 'not_found') await this.onRemoved(sourceId);
+    return status;
   }
 }

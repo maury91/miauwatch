@@ -44,9 +44,12 @@ A claim identifies storage, path, kind, owner key, optional byte range, and opti
 | `watchlist` | 0                       | 2                             |
 | `watched`   | 1                       | 3                             |
 | `prefetch`  | 1                       | 4                             |
-| `playback`  | 10                      | 5; protected from reclamation |
+| `saved`     | 1                       | 5; protected from reclamation |
+| `playback`  | 10                      | 6; protected from reclamation |
 
 Download priority and retention protection are separate properties. Selection uses the union of live claims, applying the highest applicable priority to overlapping data. Releasing one owner does not release another owner's interest. Paused sources have no selected pieces until resumed. Matching subtitle sidecars copy the video's live claims.
+
+What a profile keeps is claimed once for each of its movies or episodes, with the owner key `library:<row id>`: `saved` for what it chose, `watchlist` for automatic downloads. An owner per profile wouldn't do, since removing one episode of a pack would release the others. Nothing evicts a `saved` file, so all of them together must leave the playback reserve free; a claim beyond that is refused. The backend compares its rows with `listClaims`; see [profile libraries](../../backend/docs/media-services.md#profile-libraries).
 
 Both run in the media-load service. `StorageService` owns claim persistence and storage admission. `DownloadService` owns WebTorrent selection and applies claim changes through per-source reconciliation. Admission records its claim with the admitted storage, preventing an unclaimed interval in which cleanup could remove a newly accepted request. Expiry cleanup releases expired claims and reconciles affected source selections; startup clears transient playback claims.
 
@@ -64,7 +67,7 @@ Storage accounting includes physical allocation and reservations. Reservations f
 
 Reclamation ranks each file by its strongest live claim. A file is eligible only when its protection is within the admission's allowed rank and it contains reclaimable data. Active streams block reclamation, and pieces overlapping a live playback claim are protected. The entire storage is removed only when no stronger claimed file remains and whole-storage removal is permitted.
 
-A torrent piece can overlap adjacent files. Removing one file clears verification for the affected pieces, including shared boundary pieces. Kept neighbors that lose a boundary piece become incomplete and can fetch that piece again. A file that owns no independently reclaimable piece does not trigger a deletion that frees nothing.
+A torrent piece can overlap adjacent files. Removing one file clears verification for the affected pieces, including shared boundary pieces. Kept neighbors that lose a boundary piece become incomplete and can fetch that piece again, except a neighbor with a `saved` claim: its boundary piece is kept, and stays charged. A file that owns no independently reclaimable piece does not trigger a deletion that frees nothing.
 
 Physical deletion, bitfield changes, and database completion/accounting updates run under the source lock. The encrypted chunk store coordinates removal with in-flight file reads and writes. If physical cleanup or its commit fails, affected verification and completion state is cleared conservatively rather than claiming potentially missing data is stored.
 

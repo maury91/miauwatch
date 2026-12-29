@@ -8,6 +8,7 @@ import { configureFakerSeed } from '@__test-utils__/utils';
 import { AvailabilityRequest } from '@entities/availability-request.entity';
 import { Episode } from '@entities/episode.entity';
 import { Notification } from '@entities/notification.entity';
+import { ProfileLibraryItem } from '@entities/profile-library.entity';
 import { Progress } from '@entities/progress.entity';
 import { Season } from '@entities/season.entity';
 import { User, UserRole } from '@entities/user.entity';
@@ -112,6 +113,16 @@ describe('EpisodeRenumberService', () => {
         origin: 'local' as const,
       }))
     );
+    await db.getRepository(ProfileLibraryItem).save(
+      db.getRepository(ProfileLibraryItem).create({
+        userId: user.id,
+        playableKind: 'episode',
+        playableKey: `e:${SHOW}:1:5`,
+        origin: 'manual',
+        state: 'ready',
+        stateChangedAt: new Date(),
+      })
+    );
     await db.getRepository(Notification).save(
       db.getRepository(Notification).create({
         userId: user.id,
@@ -199,6 +210,9 @@ describe('EpisodeRenumberService', () => {
       `e:${SHOW}:2:2`,
       `e:${SHOW}:2:1`,
     ]);
+    expect((await db.getRepository(ProfileLibraryItem).find())[0]!.playableKey).toBe(
+      `e:${SHOW}:2:2`
+    );
     expect((await db.getTVShowRepository().findByMediaId(SHOW))?.seasonLayoutVersion).toBe('v1');
   });
 

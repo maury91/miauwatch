@@ -90,6 +90,22 @@ describe('upgradeSchema', () => {
         if (!kept.has(column)) await legacy.query(`ALTER TABLE "${name}" DROP COLUMN "${column}"`);
       }
     }
+    // A table whose columns later migrations changed is taken as the baseline has it.
+    const nullability = async (source: DataSource, table: string) =>
+      ((await source.query(`PRAGMA table_info("${table}")`)) as { name: string; notnull: number }[])
+        .map(column => `${column.name}:${column.notnull}`)
+        .sort()
+        .join();
+    for (const { name, sql } of inBaseline) {
+      if ((await nullability(legacy, name)) === (await nullability(baseline, name))) continue;
+      await legacy.query(`DROP TABLE "${name}"`);
+      await legacy.query(sql);
+      const created = (await baseline.query(
+        `SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND tbl_name = ?`,
+        [name]
+      )) as { sql: string }[];
+      for (const index of created) await legacy.query(index.sql);
+    }
     // Nor did the indexes they add.
     const indexes = `SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL`;
     const baselineIndexes = new Set(

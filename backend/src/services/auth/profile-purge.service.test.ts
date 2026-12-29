@@ -10,11 +10,14 @@ import { createTestDatabase } from '@__test-utils__/database.helpers';
 import type { Database } from '@database/database';
 import { AuditEventType } from '@entities/audit-log.entity';
 import { MediaRating } from '@entities/media-rating.entity';
+import { ProfileLibraryItem } from '@entities/profile-library.entity';
 import { Progress } from '@entities/progress.entity';
 import { QrLoginRequest } from '@entities/qr-login-request.entity';
 import { RecentSearch } from '@entities/recent-search.entity';
 import { User, UserRole } from '@entities/user.entity';
 import { WatchEvent } from '@entities/watch-event.entity';
+import { ProfileLibraryRepository } from '@repositories/profile-library.repository';
+import { ProfileLibraryService } from '@services/library/profile-library.service';
 import { ManagedProfilesService } from '@services/profile/managed-profiles.service';
 import { ProfileService } from '@services/profile/profile.service';
 import { AuditLogService } from '@services/security/audit-log.service';
@@ -55,8 +58,13 @@ describe('ProfilePurgeService', () => {
     };
     const mediaLoad = { releaseClaims: jest.fn().mockResolvedValue(undefined) };
     const onPurged = jest.fn();
+    const library = new ProfileLibraryService({
+      library: new ProfileLibraryRepository(database),
+      mediaLoad,
+    } as never);
     const purge = new ProfilePurgeService({
       db: database,
+      library,
       lists,
       mediaLoad,
       profiles,
@@ -151,6 +159,18 @@ describe('ProfilePurgeService', () => {
     await insertBare('source_journey_event', { journeyId: `j${user.id.slice(1)}` });
     await insertBare('notification', { userId: user.id, dedupeKey: 'd' });
     await insertBare('availability_request', { userId: user.id });
+    await insertBare('storage_request', { id: `r${user.id.slice(1)}`, userId: user.id });
+    await database.getRepository(ProfileLibraryItem).save({
+      userId: user.id,
+      playableKind: 'movie',
+      playableKey: 'm:1',
+      sourceId: 7,
+      filePath: 'movie.mkv',
+      chargedBytes: 1,
+      origin: 'manual',
+      state: 'ready',
+      stateChangedAt: now,
+    });
     await profiles.saveAvatarImage(user.id, PNG);
     await audit.logLoginAttempt({ success: true, userEmail: user.email });
   };
@@ -228,10 +248,12 @@ describe('ProfilePurgeService', () => {
     for (const table of [
       'password_reset',
       'playback_grant',
+      'profile_library',
       'profile_invitation',
       'media_list',
       'progress',
       'source_journey',
+      'storage_request',
       'users',
       'watch_event',
     ])
@@ -248,7 +270,10 @@ describe('ProfilePurgeService', () => {
     expect(await tablesWith(kept.id)).toEqual(keptBefore);
     expect(await countRows(['media_list_item', 'source_journey_event'])).toEqual([1, 1]);
     expect(lists.purgeSubject).toHaveBeenCalledWith(gone.id);
-    expect(mediaLoad.releaseClaims.mock.calls).toEqual([[7, `user:${gone.id}:m:1`]]);
+    expect(mediaLoad.releaseClaims.mock.calls).toEqual([
+      [7, `user:${gone.id}:m:1`],
+      [7, expect.stringMatching(/^library:/)],
+    ]);
     expect(onPurged).toHaveBeenCalledTimes(1);
     // The email is free again
     expect(await users.findByEmail(gone.email)).toBeNull();

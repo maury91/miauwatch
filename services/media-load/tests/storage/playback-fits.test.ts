@@ -104,6 +104,25 @@ describe('StorageService.playbackFits', () => {
     ).toEqual([true, true]);
   });
 
+  it('counts what a profile saved as taken, for the other copies of its title too', async () => {
+    const { storageService, stored } = await setup();
+    const other = (await createSource(database)).id;
+    await storageService.claimFile(
+      stored,
+      'movie.mkv',
+      { kind: 'saved', ownerKey: 'library:1', expiresAt: null },
+      true
+    );
+
+    expect(
+      await storageService.playbackFits([
+        { sourceId: stored, bytes: 6 * MB },
+        { sourceId: other, bytes: 5 * MB },
+        { sourceId: other, bytes: 4 * MB },
+      ])
+    ).toEqual([true, false, true]);
+  });
+
   it('measures the padded size when files are padded', async () => {
     const { storageService, config } = await setup();
     const other = (await createSource(database)).id;

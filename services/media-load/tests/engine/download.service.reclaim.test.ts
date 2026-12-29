@@ -90,7 +90,11 @@ describe('reclaiming files of a pack', () => {
       /** Pieces on disk and in the bitfield; the rest were never downloaded. */
       verifiedPieces?: number;
       completeFiles: number[];
-      claims?: Array<{ file: number; kind: 'playback' | 'warmup' | 'watched'; ownerKey: string }>;
+      claims?: Array<{
+        file: number;
+        kind: 'playback' | 'saved' | 'warmup' | 'watched';
+        ownerKey: string;
+      }>;
     }
   ) => {
     const source = await createSource(ctx.database);
@@ -362,6 +366,37 @@ describe('reclaiming files of a pack', () => {
     // B is now incomplete, so its source reopens to refetch piece 1.
     expect(storage!.localOnly).toBe(false);
     expect(addTorrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a saved neighbor whole, its shared boundary piece included', async () => {
+    const ctx = await setupTest();
+    const { storageService, addTorrent } = ctx;
+    const pack = await createPack(ctx, {
+      lengths: [6, 14, 6],
+      completeFiles: [0, 1, 2],
+      claims: [{ file: 1, kind: 'saved', ownerKey: 'library:1' }],
+    });
+    const [a, b, c] = pack.layout.files.map(file => file.path);
+
+    expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('reclaimed');
+
+    const storage = await storageService.getStorageBySource(pack.source.id);
+    expect(
+      Array.from({ length: pack.totalPieces }, (_, piece) => piece).filter(
+        piece => !isPieceInBitfield(storage!.downloadedPieces, piece)
+      )
+    ).toEqual([0, 5, 6]);
+    const completion = new Map(
+      (await storageService.getFiles(pack.source.id)).map(file => [file.path, file.completedAt])
+    );
+    expect(completion.get(a)).toBeNull();
+    expect(completion.get(b)).toBeTruthy();
+    expect(completion.get(c)).toBeNull();
+    // Piece 1 is A's last two bytes, then B's first two
+    expect(await readPiece(pack.location, pack.layout, b, 1)).toBe('AABB');
+    // Nothing to fetch, and nothing more to free
+    expect(addTorrent).not.toHaveBeenCalled();
+    expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('nothing');
   });
 
   it('does not touch a neighbor under live playback, even if it shares a boundary piece', async () => {

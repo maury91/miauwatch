@@ -21,6 +21,7 @@ import type { Deps, RouteDeps } from './common.types';
 import { createConfigRoutes } from './config.routes';
 import { createDiagnosticsRoutes } from './diagnostics.routes';
 import { createIntegrationRoutes } from './integrations.routes';
+import { createLibraryRoutes } from './library.routes';
 import { createListRoutes } from './list.routes';
 import { createMediaRoutes } from './media.routes';
 import { createMovieRoutes } from './movie.routes';
@@ -84,6 +85,7 @@ function createApiRoutes(services: Deps) {
       .route('/admin/invitations', createAdminInvitationRoutes(deps))
       .route('/config', createConfigRoutes(deps))
       .route('/integrations', createIntegrationRoutes(deps))
+      .route('/library', createLibraryRoutes(deps))
       .route('/movies', createMovieRoutes(deps))
       .route('/shows', createShowRoutes(deps))
       .route('/media', createMediaRoutes(deps))

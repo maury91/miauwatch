@@ -16,6 +16,9 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Administrators can delete a profile. It loses access at once and can be restored for 7 days, or deleted for good right away. If another Miauwatch service is unavailable, erasing its data waits and is tried again daily. Server backups made before then still contain it.
 - **My profile**, in the profile menu, replaces Preferences. Besides the languages and playback settings, you can change your email address and password there, and see and sign out the devices you're signed in on. Changing the password signs out your other devices.
 - You can stop the next episode from playing by itself: turn off **Play the next episode automatically** in My profile. It's still offered at the end of an episode.
+- **Save** a movie, an episode or a whole season to keep it on the server. Saved titles aren't deleted when the server needs room. Press it again to remove the title.
+- Watchlists download by themselves for existing profiles, as before, and not for new ones.
+- Update the download service (media-load) together with the main server: until then, titles can't be saved.
 - **Trakt** has its own section in My profile. Choose whether to send what you watch, import your history and keep the watchlists in sync, see when it last synced, or press **Sync now**. Existing connections keep syncing everything; for new ones the watchlist starts off.
 - When watchlists are kept in sync, titles you add or remove on Trakt's website change here too.
 - If Trakt stops accepting your connection, My profile says so, and Miauwatch sends what you watched and changed on your watchlist meanwhile once you connect again.
@@ -26,6 +29,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Sources
 
 - Torrents are ready to play sooner and more often. Miauwatch looks for their files on more websites, starts with the one that is answering best and leaves alone any that is slow or asks it to slow down.
+- A watchlist download tries another source when the first one doesn't work.
 
 ### Security
 

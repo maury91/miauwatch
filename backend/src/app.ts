@@ -8,6 +8,7 @@ import { MigrationService } from '@database/migrations/migration.service';
 import { handleError } from '@middleware/error-handler.middleware';
 import type { ServiceInstanceStatus } from '@mytypes/configuration';
 import { MediaRatingRepository } from '@repositories/media-rating.repository';
+import { ProfileLibraryRepository } from '@repositories/profile-library.repository';
 import { RecentSearchRepository } from '@repositories/recent-search.repository';
 import { AccountLifecycleService } from '@services/auth/account-lifecycle.service';
 import { AuthService } from '@services/auth/auth.service';
@@ -31,6 +32,9 @@ import {
   SourceJourneyRecorder,
 } from '@services/diagnostics/source-journey.recorder';
 import { SourceJourneyService } from '@services/diagnostics/source-journey.service';
+import { LibraryReconciler } from '@services/library/library-reconciler.service';
+import { LibraryViewService } from '@services/library/library-view.service';
+import { ProfileLibraryService } from '@services/library/profile-library.service';
 import { ListClientService } from '@services/list/list-client.service';
 import { SuspendedProfilesSync } from '@services/list/suspended-profiles.sync';
 import { TraktSyncService } from '@services/list/trakt-sync.service';
@@ -266,9 +270,49 @@ try {
     db.getSourceJourneyRepository(),
     collectDiagnostics
   );
+  const profileLibrary = new ProfileLibraryRepository(db);
+  /** Space was freed or granted: the copies that wait for it are looked at. */
+  const reconcileSoon = () =>
+    backgroundJobs.enqueueBestEffort({
+      type: 'library.reconcile',
+      dedupeKey: 'library:reconcile',
+      payload: {},
+    });
+  const downloadMovie = (movieMediaId: number) =>
+    backgroundJobs.enqueueBestEffort({
+      type: 'watchlist.movie.download',
+      dedupeKey: `watchlist:movie:${movieMediaId}`,
+      payload: { movieMediaId },
+    });
+  const profileLibraryService = new ProfileLibraryService({
+    db,
+    library: profileLibrary,
+    sources: db.getContentSourceRepository(),
+    mediaLoad: mediaLoadClient,
+    mediaService,
+    preparation: playablePreparationService,
+    profiles: profileService,
+    canConvertHevc: () => audioPlaybackService.canConvertHevc(),
+    onRoom: reconcileSoon,
+    downloadMovie,
+  });
+  listService.onWatchlistRemoved((userId, mediaType, mediaId) => {
+    profileLibraryService
+      .watchlistRemoved(userId, mediaType, mediaId)
+      .catch(error =>
+        logger.warn('App', 'Could not remove what the watchlist downloaded yet', error)
+      );
+  });
+  const libraryViewService = new LibraryViewService({
+    db,
+    library: profileLibrary,
+    mediaLoad: mediaLoadClient,
+  });
   const storageInventoryService = new StorageInventoryService({
     contentSources: db.getContentSourceRepository(),
     mediaLoadClient,
+    library: profileLibrary,
+    onRemoved: sourceId => profileLibraryService.sourceRemoved(sourceId),
     dataDir: configurationService.getOrThrow('DATA_DIR'),
     database: db,
   });
@@ -397,6 +441,7 @@ try {
   });
   const profilePurgeService = new ProfilePurgeService({
     db,
+    library: profileLibraryService,
     lists: listClient,
     mediaLoad: mediaLoadClient,
     profiles: profileService,
@@ -528,7 +573,19 @@ try {
   } else {
     logger.info('App', 'Starting background tasks...');
 
+    const libraryReconciler = new LibraryReconciler({
+      db,
+      library: profileLibrary,
+      service: profileLibraryService,
+      mediaLoad: mediaLoadClient,
+      watchlists: {
+        movieOwners: mediaId => listService.getLocalMovieWatchlistOwners(mediaId),
+        downloadMovie,
+      },
+    });
     registerBackgroundJobHandlers({
+      library: profileLibraryService,
+      reconcileLibrary: () => libraryReconciler.reconcile(),
       syncTrakt: (subjectId, attempt) => traktSyncService.sync(subjectId, attempt),
       backgroundJobs,
       cacheService,
@@ -559,6 +616,7 @@ try {
         contentSources: db.getContentSourceRepository(),
         grants: db.getPlaybackGrantRepository(),
         titleEngagement: db.getTitleEngagementRepository(),
+        library: profileLibrary,
         mediaLoadClient,
         config: configurationService,
       }),
@@ -629,6 +687,8 @@ try {
     profilePurgeService,
     profileLinksService,
     managedProfilesService: new ManagedProfilesService(db, listClient, auditLogService),
+    profileLibraryService,
+    libraryViewService,
     auditLogService,
     sourceJourneyService: new SourceJourneyService(
       db.getSourceJourneyRepository(),
