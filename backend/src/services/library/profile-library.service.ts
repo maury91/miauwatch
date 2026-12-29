@@ -131,7 +131,8 @@ export class ProfileLibraryService {
 
   /**
    * Keep a title. Several episodes are only counted the first time (`confirm`); `confirmed`,
-   * how many fitted then, saves them, or asks again when more would be saved by now.
+   * how many it said would be saved (`fits` and `automatic`), saves them, or asks again when more
+   * would be by now.
    */
   async save(
     userId: string,
@@ -209,7 +210,7 @@ export class ProfileLibraryService {
     const automatic = episodes.filter(
       episode => keptByKey.get(playableKey(episode))?.origin === 'watchlist'
     ).length;
-    if (confirmed === undefined || fitting.length > confirmed)
+    if (confirmed === undefined || fitting.length + automatic > confirmed)
       return {
         status: 'confirm',
         total: episodes.length,

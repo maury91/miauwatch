@@ -49,7 +49,7 @@ const saveSchema = z
     ]),
     /** What the device plays, so the copy kept is one it can. */
     preferences: preloadPreferencesSchema,
-    /** Save the episodes that fit: how many `confirm` said do. */
+    /** Save the episodes: how many `confirm` said would be, `fits` and `automatic` together. */
     confirmed: z.number().int().nonnegative().optional(),
   })
   .strict();

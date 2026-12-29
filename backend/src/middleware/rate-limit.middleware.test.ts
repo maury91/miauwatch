@@ -113,7 +113,10 @@ describe('createRateLimitMiddlewareFactory', () => {
     expect((await post('/integrations/trakt/poll')).status).toBe(429);
     expect((await post('/auth/login')).status).toBe(200);
     // So does each method of a route
-    const get = async () => (await app.request('/auth/login', {}, server)).status;
-    expect([await get(), await get(), await get()]).toEqual([200, 200, 429]);
+    const read = async (method: string) =>
+      (await app.request('/auth/login', { method }, server)).status;
+    // HEAD is a GET without its body
+    expect([await read('GET'), await read('HEAD')]).toEqual([200, 200]);
+    expect([await read('GET'), await read('HEAD')]).toEqual([429, 429]);
   });
 });

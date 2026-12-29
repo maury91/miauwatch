@@ -84,7 +84,7 @@ export function SaveEpisodesDialog({
                 navId="save-episodes-confirm"
                 fullWidth
                 loading={busy}
-                onClick={() => void ask(question.target, answer.fits)}
+                onClick={() => void ask(question.target, count)}
               >
                 {t(all ? 'library.saveCount' : 'library.saveFitting', { count })}
               </Button>

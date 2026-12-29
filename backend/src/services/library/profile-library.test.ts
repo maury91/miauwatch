@@ -403,7 +403,13 @@ describe('profile library', () => {
         automatic: 2,
         fits: 0,
       });
-      expect(await test.save(test.bob, season, 0)).toEqual({ status: 'saved', saved: 2 });
+      // One more than was asked about: it would stay for good without anybody saying so
+      expect(await test.save(test.bob, season, 1)).toMatchObject({ status: 'confirm' });
+      expect((await test.library.findByUser(test.bob.id)).map(({ origin }) => origin)).toEqual([
+        'watchlist',
+        'watchlist',
+      ]);
+      expect(await test.save(test.bob, season, 2)).toEqual({ status: 'saved', saved: 2 });
       expect(test.mediaLoad.claims.map(({ kind }) => kind)).toEqual(['saved', 'saved']);
     });
 

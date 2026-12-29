@@ -206,7 +206,7 @@ describe('useTitleLibrary', () => {
     ).toBeInTheDocument();
     press('Save 2 episodes');
     expect(await screen.findByText('2 episodes saved.')).toBeInTheDocument();
-    expect(saves.at(-1)).toMatchObject({ confirmed: 0 });
+    expect(saves.at(-1)).toMatchObject({ confirmed: 2 });
   });
 
   it('keeps reading copies that download or wait, also after a failed read', async () => {

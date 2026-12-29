@@ -140,8 +140,8 @@ export const createRateLimitMiddlewareFactory =
         getRealClientIp(c, configService.get('REVERSE_PROXY_SECRET') ?? '') || 'unknown';
       const path = url.pathname;
       const routePath = c.req.routePath;
-      // Methods of one path have limits of their own
-      const route = `${c.req.method} ${routePath}`;
+      // Methods of one path have limits of their own; HEAD runs the GET handler
+      const route = `${c.req.method === 'HEAD' ? 'GET' : c.req.method} ${routePath}`;
       const entry = rateLimiters.get(rateLimitSubject(clientIp), route, limit);
 
       // Check if the request should be rejected
