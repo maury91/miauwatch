@@ -30,6 +30,10 @@ interface TrackedSite {
   health: SiteHealth;
 }
 type Asked = SiteAnswer | { kind: 'timeout' };
+interface Question {
+  tracked: TrackedSite;
+  answer: Promise<Asked>;
+}
 
 function retryAfterMs(response: Response, now: number): number | null {
   const header = response.headers.get('retry-after');
@@ -46,6 +50,8 @@ function retryAfterMs(response: Response, now: number): number | null {
  */
 export class TorrentFileService {
   private readonly flights = new SingleFlight();
+  /** What each site is being asked: lookups of one file that overlap share it. */
+  private readonly questions = new SingleFlight();
   private readonly sites: TrackedSite[];
   private savedAt = 0;
 
@@ -147,18 +153,20 @@ export class TorrentFileService {
         let latest: TrackedSite | undefined;
         if (askNext) {
           askNext = false;
-          latest = await this.choose(
+          const asked = await this.askBest(
             left,
+            hash,
             running.size ? 0 : MAX_WAIT_MS[purpose],
             purpose,
-            signal
+            raceSignal
           );
-          if (latest) {
-            left.delete(latest);
-            const tracked = latest;
+          if (asked) {
+            const { tracked } = asked;
+            latest = tracked;
+            left.delete(tracked);
             running.set(
               tracked,
-              this.ask(tracked, hash, purpose, raceSignal).then(answer => ({ tracked, answer }))
+              asked.answer.then(answer => ({ tracked, answer }))
             );
           }
         }
@@ -203,25 +211,36 @@ export class TorrentFileService {
   }
 
   /**
-   * The site expected to give a file soonest, once it may be asked; none within `maxWaitMs`. Its
-   * turn is taken here (`begin`), before another lookup can choose it too: `ask` it.
+   * Asks the site expected to give the file soonest, once it may be asked; none within
+   * `maxWaitMs`. Its turn is taken at once, before another lookup can choose it too. A site that
+   * is being asked for this file already takes no other turn: its one answer serves both lookups
+   * and counts once for its health.
    */
-  private async choose(
+  private async askBest(
     left: ReadonlySet<TrackedSite>,
+    hash: string,
     maxWaitMs: number,
     purpose: LookupPurpose,
     signal: AbortSignal
-  ): Promise<TrackedSite | undefined> {
+  ): Promise<Question | undefined> {
     const deadline = this.store.now() + maxWaitMs;
+    const keyOf = ({ site }: TrackedSite) => `${site.id}:${hash}`;
+    const waitFor = (tracked: TrackedSite) =>
+      this.questions.isRunning(keyOf(tracked)) ? 0 : tracked.health.waitMs(purpose);
     for (;;) {
+      signal.throwIfAborted();
       const best = [...left]
-        .filter(({ health }) => health.waitMs(purpose) <= Math.max(0, deadline - this.store.now()))
+        .filter(tracked => waitFor(tracked) <= Math.max(0, deadline - this.store.now()))
         .sort((a, b) => a.health.cost(purpose) - b.health.cost(purpose))[0];
       if (!best) return undefined;
-      const wait = best.health.waitMs(purpose);
+      const wait = waitFor(best);
       if (wait <= 0) {
-        best.health.begin();
-        return best;
+        const key = keyOf(best);
+        if (!this.questions.isRunning(key)) best.health.begin();
+        const answer = this.questions.runCancelable(key, signal, shared =>
+          this.ask(best, hash, purpose, shared)
+        );
+        return { tracked: best, answer };
       }
       // Another lookup may take the turn meanwhile: look again after it
       await delay(Math.ceil(wait), undefined, { signal });

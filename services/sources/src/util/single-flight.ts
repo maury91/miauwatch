@@ -33,6 +33,11 @@ export class SingleFlight {
     return promise;
   }
 
+  /** Whether `runCancelable` would join work already under way. */
+  isRunning(key: string): boolean {
+    return this.cancelable.has(key);
+  }
+
   runCancelable<T>(
     key: string,
     signal: AbortSignal,

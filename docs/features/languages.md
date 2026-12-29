@@ -6,7 +6,7 @@ Only the section marked as planned is still to be built.
 
 ## Interface languages
 
-The app's buttons, menus, and messages are available in English, Italian and Lithuanian. It follows the device's language until you choose one in [My profile](accounts.md#my-profile). This translates the app itself, not a movie's dialogue.
+The app's buttons, menus, and messages are available in English, Italian and Lithuanian. It follows the device's language until you choose one in [My profile](accounts.md#my-profile); on a device set to another language, such as French, it is in English. This translates the app itself, not a movie's dialogue.
 
 ## Language defaults
 

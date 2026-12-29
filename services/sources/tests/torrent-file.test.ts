@@ -134,6 +134,34 @@ it('does not answer for a YTS release with a lookup that left its site out', asy
   expect([other.outcome, own.outcome]).toEqual(['pending', 'found']);
 });
 
+it('counts an answer shared by lookups that may ask different sites once', async () => {
+  const { client, calls, codec, stop, dir } = await setup(url =>
+    url.host === ITORRENTS
+      ? later(20, () => new Response('slow down', { status: 429 }))
+      : url.host === YTS
+        ? new Response(null, { status: 404 })
+        : queued()
+  );
+  await Promise.all([
+    client.sourceFile({ hash }),
+    client.sourceFile({ hash, name: 'Film (1968) [1080p] [YTS.MX]' }),
+    client.sourceFile({ hash, purpose: 'background' }),
+  ]);
+  expect(calls.filter(host => host === ITORRENTS)).toHaveLength(1);
+  stops.splice(0);
+  await stop();
+  const db = new Database(join(dir, 'sources.sqlite'));
+  const row = db
+    .query<{ payload: string }, []>("SELECT payload FROM query_cache WHERE query_key='file-sites'")
+    .get()!;
+  db.close();
+  // Half of its 40 requests a minute, once
+  expect(JSON.parse(codec.open(row.payload)).itorrents).toMatchObject({
+    perMinute: 20,
+    limitedTimes: 1,
+  });
+});
+
 it('never accepts the file of another source', async () => {
   const { client } = await setup(() => new Response('d4:infod4:name5:otheree'));
   expect(await client.sourceFile({ hash })).toEqual({

@@ -109,6 +109,7 @@ const setupTest = () => {
       .fn()
       .mockReturnValue({ findByEpisodeId: jest.fn().mockResolvedValue([]) }),
   });
+  const mockAvailability = { recordTorrentFile: jest.fn().mockResolvedValue(null) };
   const service = new SourceService({
     db: mockDatabase,
     peers: mockPeers,
@@ -116,9 +117,11 @@ const setupTest = () => {
     magnetService: mockSourceMetadataFileService,
     config: mockConfigService,
     ...sourceServiceDependencies(),
+    availability: mockAvailability as never,
   });
   return {
     service,
+    mockAvailability,
     mockMovie,
     mockSource1,
     mockSource2,
@@ -1535,6 +1538,7 @@ describe('SourceService', () => {
       const source = { ...setup.mockContentSource1, id: 5, file: undefined, ...overrides };
       setup.mockContentSourceRepository.findById.mockResolvedValue(source);
       setup.mockContentSourceRepository.isAmongKeptFiles.mockResolvedValue(true);
+      setup.mockContentSourceRepository.updateSourceFile.mockResolvedValue(true);
       (parseTorrent as unknown as jest.Mock).mockResolvedValue({ infoHash: source.hash });
       return { ...setup, source };
     };
@@ -1576,7 +1580,8 @@ describe('SourceService', () => {
 
     it('pauses all background lookups while no site can be asked', async () => {
       jest.useFakeTimers();
-      const { service, mockContentSourceRepository, mockSourcesClient } = setupFiles();
+      const { service, mockContentSourceRepository, mockSourcesClient, mockAvailability } =
+        setupFiles();
       mockSourcesClient.sourceFile.mockResolvedValue(none('unavailable', 30_000));
       await service.processQueuedSourceMetadata(5);
       await service.processQueuedSourceMetadata(5);
@@ -1588,6 +1593,8 @@ describe('SourceService', () => {
       mockSourcesClient.sourceFile.mockResolvedValue({ outcome: 'found', file, retryInMs: null });
       await service.processQueuedSourceMetadata(5);
       expect(mockContentSourceRepository.updateSourceFile).toHaveBeenCalledWith(5, file);
+      expect(mockContentSourceRepository.recordFileMiss).not.toHaveBeenCalled();
+      expect(mockAvailability.recordTorrentFile).toHaveBeenCalledWith(5, file);
     });
 
     it.each(['sites', 'peers'])(
