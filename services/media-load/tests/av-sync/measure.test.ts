@@ -167,7 +167,8 @@ describe('refineTrack', () => {
       expect(moved.track!.matched).toBeGreaterThanOrEqual(5);
       expect(Math.abs(moved.track!.shift - DELAY)).toBeLessThan(0.01);
       expectMatches(moved.pieces, delayed);
-    });
+      // Takes a second or two, but over 5 on a busy CI machine
+    }, 30_000);
   }
 
   it('leaves the map alone when the track does not match', () => {

@@ -16,6 +16,7 @@ export type {
 /** The playback preferences saved one by one; the languages are saved together. */
 export type PlaybackPreferences = Pick<
   UserDto,
+  | 'autoDownloadWatchlist'
   | 'autoplayNext'
   | 'dualSourceOffer'
   | 'maxBitrateKbps'
@@ -44,6 +45,8 @@ export interface UserDto {
   dualSourceOffer: boolean;
   /** Play the next episode by itself when one ends, after its countdown; on by default. */
   autoplayNext: boolean;
+  /** Download what is on the watchlist by itself, within the profile's storage. */
+  autoDownloadWatchlist: boolean;
   /** The highest picture class sources are chosen within; null for any. */
   maxVideoQuality: MaxVideoQuality | null;
   /** The highest average bitrate sources are chosen within; null keeps the device's own. */

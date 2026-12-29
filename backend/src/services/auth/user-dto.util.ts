@@ -7,6 +7,7 @@ export function toUserDto(
   user: Partial<
     Pick<
       User,
+      | 'autoDownloadWatchlist'
       | 'autoplayNext'
       | 'dualSourceOffer'
       | 'languagePreferences'
@@ -30,6 +31,7 @@ export function toUserDto(
     showSourceStats: user.showSourceStats ?? false,
     dualSourceOffer: user.dualSourceOffer ?? true,
     autoplayNext: user.autoplayNext ?? true,
+    autoDownloadWatchlist: user.autoDownloadWatchlist ?? false,
     maxVideoQuality: user.maxVideoQuality ?? null,
     maxBitrateKbps: user.maxBitrateKbps ?? null,
   };

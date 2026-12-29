@@ -42,10 +42,11 @@ export class Notification {
   @Column({ type: 'varchar', length: 40 })
   type: NotificationType;
 
-  @Column({ length: 8 })
+  // The columns of the title allow null, for notifications about none; there are none of those yet
+  @Column({ type: 'varchar', length: 8, nullable: true })
   mediaType: 'movie' | 'tv';
 
-  @Column({ type: 'integer' })
+  @Column({ type: 'integer', nullable: true })
   mediaId: number;
 
   @Column({ name: 'a', transformer: encryptedText({ deterministic: false }) })

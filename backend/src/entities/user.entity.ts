@@ -91,9 +91,25 @@ export class User {
   @Column({ type: 'integer', nullable: true })
   maxBitrateKbps?: number | null;
 
+  /** How much the profile may keep on the server; null is unlimited, 0 keeps nothing. */
+  @Column({ type: 'integer', nullable: true })
+  storageQuotaBytes?: number | null;
+
+  /** Whether the profile may keep titles on the server. Playing never depends on it. */
+  @Column({ default: true })
+  canDownload?: boolean;
+
   /** Whether the profile may use AI subtitles, which cost the server's owner money. */
   @Column({ default: true })
   canUseAiSubtitles?: boolean;
+
+  /** Download what is on the watchlist by itself, within the quota. */
+  @Column({ default: false })
+  autoDownloadWatchlist?: boolean;
+
+  /** The profile was told its storage is almost full; cleared once there is room again. */
+  @Column({ default: false })
+  storageNoticeSent?: boolean;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   displayName: string | null;

@@ -2,6 +2,7 @@ import { logger } from '@logger';
 import { ContractError } from '@miauwatch/contract';
 import {
   type ClaimKind,
+  type ClaimRecord,
   type ClaimRequest,
   type EncryptedStorageLayout,
   type HttpLink,
@@ -114,6 +115,8 @@ const HTTP_LAYOUT_TIMEOUT_MS = 90_000;
 const MIN_GUARDED_REMOVAL = 4;
 /** The contract minor that builds `RemuxPlan.synced`; an older one ignores the field. */
 const MIN_SYNCED_REMUX = 6;
+/** The contract minor that keeps `saved` claims and lists them. */
+const MIN_SAVED_CLAIMS = 9;
 
 const targetRef = (target: PlaybackTarget): TargetRef => ({
   sourceId: target.source.id,
@@ -422,6 +425,18 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
   releaseClaims(sourceId: number, ownerKey: string, kind?: ClaimKind): Promise<void> {
     return this.engine(() =>
       this.client.releaseClaims({ sourceId, ownerKey, ...(kind ? { kind } : {}) })
+    );
+  }
+
+  /** Whether the connected media-load can keep files for good (1.9); false offline. */
+  supportsSavedClaims(): boolean {
+    return (this.peerMinor() ?? 0) >= MIN_SAVED_CLAIMS;
+  }
+
+  /** The live claims of these kinds (rejects `unsupported` before 1.9). */
+  listClaims(kinds: ClaimKind[], ownerPrefix?: string): Promise<ClaimRecord[]> {
+    return this.engine(() =>
+      this.client.listClaims({ kinds, ...(ownerPrefix ? { ownerPrefix } : {}) })
     );
   }
 

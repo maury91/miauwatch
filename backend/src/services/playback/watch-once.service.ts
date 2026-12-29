@@ -1,5 +1,5 @@
 import { logger } from '@logger';
-import type { ClaimRequest, StorageRemovalResult } from '@miauwatch/service-contracts';
+import type { ClaimKind, ClaimRequest, StorageRemovalResult } from '@miauwatch/service-contracts';
 
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -23,6 +23,15 @@ export class WatchOnceTimeoutError extends WatchOnceRejectedError {}
 
 /** clamd caps its size directives at 4 GB and streams at 2 GB; keep scans inside that limit. */
 export const MAX_CLAMAV_SCAN_BYTES = 2_000_000_000;
+
+/** Every claim but `saved`: what a profile keeps stays, whoever watched it once. */
+const RELEASABLE_CLAIMS: readonly ClaimKind[] = [
+  'playback',
+  'prefetch',
+  'warmup',
+  'watched',
+  'watchlist',
+];
 
 export interface WatchOnceServiceOptions {
   mediaLoad: Pick<
@@ -285,10 +294,10 @@ export class WatchOnceService {
         if (this.hasInFlight(sourceId) || !(await decide()) || this.hasInFlight(sourceId))
           return { status: 'held' };
       }
-      const result = await this.mediaLoad.removeStorageWithResult(
-        sourceId,
-        unclaimedSince ? { unclaimedSince } : {}
-      );
+      const result = await this.mediaLoad.removeStorageWithResult(sourceId, {
+        allowClaims: [...RELEASABLE_CLAIMS],
+        ...(unclaimedSince ? { unclaimedSince } : {}),
+      });
       if (result.status !== 'active_playback' || attempt >= this.maxReleaseRetries) return result;
       await this.sleep(this.intervalMs);
     }

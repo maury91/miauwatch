@@ -89,6 +89,8 @@ const watchlistKey = (ref: MediaRef): string => `${ref.mediaType}:${ref.mediaId}
 const watchlistSyncKey = (subjectId: string, ref: MediaRef): string =>
   `watchlist-sync:${subjectId}:${watchlistKey(ref)}`;
 
+type WatchlistRemoved = (subjectId: string, mediaType: MediaListItemType, mediaId: number) => void;
+
 /** Local projection of provider-backed list membership. */
 export class ListService {
   private readonly mediaListRepository: MediaListRepository;
@@ -109,6 +111,8 @@ export class ListService {
     string,
     { at: number; refs: MediaRef[]; consumed: number; ready: Promise<unknown> }
   >();
+
+  private watchlistRemoved?: WatchlistRemoved;
 
   constructor(
     private readonly db: Database,
@@ -156,6 +160,11 @@ export class ListService {
       this.listDefinitions.set(list.slug, list);
     });
     return result;
+  }
+
+  /** `listener` is called after a title left a profile's watchlist. */
+  onWatchlistRemoved(listener: WatchlistRemoved): void {
+    this.watchlistRemoved = listener;
   }
 
   /** Personal home rows: without it, home has no "Because you watched" or genre rows. */
@@ -430,6 +439,7 @@ export class ListService {
     const list = await this.getOrCreateLocalWatchlist(subjectId);
     await this.mediaListRepository.removeItem(list.id, 'local', { mediaType, mediaId });
     this.enqueueWatchlistSync(subjectId, mediaType, mediaId);
+    this.watchlistRemoved?.(subjectId, mediaType, mediaId);
   }
 
   /** Send Trakt whether the title is on the local watchlist now. */
@@ -462,8 +472,8 @@ export class ListService {
       if (merge.subjectId === subjectId) merge.edited.add(watchlistKey(ref));
   }
 
-  async hasAnyMovieWatchlistInterest(mediaId: number): Promise<boolean> {
-    return this.mediaListRepository.hasAnyLocalMovie(mediaId);
+  getLocalMovieWatchlistOwners(mediaId: number): Promise<string[]> {
+    return this.mediaListRepository.findLocalWatchlistOwners('movie', mediaId);
   }
 
   getLocalTVWatchlistInterests(): Promise<Array<{ mediaId: number; ownerCount: number }>> {
@@ -472,10 +482,6 @@ export class ListService {
 
   getLocalTVWatchlistOwners(mediaId: number): Promise<string[]> {
     return this.mediaListRepository.findLocalWatchlistOwners('tv', mediaId);
-  }
-
-  async hasAnyTVWatchlistInterest(mediaId: number): Promise<boolean> {
-    return (await this.getLocalTVWatchlistOwners(mediaId)).length > 0;
   }
 
   /**
@@ -543,6 +549,7 @@ export class ListService {
         if (edited.has(watchlistKey(ref))) continue;
         await this.mediaListRepository.removeItem(list.id, 'local', ref);
         removed = true;
+        this.watchlistRemoved?.(subjectId, ref.mediaType, ref.mediaId);
       }
     } finally {
       // Also of what was done before a failure: the next merge finds it done, and tells nobody

@@ -130,6 +130,8 @@ export async function installOfflineHarness(page: Page): Promise<Harness> {
 
     if (isCardArtworkRequest(path, request.method())) return fulfillCardArtwork(route);
 
+    if (path === '/api/library/status' && request.method() === 'GET')
+      return json(route, { available: false, canDownload: true, items: [] });
     if (path === '/api/ratings' && request.method() === 'GET') {
       if (
         url.searchParams.get('mediaType') !== 'movie' ||

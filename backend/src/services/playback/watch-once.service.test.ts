@@ -318,6 +318,9 @@ describe('WatchOnceService.verify', () => {
 });
 
 describe('WatchOnceService.release', () => {
+  // Not `saved`: what a profile keeps outlives another's single watch
+  const allowClaims = ['playback', 'prefetch', 'warmup', 'watched', 'watchlist'];
+
   it('retries while playback is active and resolves once the storage is removed', async () => {
     const { service, removeStorageWithResult, sleep } = setup();
     removeStorageWithResult
@@ -327,7 +330,7 @@ describe('WatchOnceService.release', () => {
 
     await expect(service.release(7)).resolves.toEqual({ status: 'removed', bytes: 42 });
     expect(removeStorageWithResult).toHaveBeenCalledTimes(3);
-    expect(removeStorageWithResult).toHaveBeenCalledWith(7, {});
+    expect(removeStorageWithResult).toHaveBeenCalledWith(7, { allowClaims });
     expect(sleep).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledWith(1_000);
   });
@@ -354,8 +357,8 @@ describe('WatchOnceService.release', () => {
     expect(sleep).toHaveBeenCalledTimes(1);
     // The virtual clock moved by the sleep: the second attempt names its own decision time.
     expect(removeStorageWithResult.mock.calls).toEqual([
-      [7, { unclaimedSince: new Date(0).toISOString() }],
-      [7, { unclaimedSince: new Date(1_000).toISOString() }],
+      [7, { allowClaims, unclaimedSince: new Date(0).toISOString() }],
+      [7, { allowClaims, unclaimedSince: new Date(1_000).toISOString() }],
     ]);
   });
 

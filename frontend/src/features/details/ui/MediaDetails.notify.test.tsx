@@ -15,6 +15,7 @@ const { movie, notify, requestAvailability } = vi.hoisted(() => ({
   },
   requestAvailability: vi.fn(),
 }));
+vi.mock('@features/library/api/library.api');
 vi.mock('@features/media/api/ratings.api', () => ({
   useGetMediaRatingQuery: () => ({ currentData: { rating: null }, isFetching: false }),
   useSetMediaRatingMutation: () => [vi.fn(), { isLoading: false, reset: vi.fn() }],

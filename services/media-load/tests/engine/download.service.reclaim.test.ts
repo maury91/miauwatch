@@ -4,7 +4,10 @@ import path from 'node:path';
 
 import EncryptedChunkStore from '../../src/chunk-stores/encrypted-chunk-store/encrypted-chunk-store';
 import { isPieceInBitfield } from '../../src/engine/download.utils';
-import type { StorageService as StorageServiceType } from '../../src/storage/storage.service';
+import type {
+  ReclaimHandler,
+  StorageService as StorageServiceType,
+} from '../../src/storage/storage.service';
 import type { ContentSource, EncryptedStorageLayout } from '../../src/storage/types';
 import {
   createSource,
@@ -90,7 +93,11 @@ describe('reclaiming files of a pack', () => {
       /** Pieces on disk and in the bitfield; the rest were never downloaded. */
       verifiedPieces?: number;
       completeFiles: number[];
-      claims?: Array<{ file: number; kind: 'playback' | 'warmup' | 'watched'; ownerKey: string }>;
+      claims?: Array<{
+        file: number;
+        kind: 'playback' | 'saved' | 'warmup' | 'watched';
+        ownerKey: string;
+      }>;
     }
   ) => {
     const source = await createSource(ctx.database);
@@ -362,6 +369,155 @@ describe('reclaiming files of a pack', () => {
     // B is now incomplete, so its source reopens to refetch piece 1.
     expect(storage!.localOnly).toBe(false);
     expect(addTorrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a saved neighbor whole, its shared boundary piece included', async () => {
+    const ctx = await setupTest();
+    const { storageService, addTorrent } = ctx;
+    const pack = await createPack(ctx, {
+      lengths: [6, 14, 6],
+      completeFiles: [0, 1, 2],
+      claims: [{ file: 1, kind: 'saved', ownerKey: 'library:1' }],
+    });
+    const [a, b, c] = pack.layout.files.map(file => file.path);
+
+    expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('reclaimed');
+
+    const storage = await storageService.getStorageBySource(pack.source.id);
+    expect(
+      Array.from({ length: pack.totalPieces }, (_, piece) => piece).filter(
+        piece => !isPieceInBitfield(storage!.downloadedPieces, piece)
+      )
+    ).toEqual([0, 5, 6]);
+    const completion = new Map(
+      (await storageService.getFiles(pack.source.id)).map(file => [file.path, file.completedAt])
+    );
+    expect(completion.get(a)).toBeNull();
+    expect(completion.get(b)).toBeTruthy();
+    expect(completion.get(c)).toBeNull();
+    // Piece 1 is A's last two bytes, then B's first two
+    expect(await readPiece(pack.location, pack.layout, b, 1)).toBe('AABB');
+    // Nothing to fetch, and nothing more to free
+    expect(addTorrent).not.toHaveBeenCalled();
+    expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('nothing');
+  });
+
+  describe('with the torrent attached and its progress not saved yet', () => {
+    /** A [0,6), B [6,20) saved: piece 1 is shared, and the storage row does not have it. */
+    const attach = async (sharedPieceVerified: boolean) => {
+      const ctx = await setupTest();
+      const pack = await createPack(ctx, {
+        lengths: [6, 14],
+        completeFiles: [],
+        claims: [{ file: 1, kind: 'saved', ownerKey: 'library:1' }],
+      });
+      const recorded = Uint8Array.of(0b10111000);
+      await ctx.database
+        .getStorageRepository()
+        .update(pack.storageId, { downloadedPieces: recorded });
+      const bits = Uint8Array.of(sharedPieceVerified ? 0b11111000 : 0b10111000);
+      const bitfield = {
+        buffer: bits,
+        get: (piece: number) => isPieceInBitfield(bits, piece),
+        set: (piece: number, value: boolean) => {
+          if (value) bits[piece >> 3]! |= 0x80 >> (piece & 7);
+          else bits[piece >> 3]! &= ~(0x80 >> (piece & 7));
+        },
+      };
+      const store = new EncryptedChunkStore(PIECE_LENGTH, {
+        path: pack.location,
+        name: pack.layout.storeName,
+        files: pack.layout.files.map(file => ({ ...file })),
+        encryptionKey: ENCRYPTION_KEY,
+        encryptionVersion: pack.layout.encryptionVersion ?? 1,
+        filenameSalt: pack.layout.filenameSalt,
+      });
+      const { torrents } = ctx.service.client as unknown as { torrents: unknown[] };
+      torrents.push({
+        infoHash: pack.source.hash,
+        path: pack.location,
+        destroyed: false,
+        done: false,
+        files: [],
+        bitfield,
+        store: { store: { store } },
+        _markUnverified: (piece: number) => bitfield.set(piece, false),
+        _reservations: Array.from({ length: pack.totalPieces }, () => null),
+      });
+      const detach = async () => {
+        torrents.length = 0;
+        await new Promise<void>(resolve => store.close(() => resolve()));
+      };
+      const verified = async () => {
+        const row = await ctx.storageService.getStorageBySource(pack.source.id);
+        return [bits, row!.downloadedPieces!].map(field =>
+          [0, 1, 2, 3, 4].filter(piece => isPieceInBitfield(field, piece))
+        );
+      };
+      return { ...ctx, pack, bitfield, store, detach, verified };
+    };
+
+    it('keeps a shared piece that only the torrent knows is verified', async () => {
+      const { storageService, pack, detach, verified } = await attach(true);
+      try {
+        // Admission estimates what a reclaim frees from the same pieces
+        const { reclaimHandler } = storageService as unknown as { reclaimHandler: ReclaimHandler };
+        const row = (await storageService.getStorageBySource(pack.source.id))!;
+        expect(reclaimHandler.verifiedPieces(row)).toEqual(Uint8Array.of(0b11111000));
+        expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('reclaimed');
+        expect(await verified()).toEqual([
+          [1, 2, 3, 4],
+          [1, 2, 3, 4],
+        ]);
+        expect(await readPiece(pack.location, pack.layout, pack.layout.files[1]!.path, 1)).toBe(
+          'AABB'
+        );
+      } finally {
+        await detach();
+      }
+    });
+
+    it('fetches again a shared piece verified while the file was being deleted', async () => {
+      const { storageService, pack, bitfield, store, detach, verified } = await attach(false);
+      const removeFiles = store.removeFiles.bind(store);
+      store.removeFiles = async paths => {
+        bitfield.set(1, true);
+        await removeFiles(paths);
+      };
+      try {
+        expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('reclaimed');
+        expect(await verified()).toEqual([
+          [2, 3, 4],
+          [2, 3, 4],
+        ]);
+      } finally {
+        await detach();
+      }
+    });
+  });
+
+  it('leaves every saved neighbor whole when files between them go', async () => {
+    const ctx = await setupTest();
+    const { storageService } = ctx;
+    const pack = await createPack(ctx, {
+      lengths: [6, 6, 6, 6, 6],
+      completeFiles: [0, 1, 2, 3, 4],
+      claims: [
+        { file: 1, kind: 'saved', ownerKey: 'library:1' },
+        { file: 3, kind: 'saved', ownerKey: 'library:2' },
+      ],
+    });
+    const files = pack.layout.files.map(file => file.path);
+    expect((await storageService.reclaimFiles(pack.source.id, 4)).status).toBe('reclaimed');
+    const rows = await storageService.getFiles(pack.source.id);
+    expect(
+      rows
+        .filter(file => file.completedAt)
+        .map(file => file.path)
+        .sort()
+    ).toEqual([files[1]!, files[3]!]);
+    expect(await readPiece(pack.location, pack.layout, files[1]!, 1)).toBe('AABB');
+    expect(await readPiece(pack.location, pack.layout, files[3]!, 4)).toBe('CCDD');
   });
 
   it('does not touch a neighbor under live playback, even if it shares a boundary piece', async () => {

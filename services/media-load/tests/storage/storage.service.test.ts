@@ -61,9 +61,13 @@ const resolveStorageThreshold = (): bigint => {
 const mockConfig = testConfig();
 mockConfig.getOrThrow.mockImplementation(((key: string) => {
   if (key === 'STORAGE_THRESHOLD') return resolveStorageThreshold();
+  if (key === 'STORAGE_PAD_FILE_SIZES') return false;
   throw new Error(`${key} is not set`);
 }) as never);
-mockConfig.get.mockImplementation(() => undefined);
+mockConfig.get.mockImplementation(((key: string) =>
+  key === 'STORAGE_PLAYBACK_RESERVE' && process.env.STORAGE_PLAYBACK_RESERVE
+    ? parseStorageThreshold(process.env.STORAGE_PLAYBACK_RESERVE)
+    : undefined) as never);
 
 describe('StorageService', () => {
   let database: Awaited<ReturnType<typeof testDatabase>>;
@@ -553,6 +557,159 @@ describe('StorageService', () => {
     });
   });
 
+  describe('saved files', () => {
+    const originalEnv = { ...process.env };
+    afterEach(() => {
+      for (const key of ['STORAGE_THRESHOLD', 'STORAGE_PLAYBACK_RESERVE'])
+        if (originalEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = originalEnv[key];
+    });
+
+    const admit = async (
+      storageService: StorageService,
+      kind: ClaimKind,
+      kilobytes: number,
+      sourceId?: number
+    ) => {
+      const id = sourceId ?? (await testDataFactory.createTestContentSource(0)).id;
+      await storageService.createStorage({
+        sourceId: id,
+        location: `/tmp/test/saved-${id}`,
+        size: kilobytes * 1024,
+        reservedBytes: kilobytes * 1024,
+        claim: { path: 'movie.mkv', input: { kind, ownerKey: `library:${id}`, expiresAt: null } },
+      });
+      return id;
+    };
+
+    it('never evicts a saved file, for a viewer either', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '1MB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '100KB';
+      await storageService.reload();
+      const saved = await admit(storageService, 'saved', 700);
+
+      await expect(admit(storageService, 'playback', 600)).rejects.toThrow(
+        'Insufficient storage capacity'
+      );
+      expect(await storageService.getStorageBySource(saved)).not.toBeNull();
+    });
+
+    it('keeps the playback reserve out of what can be saved', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '1MB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '400KB';
+      await storageService.reload();
+      const saved = await admit(storageService, 'saved', 500);
+
+      await expect(admit(storageService, 'saved', 200)).rejects.toThrow(
+        'Insufficient storage capacity'
+      );
+      // What isn't pinned may still use the reserve, and repeating a save changes nothing
+      await admit(storageService, 'watched', 200);
+      await admit(storageService, 'saved', 500, saved);
+      // Saving what is stored already counts the same as downloading it
+      const watched = await admit(storageService, 'watched', 200);
+      await expect(admit(storageService, 'saved', 200, watched)).rejects.toThrow(
+        'Insufficient storage capacity'
+      );
+    });
+
+    it('counts a file whose room a viewer reserved beside a saved one', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '1MB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '400KB';
+      await storageService.reload();
+      const source = await admit(storageService, 'saved', 500);
+      const other = (kind: ClaimKind) =>
+        storageService.createStorage({
+          sourceId: source,
+          location: `/tmp/test/saved-${source}`,
+          size: 800 * 1024,
+          reservedBytes: 800 * 1024,
+          claim: { path: 'other.mkv', input: { kind, ownerKey: 'other', expiresAt: null } },
+        });
+      await other('playback');
+      await expect(other('saved')).rejects.toThrow('Insufficient storage capacity');
+      // The one saved already may be claimed again
+      await admit(storageService, 'saved', 500, source);
+    });
+
+    it('gives back the room of a file a viewer opened beside a saved one', async () => {
+      const { storageService } = setupTest();
+      process.env.STORAGE_THRESHOLD = '100KB';
+      process.env.STORAGE_PLAYBACK_RESERVE = '20KB';
+      await storageService.reload();
+      const source = await admit(storageService, 'saved', 60);
+      await storageService.updateEncryptedLayout(source, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        pieceLength: 16,
+        files: [
+          { path: 'movie.mkv', length: 60 * 1024 - 32, offset: 0 },
+          { path: 'other.mkv', length: 30 * 1024, offset: 60 * 1024 - 32 },
+        ],
+      });
+      await claim(storageService, source, 'playback', { path: 'other.mkv', ownerKey: 'viewer' });
+      await storageService.reserveStorage(source, 90 * 1024);
+      await storageService.trimSavedReservation(source);
+      expect((await storageService.getStorageBySource(source))?.reservedBytes).toBe(90 * 1024);
+
+      await storageService.releaseClaims(source, { ownerKey: 'viewer' });
+      await storageService.trimSavedReservation(source);
+      expect((await storageService.getStorageBySource(source))?.reservedBytes).toBe(60 * 1024);
+      await admit(storageService, 'playback', 20);
+    });
+
+    it('lists the claims of an owner prefix with how far each file is', async () => {
+      const { storageService } = setupTest();
+      const source = await testDataFactory.createTestContentSource(0);
+      await storageService.createStorage({
+        sourceId: source.id,
+        location: '/tmp/test/saved-list',
+        size: 16,
+      });
+      await storageService.updateEncryptedLayout(source.id, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        pieceLength: 4,
+        files: [
+          { path: 'E01.mkv', length: 8, offset: 0 },
+          { path: 'E02.mkv', length: 8, offset: 8 },
+        ],
+      });
+      await storageService.markFilesComplete(source.id, ['E01.mkv']);
+      await claim(storageService, source.id, 'saved', { path: 'E01.mkv', ownerKey: 'library:a' });
+      await claim(storageService, source.id, 'watchlist', {
+        path: 'E02.mkv',
+        ownerKey: 'library:b',
+      });
+      await claim(storageService, source.id, 'watchlist', {
+        path: 'E02.mkv',
+        ownerKey: 'watchlist:tv:1',
+      });
+      await claim(storageService, source.id, 'watched', { path: 'E02.mkv', ownerKey: 'library:c' });
+
+      const claims = await storageService.listClaims(['saved', 'watchlist'], 'library:');
+
+      expect(
+        claims
+          .map(item => ({
+            owner: item.ownerKey,
+            file: item.filePath,
+            complete: item.complete,
+            bytes: item.bytes,
+            storedBytes: item.storedBytes,
+          }))
+          .sort((left, right) => left.owner.localeCompare(right.owner))
+      ).toEqual([
+        { owner: 'library:a', file: 'E01.mkv', complete: true, bytes: 8, storedBytes: 8 },
+        { owner: 'library:b', file: 'E02.mkv', complete: false, bytes: 8, storedBytes: 0 },
+      ]);
+      expect(await storageService.listClaims(['saved', 'watchlist'])).toHaveLength(3);
+    });
+  });
+
   describe('eviction by claim', () => {
     const withThreshold = async (run: () => Promise<void>) => {
       const originalEnv = process.env.STORAGE_THRESHOLD;
@@ -645,6 +802,101 @@ describe('StorageService', () => {
       });
     });
 
+    it('counts the files that keeping a shared piece creates again', async () => {
+      const storageService = new StorageService(
+        database,
+        testConfig({ STORAGE_PAD_FILE_SIZES: true })
+      );
+      const { id } = await testDataFactory.createTestContentSource(0);
+      await storageService.createStorage({ sourceId: id, location: '/tmp/test/again', size: 26 });
+      await storageService.updateEncryptedLayout(id, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        contentSalt: 'salt',
+        encryptionVersion: 2,
+        pieceLength: 4,
+        files: [6, 14, 6].map((length, index) => ({
+          path: `E${index + 1}.mkv`,
+          length,
+          offset: [0, 6, 20][index]!,
+        })),
+      });
+      await storageService.updateDownloadProgress({
+        sourceId: id,
+        downloadedPieces: new Uint8Array([0xff]),
+        totalPieces: 7,
+      });
+      await claim(storageService, id, 'saved', { path: 'E2.mkv', ownerKey: 'library:a' });
+      const plans = storageService as unknown as {
+        planReclaim: (storage: unknown, rank: number) => Promise<unknown>;
+        chargeAfterReclaim: (storage: unknown, plan: unknown) => number;
+      };
+      const storage = {
+        ...(await storageService.getStorageBySource(id))!,
+        allocatedBytes: 3 * 65_536,
+      };
+      const plan = await plans.planReclaim(storage, 4);
+      // The saved file, and the first one again for the piece they share
+      expect(plans.chargeAfterReclaim(storage, plan)).toBe(2 * 65_536);
+    });
+
+    it.each([
+      ['refuses, before deleting anything, when only the torrent has the shared piece', true],
+      ['admits when nobody has the shared piece', false],
+    ])('%s', async (_, verifiedLive) => {
+      const MB = 1024 ** 2;
+      const pieceLength = 16 * 1024;
+      // The last byte of the big file shares its piece with the small saved one
+      const lengths = [64 * MB + 1, pieceLength];
+      const charge = lengths[0]! + lengths[1]!;
+      const totalPieces = Math.ceil(charge / pieceLength);
+      const recorded = createBitfield(totalPieces, 100);
+      const sharedPiece = (64 * MB) / pieceLength;
+      recorded[sharedPiece >> 3]! &= ~(0x80 >> (sharedPiece & 7));
+      const storageService = new StorageService(
+        database,
+        testConfig({ STORAGE_THRESHOLD: BigInt(charge), STORAGE_PAD_FILE_SIZES: false })
+      );
+      const reclaim = jest.fn(async () => undefined);
+      storageService.registerReclaimHandler({
+        verifiedPieces: () => (verifiedLive ? createBitfield(totalPieces, 100) : undefined),
+        reclaim,
+        reselect: async () => undefined,
+      });
+      const pack = await testDataFactory.createTestContentSource(0);
+      const storage = await storageService.createStorage({
+        sourceId: pack.id,
+        location: '/tmp/test/evict-live-piece',
+        size: charge,
+        pieceLength,
+        totalPieces,
+        downloadedPieces: recorded,
+      });
+      await storageService.updateEncryptedLayout(pack.id, {
+        storeName: 'pack',
+        filenameSalt: 'salt',
+        pieceLength,
+        files: [
+          { path: 'gone.mkv', length: lengths[0]!, offset: 0 },
+          { path: 'saved.mkv', length: lengths[1]!, offset: lengths[0]! },
+        ],
+      });
+      await claim(storageService, pack.id, 'saved', { path: 'saved.mkv', ownerKey: 'library:a' });
+      await database
+        .getStorageRepository()
+        .update(storage.id, { allocatedBytes: charge, reservedBytes: 0 });
+      const next = await testDataFactory.createTestContentSource(0);
+      const admission = storageService.createStorage({
+        sourceId: next.id,
+        location: '/tmp/test/evict-beside-live-piece',
+        size: 32 * MB,
+        reservedBytes: 32 * MB,
+      });
+      if (verifiedLive) await expect(admission).rejects.toThrow('Insufficient storage capacity');
+      else await admission;
+      expect(reclaim).toHaveBeenCalledTimes(verifiedLive ? 0 : 1);
+    });
+
     it('counts what a pack is really left with, its padding included', async () => {
       const MB = 1024 ** 2;
       const pieceLength = 16 * 1024;
@@ -659,7 +911,11 @@ describe('StorageService', () => {
           testConfig({ STORAGE_THRESHOLD: BigInt(charge), STORAGE_PAD_FILE_SIZES: true })
         );
         const reclaim = jest.fn(async () => undefined);
-        storageService.registerReclaimHandler({ reclaim, reselect: async () => undefined });
+        storageService.registerReclaimHandler({
+          verifiedPieces: () => undefined,
+          reclaim,
+          reselect: async () => undefined,
+        });
         const pack = await testDataFactory.createTestContentSource(0);
         const storage = await storageService.createStorage({
           sourceId: pack.id,

@@ -4,6 +4,7 @@ import { cacheSchedules } from '@services/cache/cache.schedule';
 import { catalogSchedules, LEGACY_CATALOG_SCHEDULES } from '@services/catalog/catalog.schedule';
 import type { CatalogClientService } from '@services/catalog/catalog-client.service';
 import type { ConfigurationService } from '@services/configuration/configuration.service';
+import { librarySchedules } from '@services/library/library.schedule';
 import type { ListClientService } from '@services/list/list-client.service';
 import { traktSchedules } from '@services/list/trakt.schedule';
 import { listSchedules, tvWatchlistSchedules } from '@services/media/list.schedule';
@@ -121,6 +122,7 @@ export class ServiceScheduleCoordinator {
           ...cacheSchedules(this.config),
           ...watchOnceSchedules(this.config),
           ...securitySchedules(),
+          ...librarySchedules(),
           ...traktSchedules(),
         ],
         revision
@@ -224,6 +226,7 @@ export class ServiceScheduleCoordinator {
       ...cacheSchedules(this.config),
       ...watchOnceSchedules(this.config),
       ...securitySchedules(),
+      ...librarySchedules(),
       ...traktSchedules(),
     ]) {
       await this.jobs.removeSchedule(schedule.job, schedule.id);

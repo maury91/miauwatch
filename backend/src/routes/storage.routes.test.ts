@@ -72,6 +72,12 @@ const setupTest = (
       },
     ]),
   };
+  const library = {
+    countProfilesBySource: jest.fn().mockResolvedValue(new Map()),
+    totals: jest.fn().mockResolvedValue({ keptBytes: 0, distinctBytes: 0 }),
+    totalQuota: jest.fn().mockResolvedValue(null),
+  };
+  const onRemoved = jest.fn().mockResolvedValue(0);
   const app = new Hono();
   app.use('*', async (c, next) => {
     if (role) {
@@ -90,13 +96,15 @@ const setupTest = (
       storageInventoryService: new StorageInventoryService({
         mediaLoadClient: mediaLoadClient as unknown as MediaLoadClientService,
         contentSources: contentSourceRepository as unknown as ContentSourceRepository,
+        library,
+        onRemoved,
         dataDir,
         database: describeSpace ? { describeSpace } : undefined,
         bootIdPath,
       }),
     })
   );
-  return { app, mediaLoadClient, contentSourceRepository };
+  return { app, mediaLoadClient, contentSourceRepository, library, onRemoved };
 };
 
 describe('storage routes', () => {
@@ -121,6 +129,10 @@ describe('storage routes', () => {
         reservedBytes: 100,
         chargedBytes: 100,
         filesystem: null,
+        keptByProfilesBytes: 0,
+        sharedBytes: 0,
+        reclaimableBytes: null,
+        quotaBytes: null,
         databases: [],
       },
       items: [
@@ -141,6 +153,7 @@ describe('storage routes', () => {
           torrentLoaded: true,
           activeStreams: 0,
           seedEndsAt: null,
+          keptBy: 0,
           transfer: {
             downloadSpeed: 2000,
             httpDownloadSpeed: 500,
@@ -154,6 +167,34 @@ describe('storage routes', () => {
     expect(mediaLoadClient.getInventory).toHaveBeenCalledTimes(1);
     expect(contentSourceRepository.findWithMedia).toHaveBeenCalledWith([2]);
     expect(JSON.stringify(payload)).not.toContain('must-not-be-returned');
+  });
+
+  it('says what profiles keep and what can be deleted, and who loses a removed download', async () => {
+    const { app, library, mediaLoadClient, onRemoved } = setupTest();
+    const inventory = await mediaLoadClient.getInventory();
+    const [item] = inventory.items;
+    mediaLoadClient.getInventory.mockResolvedValue({
+      ...inventory,
+      items: [
+        { ...item, claimKinds: ['watched'] },
+        { ...item, claimKinds: ['saved'] },
+        { ...item, claimKinds: [], activeStreams: 1 },
+      ],
+    });
+    library.countProfilesBySource.mockResolvedValue(new Map([[2, 3]]));
+    library.totals.mockResolvedValue({ keptBytes: 300, distinctBytes: 100 });
+    library.totalQuota.mockResolvedValue(5_000);
+    expect(await (await app.request('/storage')).json()).toMatchObject({
+      summary: {
+        keptByProfilesBytes: 300,
+        sharedBytes: 200,
+        reclaimableBytes: item.allocatedBytes,
+        quotaBytes: 5_000,
+      },
+      items: [{ keptBy: 3 }, { keptBy: 3 }, { keptBy: 3 }],
+    });
+    expect((await app.request('/storage/2', { method: 'DELETE' })).status).toBe(200);
+    expect(onRemoved).toHaveBeenCalledWith(2);
   });
 
   it('reports the server database, its backups and media-load’s database', async () => {

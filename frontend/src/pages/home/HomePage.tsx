@@ -781,6 +781,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
             onWatch={navigation.openPlayer}
             onEpisodeFocus={setDetailsEpisode}
             preparationInputs={preparationInputs}
+            savePreferences={preferences}
           />
         ) : view === 'details' ? (
           <div className={styles.fullPageState}>

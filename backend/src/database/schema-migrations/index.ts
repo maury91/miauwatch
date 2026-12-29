@@ -8,6 +8,7 @@ import { AddJourneyProviderFacts1797984000000 } from './AddJourneyProviderFacts1
 import { AddLanguagePreferences1795286483967 } from './AddLanguagePreferences1795286483967';
 import { AddMediaProbeVersion1795936251934 } from './AddMediaProbeVersion1795936251934';
 import { AddMediaVariant1794649236030 } from './AddMediaVariant1794649236030';
+import { AddProfileLibrary1798450340488 } from './AddProfileLibrary1798450340488';
 import { AddProfileLinks1798403325174 } from './AddProfileLinks1798403325174';
 import { AddProfileStatus1798329600000 } from './AddProfileStatus1798329600000';
 import { AddProgressLanguages1797724800000 } from './AddProgressLanguages1797724800000';
@@ -50,6 +51,7 @@ export const schemaMigrations: SchemaMigration[] = [
   AddProfileStatus1798329600000,
   AddProfileLinks1798403325174,
   AddAutoplayNext1798416000000,
+  AddProfileLibrary1798450340488,
   AddWatchEvents1798455276436,
   AddFileLookups1798462800000,
   AddAiSubtitlesPermission1798466400000,

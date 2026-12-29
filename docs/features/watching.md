@@ -18,6 +18,8 @@ When the movie or episode reports that it finished, Miauwatch deletes the file a
 
 If nobody finishes it, a watch-once download of a single video is deleted once its playback grants have expired and nobody has played it for `WATCH_ONCE_ABANDONED_HOURS` (default 48 hours, "Delete watch-once downloads after" on the Storage screen). Season packs and files holding several episodes are never deleted by this sweep: they follow the storage budget and the ordinary unwatched-download cleanup (`DOWNLOAD_ABANDONED_AFTER`, default 14 days).
 
+A title that someone [saved](accounts.md#saving-titles) is never deleted this way.
+
 There is no rewatch of a deleted file. To see the title again it must be downloaded again from an available source. A download that never finished or never got to playback (the viewer left while it downloaded, or the download timed out) is not deleted by watch-once: it keeps following the normal [storage budget and cleanup](storage-privacy.md#automatic-space-management) rules. Files that failed a check are the exception described above, and a playback that started but was never watched is deleted by the sweep above. The feature reuses the existing download container and cleanup path; the optional `docker-compose.av.yml` file adds the ClamAV container that watch-once playback can use.
 
 ## Automatic source selection and fallback

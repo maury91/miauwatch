@@ -28,6 +28,8 @@ export interface StorageItemView {
   torrentLoaded: boolean;
   activeStreams: number;
   seedEndsAt: string | null;
+  /** How many profiles keep something of it: deleting it takes it from them. */
+  keptBy: number;
   /**
    * The last 5 seconds' transfer while its torrent is loaded: bytes per second (`httpDownload`
    * is the part from HTTP web seeds) and connected peers; null when not loaded.
@@ -90,6 +92,14 @@ export interface StorageInventoryResponse {
     reservedBytes: number;
     chargedBytes: number;
     filesystem: { totalBytes: number; freeBytes: number; device?: number } | null;
+    /** What profiles keep, each charged in full for what they share. */
+    keptByProfilesBytes: number;
+    /** Of that, what is counted more than once because several profiles keep the same file. */
+    sharedBytes: number;
+    /** Downloads nobody keeps or plays, deleted when room is needed; null when it can't tell. */
+    reclaimableBytes: number | null;
+    /** The storage given to profiles together; null while none has a limit. */
+    quotaBytes: number | null;
     /** The databases that could be measured; they may sit on another disk than the downloads. */
     databases: StorageDatabaseView[];
   };

@@ -28,6 +28,7 @@ const profile = (
     autoplayNext: true,
     maxVideoQuality: null,
     maxBitrateKbps: null,
+    autoDownloadWatchlist: false,
   },
 });
 

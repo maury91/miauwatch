@@ -52,6 +52,8 @@ async function installVotingHarness(page: Page): Promise<void> {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!path.startsWith('/api/')) return route.continue();
+    if (path === '/api/library/status' && request.method() === 'GET')
+      return json(route, { available: false, canDownload: true, items: [] });
     if (path === '/api/ratings' && request.method() === 'GET') {
       const url = new URL(request.url());
       if (

@@ -15,6 +15,7 @@ import { Notification } from '@entities/notification.entity';
 import { PasswordReset } from '@entities/password-reset.entity';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
 import { ProfileInvitation } from '@entities/profile-invitation.entity';
+import { ProfileLibraryItem } from '@entities/profile-library.entity';
 import { Progress } from '@entities/progress.entity';
 import { ProviderSearch } from '@entities/provider-search.entity';
 import { QrLoginRequest } from '@entities/qr-login-request.entity';
@@ -27,6 +28,7 @@ import { SourceProvider } from '@entities/source-provider.entity';
 import { Storage } from '@entities/storage.entity';
 import { StorageFile } from '@entities/storage-file.entity';
 import { StorageFileClaim } from '@entities/storage-file-claim.entity';
+import { StorageRequest } from '@entities/storage-request.entity';
 import { SyncMap } from '@entities/sync-map.entity';
 import { TVShow } from '@entities/tvshow.entity';
 import { UnitSourceProvider } from '@entities/unit-source-provider.entity';
@@ -51,6 +53,8 @@ export const ENTITIES = [
   RefreshToken,
   ProfileInvitation,
   PasswordReset,
+  ProfileLibraryItem,
+  StorageRequest,
   AuditLog,
   BackgroundJob,
   QrLoginRequest,

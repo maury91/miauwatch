@@ -7,6 +7,7 @@ import { AvailabilityRequest } from '@entities/availability-request.entity';
 import { Episode } from '@entities/episode.entity';
 import { Notification } from '@entities/notification.entity';
 import { PlaybackGrant } from '@entities/playback-grant.entity';
+import { ProfileLibraryItem } from '@entities/profile-library.entity';
 import { Progress } from '@entities/progress.entity';
 import { Season } from '@entities/season.entity';
 import { TVShow } from '@entities/tvshow.entity';
@@ -25,7 +26,7 @@ const key = (show: number, { season, episode }: Numbers) => `e:${show}:${season}
  * Keeps the local seasons and episodes of a show in the catalog's numbering. When the catalog
  * starts (or stops) numbering an anime by AniList entry, its episodes move to their new seasons
  * and numbers (keeping their sources), and everything stored by episode number moves with them:
- * progress, watch history, availability requests, playback grants and notifications.
+ * progress, watch history, kept titles, availability requests, playback grants and notifications.
  */
 export class EpisodeRenumberService {
   constructor(
@@ -193,12 +194,20 @@ export class EpisodeRenumberService {
     moves: Map<string, Numbers>
   ): Promise<void> {
     if (!moves.size) return;
-    for (const entity of [Progress, WatchEvent, AvailabilityRequest, PlaybackGrant] as const) {
+    for (const entity of [
+      Progress,
+      WatchEvent,
+      ProfileLibraryItem,
+      AvailabilityRequest,
+      PlaybackGrant,
+    ] as const) {
       // Equality lookups go through the repository: availability keys are encrypted.
-      const repository = manager.getRepository<{ id: number; userId: string; playableKey: string }>(
-        entity
-      );
-      const moving: Array<{ id: number; userId: string; to: string }> = [];
+      const repository = manager.getRepository<{
+        id: number | string;
+        userId: string;
+        playableKey: string;
+      }>(entity);
+      const moving: Array<{ id: number | string; userId: string; to: string }> = [];
       for (const [oldKey, to] of moves)
         for (const row of await repository.find({
           select: { id: true, userId: true },
@@ -209,6 +218,15 @@ export class EpisodeRenumberService {
       // Park first: keys are unique per user and moves can form chains.
       for (const row of moving)
         await repository.update(row.id, { playableKey: `${PARKED}${row.id}` });
+      // A title saved by hand outweighs the memory of one removed
+      if (entity === ProfileLibraryItem)
+        for (const row of moving)
+          if (await manager.existsBy(ProfileLibraryItem, { id: String(row.id), origin: 'manual' }))
+            await manager.delete(ProfileLibraryItem, {
+              userId: row.userId,
+              playableKey: row.to,
+              state: In(['declined', 'removing']),
+            });
       const taken = new Set<string>();
       for (const to of new Set(moving.map(row => row.to)))
         for (const row of await repository.find({

@@ -1,0 +1,123 @@
+import type { library as english } from '../en/library';
+import type { Translation } from '../types';
+
+export const library: Translation<typeof english> = {
+  'library.title': 'Il mio spazio',
+  'library.description':
+    'Film ed episodi conservati sul server per te. Quello che salvi non viene eliminato quando al server serve spazio.',
+  'library.loading': 'Caricamento del tuo spazio…',
+  'library.loadFailed': 'Impossibile caricare il tuo spazio.',
+  'library.saveFailed': 'Impossibile salvare. Riprova.',
+  'library.removeFailed': 'Impossibile rimuovere. Riprova.',
+  'library.episode': 'S{season} E{episode}',
+  'library.profileRow': 'Il mio spazio',
+  'library.profileRowDescription': 'I film e gli episodi conservati sul server per te.',
+  'library.open': 'Apri',
+  'library.openStorage': 'Apri Il mio spazio',
+
+  'library.usage': 'Spazio usato',
+  'library.usedOf': '{used} di {quota}',
+  'library.usedUnlimited': '{used} usati, senza limite',
+  'library.moviesTotal': { one: '{count} film, {size}', other: '{count} film, {size}' },
+  'library.episodesTotal': { one: '{count} episodio, {size}', other: '{count} episodi, {size}' },
+  'library.downloadingTotal': { one: '{count} in download', other: '{count} in download' },
+  'library.waitingTotal': { one: '{count} in attesa', other: '{count} in attesa' },
+  'library.sharedNote':
+    'Un titolo conservato anche da altri conta per intero per ognuno, anche se il server lo salva una volta sola.',
+  'library.almostFull': 'Il tuo spazio è quasi pieno.',
+  'library.almostFullWatched': {
+    one: 'Il tuo spazio è quasi pieno. Rimuovendo {count} titolo già visto recuperi {size}.',
+    other: 'Il tuo spazio è quasi pieno. Rimuovendo i {count} titoli già visti recuperi {size}.',
+  },
+  'library.showWatched': 'Mostra i titoli visti',
+  'library.notAllowed':
+    'Non puoi salvare titoli. Un amministratore può permetterlo. Quello che c’è già resta finché non lo rimuovi.',
+  'library.notAvailable': 'Al momento il server non può salvare titoli.',
+
+  'library.auto': 'Scarica la mia watchlist',
+  'library.autoDescription':
+    'I film della tua watchlist e i nuovi episodi delle sue serie si scaricano da soli finché c’è posto. Possono essere eliminati quando al server serve spazio, a meno che tu non li salvi. Se lo disattivi, quello già scaricato resta.',
+
+  'library.kept': 'Titoli conservati',
+  'library.filterKind': 'Mostra',
+  'library.all': 'Film ed episodi',
+  'library.movies': 'Film',
+  'library.episodes': 'Episodi',
+  'library.filterWatched': 'Visti',
+  'library.watchedAny': 'Visti e non visti',
+  'library.watchedYes': 'Visti',
+  'library.watchedNo': 'Non visti',
+  'library.sortBy': 'Ordina per',
+  'library.sort.added': 'Aggiunti di recente',
+  'library.sort.size': 'Dal più grande',
+  'library.sort.lastWatched': 'Visti da più tempo',
+  'library.empty': 'Ancora niente. Scegli Salva su un film o un episodio per conservarlo qui.',
+  'library.noMatches': 'Nessun titolo corrisponde ai filtri.',
+  'library.results': { one: '{count} titolo, {size}', other: '{count} titoli, {size}' },
+  'library.showMore': 'Mostra altri',
+  'library.select': 'Seleziona',
+  'library.selectAll': 'Seleziona tutti quelli mostrati',
+  'library.selected': { one: '{count} selezionato', other: '{count} selezionati' },
+  'library.done': 'Fine',
+  'library.fromWatchlist': 'Dalla tua watchlist',
+  'library.watched': 'Visto',
+
+  'library.state.ready': 'Salvato',
+  'library.state.downloading': 'In download',
+  'library.state.downloadingPercent': 'In download, {percent}%',
+  'library.state.waitingQuota': 'In attesa di posto nel tuo spazio',
+  'library.state.waitingDisk': 'In attesa di posto sul server',
+  'library.state.waitingQueue': 'In attesa di altri download',
+  'library.state.waitingPermission': 'In attesa del permesso di scaricare',
+  'library.state.failed': 'Download non riuscito',
+
+  'library.save': 'Salva',
+  'library.saveMovie': 'Salva nel mio spazio',
+  'library.saveEpisode': 'Salva {name} nel mio spazio',
+  'library.saveEpisodes': 'Salva episodi',
+  'library.saveEpisodesDescription': 'Scegli quali episodi conservare sul server.',
+  'library.allSeasons': 'Tutte le stagioni',
+  'library.lookingUp': 'Ricerca degli episodi…',
+  'library.takes': {
+    one: 'Si può salvare {count} episodio. Occupa {size}.',
+    other: 'Si possono salvare {count} episodi. Occupano {size}.',
+  },
+  'library.automaticToo': {
+    one: '{count} scaricato per la tua watchlist resterà salvato.',
+    other: '{count} scaricati per la tua watchlist resteranno salvati.',
+  },
+  'library.alreadySaved': { one: '{count} è già salvato.', other: '{count} sono già salvati.' },
+  'library.unavailable': {
+    one: '{count} non ha una fonte da scaricare.',
+    other: '{count} non hanno una fonte da scaricare.',
+  },
+  'library.allNeed': 'Per salvarli tutti servono altri {size} nel tuo spazio.',
+  'library.saveCount': { one: 'Salva {count} episodio', other: 'Salva {count} episodi' },
+  'library.saveFitting': {
+    one: 'Salva {count} episodio che ci sta',
+    other: 'Salva i {count} che ci stanno',
+  },
+  'library.savedOne': 'Salvato nel tuo spazio.',
+  'library.savedEpisodes': { one: '{count} episodio salvato.', other: '{count} episodi salvati.' },
+  'library.notSaved': 'Non salvato',
+  'library.refused.quota':
+    'Il tuo spazio è pieno: servono altri {size}. Rimuovi prima qualche titolo.',
+  'library.refused.noRoom': 'Ora il server non ha posto. Riprova più tardi.',
+  'library.refused.noSource': 'Nessuna fonte da scaricare trovata. Riprova più tardi.',
+  'library.refused.permission': 'Non puoi salvare titoli. Un amministratore può permetterlo.',
+  'library.refused.unavailable': 'Al momento il server non può salvare titoli. Riprova più tardi.',
+
+  'library.remove': 'Rimuovi',
+  'library.removeSaved': 'Rimuovi dal mio spazio',
+  'library.removeName': 'Rimuovi {name} dal mio spazio',
+  'library.removeTitle': 'Rimuovere {name} dal tuo spazio?',
+  'library.removeCount': {
+    one: 'Rimuovere {count} titolo dal tuo spazio?',
+    other: 'Rimuovere {count} titoli dal tuo spazio?',
+  },
+  'library.removeDescription':
+    'I titoli rimossi si possono ancora guardare, ma forse dovranno essere scaricati di nuovo.',
+  'library.recovers': 'Recuperi {size} del tuo spazio.',
+  'library.reclaimable': 'Sul server si possono liberare {size}: nessun altro li conserva.',
+  'library.removed': 'Rimosso. Recuperati {size}.',
+};

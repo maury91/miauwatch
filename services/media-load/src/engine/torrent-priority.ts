@@ -34,6 +34,7 @@ export const claimStartPriority = (kind: ClaimKind): number => {
       return TORRENT_PRIORITY.warmup;
     case 'prefetch':
     case 'watched':
+    case 'saved':
       return TORRENT_PRIORITY.background;
     case 'watchlist':
       return TORRENT_PRIORITY.idle;

@@ -42,6 +42,7 @@ export const playbackLimitsSchema = z
 /** Any of the playback preferences; those left out stay as they are. */
 export const playbackPreferencesSchema = playbackLimitsSchema
   .extend({
+    autoDownloadWatchlist: z.boolean().optional(),
     autoplayNext: z.boolean().optional(),
     dualSourceOffer: z.boolean().optional(),
     showSourceStats: z.boolean().optional(),

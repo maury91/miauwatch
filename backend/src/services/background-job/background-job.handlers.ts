@@ -1,7 +1,8 @@
 import { logger } from '@logger';
 
-import type { MediaIntentRef } from '@mytypes/playable.types';
-import { playableFromKey } from '@mytypes/playable.types';
+import { ErrorWithStatus } from '@errors/error-with-status.error';
+import type { MediaIntentRef, PlayableRef } from '@mytypes/playable.types';
+import { playableFromKey, playableKey } from '@mytypes/playable.types';
 import type { CacheService } from '@services/cache/cache.service';
 import {
   playableJourneyKey,
@@ -9,11 +10,13 @@ import {
   type SourceJourneyRecorder,
   withJourney,
 } from '@services/diagnostics/source-journey.recorder';
+import type { ProfileLibraryService } from '@services/library/profile-library.service';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { ListService } from '@services/media/list.service';
 import type { MediaService } from '@services/media/media.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import type { NotificationService } from '@services/notifications/notification.service';
+import type { PlaybackTarget } from '@services/playback/playback-target';
 import type { PlaybackTargetService } from '@services/playback/playback-target.service';
 import { qualityRank } from '@services/playback/source-filters';
 import type { WatchOnceCleanupService } from '@services/playback/watch-once-cleanup.service';
@@ -42,6 +45,59 @@ interface WatchlistOutcome {
  */
 const WATCHLIST_HOLD_MS = 5 * 60_000;
 
+/** How many sources a watchlist download tries before leaving the title to the next scan. */
+const WATCHLIST_ATTEMPTS = 5;
+
+/** What is wrong with the source itself, so another one may do. */
+const SOURCE_FAULTS = new Set([
+  'source_file_unavailable',
+  'torrent_not_ready',
+  'add_torrent_timeout',
+  'added_but_no_file',
+  'invalid_torrent_metadata',
+  'source_link_expired',
+  'source_changed',
+]);
+
+/** The first of `candidates` that turns out to hold the title. */
+async function firstPlayable<T>(
+  candidates: readonly T[],
+  resolve: (candidate: T) => Promise<PlaybackTarget | null>
+): Promise<PlaybackTarget | null> {
+  for (const candidate of candidates.slice(0, WATCHLIST_ATTEMPTS)) {
+    try {
+      const target = await resolve(candidate);
+      if (target) return target;
+    } catch (error) {
+      if (!(error instanceof ErrorWithStatus) || !SOURCE_FAULTS.has(error.status)) throw error;
+      logger.debug('BackgroundJobHandlers', 'Trying another source for the watchlist', error);
+    }
+  }
+  return null;
+}
+
+/** What came of keeping a watchlist title for its profiles. */
+function keptOutcome(
+  kept: Awaited<ReturnType<ProfileLibraryService['keepAutomatically']>>,
+  sourceId: number,
+  complete = false
+): WatchlistOutcome {
+  switch (kept) {
+    case 'started':
+      return { status: 'ready', reason: complete ? 'complete' : 'downloading', sourceId };
+    case 'waiting':
+      return { status: 'skipped', reason: 'waiting', sourceId };
+    case 'size_unknown':
+      return { status: 'failed', reason: 'size_unknown', sourceId };
+    case 'no_room':
+      return { status: 'failed', reason: 'insufficient_storage', sourceId };
+    case 'no_source':
+      return { status: 'failed', reason: 'no_playable_source', sourceId };
+    case 'paused':
+      return { status: 'skipped', reason: 'peers_unavailable', sourceId };
+  }
+}
+
 const episodeLabel = (show: string, season: number, episode: number) =>
   `${show} S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
 
@@ -67,6 +123,8 @@ export function registerBackgroundJobHandlers({
   storageCleanup,
   worker,
   journeys,
+  library,
+  reconcileLibrary,
   syncTrakt,
 }: {
   backgroundJobs: BackgroundJobService;
@@ -83,6 +141,13 @@ export function registerBackgroundJobHandlers({
   securityCleanup: () => Promise<void>;
   storageCleanup: Pick<StorageCleanupService, 'cleanup'>;
   worker: BackgroundJobWorker;
+  /** What profiles keep: a watchlist's downloads are theirs, within their storage. */
+  library: Pick<
+    ProfileLibraryService,
+    'automaticNeed' | 'automaticNeeds' | 'automaticProfiles' | 'keepAutomatically'
+  >;
+  /** Bring what profiles keep and media-load's claims back together. */
+  reconcileLibrary: () => Promise<void>;
   /** Take over what the list service brought from Trakt. */
   syncTrakt: (subjectId?: string, attempt?: number) => Promise<void>;
   /** Records watchlist downloads as `watchlist` journeys, for a later Watch to link to. */
@@ -319,8 +384,14 @@ export function registerBackgroundJobHandlers({
     leaseMs: 10 * 60 * 1000,
     run: ({ movieMediaId }) =>
       recordWatchlist({ kind: 'movie', mediaId: movieMediaId }, async journey => {
-        if (!(await listService.hasAnyMovieWatchlistInterest(movieMediaId)))
-          return { status: 'skipped', reason: 'no_interest' };
+        const playable: PlayableRef = { kind: 'movie', mediaId: movieMediaId };
+        // The profiles that want it and may keep it; asked again after discovery
+        const findOwners = async () =>
+          library.automaticProfiles(await listService.getLocalMovieWatchlistOwners(movieMediaId));
+        const early = await findOwners();
+        if (!early.length) return { status: 'skipped', reason: 'no_interest' };
+        const need = await library.automaticNeed(playable, early);
+        if (need !== 'wanted') return { status: 'skipped', reason: need };
         const media = await mediaService.getMovieByMediaId(movieMediaId);
         if (!media) return { status: 'skipped', reason: 'media_missing' };
         journey?.label(media.local.title);
@@ -336,36 +407,57 @@ export function registerBackgroundJobHandlers({
           3000
         );
         // Known fakes never become background downloads.
-        let source = sources
-          .filter(candidate => knowsFiles(candidate) && candidate.hasVideo !== false)
-          .sort(byPlaybackRank())[0];
-        if (!source && sources[0]) {
-          await sourceService.processSourceMetadata(sources[0].id);
-          source = (await sourceService.getSourcesForMovie(media.local.id))
-            .filter(candidate => knowsFiles(candidate) && candidate.hasVideo !== false)
-            .sort(byPlaybackRank())[0];
+        const ranked = (list: typeof sources) =>
+          list.filter(candidate => candidate.hasVideo !== false).sort(byPlaybackRank());
+        const known = ranked(sources).filter(knowsFiles);
+        // One already downloaded costs nothing, whatever its rank
+        const stored = known.length
+          ? new Set(
+              (await mediaLoadClient.getStorageStates(known.map(({ id }) => id)))
+                .filter(({ videoComplete }) => videoComplete)
+                .map(({ sourceId }) => sourceId)
+            )
+          : new Set<number>();
+        let chosen = await firstPlayable(
+          [
+            ...known.filter(({ id }) => stored.has(id)),
+            ...known.filter(({ id }) => !stored.has(id)),
+          ],
+          source => playbackTargets.forMovie(media.local.id, source)
+        );
+        if (!chosen) {
+          // None of those is the movie, or there was none: get the files of the best others
+          const others = ranked(sources)
+            .filter(candidate => !knowsFiles(candidate))
+            .slice(0, WATCHLIST_ATTEMPTS);
+          if (others.length) {
+            await sourceService.fetchTorrentFiles(others);
+            const fetched = new Set(others.map(({ id }) => id));
+            chosen = await firstPlayable(
+              ranked(await sourceService.getSourcesForMovie(media.local.id)).filter(
+                candidate => fetched.has(candidate.id) && knowsFiles(candidate)
+              ),
+              source => playbackTargets.forMovie(media.local.id, source)
+            );
+          }
         }
-        if (!source) {
+        if (!chosen) {
           if (sourceService.isOnDemandSearchPending(media.local.id))
             throw new Error('Watchlist source discovery is still pending');
           return { status: 'failed', reason: sources.length ? 'no_playable_source' : 'no_source' };
         }
         // Re-check after source discovery and after the settling delay. A removal
         // during discovery must never turn into a new background download.
-        if (!(await listService.hasAnyMovieWatchlistInterest(movieMediaId)))
-          return { status: 'skipped', reason: 'no_interest' };
+        const owners = await findOwners();
+        if (!owners.length) return { status: 'skipped', reason: 'no_interest' };
+        const { source, filePath } = chosen;
         journey?.activated(source.id);
-        const started = await mediaLoadClient.predownload(
-          await playbackTargets.forMovie(media.local.id, source),
-          {
-            kind: 'watchlist',
-            ownerKey: `watchlist:movie:${movieMediaId}`,
-            ttlMs: null,
-          }
+        const complete = await mediaLoadClient.isFileComplete(source.id, filePath);
+        return keptOutcome(
+          await library.keepAutomatically(playable, owners, chosen, complete),
+          source.id,
+          complete
         );
-        return started
-          ? { status: 'ready', reason: 'downloading', sourceId: source.id }
-          : { status: 'skipped', reason: 'network_fenced', sourceId: source.id };
       }),
   });
   worker.register('watchlist.tv.scan', {
@@ -374,8 +466,11 @@ export function registerBackgroundJobHandlers({
     run: async () => {
       const interests = await listService.getLocalTVWatchlistInterests();
       const prioritized = await Promise.all(
-        interests.map(async ({ mediaId, ownerCount }) => {
-          const owners = await listService.getLocalTVWatchlistOwners(mediaId);
+        interests.map(async ({ mediaId }) => {
+          const owners = await library.automaticProfiles(
+            await listService.getLocalTVWatchlistOwners(mediaId)
+          );
+          if (!owners.length) return null;
           const progress = await progressService.findEpisodeProgressForShow(mediaId, owners);
           const mostRecent = progress[0]?.updatedAt.getTime() ?? 0;
           const age = mostRecent ? Date.now() - mostRecent : Number.POSITIVE_INFINITY;
@@ -385,18 +480,11 @@ export function registerBackgroundJobHandlers({
             type: 'watchlist.tv.acquire' as const,
             dedupeKey: `watchlist:tv:${mediaId}`,
             payload: { showMediaId: mediaId },
-            options: { priority: Math.min(95, 35 + ownerCount * 5 + recentInterest) },
+            options: { priority: Math.min(95, 35 + owners.length * 5 + recentInterest) },
           };
         })
       );
-      await backgroundJobs.enqueueBulk(
-        prioritized.map(({ type, dedupeKey, payload, options }) => ({
-          type,
-          dedupeKey,
-          payload,
-          options,
-        }))
-      );
+      await backgroundJobs.enqueueBulk(prioritized.filter(job => job !== null));
     },
   });
   worker.register('watchlist.tv.acquire', {
@@ -410,11 +498,19 @@ export function registerBackgroundJobHandlers({
           reason,
         }));
       if (!(await sourceService.canRunPeerJobs())) return skip('peers_unavailable');
-      const owners = await listService.getLocalTVWatchlistOwners(showMediaId);
+      const findOwners = async () =>
+        library.automaticProfiles(await listService.getLocalTVWatchlistOwners(showMediaId));
+      const owners = await findOwners();
       if (!owners.length) return skip('no_interest');
       const show = await mediaService.getTVShowByMediaId(showMediaId);
       if (!show) return skip('media_missing');
       const progress = await progressService.findEpisodeProgressForShow(showMediaId, owners);
+      // An episode a profile watched is not brought back for it
+      const watched = new Set(
+        progress
+          .filter(item => item.state === 'completed')
+          .map(item => `${item.userId}|${item.playableKey}`)
+      );
       const episodes: Array<{
         id: number;
         seasonNumber: number;
@@ -465,9 +561,11 @@ export function registerBackgroundJobHandlers({
 
       const candidates = episodes.slice(startAt);
       if (!candidates.length) return skip('watched_all');
+      // The profiles with an earlier episode still waiting for room: they get none past it
+      const waiting = new Set<string>();
       for (const [offset, episode] of candidates.entries()) {
-        if (!(await listService.hasAnyTVWatchlistInterest(showMediaId)))
-          return offset ? undefined : skip('no_interest');
+        const interested = await findOwners();
+        if (!interested.length) return offset ? undefined : skip('no_interest');
         const airTime = episode.airDate ? Date.parse(episode.airDate) : NaN;
         if (!Number.isFinite(airTime)) continue;
         const now = Date.now();
@@ -478,100 +576,114 @@ export function registerBackgroundJobHandlers({
         // Always keep the immediate next episode eligible. Beyond that, background
         // acquisition follows recent releases instead of filling old back catalogs.
         if (offset > 0 && now - airTime > 45 * 86_400_000) return;
+        const playable: PlayableRef = {
+          kind: 'episode',
+          showMediaId,
+          seasonNumber: episode.seasonNumber,
+          episodeNumber: episode.episodeNumber,
+        };
+        const wanting = interested.filter(
+          userId => !waiting.has(userId) && !watched.has(`${userId}|${playableKey(playable)}`)
+        );
+        if (!wanting.length) continue;
+        const noteWaiting = async () => {
+          const needs = await library.automaticNeeds(playable, wanting);
+          for (const [userId, need] of needs) if (need === 'waiting') waiting.add(userId);
+          return new Set(needs.values());
+        };
+        const needs = await noteWaiting();
+        if (!needs.has('wanted')) {
+          // One episode at a time
+          if (needs.has('downloading')) return offset ? undefined : skip('downloading');
+          if (interested.every(userId => waiting.has(userId)))
+            return offset ? undefined : skip('waiting');
+          continue;
+        }
         let stop = false;
-        await recordWatchlist(
-          {
-            kind: 'episode',
+        await recordWatchlist(playable, async journey => {
+          journey?.label(
+            episodeLabel(show.local.name, episode.seasonNumber, episode.episodeNumber)
+          );
+          const matches = await sourceService.getSourcesForEpisodeWithOnDemandSearch({
+            episodeId: episode.id,
             showMediaId,
+            showTitle: show.local.name,
+            showTmdbId: show.local.mediaId,
+            showYear: show.local.firstAirDate ? Number(show.local.firstAirDate.slice(0, 4)) : null,
+            showImdbId: show.local.imdbId ?? null,
             seasonNumber: episode.seasonNumber,
             episodeNumber: episode.episodeNumber,
-          },
-          async journey => {
-            journey?.label(
-              episodeLabel(show.local.name, episode.seasonNumber, episode.episodeNumber)
-            );
-            const matches = await sourceService.getSourcesForEpisodeWithOnDemandSearch({
-              episodeId: episode.id,
-              showMediaId,
-              showTitle: show.local.name,
-              showTmdbId: show.local.mediaId,
-              showYear: show.local.firstAirDate
-                ? Number(show.local.firstAirDate.slice(0, 4))
-                : null,
-              showImdbId: show.local.imdbId ?? null,
-              seasonNumber: episode.seasonNumber,
-              episodeNumber: episode.episodeNumber,
-              providerSeasonNumber: episode.providerSeasonNumber,
-              providerEpisodeNumber: episode.providerEpisodeNumber,
-              airDate: episode.airDate,
-            });
-            const rank = byPlaybackRank(now);
-            const allUsable = matches
-              .filter(match => match.videoFilePath && isUsableSource(match.source))
-              .sort((left, right) => rank(left.source, right.source));
-            const exactMatches = allUsable.filter(match => match.matchKind === 'single');
-            const usable = exactMatches.length ? exactMatches : allUsable;
-            stop = true;
-            if (!usable.length)
-              return {
-                status: 'failed',
-                reason: matches.length ? 'no_playable_source' : 'no_source',
-              };
-            const completeFlags = await Promise.all(
-              usable.map(match =>
-                mediaLoadClient.isFileComplete(match.source.id, match.videoFilePath!)
-              )
-            );
-            const completeMatch = usable.find((_, index) => completeFlags[index]);
-            if (completeMatch) {
-              // Renew the claim so storage cleanup does not reclaim the completed file.
-              // Layout resolution may itself fetch metadata from peers.
-              if (!(await sourceService.canRunPeerJobs()))
-                return { status: 'skipped', reason: 'peers_unavailable' };
-              const target = (await playbackTargets.forEpisode(completeMatch))!;
-              if (!(await sourceService.canRunPeerJobs()))
-                return { status: 'skipped', reason: 'peers_unavailable' };
-              await mediaLoadClient.predownload(target, {
-                kind: 'watchlist',
-                ownerKey: `watchlist:tv:${showMediaId}`,
-              });
-              stop = false;
-              return { status: 'ready', reason: 'complete', sourceId: completeMatch.source.id };
-            }
-
-            const viable = usable.filter(
-              match => isHttpSource(match.source) || match.source.broadcasters !== 0
-            );
-            const selected = [...(viable.length ? viable : usable)].sort(
-              (a, b) => qualityRank(b.source) - qualityRank(a.source)
-            )[0]!;
-            try {
-              if (!(await listService.hasAnyTVWatchlistInterest(showMediaId)))
-                return { status: 'skipped', reason: 'no_interest' };
-              // Each scan renews the claim; it lapses once the show leaves every watchlist.
-              if (!(await sourceService.canRunPeerJobs()))
-                return { status: 'skipped', reason: 'peers_unavailable' };
-              const target = (await playbackTargets.forEpisode(selected))!;
-              if (!(await sourceService.canRunPeerJobs()))
-                return { status: 'skipped', reason: 'peers_unavailable' };
-              journey?.activated(selected.source.id);
-              const started = await mediaLoadClient.predownload(target, {
-                kind: 'watchlist',
-                ownerKey: `watchlist:tv:${showMediaId}`,
-              });
-              return started
-                ? { status: 'ready', reason: 'downloading', sourceId: selected.source.id }
-                : { status: 'skipped', reason: 'network_fenced', sourceId: selected.source.id };
-            } catch (error) {
-              if (error instanceof Error && /insufficient .* capacity/i.test(error.message))
-                return { status: 'failed', reason: 'insufficient_storage' };
-              throw error;
-            }
+            providerSeasonNumber: episode.providerSeasonNumber,
+            providerEpisodeNumber: episode.providerEpisodeNumber,
+            airDate: episode.airDate,
+          });
+          const rank = byPlaybackRank(now);
+          const allUsable = matches
+            .filter(match => match.videoFilePath && isUsableSource(match.source))
+            .sort((left, right) => rank(left.source, right.source));
+          const exactMatches = allUsable.filter(match => match.matchKind === 'single');
+          const usable = exactMatches.length ? exactMatches : allUsable;
+          stop = true;
+          if (!usable.length)
+            return {
+              status: 'failed',
+              reason: matches.length ? 'no_playable_source' : 'no_source',
+            };
+          const completeFlags = await Promise.all(
+            usable.map(match =>
+              mediaLoadClient.isFileComplete(match.source.id, match.videoFilePath!)
+            )
+          );
+          const completeMatch = usable.find((_, index) => completeFlags[index]);
+          // Asked again after discovery: the list or the setting may have changed
+          const findTakers = async () => {
+            const still = new Set(await findOwners());
+            return wanting.filter(userId => still.has(userId));
+          };
+          if (completeMatch) {
+            // Kept as it is, so storage cleanup does not reclaim the completed file.
+            // Layout resolution may itself fetch metadata from peers.
+            if (!(await sourceService.canRunPeerJobs()))
+              return { status: 'skipped', reason: 'peers_unavailable' };
+            const target = (await playbackTargets.forEpisode(completeMatch))!;
+            if (!(await sourceService.canRunPeerJobs()))
+              return { status: 'skipped', reason: 'peers_unavailable' };
+            const takers = await findTakers();
+            if (!takers.length) return { status: 'skipped', reason: 'no_interest' };
+            const kept = await library.keepAutomatically(playable, takers, target, true);
+            stop = kept !== 'started';
+            if (!stop) await noteWaiting();
+            return keptOutcome(kept, completeMatch.source.id, true);
           }
-        );
+
+          const viable = usable.filter(
+            match => isHttpSource(match.source) || match.source.broadcasters !== 0
+          );
+          const best = [...(viable.length ? viable : usable)].sort(
+            (a, b) => qualityRank(b.source) - qualityRank(a.source)
+          );
+          const takers = await findTakers();
+          if (!takers.length) return { status: 'skipped', reason: 'no_interest' };
+          if (!(await sourceService.canRunPeerJobs()))
+            return { status: 'skipped', reason: 'peers_unavailable' };
+          const target = await firstPlayable(best, match => playbackTargets.forEpisode(match));
+          if (!target) return { status: 'failed', reason: 'no_playable_source' };
+          if (!(await sourceService.canRunPeerJobs()))
+            return { status: 'skipped', reason: 'peers_unavailable' };
+          journey?.activated(target.source.id);
+          return keptOutcome(
+            await library.keepAutomatically(playable, takers, target, false),
+            target.source.id
+          );
+        });
         if (stop) return;
       }
     },
+  });
+  worker.register('library.reconcile', {
+    concurrency: 1,
+    leaseMs: 10 * 60 * 1000,
+    run: () => reconcileLibrary(),
   });
   worker.register('trakt.sync', {
     concurrency: 1,

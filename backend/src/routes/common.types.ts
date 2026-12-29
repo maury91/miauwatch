@@ -8,6 +8,8 @@ import type { CatalogClientService } from '@services/catalog/catalog-client.serv
 import type { ConfigurationService } from '@services/configuration/configuration.service';
 import type { DiagnosticsChartsService } from '@services/diagnostics/diagnostics-charts.service';
 import type { SourceJourneyService } from '@services/diagnostics/source-journey.service';
+import type { LibraryViewService } from '@services/library/library-view.service';
+import type { ProfileLibraryService } from '@services/library/profile-library.service';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { TraktSyncService } from '@services/list/trakt-sync.service';
 import type { ListService } from '@services/media/list.service';
@@ -51,6 +53,9 @@ export interface Deps {
   profilePurgeService: ProfilePurgeService;
   profileLinksService: ProfileLinksService;
   managedProfilesService: ManagedProfilesService;
+  /** What profiles keep on the server, and what they ask for. */
+  profileLibraryService: ProfileLibraryService;
+  libraryViewService: LibraryViewService;
   catalogClient: CatalogClientService;
   configurationService: ConfigurationService;
   sourcesClientService: SourcesClientService;

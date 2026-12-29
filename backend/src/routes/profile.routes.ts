@@ -28,7 +28,8 @@ import {
 export const createProfileRoutes = ({
   rateLimitGuard,
   profileService,
-}: Pick<RouteDeps, 'profileService' | 'rateLimitGuard'>) => {
+  profileLibraryService,
+}: Pick<RouteDeps, 'profileLibraryService' | 'profileService' | 'rateLimitGuard'>) => {
   return new Hono()
     .patch(
       '/session/profile',
@@ -64,11 +65,11 @@ export const createProfileRoutes = ({
       zValidator('json', playbackPreferencesSchema),
       async c => {
         const { user } = c.get('sessionInfo');
-        const updated = await profileService.updatePlaybackPreferences(
-          user.id,
-          c.req.valid('json')
-        );
+        const changes = c.req.valid('json');
+        const updated = await profileService.updatePlaybackPreferences(user.id, changes);
         if (!updated) throw new InvalidTokenError();
+        if (changes.autoDownloadWatchlist !== undefined)
+          await profileLibraryService.automaticChanged(user.id);
         return c.json(toUserDto(updated) satisfies UserDto);
       }
     )

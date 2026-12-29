@@ -33,6 +33,14 @@ export class ProfileInvitation {
   @Column({ type: 'varchar', nullable: true })
   email: string | null;
 
+  /** The new profile's storage quota (see `User`). */
+  @Column({ type: 'integer', nullable: true })
+  storageQuotaBytes: number | null;
+
+  /** Whether the new profile may keep titles on the server. */
+  @Column({ default: true })
+  canDownload: boolean;
+
   /** Whether the new profile may use AI subtitles. */
   @Column({ default: true })
   canUseAiSubtitles: boolean;

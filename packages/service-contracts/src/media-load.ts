@@ -74,8 +74,27 @@ export interface TargetRef {
   durationSeconds?: number;
 }
 
-/** Why a file of a stored source is wanted. */
-export type ClaimKind = 'playback' | 'prefetch' | 'warmup' | 'watched' | 'watchlist';
+/**
+ * Why a file of a stored source is wanted. `saved` (since 1.9): a profile keeps it, so nothing
+ * evicts it; a service before 1.9 would take it for unclaimed.
+ */
+export type ClaimKind = 'playback' | 'prefetch' | 'saved' | 'warmup' | 'watched' | 'watchlist';
+
+/** One live claim on a file, as `listClaims` reports it. */
+export interface ClaimRecord {
+  sourceId: number;
+  filePath: string;
+  kind: ClaimKind;
+  ownerKey: string;
+  /** When the owner first claimed the file, as an ISO date. */
+  createdAt: string;
+  /** Whether the whole file is downloaded and verified. */
+  complete: boolean;
+  /** The file's length; null while the source's files are unknown. */
+  bytes: number | null;
+  /** How much of it is stored. */
+  storedBytes: number;
+}
 
 /** One owner's request for a file. */
 export interface ClaimRequest {
@@ -617,7 +636,7 @@ export function syncKey(request: SyncRequest): string {
 /** A remux file name that is not part of the remux. */
 export type RemuxReadError = MediaLoadError | 'remux_not_found';
 
-export const mediaLoad = contract('media-load', '1.8', {
+export const mediaLoad = contract('media-load', '1.9', {
   /**
    * The key that encrypts media and the service's records (the backend's `SOURCE_SECURITY_KEY`).
    * The host sends it on every connection, before the configuration; engine calls wait for it.
@@ -665,6 +684,11 @@ export const mediaLoad = contract('media-load', '1.8', {
     PlaybackHealth | null
   >(),
   releaseClaims: call<SourceInput & { ownerKey: string; kind?: ClaimKind }, void>(),
+  /**
+   * The live claims of these kinds, of owners whose key starts with `ownerPrefix` when given, with
+   * how far each file is. Subtitle files kept beside a video repeat its claims.
+   */
+  listClaims: call<{ kinds: ClaimKind[]; ownerPrefix?: string }, ClaimRecord[]>({ since: 9 }),
 
   warmSource: call<
     { target: TargetRef; targetBytes: number; leaseKey: string; startFraction?: number },

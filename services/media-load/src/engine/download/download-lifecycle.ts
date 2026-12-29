@@ -284,7 +284,12 @@ export class DownloadLifecycle {
       layout
     );
     if (required.known)
-      await this.storageService.reserveStorage(source.id, required.bytes, speculative);
+      await this.storageService.reserveStorage(
+        source.id,
+        required.bytes,
+        speculative,
+        claim.kind === 'saved'
+      );
     return {
       sourceId: source.id,
       torrent,
@@ -477,6 +482,7 @@ export class DownloadLifecycle {
     if (torrent?.ready && storage?.encryptedLayout)
       await this.tracker.recordCompletion(torrent, sourceId, storage.encryptedLayout);
     await this.detachUnclaimedTorrent(sourceId);
+    await this.storageService.trimSavedReservation(sourceId);
   }
 
   /**
