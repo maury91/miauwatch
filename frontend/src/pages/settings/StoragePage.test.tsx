@@ -827,6 +827,17 @@ describe('Storage settings page', () => {
     expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
   });
 
+  it('compares the limits of profiles with a saved storage limit of 0', () => {
+    Object.assign(storageApi.data!.summary, {
+      storageBudgetBytes: 0,
+      filesystem: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
+      keptByProfilesBytes: 0,
+      quotaBytes: 10 * 1024 ** 3,
+    });
+    render(<StoragePage onDismiss={vi.fn()} />);
+    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
+  });
+
   it('says what profiles keep, and that their limits exceed the disk', () => {
     const { rerender } = render(<StoragePage onDismiss={vi.fn()} />);
     // An older server says nothing about it

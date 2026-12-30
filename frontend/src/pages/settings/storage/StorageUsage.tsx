@@ -138,7 +138,11 @@ export function StorageUsage({
         <Profiles
           summary={profiles}
           keptBytes={profiles.keptByProfilesBytes}
-          budgetBytes={Math.min(limitBytes ?? totalBytes, usage.capacityBytes ?? Infinity)}
+          // The bar marks no saved limit of 0, but it still leaves profiles no room
+          budgetBytes={Math.min(
+            limitBytes ?? profiles.storageBudgetBytes ?? totalBytes,
+            usage.capacityBytes ?? Infinity
+          )}
         />
       )}
       {databases.length > 0 && (
