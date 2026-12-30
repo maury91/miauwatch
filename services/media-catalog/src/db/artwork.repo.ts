@@ -49,19 +49,34 @@ export class ArtworkRepository {
     displayBackdrop: string;
     fallbackLogo: string;
     candidates: ArtworkCandidate[];
+    /** JSON, as stored on the title's row. */
+    titledBackdrops?: string;
     popularity: number;
     priority: number;
   }): ArtworkRow {
     const now = Date.now();
+    const titledBackdrops = input.titledBackdrops ?? '[]';
     const existing = this.get(input.mediaType, input.mediaId);
     if (existing?.inputSignature === input.signature) {
       const retryReady = existing.status === 'failed' && (existing.retryAfter ?? 0) <= now;
+      // Every list page enqueues its titles, nearly all of them done: no write for those
+      const retitled = existing.titledBackdrops !== titledBackdrops;
+      if (
+        !retryReady &&
+        !retitled &&
+        existing.priority >= input.priority &&
+        existing.popularity === input.popularity
+      )
+        return existing;
       const next = this.db
         .update(mediaArtwork)
         .set({
           priority: Math.max(existing.priority, input.priority),
           popularity: input.popularity,
           status: retryReady ? 'pending' : existing.status,
+          titledBackdrops,
+          // Another card image, with no logo to choose again
+          revision: retitled ? existing.revision + 1 : existing.revision,
           retryAfter: retryReady ? null : existing.retryAfter,
           queuedAt: retryReady ? now : existing.queuedAt,
         })
@@ -85,6 +100,7 @@ export class ArtworkRepository {
         cardLogo: input.candidates.length ? input.fallbackLogo : '',
         heroLogo: input.candidates.length ? input.fallbackLogo : '',
         candidates: JSON.stringify(input.candidates),
+        titledBackdrops,
         measurements: '[]',
         cursor: 0,
         popularity: input.popularity,
@@ -110,6 +126,7 @@ export class ArtworkRepository {
           cardLogo: input.candidates.length ? input.fallbackLogo : '',
           heroLogo: input.candidates.length ? input.fallbackLogo : '',
           candidates: JSON.stringify(input.candidates),
+          titledBackdrops,
           measurements: '[]',
           cursor: 0,
           popularity: input.popularity,

@@ -41,6 +41,13 @@ import { DEFAULT_GENRE_LANGUAGE, SEARCH_SHORTCUTS } from './search-shortcuts';
 const SCOPE = 'CatalogService';
 const BACKDROP_FOCUS_SCAN_PAGE_SIZE = 32;
 
+/** The backdrops in `language`, or the English ones when it has none. */
+function titledBackdropsIn(stored: string, language: string): string[] {
+  const all = JSON.parse(stored) as Array<{ url: string; language: string }>;
+  const own = all.filter(image => image.language === language);
+  return (own.length ? own : all.filter(image => image.language === 'en')).map(image => image.url);
+}
+
 export interface CatalogValues {
   /** Refresh details older than this (ms). */
   hydrationTtlMs: number;
@@ -265,6 +272,7 @@ export class CatalogService {
           overview: row.episode.overview,
           airDate: row.episode.air_date,
           still: row.episode.still,
+          runtime: row.episode.runtime,
         })
       ),
     };
@@ -336,15 +344,17 @@ export class CatalogService {
   }
 
   /**
-   * What a title's card image draws, from stored data only (never a provider call): the backdrop
-   * and card logo the artwork selection chose, and the localized name. Null when the title or its
-   * backdrop is unknown. `revision` is the artwork revision the drawing is fully determined by, or
+   * What a title's card image draws, from stored data only (never a provider call): the provider's
+   * backdrops with the title in them, in `language` or else English, unless the card is `overlaid`
+   * (see the contract's `cardImage`); and the backdrop and card logo the artwork selection chose,
+   * and the localized name. Null when the title or its backdrop is unknown. `revision` is the artwork revision the drawing is fully determined by, or
    * null when it also depends on data the revision does not track (the drawn name of a card
    * without a logo, or the title's own backdrop before any artwork was selected).
    */
   cardImageSource(
     ref: MediaRef,
-    language: string
+    language: string,
+    overlaid = false
   ): (CardImageSource & { revision: number | null }) | null {
     const row =
       ref.mediaType === 'movie'
@@ -356,11 +366,14 @@ export class CatalogService {
     if (!backdrop) return null;
     const name = 'title' in row ? row.title : row.name;
     const logo = (artwork ? artwork.cardLogo : row.logo) ?? '';
+    const titled = artwork && !overlaid ? titledBackdropsIn(artwork.titledBackdrops, language) : [];
     return {
       backdrop,
       logo,
       title: this.localizer.localizedTitle(ref.mediaType, ref.mediaId, language, name),
-      revision: artwork?.displayBackdrop && logo ? artwork.revision : null,
+      titled,
+      revision:
+        artwork && (titled.length || (artwork.displayBackdrop && logo)) ? artwork.revision : null,
     };
   }
 
@@ -537,7 +550,7 @@ export class CatalogService {
       for (const movie of movies) {
         // Checked after every await: a replacement may have taken over meanwhile
         if (this.retired) return;
-        if (movie.logoCandidates === null) {
+        if (movie.logoCandidates === null || movie.titledBackdrops === null) {
           await this.refreshArtworkMetadata('movie', movie.mediaId);
           continue;
         }
@@ -551,7 +564,7 @@ export class CatalogService {
       }
       for (const show of shows) {
         if (this.retired) return;
-        if (show.logoCandidates === null) {
+        if (show.logoCandidates === null || show.titledBackdrops === null) {
           await this.refreshArtworkMetadata('tv', show.mediaId);
           continue;
         }

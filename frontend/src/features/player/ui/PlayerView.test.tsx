@@ -208,6 +208,19 @@ describe('PlayerView', () => {
     stopAudioPlayback.mockReset();
   });
 
+  it('shows the picture quality of the playing source, without its peers unless asked for', async () => {
+    createSession.mockReturnValue({
+      unwrap: async () => ({
+        ...session,
+        source: { ...session.source, quality: '4K', broadcasters: 99, watchers: 45 },
+      }),
+    });
+    render(<PlayerView playable={playable} title="Example" onBack={vi.fn()} />);
+
+    expect(await screen.findByText('Picture quality: 4K')).toBeInTheDocument();
+    expect(screen.queryByText(/seeders/u)).not.toBeInTheDocument();
+  });
+
   it('updates connected peers independently of the session’s advertised swarm', async () => {
     createSession.mockReturnValue({
       unwrap: async () => ({

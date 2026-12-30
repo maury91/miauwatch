@@ -1,6 +1,10 @@
 import { zValidator } from '@hono/zod-validator';
 import { isContractError } from '@miauwatch/contract';
-import type { CardImageFormat, CardImageSize } from '@miauwatch/service-contracts';
+import {
+  CARD_IMAGE_LANGUAGES,
+  type CardImageFormat,
+  type CardImageSize,
+} from '@miauwatch/service-contracts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -20,12 +24,13 @@ const paramsSchema = z.object({
 });
 
 /**
- * Card images: a title's backdrop with its logo (or its name) drawn in, so a Home card paints one
- * image. Served without authentication, like the provider artwork they are drawn from: the TV app
+ * Card images: a title's backdrop with the title in it, so a Home card paints one image. Served without authentication, like the provider artwork they are drawn from: the TV app
  * loads them as plain `<img>` sources, which cannot carry its bearer token. The catalog only draws
  * titles it already stores, never asking the provider for new ones.
  *
- * `GET /card/:mediaType/:mediaId/:size.:ext?rev=N.L`: `rev` (the media's `artworkRevision` and the
+ * `GET /card/:mediaType/:mediaId/:size.:ext?rev=N.L&lang=it&overlaid=1`: `lang` is the title's
+ * language (English when the title has no such image, or without it), `overlaid` asks for a card
+ * whose bottom is clear for a line of text. `rev` (the media's `artworkRevision` and the
  * card layout version, `cardImageVersion`) versions the URL, so an image matching it is kept forever.
  */
 export const createArtworkRoutes = ({
@@ -44,9 +49,13 @@ export const createArtworkRoutes = ({
           .string()
           .regex(/^\d{1,9}(?:\.\d{1,4})?$/u)
           .optional(),
+        // Another language is no error: the card shows the English title
+        lang: z.enum(CARD_IMAGE_LANGUAGES).optional().catch(undefined),
+        overlaid: z.literal('1').optional(),
       })
     ),
     async c => {
+      const { lang, overlaid, rev } = c.req.valid('query');
       const { mediaType, mediaId, file } = c.req.valid('param');
       const [size, extension] = file.split('.') as [CardImageSize, string];
       let response: Response;
@@ -56,7 +65,8 @@ export const createArtworkRoutes = ({
           mediaType,
           Number(mediaId),
           size,
-          FORMATS[extension]
+          FORMATS[extension],
+          { language: lang, overlaid: overlaid !== undefined }
         );
         // Read here, not streamed: the timeout can also stop the body, and once a 200 is sent a
         // stalled body could only end as a truncated image. Card images are tens of kilobytes.
@@ -76,7 +86,6 @@ export const createArtworkRoutes = ({
       }
       if (response.status === 404) throw new HttpError(404, 'Title not found');
       if (!response.ok) throw new HttpError(502, 'The card image could not be drawn');
-      const { rev } = c.req.valid('query');
       const headers = new Headers(response.headers);
       // The catalog names a revision only for images that revision fully determines: a card drawing
       // its name (no logo) can change without one, so it is never kept forever

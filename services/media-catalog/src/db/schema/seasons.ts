@@ -34,6 +34,8 @@ export const episodes = sqliteTable(
     overview: text().notNull().default(''),
     airDate: text('air_date'),
     still: text(),
+    /** Minutes; null when unknown. */
+    runtime: integer(),
     ...timestamps,
   },
   table => [uniqueIndex('episodes_season_number').on(table.seasonMediaId, table.episodeNumber)]

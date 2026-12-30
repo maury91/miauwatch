@@ -19,6 +19,8 @@ export const movies = sqliteTable(
     backdrop: text().notNull().default(''),
     logo: text().notNull().default(''),
     logoCandidates: text('logo_candidates'),
+    /** JSON; null marks rows synced before it was stored. */
+    titledBackdrops: text('titled_backdrops'),
     popularity: real().notNull().default(0),
     rating: real().notNull().default(0),
     detailsSyncedAt: integer('details_synced_at'),

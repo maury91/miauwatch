@@ -1,3 +1,6 @@
+import type { Context } from 'hono';
+import { HonoRequest } from 'hono/request';
+
 import type { Database } from '@database/database';
 import { AuditEventType } from '@entities/audit-log.entity';
 import type { ConfigService } from '@mytypes/configuration';
@@ -105,6 +108,29 @@ describe('AuditLogService', () => {
     await service.logSecurityEvent(event);
     await service.flush();
     expect(repository.insertMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('records requests still running on close once, without a status', async () => {
+    const { service, repository } = setup();
+    const context = {
+      req: new HonoRequest(new Request('http://localhost/api/x')),
+      env: { requestIP: () => ({ address: '127.0.0.1', family: 'IPv4', port: 1 }) },
+    } as unknown as Context;
+    service.startRequest(context)(200);
+    const answered = service.startRequest(context);
+
+    expect(await service.close()).toBe(0);
+    answered(200);
+    // Not counted as a dropped event either
+    expect(await service.close()).toBe(0);
+
+    const rows = (
+      repository.insertMany.mock.calls as unknown as [Array<Record<string, unknown>>][]
+    ).flatMap(([batch]) => batch);
+    expect(rows.map(row => [row.description, row.statusCode])).toEqual([
+      ['GET /api/x', 200],
+      ['GET /api/x', null],
+    ]);
   });
 
   it('sheds queued access records to keep security events when the queue is full', async () => {

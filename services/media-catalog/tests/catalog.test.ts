@@ -67,7 +67,15 @@ const makeSeason = (): ProviderSeason => ({
   airDate: null,
   poster: '',
   episodes: [
-    { mediaId: 10000, episodeNumber: 1, name: 'Pilot', overview: '', airDate: null, still: '' },
+    {
+      mediaId: 10000,
+      episodeNumber: 1,
+      name: 'Pilot',
+      overview: '',
+      airDate: null,
+      still: '',
+      runtime: null,
+    },
   ],
 });
 
@@ -300,6 +308,7 @@ describe('CatalogService', () => {
         backdrop: 'https://img/backdrop.jpg',
         logo: 'https://img/stored-logo.png',
         title: 'Titolo 605',
+        titled: [],
         // No artwork selected yet: nothing versions the stored backdrop
         revision: null,
       });
@@ -328,9 +337,78 @@ describe('CatalogService', () => {
         backdrop: 'https://image.tmdb.org/t/p/w780/selected.jpg',
         logo: 'https://image.tmdb.org/t/p/original/card-logo.png',
         title: 'Movie 605',
+        titled: [],
         revision: row.revision,
       });
     } finally {
+      cleanup();
+    }
+  });
+
+  it("prefers a backdrop with the title in it, in the viewer's language or English", async () => {
+    const { repo, provider, service, cleanup } = setup();
+    try {
+      provider.artworkAnalysis = true;
+      const ref = { mediaType: 'movie' as const, mediaId: 606 };
+      const movie = makeMovie(606);
+      repo.movies.upsertMovie(movie);
+      const published: number[] = [];
+      service.onArtworkUpdate(update => published.push(update.artworkRevision));
+      await service.getMovie(606, 'en');
+      const drawn = repo.artwork.get('movie', 606)!;
+      repo.movies.upsertMovie({
+        ...movie,
+        titledBackdrops: [
+          { url: 'https://img/en.jpg', language: 'en' },
+          { url: 'https://img/it.jpg', language: 'it' },
+        ],
+      });
+      const detail = await service.getMovie(606, 'en');
+
+      // A new revision, for the card image's URL to change, with the logo's selection kept
+      const row = repo.artwork.get('movie', 606)!;
+      expect(row).toMatchObject({
+        revision: drawn.revision + 1,
+        status: drawn.status,
+        inputSignature: drawn.inputSignature,
+      });
+      expect(detail.artworkRevision).toBe(row.revision);
+      expect(published).toEqual([drawn.revision, row.revision]);
+      await service.getMovie(606, 'en');
+      expect(repo.artwork.get('movie', 606)!.revision).toBe(row.revision);
+
+      const titled = (language: string, overlaid?: boolean) =>
+        service.cardImageSource(ref, language, overlaid)?.titled;
+      expect(titled('it')).toEqual(['https://img/it.jpg']);
+      expect(titled('en')).toEqual(['https://img/en.jpg']);
+      expect(titled('lt')).toEqual(['https://img/en.jpg']);
+      expect(titled('en', true)).toEqual([]);
+      // Versioned without a logo too: the revision covers the backdrops
+      expect(service.cardImageSource(ref, 'en')?.revision).toBe(row.revision);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fetches the details of titles stored before titled backdrops were', async () => {
+    const { db, repo, provider, service, cleanup } = setup();
+    const fetch = spyOn(provider, 'getMovie').mockResolvedValue({
+      ...makeMovie(607),
+      titledBackdrops: [{ url: 'https://img/en.jpg', language: 'en' }],
+    });
+    try {
+      repo.movies.upsertMovie(makeMovie(607));
+      db.db.update(movies).set({ titledBackdrops: null }).where(eq(movies.mediaId, 607)).run();
+      // Not while a list waits for it
+      await service.getMovie(607, 'en');
+      expect(fetch).not.toHaveBeenCalled();
+      await (
+        service as unknown as { enqueueNextDatabaseArtwork(): Promise<void> }
+      ).enqueueNextDatabaseArtwork();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(repo.movies.getMovie(607)?.titled_backdrops).toContain('https://img/en.jpg');
+    } finally {
+      fetch.mockRestore();
       cleanup();
     }
   });
@@ -502,6 +580,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
           {
             mediaId: 10001,
@@ -510,6 +589,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
         ],
       });
@@ -525,6 +605,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
         ],
       });
@@ -556,6 +637,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
           {
             mediaId: 11001,
@@ -564,6 +646,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
         ],
       });
@@ -578,6 +661,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
         ],
       });
@@ -899,7 +983,15 @@ describe('CatalogService', () => {
       airDate: null,
       poster: '',
       episodes: [
-        { mediaId: 10000, episodeNumber: 1, name: 'E1', overview: '', airDate: null, still: '' },
+        {
+          mediaId: 10000,
+          episodeNumber: 1,
+          name: 'E1',
+          overview: '',
+          airDate: null,
+          still: '',
+          runtime: null,
+        },
       ],
     });
 
@@ -971,6 +1063,7 @@ describe('CatalogService', () => {
             overview: '',
             airDate: null,
             still: '',
+            runtime: null,
           },
         ],
       });

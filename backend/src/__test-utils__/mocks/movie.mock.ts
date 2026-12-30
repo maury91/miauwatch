@@ -203,6 +203,7 @@ export function createMockEpisode(overrides: Partial<Episode> = {}): Episode {
     episodeNumber: overrides.episodeNumber ?? 1,
     providerSeasonNumber: overrides.providerSeasonNumber ?? null,
     providerEpisodeNumber: overrides.providerEpisodeNumber ?? null,
+    runtime: overrides.runtime ?? null,
     name: overrides.name ?? 'Episode 1',
     overview: overrides.overview ?? faker.lorem.paragraph(),
     airDate: overrides.airDate ?? faker.date.past().toISOString().split('T')[0],

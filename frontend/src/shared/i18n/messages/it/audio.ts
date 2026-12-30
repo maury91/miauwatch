@@ -38,6 +38,7 @@ export const audio: Translation<typeof english> = {
   },
   'audio.languageOptions': 'Tracce e fonti in {language}',
   'audio.tracks': 'Tracce audio',
+  'audio.playingSource': 'In riproduzione: {source}',
   'audio.otherSources': 'Altre fonti',
   'audio.searchSources': 'Cerca fonti',
   'audio.noSources': 'Ancora nessun’altra fonte in questa lingua.',

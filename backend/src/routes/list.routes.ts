@@ -145,7 +145,8 @@ export const createListRoutes = ({ rateLimitGuard, listService }: RouteDeps) => 
     )
     .get(
       '/list/:slug',
-      rateLimitGuard(10),
+      // Home asks for a page per row it passes, and a household shares one address
+      rateLimitGuard(30),
       authGuard(),
       zValidator(
         'query',

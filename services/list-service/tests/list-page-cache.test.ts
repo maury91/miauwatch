@@ -188,6 +188,89 @@ const memoryDatabase = () => {
   return database;
 };
 
+describe('community pages past their time', () => {
+  const HOUR = 60 * 60 * 1000;
+  const setup = () => {
+    const database = memoryDatabase();
+    const asked: Array<boolean | undefined> = [];
+    const answers: Array<(tmdb: number) => void> = [];
+    const call = (background?: boolean) =>
+      listPage({
+        database,
+        listId: 'trakt-community-42',
+        page: 1,
+        association: () => null,
+        activeAccess: () => null,
+        accessToken: async () => 'unused',
+        fetchPage: (_path, _token, options) => {
+          asked.push(options?.background);
+          return new Promise(resolve =>
+            answers.push(tmdb =>
+              resolve({
+                items: [{ movie: { ids: { trakt: tmdb, tmdb } } }],
+                totalItems: 1,
+                totalPages: 1,
+              })
+            )
+          );
+        },
+        seal: value => value,
+        open: value => value,
+        background,
+      });
+    const age = (ms: number) =>
+      database.query('UPDATE list_pages SET fetched_at = ?1').run(Date.now() - ms);
+    const load = async (tmdb: number) => {
+      const pending = call();
+      answers.shift()!(tmdb);
+      await pending;
+    };
+    const ids = (page: Awaited<ReturnType<typeof call>>) =>
+      page.items.map((item: { media: { ids: { tmdb?: number } } }) => item.media.ids.tmdb);
+    return { database, asked, answers, call, age, load, ids };
+  };
+
+  it('are served at once while one background fetch replaces them', async () => {
+    const { database, asked, answers, call, age, load, ids } = setup();
+    await load(10);
+    age(2 * HOUR);
+    expect(ids(await call())).toEqual([10]);
+    expect(ids(await call())).toEqual([10]);
+    expect(asked).toEqual([false, true]);
+    answers.shift()!(20);
+    await Bun.sleep(0);
+    expect(ids(await call())).toEqual([20]);
+    expect(asked).toHaveLength(2);
+    database.close();
+  });
+
+  it('are fetched again first when they are more than a week old', async () => {
+    const { database, asked, answers, call, age, load, ids } = setup();
+    await load(10);
+    age(8 * 24 * HOUR);
+    const pending = call();
+    answers.shift()!(20);
+    expect(ids(await pending)).toEqual([20]);
+    expect(asked).toEqual([false, false]);
+    database.close();
+  });
+
+  it('are not waited for behind a background fetch of the same page', async () => {
+    const { database, asked, answers, call, ids } = setup();
+    const counting = call(true);
+    const shown = call();
+    expect(asked).toEqual([true, false]);
+    answers[1]!(20);
+    expect(ids(await shown)).toEqual([20]);
+    // The older fetch answers last: what it found doesn't replace the newer page
+    answers[0]!(10);
+    await counting;
+    expect(ids(await call())).toEqual([20]);
+    expect(asked).toHaveLength(2);
+    database.close();
+  });
+});
+
 describe('mixed Trakt lists', () => {
   it('interleaves trending movies and shows, 25 of each per page', async () => {
     const database = memoryDatabase();

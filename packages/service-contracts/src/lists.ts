@@ -160,7 +160,12 @@ export const lists = contract('lists', '2.2', {
     ListServiceDefinitionsPage,
     'bad_request'
   >(),
-  page: call<{ listId: string; page: number; subjectId?: string }, ListServicePage, 'not_found'>(),
+  /** `background`: nobody waits for this page, so requests someone waits for go first. */
+  page: call<
+    { listId: string; page: number; subjectId?: string; background?: boolean },
+    ListServicePage,
+    'not_found'
+  >(),
 
   beginTraktConnection: call<{ subjectId: string }, ProviderAuthorization>(),
   /**

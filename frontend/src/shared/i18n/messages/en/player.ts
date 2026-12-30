@@ -65,6 +65,7 @@ export const player = {
   'player.keepAudio': 'Keep this audio',
   'player.switchingToBetterVideo': 'Switching to higher quality video',
   'player.switchingToStandby': 'Switching to a more reliable source',
+  'player.quality': 'Picture quality: {quality}',
   'player.peers': '{seeders} seeders, {leechers} leechers',
   'player.transfer': 'Downloading at {download}, uploading at {upload}',
   'player.audioUnavailable': "{language} audio can't play on this device",

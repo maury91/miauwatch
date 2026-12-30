@@ -16,6 +16,8 @@ export const tvShows = sqliteTable('tv_shows', {
   // Null marks pre-logo rows for one-time hydration; empty means no logo is available.
   logo: text(),
   logoCandidates: text('logo_candidates'),
+  /** JSON; null marks rows synced before it was stored. */
+  titledBackdrops: text('titled_backdrops'),
   status: text().notNull().default(''),
   type: text().notNull().default(''),
   inProduction: integer('in_production').notNull().default(0),

@@ -50,7 +50,7 @@ Implementation: [catalog hydrator](../../services/media-catalog/src/catalog/cata
 
 ## List pages and local projections
 
-The list service supplies provider membership as external media references. It caches public pages for 15 minutes and personal pages for two minutes. Concurrent requests for the same page share the provider fetch. Cached page payloads are encrypted.
+The list service supplies provider membership as external media references. It caches public pages for 15 minutes, community lists and related titles for an hour (then, for up to a week, it serves the old page while it fetches a new one), and personal pages for two minutes. Concurrent requests for the same page share the provider fetch. Cached page payloads are encrypted.
 
 Personal cache access requires a connected account. The cache key and refresh checks account for the current association, and an association change invalidates an in-flight result. If the provider fails while the association remains valid, an existing cached page can be returned stale; without one, the error propagates.
 

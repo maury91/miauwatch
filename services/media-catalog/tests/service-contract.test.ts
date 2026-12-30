@@ -79,7 +79,13 @@ const setupReady = () => {
     render: async (...args: unknown[]) => {
       rendered.push(args.slice(0, 3));
       expect(args[3]).toBeInstanceOf(AbortSignal);
-      return { bytes: new Uint8Array([1, 2, 3]), contentType: 'image/webp', etag: '"tag"' };
+      return {
+        bytes: new Uint8Array([1, 2, 3]),
+        contentType: 'image/webp',
+        etag: '"tag"',
+        // The largest stands for a card drawn without a backdrop that failed
+        temporary: args[1] === 'lg',
+      };
     },
   };
   const context = { config, db, catalog, cardImages, env: {} } as unknown as ServiceContext;
@@ -246,6 +252,15 @@ describe('media-catalog service contract', () => {
     });
     expect(response.status).toBe(200);
     expect(response.headers.has('x-artwork-revision')).toBe(false);
+    // Nor for one drawn without a backdrop that failed
+    const temporary = await client.cardImage.open({
+      mediaType: 'movie',
+      mediaId: 5,
+      size: 'lg',
+      format: 'jpeg',
+    });
+    expect(temporary.status).toBe(200);
+    expect(temporary.headers.has('x-artwork-revision')).toBe(false);
     await service.stop();
   });
 });

@@ -14,6 +14,7 @@ export const movieRow = (row: typeof movies.$inferSelect): MovieRow => ({
   backdrop: row.backdrop,
   logo: row.logo,
   logo_candidates: row.logoCandidates,
+  titled_backdrops: row.titledBackdrops,
   popularity: row.popularity,
   rating: row.rating,
   details_synced_at: row.detailsSyncedAt,
@@ -31,6 +32,7 @@ export const showRow = (row: typeof tvShows.$inferSelect): TVShowRow => ({
   backdrop: row.backdrop,
   logo: row.logo,
   logo_candidates: row.logoCandidates,
+  titled_backdrops: row.titledBackdrops,
   status: row.status,
   type: row.type,
   in_production: row.inProduction,
@@ -60,4 +62,5 @@ export const episodeRow = (row: typeof episodes.$inferSelect): EpisodeRow => ({
   overview: row.overview,
   air_date: row.airDate,
   still: row.still,
+  runtime: row.runtime,
 });

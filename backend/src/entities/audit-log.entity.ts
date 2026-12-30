@@ -68,6 +68,10 @@ export class AuditLog {
   @Column({ nullable: true })
   userEmail: string;
 
+  /** The HTTP status the request was answered with; null when the event was logged before it. */
+  @Column({ nullable: true, type: 'integer' })
+  statusCode: number | null;
+
   @Index('IDX_audit_logs_createdAt')
   @CreateDateColumn()
   createdAt: Date;

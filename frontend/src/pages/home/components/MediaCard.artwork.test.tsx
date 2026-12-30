@@ -1,9 +1,10 @@
 import { RealtimeClient } from '@features/realtime/realtime.client';
-import type { MediaDto } from '@miauwatch/backend';
+import type { MediaDto, ProgressEntry } from '@miauwatch/backend';
 import { cardImageVersion } from '@miauwatch/service-contracts/card-image/v1';
 import { configureStore } from '@reduxjs/toolkit';
 import { visuallyHidden } from '@shared/design-system/a11y.css';
 import { label as visibleLabel } from '@shared/design-system/collection-tile/collectionTile.css';
+import { I18nProvider } from '@shared/i18n/I18nProvider';
 import { artworkActions, artworkSlice } from '@store/slices/artwork';
 import { act, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
@@ -75,7 +76,7 @@ afterEach(() => vi.unstubAllGlobals());
 /** The `rev` a card image URL carries for an artwork revision (the layout version follows it). */
 const rev = (revision: number) => cardImageVersion(revision).replace('.', '\\.');
 const revised = (revision: number) =>
-  expect.stringMatching(new RegExp(`\\?rev=${rev(revision)}$`, 'u'));
+  expect.stringMatching(new RegExp(`\\?rev=${rev(revision)}&lang=en$`, 'u'));
 
 describe('live media artwork', () => {
   it('selects the backdrop and logo together and ignores older artwork', () => {
@@ -114,7 +115,7 @@ describe('live media artwork', () => {
     // One card image, versioned by the newer artwork's revision
     expect(sources()).toEqual([
       expect.stringMatching(
-        new RegExp(`/api/artwork/card/movie/1/sm\\.webp\\?rev=${rev(2)}$`, 'u')
+        new RegExp(`/api/artwork/card/movie/1/sm\\.webp\\?rev=${rev(2)}&lang=en$`, 'u')
       ),
     ]);
     view.rerender(
@@ -232,6 +233,69 @@ describe('live media artwork', () => {
     // Only the new title's image, loading, with its name shown meanwhile
     expect(view.container.querySelectorAll('img')).toHaveLength(1);
     expect(label()).toHaveClass(visibleLabel);
+  });
+
+  it('follows the interface language with nothing else changing', () => {
+    const store = configureStore({ reducer: { artwork: artworkSlice.reducer } });
+    const titled = { ...media, backdrop: 'https://image.test/b.jpg' };
+    // The same element, so only the language's context renders the card again
+    const card = <MediaCard media={titled} width={320} focused={false} onSelect={vi.fn()} />;
+    const inLanguage = (language: string) => (
+      <Provider store={store}>
+        <I18nProvider preference={language}>{card}</I18nProvider>
+      </Provider>
+    );
+    const view = render(inLanguage('en'));
+    const last = () => [...view.container.querySelectorAll('img')].at(-1)!.src;
+    expect(last()).toMatch(/&lang=en$/u);
+    view.rerender(inLanguage('it'));
+    expect(last()).toMatch(/&lang=it$/u);
+  });
+
+  it('asks for a card image of a name the catalog cannot draw, unless an episode covers it', () => {
+    const store = configureStore({ reducer: { artwork: artworkSlice.reducer } });
+    const show = {
+      ...media,
+      _type: 'tvshow',
+      name: '진격의 거인',
+      backdrop: 'https://image.test/b.jpg',
+    } as unknown as MediaDto;
+    const progress = {
+      playable: { kind: 'episode', showMediaId: 1, seasonNumber: 1, episodeNumber: 2 },
+      positionSeconds: 10,
+      durationSeconds: 100,
+      state: 'paused',
+    } as unknown as ProgressEntry;
+    const card = (playback?: ProgressEntry) => (
+      <Provider store={store}>
+        <MediaCard
+          media={show}
+          width={320}
+          focused={false}
+          onSelect={vi.fn()}
+          progress={playback}
+        />
+      </Provider>
+    );
+    const view = render(card());
+    const sources = () => [...view.container.querySelectorAll('img')].map(image => image.src);
+    // The catalog may have a backdrop with the title in it
+    expect(sources()).toEqual([expect.stringContaining('/api/artwork/card/tv/1/')]);
+    // It has none: the backdrop, with the name as text
+    act(() => {
+      view.container.querySelector('img')!.dispatchEvent(new Event('error'));
+    });
+    expect(sources()).toEqual(['https://image.test/b.jpg']);
+    const label = document.getElementById(
+      screen.getByRole('button').getAttribute('aria-labelledby')!
+    );
+    expect(label).toHaveClass(visibleLabel);
+
+    view.unmount();
+    const episode = render(card(progress));
+    expect([...episode.container.querySelectorAll('img')].map(image => image.src)).toEqual([
+      'https://image.test/b.jpg',
+    ]);
   });
 
   it('loads the hero backdrop from the same revision as its logo', () => {

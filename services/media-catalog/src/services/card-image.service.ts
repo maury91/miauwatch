@@ -27,6 +27,13 @@ const MAX_CONCURRENT_MASTERS = 4;
 /** The name's size without a logo, as a share of the card's height (shrunk to fit the box). */
 const TITLE_SIZE = 0.105;
 const TITLE_SHADOW_BLUR = 5;
+/**
+ * How bright a backdrop with the title in it can be on average (0 to 255) before another is tried:
+ * a white one glares among a dark Home's cards.
+ */
+const MAX_TITLED_BRIGHTNESS = 165;
+/** How long a card stays drawn without a backdrop that failed, before that one is tried again. */
+export const FALLBACK_TTL_MS = 5 * 60_000;
 
 export interface CardImageSource {
   /** The backdrop's URL (a TMDB URL or path, any size: the master size is requested). */
@@ -35,6 +42,8 @@ export interface CardImageSource {
   logo: string;
   /** The title's name, drawn when there is no logo. */
   title: string;
+  /** Backdrops with the title already in them, best first: one of these is the card, if any. */
+  titled?: readonly string[];
 }
 
 export interface CardImage {
@@ -42,9 +51,23 @@ export interface CardImage {
   contentType: string;
   /** Changes whenever the drawn image does. */
   etag: string;
+  /** Drawn without a backdrop that failed: another may take its place, so not one to keep. */
+  temporary: boolean;
 }
 
 type Bytes = Uint8Array<ArrayBuffer>;
+
+/** A drawn image in the cache, until when it can be used (Infinity unless temporary). */
+interface Drawn {
+  bytes: Bytes;
+  byteLength: number;
+  until: number;
+}
+const drawn = (bytes: Bytes, until = Infinity): Drawn => ({
+  bytes,
+  byteLength: bytes.byteLength,
+  until,
+});
 
 export type ImageFetcher = (url: string) => Promise<Buffer>;
 
@@ -125,6 +148,13 @@ export function cardImageCacheBytes(value: string | undefined): number {
   );
 }
 
+/**
+ * From the image itself: the same titled backdrops can give another card, once one that couldn't
+ * be downloaded is back.
+ */
+const etagOf = (bytes: Bytes): string =>
+  `"${createHash('sha1').update(bytes).digest('base64url').slice(0, 22)}"`;
+
 /** The bundled font for names, or the one CARD_IMAGE_FONT_FILE names; undefined if missing. */
 export function defaultFontFile(): string | undefined {
   const file =
@@ -134,12 +164,12 @@ export function defaultFontFile(): string | undefined {
 }
 
 /**
- * Draws card images: the backdrop at the largest size with the card logo (or the name) in the
- * logo box, then each requested size and format scaled from it. Masters and the sized images all
+ * Draws card images: a backdrop with the title already in it, or else the backdrop at the largest
+ * size with the card logo (or the name) in the logo box; then each requested size and format scaled from it. Masters and the sized images all
  * share one least-recently-used cache bounded in bytes, so the popular titles stay drawn.
  */
 export class CardImageService {
-  private readonly cache: ByteLru<Bytes>;
+  private readonly cache: ByteLru<Drawn>;
   private readonly jobs = new SharedJobs();
   private running = 0;
   private readonly waiting: Array<() => void> = [];
@@ -172,33 +202,59 @@ export class CardImageService {
   ): Promise<CardImage> {
     const masterKey = this.masterKey(source);
     const key = `${masterKey}:${size}:${format}`;
-    const contentType = CONTENT_TYPES[format];
-    const etag = `"${key}"`;
-    const cached = this.cache.get(key);
-    if (cached) return { bytes: cached, contentType, etag };
-    const bytes = await this.jobs.run(
+    const image =
+      this.cached(key) ?? (await this.sized(key, masterKey, source, size, format, signal));
+    return {
+      bytes: image.bytes,
+      contentType: CONTENT_TYPES[format],
+      etag: etagOf(image.bytes),
+      temporary: image.until !== Infinity,
+    };
+  }
+
+  private cached(key: string): Drawn | undefined {
+    const image = this.cache.get(key);
+    return image && image.until > Date.now() ? image : undefined;
+  }
+
+  private sized(
+    key: string,
+    masterKey: string,
+    source: CardImageSource,
+    size: CardImageSize,
+    format: CardImageFormat,
+    signal?: AbortSignal
+  ): Promise<Drawn> {
+    return this.jobs.run(
       key,
       async jobSignal => {
         const master = await this.master(masterKey, source, jobSignal);
         const { width, height } = CARD_IMAGE_SIZES[size];
-        let image = sharp(master);
+        let image = sharp(master.bytes);
         if (width !== MASTER.width) image = image.resize(width, height);
-        const encoded = new Uint8Array(
-          await (
-            format === 'webp'
-              ? image.webp({ quality: 80, effort: 4 })
-              : image.jpeg({ quality: 82, progressive: false, mozjpeg: false })
-          ).toBuffer()
+        const encoded = drawn(
+          new Uint8Array(
+            await (
+              format === 'webp'
+                ? image.webp({ quality: 80, effort: 4 })
+                : image.jpeg({ quality: 82, progressive: false, mozjpeg: false })
+            ).toBuffer()
+          ),
+          master.until
         );
         this.cache.set(key, encoded);
         return encoded;
       },
       signal
     );
-    return { bytes, contentType, etag };
   }
 
   private masterKey(source: CardImageSource): string {
+    if (source.titled?.length)
+      return createHash('sha1')
+        .update(JSON.stringify([CARD_IMAGE_LAYOUT_VERSION, 'titled', source.titled]))
+        .digest('base64url')
+        .slice(0, 22);
     const name = source.logo || !cardTitleRenderable(source.title) ? '' : source.title;
     return createHash('sha1')
       .update(JSON.stringify([CARD_IMAGE_LAYOUT_VERSION, source.backdrop, source.logo, name]))
@@ -207,9 +263,9 @@ export class CardImageService {
   }
 
   /** The drawn image at the largest size, losslessly enough to scale from (JPEG at 95). */
-  private master(key: string, source: CardImageSource, signal: AbortSignal): Promise<Bytes> {
+  private master(key: string, source: CardImageSource, signal: AbortSignal): Promise<Drawn> {
     const cacheKey = `${key}:master`;
-    const cached = this.cache.get(cacheKey);
+    const cached = this.cached(cacheKey);
     if (cached) return Promise.resolve(cached);
     return this.jobs.run(
       cacheKey,
@@ -218,7 +274,9 @@ export class CardImageService {
           // Drawing ignores the signal: keep it joinable until it is cached
           commit();
           const started = performance.now();
-          const master = await this.draw(source);
+          const master = source.titled?.length
+            ? await this.titledBackdrop(source.titled)
+            : drawn(await this.draw(source));
           this.cache.set(cacheKey, master);
           logger.debug(SCOPE, 'Card image drawn', {
             ms: Math.round(performance.now() - started),
@@ -229,6 +287,36 @@ export class CardImageService {
         }),
       signal
     );
+  }
+
+  /**
+   * The first backdrop that isn't too bright, or the first when they all are. One that can't be
+   * downloaded or read is passed over, for FALLBACK_TTL_MS; fails only when none can.
+   */
+  private async titledBackdrop(urls: readonly string[]): Promise<Drawn> {
+    let first: Bytes | undefined;
+    let failure: unknown;
+    const chosen = (card: Bytes) =>
+      drawn(card, failure === undefined ? Infinity : Date.now() + FALLBACK_TTL_MS);
+    for (const url of urls) {
+      try {
+        const source = await this.fetcher(approvedImageUrl(providerImageUrl(url, 'w780')));
+        const image = await sharp(source)
+          .resize(MASTER.width, MASTER.height, { fit: 'cover', position: 'centre' })
+          .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+          .toBuffer();
+        // stats() reads the image given, not what is done to it: grey has to be drawn first
+        const { channels } = await sharp(await sharp(image).greyscale().toBuffer()).stats();
+        const card = new Uint8Array(image);
+        if (channels[0]!.mean <= MAX_TITLED_BRIGHTNESS) return chosen(card);
+        first ??= card;
+      } catch (error) {
+        logger.warn(SCOPE, `Titled backdrop skipped: ${url}`, error);
+        failure ??= error;
+      }
+    }
+    if (!first) throw failure;
+    return chosen(first);
   }
 
   private async draw(source: CardImageSource): Promise<Bytes> {

@@ -38,8 +38,14 @@ export class ListClientService extends RemoteService<typeof lists> {
     return this.client.popularDefinitions({ page, limit });
   }
 
-  getPage(subjectId: string, listId: string, page: number): Promise<ListServicePage> {
-    return this.client.page({ subjectId, listId, page });
+  /** `background`: nobody waits for this page, so requests someone waits for go first. */
+  getPage(
+    subjectId: string,
+    listId: string,
+    page: number,
+    background?: boolean
+  ): Promise<ListServicePage> {
+    return this.client.page({ subjectId, listId, page, ...(background && { background }) });
   }
 
   beginTraktConnection(subjectId: string): Promise<ProviderAuthorization> {

@@ -1,7 +1,9 @@
 import type { MigrationInterface } from 'typeorm';
 
 import { AddAiSubtitlesPermission1798466400000 } from './AddAiSubtitlesPermission1798466400000';
+import { AddAuditStatusCode1798649374170 } from './AddAuditStatusCode1798649374170';
 import { AddAutoplayNext1798416000000 } from './AddAutoplayNext1798416000000';
+import { AddEpisodeRuntime1798652189845 } from './AddEpisodeRuntime1798652189845';
 import { AddFileLookups1798462800000 } from './AddFileLookups1798462800000';
 import { AddGrantCompletedAt1797120000000 } from './AddGrantCompletedAt1797120000000';
 import { AddJourneyProviderFacts1797984000000 } from './AddJourneyProviderFacts1797984000000';
@@ -57,4 +59,6 @@ export const schemaMigrations: SchemaMigration[] = [
   AddNotificationChoices1798459200000,
   AddFileLookups1798462800000,
   AddAiSubtitlesPermission1798466400000,
+  AddAuditStatusCode1798649374170,
+  AddEpisodeRuntime1798652189845,
 ];

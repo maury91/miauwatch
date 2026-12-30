@@ -40,6 +40,7 @@ export const audio: Translation<typeof english> = {
   },
   'audio.languageOptions': 'Takeliai ir šaltiniai: {language}',
   'audio.tracks': 'Garso takeliai',
+  'audio.playingSource': 'Dabar leidžiama: {source}',
   'audio.otherSources': 'Kiti šaltiniai',
   'audio.searchSources': 'Ieškoti šaltinių',
   'audio.noSources': 'Kitų šaltinių šia kalba dar nėra.',

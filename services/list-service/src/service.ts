@@ -471,7 +471,7 @@ export const createListService = (
       }
     },
 
-    page: async ({ listId, page, subjectId }, ctx) => {
+    page: async ({ listId, page, subjectId, background }, ctx) => {
       if (!isPositiveSafeInteger(page))
         return ctx.fail('bad_request', 'page must be a positive safe integer');
       try {
@@ -488,6 +488,7 @@ export const createListService = (
           seal,
           open,
           signal: ctx.signal,
+          background,
         });
         service.notifyStatus();
         return result;

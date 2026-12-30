@@ -142,11 +142,13 @@ export class ArtworkSelectionService {
       displayBackdrop: input.row.backdrop,
       fallbackLogo,
       candidates,
+      titledBackdrops: input.row.titled_backdrops ?? '[]',
       popularity: input.row.popularity,
       priority: input.priority,
     });
-    if (!previous || previous.inputSignature !== signature) this.publish(row);
-    this.pump();
+    if (previous?.revision !== row.revision) this.publish(row);
+    // Nothing new to do for a title that's done, as most of a list page's are
+    if (row.status !== 'ready') this.pump();
   }
 
   private readCandidates(value: string | null, fallback: string): ArtworkCandidate[] {

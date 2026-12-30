@@ -60,7 +60,8 @@ export const selectListPage = (state: RootState, category: string, page: number)
     currentData: entry.data,
     isLoading: entry.isLoading && !entry.data,
     isFetching: entry.isLoading,
-    isError: entry.isError,
+    // Too many requests at once: homeFeedMiddleware asks again, so the row keeps waiting
+    isError: entry.isError && (entry.error as { status?: unknown }).status !== 429,
     error: entry.error,
   };
 };

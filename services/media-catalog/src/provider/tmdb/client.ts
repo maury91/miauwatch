@@ -1,10 +1,13 @@
-import type { CastMember } from '@miauwatch/service-contracts';
+import { CARD_IMAGE_LANGUAGES, type CastMember } from '@miauwatch/service-contracts';
 
 import { logger } from '../../logger';
 import type { ApiCache } from '../../utils/api-cache';
 import { RateLimiter } from '../../utils/rate-limiter';
 import { SingleFlight } from '../../utils/single-flight';
 import { ProviderError } from '../provider';
+
+/** More than one, so a card can skip one that's too bright (CardImageService). */
+const TITLED_BACKDROPS_PER_LANGUAGE = 3;
 
 /* Raw TMDB wire shapes (only the fields we consume) ------------------------- */
 
@@ -32,7 +35,7 @@ interface TmdbPaged {
   total_pages: number;
   total_results: number;
 }
-interface TmdbLogo {
+interface TmdbImage {
   file_path: string;
   iso_639_1?: string | null;
   width: number;
@@ -55,7 +58,7 @@ interface TmdbMovieDetails {
   genres: TmdbGenre[];
   popularity: number;
   vote_average: number;
-  images?: { logos?: TmdbLogo[] };
+  images?: { logos?: TmdbImage[]; backdrops?: TmdbImage[] };
   translations: {
     translations: Array<{
       iso_639_1: string;
@@ -76,11 +79,13 @@ interface TmdbTVShowDetails {
   status: string;
   type: string;
   in_production: boolean;
+  /** Often empty: TMDB keeps the lengths on the episodes. */
   episode_run_time: number[];
+  last_episode_to_air?: { runtime?: number | null } | null;
   genres: TmdbGenre[];
   popularity: number;
   vote_average: number;
-  images?: { logos?: TmdbLogo[] };
+  images?: { logos?: TmdbImage[]; backdrops?: TmdbImage[] };
   seasons: Array<{
     id: number;
     season_number: number;
@@ -110,6 +115,8 @@ interface TmdbSeason {
     overview: string;
     air_date: string | null;
     still_path: string | null;
+    /** Minutes; null while TMDB doesn't know it. */
+    runtime?: number | null;
   }>;
 }
 interface TmdbChanges extends TmdbPaged {
@@ -152,6 +159,13 @@ export interface TmdbMediaSummaryPage {
 interface TmdbFindResponse {
   movie_results: Array<{ id: number }>;
   tv_results: Array<{ id: number }>;
+}
+
+/** The show's episode lengths in minutes: its own, else its latest episode's. */
+function showRunTimes(show: TmdbTVShowDetails): number[] {
+  if (show.episode_run_time.length) return [...show.episode_run_time];
+  const latest = show.last_episode_to_air?.runtime;
+  return latest ? [latest] : [];
 }
 
 const oneHourMs = 36e5;
@@ -304,12 +318,33 @@ export class TmdbClient {
     });
   }
 
+  /** Logos and untitled images, plus backdrops with the title in every card language. */
+  private get imageLanguages(): string {
+    return [...new Set([this.language, ...CARD_IMAGE_LANGUAGES, 'null'])].join();
+  }
+
+  /** The best backdrops with the title in them, per card language (untitled ones have none). */
+  private titledBackdrops(images: TmdbImage[] = []) {
+    // A few votes say little: each image starts from two average ones
+    const rating = (image: TmdbImage) =>
+      ((image.vote_average ?? 0) * (image.vote_count ?? 0) + 2 * 5) / ((image.vote_count ?? 0) + 2);
+    return Promise.all(
+      CARD_IMAGE_LANGUAGES.flatMap(language =>
+        images
+          .filter(image => image.iso_639_1 === language)
+          .sort((a, b) => rating(b) - rating(a))
+          .slice(0, TITLED_BACKDROPS_PER_LANGUAGE)
+          .map(async image => ({ url: await this.imageUrl(image.file_path), language }))
+      )
+    );
+  }
+
   /** Movie details projected to the persistable shape (port of getMovieDetails v2). */
   async getMovieDetails(mediaId: number) {
     const data = await this.cached<TmdbMovieDetails>(
-      `movie:${mediaId}:v3`,
+      `movie:${mediaId}:v4`,
       oneHourMs,
-      `/movie/${mediaId}?append_to_response=translations,images&language=${this.language}&include_image_language=${this.language},null`
+      `/movie/${mediaId}?append_to_response=translations,images&language=${this.language}&include_image_language=${this.imageLanguages}`
     );
     const seenLogoPaths = new Set<string>();
     const candidates = (data.images?.logos ?? [])
@@ -330,7 +365,7 @@ export class TmdbClient {
       this.imageUrl(data.backdrop_path),
       this.imageUrl(candidates[0]?.image.file_path),
       Promise.all(
-        candidates.map(async ({ image }: { image: TmdbLogo }) => ({
+        candidates.map(async ({ image }: { image: TmdbImage }) => ({
           url: await this.imageUrl(image.file_path),
           language: image.iso_639_1 ?? null,
           width: image.width ?? 0,
@@ -352,6 +387,7 @@ export class TmdbClient {
       backdrop,
       logo,
       logoCandidates,
+      titledBackdrops: await this.titledBackdrops(data.images?.backdrops),
       runtime: data.runtime ?? 0,
       genreIds: data.genres.map(genre => genre.id),
       popularity: data.popularity,
@@ -368,9 +404,9 @@ export class TmdbClient {
   /** TV show details projected to the persistable shape (port of getTVShowDetails v2). */
   async getTVShowDetails(mediaId: number) {
     const data = await this.cached<TmdbTVShowDetails>(
-      `tv:${mediaId}:v3`,
+      `tv:${mediaId}:v4`,
       oneHourMs,
-      `/tv/${mediaId}?append_to_response=external_ids,translations,images&language=${this.language}&include_image_language=${this.language},null`
+      `/tv/${mediaId}?append_to_response=external_ids,translations,images&language=${this.language}&include_image_language=${this.imageLanguages}`
     );
     const seenLogoPaths = new Set<string>();
     const logos = (data.images?.logos ?? [])
@@ -414,8 +450,9 @@ export class TmdbClient {
       poster,
       backdrop,
       logo,
+      titledBackdrops: await this.titledBackdrops(data.images?.backdrops),
       logoCandidates: await Promise.all(
-        logos.map(async (image: TmdbLogo) => ({
+        logos.map(async (image: TmdbImage) => ({
           url: await this.imageUrl(image.file_path),
           language: image.iso_639_1 ?? null,
           width: image.width ?? 0,
@@ -427,7 +464,7 @@ export class TmdbClient {
       status: data.status,
       type: data.type,
       inProduction: data.in_production,
-      episodeRunTime: [...data.episode_run_time],
+      episodeRunTime: showRunTimes(data),
       genreIds: data.genres.map(genre => genre.id),
       popularity: data.popularity,
       rating: data.vote_average,

@@ -233,6 +233,11 @@ function lookupTimeoutMs(options: PreparationOptions): number {
 
 /** How long a title is taken to be when the catalog doesn't say. */
 const DEFAULT_RUNTIME_SECONDS = { movie: 2 * 60 * 60, episode: 45 * 60 };
+/**
+ * The length an episode's bitrate is estimated with when the catalog doesn't say. Short, so the
+ * estimate errs high: a file too heavy for the viewer's limit would stall playback.
+ */
+const UNKNOWN_EPISODE_LIMIT_SECONDS = 20 * 60;
 
 /** Sources tried for one preparation before reporting the last result. */
 const MAX_SOURCE_ATTEMPTS = 8;
@@ -917,6 +922,11 @@ export class PlayablePreparationService {
       `${show.local.name} S${String(playable.seasonNumber).padStart(2, '0')}E${String(playable.episodeNumber).padStart(2, '0')}`
     );
 
+    /** The episode's length, else its show's usual one; 0 when neither is known. */
+    const runtimeSeconds = (episode.runtime || show.local.episodeRuntime || 0) * 60;
+    /** What bitrate limits are held to: a missing length must not lift them. */
+    const limitSeconds = runtimeSeconds || UNKNOWN_EPISODE_LIMIT_SECONDS;
+
     options = this.withDirectOnly(options);
     const activating =
       options.through === 'warm' && options.workClass === 'interactive' && !options.resolveOnly;
@@ -953,20 +963,14 @@ export class PlayablePreparationService {
               // Selection puts a stored or prefetched copy first only within the viewer's limits
               // (a chosen source plays whatever its bitrate): one over them would not be played.
               const maxBitrateKbps = options.preferences.maxBitrateKbps;
-              const runtimeMinutes = show.local.episodeRuntime;
               const sizeOf =
-                maxBitrateKbps && runtimeMinutes && options.sourceId === undefined
+                maxBitrateKbps && options.sourceId === undefined
                   ? // Each source by the file selection measures: its stored one, else its first.
                     await this.episodeFileSizes([...stored.values(), ...usable])
                   : undefined;
               const played = (match: EpisodeSource) =>
                 options.sourceId !== undefined ||
-                withinLimits(
-                  match.source,
-                  options.preferences,
-                  runtimeMinutes ? runtimeMinutes * 60 : undefined,
-                  sizeOf
-                );
+                withinLimits(match.source, options.preferences, limitSeconds, sizeOf);
               const complete =
                 options.sourceId !== undefined
                   ? stored.has(options.sourceId)
@@ -1038,7 +1042,7 @@ export class PlayablePreparationService {
       const fast = await this.immediate(
         pool.map(match => match.source),
         options,
-        (show.local.episodeRuntime ?? 0) * 60,
+        limitSeconds,
         complete,
         async source => (await this.episodeFiles([matchOf(source)]))(source),
         targetOf
@@ -1056,7 +1060,7 @@ export class PlayablePreparationService {
         playable,
         pool.map(match => match.source),
         options,
-        (show.local.episodeRuntime ?? 0) * 60,
+        runtimeSeconds,
         async source => (await this.episodeFiles([matchOf(source)]))(source),
         targetOf
       );
@@ -1109,13 +1113,12 @@ export class PlayablePreparationService {
         options,
         () => this.sourceService.searchDirectLinks({ episode: lookup })
       );
-    const runtimeMinutes = show.local.episodeRuntime;
     // Each source is measured by the file it would play: its stored one, else its first single
     // match (as the pick below takes it), else its first.
     const bitrate: BitrateBudget | undefined =
-      (options.preferences.maxBitrateKbps || options.selection === 'quality') && runtimeMinutes
+      options.preferences.maxBitrateKbps || options.selection === 'quality'
         ? {
-            runtimeSeconds: runtimeMinutes * 60,
+            runtimeSeconds: limitSeconds,
             sizeOf: await this.episodeFileSizes([
               ...storedMatches.values(),
               ...eligible.filter(match => match.matchKind === 'single'),
@@ -1545,6 +1548,8 @@ export class PlayablePreparationService {
       const playing = qualityRank(firstLink.playing);
       return source.id !== firstLink.playing.id && (playing < 0 || qualityRank(source) > playing);
     };
+    const limitSeconds =
+      runtimeSeconds || (playable.kind === 'episode' ? UNKNOWN_EPISODE_LIMIT_SECONDS : undefined);
     const size = this.raceSize();
     const slot = this.warmup?.getState?.();
     const warming = slot?.playableKey === playableKey(playable) ? slot.sourceId : undefined;
@@ -1581,8 +1586,7 @@ export class PlayablePreparationService {
           const file = await fileOf(source);
           if (file?.absent) continue;
           const bytes = file?.length ?? source.size;
-          if (!withinLimits(source, preferences, runtimeSeconds || undefined, () => bytes))
-            continue;
+          if (!withinLimits(source, preferences, limitSeconds, () => bytes)) continue;
           // Too little data for its picture: a small file, so it would win on speed
           if (isStarved(source, runtimeSeconds, file?.length)) {
             starved = true;

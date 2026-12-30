@@ -61,12 +61,111 @@ export class RequestLane {
   }
 }
 
+interface Waiting {
+  start: () => void;
+  background: boolean;
+}
+
+/**
+ * A request lane that allows bursts: up to `concurrency` requests at once, and at most `limit`
+ * started in any `windowMs`. Background requests start only when no other request waits, and use
+ * at most half of the window, so they never keep someone waiting for the limit.
+ */
+export class BurstLane {
+  private readonly waiting: Waiting[] = [];
+  /** When the requests of the current window started, oldest first. */
+  private readonly starts: number[] = [];
+  private running = 0;
+  private cooldownUntil = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private readonly concurrency: number,
+    private readonly limit: number,
+    private readonly windowMs: number
+  ) {}
+
+  /** Start no request until `ms` from now (later cooldowns win). */
+  coolDown(ms: number): void {
+    this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + ms);
+  }
+
+  /** Run `request` when the lane allows it. A request whose `signal` aborts while it waits is dropped. */
+  run<T>(
+    request: () => Promise<T>,
+    { signal, background = false }: { signal?: AbortSignal; background?: boolean } = {}
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
+      const leave = () => {
+        this.waiting.splice(this.waiting.indexOf(entry), 1);
+        reject(signal!.reason);
+        this.startNext();
+      };
+      const entry: Waiting = {
+        background,
+        start: () => {
+          signal?.removeEventListener('abort', leave);
+          this.running += 1;
+          this.starts.push(Date.now());
+          request()
+            .then(resolve, reject)
+            .finally(() => {
+              this.running -= 1;
+              this.startNext();
+            });
+        },
+      };
+      signal?.addEventListener('abort', leave, { once: true });
+      this.waiting.push(entry);
+      this.startNext();
+    });
+  }
+
+  private startNext(): void {
+    clearTimeout(this.timer);
+    while (this.waiting.length && this.running < this.concurrency) {
+      const now = Date.now();
+      while (this.starts.length && this.starts[0]! + this.windowMs <= now) this.starts.shift();
+      const index = Math.max(
+        0,
+        this.waiting.findIndex(entry => !entry.background)
+      );
+      const allowed = this.waiting[index]!.background ? Math.ceil(this.limit / 2) : this.limit;
+      // With the window full, the next start is when enough of its requests are old
+      const oldest = this.starts[this.starts.length - allowed];
+      const delay =
+        Math.max(this.cooldownUntil, oldest === undefined ? 0 : oldest + this.windowMs) - now;
+      if (delay > 0) {
+        this.timer = setTimeout(() => this.startNext(), delay);
+        return;
+      }
+      this.waiting.splice(index, 1)[0]!.start();
+    }
+  }
+}
+
 const traktLane = new RequestLane();
+/**
+ * Trakt counts requests without a user apart from each user's: 500 GETs every 5 minutes for the
+ * app at this address (developer.trakt.tv/docs/rate-limiting). Some of it is left unused, as a
+ * restart forgets what was sent.
+ */
+const publicTraktLane = new BurstLane(4, 450, 5 * 60_000);
 
 /** Hold every Trakt request until `ms` from now. */
-export const coolDownTrakt = (ms: number): void => traktLane.coolDown(ms);
+export const coolDownTrakt = (ms: number): void => {
+  traktLane.coolDown(ms);
+  publicTraktLane.coolDown(ms);
+};
 
-/** One shared provider lane prevents bursts after a cooldown across all accounts. `signal` drops a waiting request. */
+/** Run a GET that names no user (public lists). `background` ones let the others go first. */
+export const withPublicTraktRequestSlot = <T>(
+  request: () => Promise<T>,
+  options?: { signal?: AbortSignal; background?: boolean }
+): Promise<T> => publicTraktLane.run(request, options);
+
+/** One lane shared by every account's requests, one at a time. `signal` drops a waiting request. */
 export function withTraktRequestSlot<T>(
   method: string,
   request: () => Promise<T>,

@@ -65,6 +65,26 @@ describe('TVShowRepository season snapshots', () => {
     );
   });
 
+  it("keeps each episode's length, and none from a catalog that sends none", async () => {
+    const { repository } = await setupTest();
+    await repository.upsertTVShowDetail(createMockTVShowDetail({ mediaId: 502, seasons: [] }));
+    const episode = { name: '', overview: '', airDate: null, still: null };
+
+    const season = await repository.upsertSeasonDetail(
+      createMockSeasonDetail({
+        tvMediaId: 502,
+        seasonNumber: 1,
+        episodes: [
+          { ...episode, mediaId: 1001, episodeNumber: 1, runtime: 51 },
+          { ...episode, mediaId: 1002, episodeNumber: 2 },
+        ],
+      })
+    );
+    const hydrated = await repository.findSeasonByIdWithEpisodes(season.id);
+
+    expect(hydrated?.episodes.map(({ runtime }) => runtime)).toEqual([51, null]);
+  });
+
   it('clears all episodes when the catalog returns an empty snapshot', async () => {
     const { repository } = await setupTest();
     await repository.upsertTVShowDetail(createMockTVShowDetail({ mediaId: 501, seasons: [] }));

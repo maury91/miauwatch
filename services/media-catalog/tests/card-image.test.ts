@@ -1,11 +1,12 @@
 import { CARD_IMAGE_SIZES } from '@miauwatch/service-contracts';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import sharp from 'sharp';
 
 import {
   approvedImageUrl,
   cardImageCacheBytes,
   CardImageService,
+  FALLBACK_TTL_MS,
   fetchImage,
   providerImageUrl,
 } from '../src/services/card-image.service';
@@ -192,6 +193,105 @@ describe('CardImageService', () => {
     expect((await service.render({ ...source, title: 'Arrival' }, 'sm', 'jpeg')).etag).toBe(
       logo.etag
     );
+  });
+
+  it('uses a backdrop with the title in it as it is, skipping ones that are too bright', async () => {
+    const requests: string[] = [];
+    const service = new CardImageService(10 * 1024 * 1024, async url => {
+      requests.push(url.split('/').at(-1)!);
+      const colors = { white: '#fff', pale: '#eee', cyan: '#0ff', red: '#f00', dark: '#234' };
+      return solid(780, 439, colors[url.split('/').at(-1)!.slice(0, -4) as keyof typeof colors]);
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const centre = async (titled: string[]) => {
+      const { bytes } = await service.render({ ...source, titled }, 'sm', 'jpeg');
+      const { channels } = await sharp(bytes).stats();
+      return Math.round(channels[0]!.mean);
+    };
+    expect(await centre([url('white'), url('dark')])).toBeLessThan(60);
+    // Neither the logo nor the plain backdrop is downloaded
+    expect(requests.splice(0)).toEqual(['white.jpg', 'dark.jpg']);
+    expect(await centre([url('dark'), url('white')])).toBeLessThan(60);
+    expect(requests.splice(0)).toEqual(['dark.jpg']);
+    // All too bright: the best rated
+    expect(await centre([url('white'), url('pale')])).toBeGreaterThan(250);
+    requests.length = 0;
+    // Brightness is the eye's, not one channel's: cyan has no red, and red is not bright
+    await centre([url('cyan'), url('dark')]);
+    expect(requests.splice(0)).toEqual(['cyan.jpg', 'dark.jpg']);
+    await centre([url('red'), url('dark')]);
+    expect(requests.splice(0)).toEqual(['red.jpg']);
+  });
+
+  it('passes over titled backdrops that cannot be downloaded or read', async () => {
+    const service = new CardImageService(10 * 1024 * 1024, async url => {
+      if (url.includes('gone')) throw new Error('image gone');
+      if (url.includes('broken')) return Buffer.from('not an image');
+      return solid(780, 439, url.includes('white') ? '#fff' : '#234');
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const centre = async (titled: string[]) => {
+      const { bytes } = await service.render({ ...source, titled }, 'sm', 'jpeg');
+      const { channels } = await sharp(bytes).stats();
+      return Math.round(channels[0]!.mean);
+    };
+    expect(await centre([url('gone'), url('broken'), url('dark')])).toBeLessThan(60);
+    // The bright one that loaded, although one after it fails
+    expect(await centre([url('white'), url('gone')])).toBeGreaterThan(250);
+    await expect(centre([url('gone'), url('broken')])).rejects.toThrow('image gone');
+  });
+
+  it('names the image it drew: another once a better backdrop loads again', async () => {
+    let gone = true;
+    // No cache: each request draws the card again
+    const service = new CardImageService(0, async url => {
+      if (gone && url.includes('best')) throw new Error('image gone');
+      return solid(780, 439, url.includes('best') ? '#432' : '#234');
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const titled = { ...source, titled: [url('best'), url('next')] };
+    const next = await service.render(titled, 'sm', 'jpeg');
+    expect((await service.render(titled, 'sm', 'jpeg')).etag).toBe(next.etag);
+    gone = false;
+    expect((await service.render(titled, 'sm', 'jpeg')).etag).not.toBe(next.etag);
+  });
+
+  it('keeps a card drawn without a backdrop that failed only for a while', async () => {
+    let gone = true;
+    const requests: string[] = [];
+    const service = new CardImageService(10 * 1024 * 1024, async url => {
+      requests.push(url.split('/').at(-1)!);
+      if (gone && url.includes('best')) throw new Error('image gone');
+      return solid(780, 439, url.includes('white') ? '#fff' : '#234');
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const titled = { ...source, titled: [url('best'), url('next')] };
+    const started = Date.now();
+    const now = spyOn(Date, 'now').mockReturnValue(started);
+    try {
+      expect((await service.render(titled, 'sm', 'jpeg')).temporary).toBe(true);
+      expect(requests.splice(0)).toEqual(['best.jpg', 'next.jpg']);
+      gone = false;
+      now.mockReturnValue(started + FALLBACK_TTL_MS - 1);
+      expect((await service.render(titled, 'sm', 'jpeg')).temporary).toBe(true);
+      // A size drawn from it lasts no longer than it does
+      expect((await service.render(titled, 'md', 'jpeg')).temporary).toBe(true);
+      expect(requests).toEqual([]);
+      now.mockReturnValue(started + FALLBACK_TTL_MS);
+      expect((await service.render(titled, 'md', 'jpeg')).temporary).toBe(false);
+      expect((await service.render(titled, 'sm', 'jpeg')).temporary).toBe(false);
+      expect(requests.splice(0)).toEqual(['best.jpg']);
+      // The one it settles for when all are too bright, although one that failed may not be
+      gone = true;
+      const bright = { ...source, titled: [url('white'), url('best')] };
+      expect((await service.render(bright, 'sm', 'jpeg')).temporary).toBe(true);
+      // For good: nothing failed, whatever was passed over
+      const passed = { ...source, titled: [url('white'), url('next')] };
+      expect((await service.render(passed, 'sm', 'jpeg')).temporary).toBe(false);
+      expect((await service.render(source, 'sm', 'jpeg')).temporary).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('fails without caching when an image cannot be downloaded', async () => {

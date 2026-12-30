@@ -45,6 +45,8 @@ export class AuditLogService {
   private pending: Partial<AuditLog>[] = [];
   /** The batch being written; never shed, and back at the front of `pending` if it fails. */
   private inFlight: Partial<AuditLog>[] = [];
+  /** Requests not answered yet: close() records them without a status. */
+  private readonly unanswered = new Set<Partial<AuditLog>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<boolean> | null = null;
   private flushAgain = false;
@@ -74,14 +76,49 @@ export class AuditLogService {
     context?: Context;
     userEmail?: string;
     metadata?: Record<string, unknown>;
+    statusCode?: number;
   }): Promise<void> {
+    const entry = this.buildEntry(params);
+    if (entry) this.enqueue(entry);
+  }
+
+  /**
+   * Describe a request as it arrives, while its connection (and so its address) is known.
+   * The returned function records it with the status it was answered with, unless close()
+   * recorded it already.
+   */
+  startRequest(context: Context): (statusCode?: number) => void {
+    const path = new URL(context.req.url).pathname;
+    const entry = this.buildEntry({
+      eventType: AuditEventType.API_ACCESS,
+      severity: AuditEventSeverity.INFO,
+      description: `${context.req.method} ${redactPath(path)}`,
+      context,
+      metadata: { path },
+    });
+    if (!entry) return () => undefined;
+    this.unanswered.add(entry);
+    return statusCode => {
+      if (this.unanswered.delete(entry)) this.enqueue({ ...entry, statusCode });
+    };
+  }
+
+  private buildEntry(params: {
+    eventType: AuditEventType;
+    severity?: AuditEventSeverity;
+    description?: string;
+    context?: Context;
+    userEmail?: string;
+    metadata?: Record<string, unknown>;
+    statusCode?: number;
+  }): Partial<AuditLog> | null {
     try {
-      const { eventType, severity, description, context, userEmail, metadata } = params;
+      const { eventType, severity, description, context, userEmail, metadata, statusCode } = params;
       const ipAddress =
         getRealClientIp(context, this.config.get('REVERSE_PROXY_SECRET') ?? '') || 'unknown';
       const userAgent = context?.req.header('user-agent') || undefined;
 
-      const logData = {
+      return {
         eventType,
         severity,
         description,
@@ -97,13 +134,13 @@ export class AuditLogService {
         }),
         ipAddress,
         userAgent,
+        statusCode,
         // The event time, not the time the batch is written.
         createdAt: new Date(),
       };
-
-      this.enqueue(logData);
     } catch (error) {
       logger.error('AuditLogService', 'Error logging security event', { error });
+      return null;
     }
   }
 
@@ -230,12 +267,15 @@ export class AuditLogService {
   }
 
   /**
-   * Stop accepting events and write what is queued (retrying a failed batch at once). Call
+   * Stop accepting events and write what is queued (retrying a failed batch at once), with the
+   * requests still running, whose status is unknown. Call
    * after the producers have stopped and before the database closes. Returns how many events
    * were never written: events dropped because the queue was full or closed, batches dropped
    * after failed writes, and what is still queued.
    */
   async close(): Promise<number> {
+    for (const entry of this.unanswered) this.enqueue({ ...entry, statusCode: null });
+    this.unanswered.clear();
     this.closed = true;
     this.waitingForRetry = false;
     if (this.flushTimer) {
@@ -357,6 +397,7 @@ export class AuditLogService {
       eventType: AuditEventType.RATE_LIMIT_EXCEEDED,
       severity: AuditEventSeverity.WARNING,
       description: `Rate limit of ${limit} exceeded`,
+      statusCode: 429,
       ...rest,
     });
   }
@@ -369,6 +410,7 @@ export class AuditLogService {
     context?: Context;
     reason?: string;
     metadata?: Record<string, unknown>;
+    statusCode?: number;
   }): Promise<void> {
     const { reason, ...rest } = params;
 

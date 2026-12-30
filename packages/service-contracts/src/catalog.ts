@@ -115,6 +115,8 @@ export interface EpisodeDetail {
   overview: string;
   airDate: string | null;
   still: string | null;
+  /** Minutes; null when unknown. Absent from older catalogs. */
+  runtime?: number | null;
 }
 
 export interface SeasonDetail {
@@ -265,11 +267,20 @@ export const catalog = contract('catalog', '2.3', {
   artworkSnapshot: call<{ items: MediaRef[] }, ArtworkUpdate[]>(),
   artwork: event<ArtworkUpdate>(),
   /**
-   * The title's card image: its backdrop with the card logo drawn in, or its name without one.
+   * The title's card image: the provider's backdrop with the title in it, in `language` or else
+   * English; without one, or with `overlaid` (the card shows a line of text over its bottom, which
+   * a drawn card keeps clear), the backdrop with the card logo drawn in, or the name.
    * Answers with the artwork revision drawn in the `x-artwork-revision` header.
    */
   cardImage: bytes<
-    { mediaType: MediaType; mediaId: number; size: CardImageSize; format: CardImageFormat },
+    {
+      mediaType: MediaType;
+      mediaId: number;
+      size: CardImageSize;
+      format: CardImageFormat;
+      language?: string;
+      overlaid?: boolean;
+    },
     'not_found'
   >({ since: 2, status: { not_found: 404 } }),
 

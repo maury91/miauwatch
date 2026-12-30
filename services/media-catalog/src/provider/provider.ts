@@ -31,6 +31,12 @@ export interface ProviderLogoCandidate {
   voteCount: number;
 }
 
+/** A landscape image with the title in it, in `language`. */
+export interface ProviderTitledBackdrop {
+  url: string;
+  language: string;
+}
+
 export interface ProviderMovie {
   mediaId: number;
   imdbId: string | null;
@@ -46,6 +52,8 @@ export interface ProviderMovie {
   backdrop: string;
   logo: string;
   logoCandidates?: ProviderLogoCandidate[];
+  /** The best few in each of CARD_IMAGE_LANGUAGES, best first. */
+  titledBackdrops?: ProviderTitledBackdrop[];
   genreIds: number[];
   popularity: number;
   rating: number;
@@ -71,6 +79,8 @@ export interface ProviderEpisode {
   airDate: string | null;
   /** Absolute URL, '' when absent. */
   still: string;
+  /** Minutes; null when unknown. */
+  runtime: number | null;
 }
 
 export interface ProviderTVShow {
@@ -90,6 +100,8 @@ export interface ProviderTVShow {
   backdrop: string;
   logo: string;
   logoCandidates?: ProviderLogoCandidate[];
+  /** The best few in each of CARD_IMAGE_LANGUAGES, best first. */
+  titledBackdrops?: ProviderTitledBackdrop[];
   genreIds: number[];
   episodeRunTime: number[];
   popularity: number;

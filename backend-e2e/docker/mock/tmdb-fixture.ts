@@ -1,16 +1,25 @@
-/** Replay a recorded TMDB image response with the requested language filter applied. */
-export function tmdbFixtureQuery(
+/** The image languages the app asked for when its older details recordings were made. */
+const RECORDED_IMAGE_LANGUAGES = 'en,null';
+
+/**
+ * The recordings that can answer a TMDB details request whatever image languages it names, best
+ * first: one with every language, then one with the languages the app used to ask for. Not the
+ * second while `recording`: it lacks the other languages' images, which are then fetched.
+ */
+export function tmdbFixtureQueries(
   path: string,
-  query: Record<string, string>
-): Record<string, string> | null {
+  query: Record<string, string>,
+  recording = false
+): Record<string, string>[] {
   if (
     !/^\/3\/(movie|tv)\/\d+$/.test(path) ||
     !query.include_image_language ||
     !query.append_to_response?.split(',').includes('images')
   )
-    return null;
+    return [];
   const { include_image_language: _language, ...recorded } = query;
-  return recorded;
+  if (recording) return [recorded];
+  return [recorded, { ...recorded, include_image_language: RECORDED_IMAGE_LANGUAGES }];
 }
 
 export function filterTmdbImages(data: unknown, languages: string, language = 'en'): unknown {
