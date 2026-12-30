@@ -15,6 +15,7 @@ The first administrator account can be created in the browser during initial set
 Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state, how much storage it uses, whether Trakt is connected and when it was last active, but not what anyone watches or keeps. Choose a profile to:
 
 - **Edit** its name, email address, whether it is an administrator, how much [storage](#my-storage) it may use, and whether it can save titles or use [AI subtitles](audio-subtitles.md#ai-translation). Lowering a limit never deletes anything.
+- **Answer its storage request**, when it asked for more space.
 - **Sign out everywhere**, for example after a lost phone. It can sign in again.
 - **Create password reset link**, for someone who forgot their password. Send them the link: it works once, within 24 hours, and lets them choose a new password without you learning it. You can't make one for yourself.
 - **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in. The Trakt pause needs an up-to-date list service; if that service is unavailable, it starts once the service is back.
@@ -54,6 +55,7 @@ Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colou
 - **Playback:** whether [the next episode plays by itself](watching.md#next-episodes-and-credits), the highest picture quality and bitrate, the search for better video quality, watch-once downloads and live source details.
 - **Audio** and **Subtitles:** the languages titles start with, with a separate choice for anime, and whether subtitles turn on by themselves.
 - **Trakt:** [connect your Trakt account](#trakt-integration) and choose what is synced.
+- **Notifications:** [which ones you get](#notifications-and-notify-me).
 - **Security:** change your password, which signs out your other devices.
 - **Devices:** where you're signed in and when each device was last used. You can sign out another device, or all the others at once; to sign out the one you're on, use **Logout** in the profile menu. A video already playing there can go on until its streaming access expires.
 
@@ -67,8 +69,10 @@ Press **Save** on a movie or an episode to keep it on the server for you. It dow
 
 - **A title others keep too** counts in full for each of you, although the server stores it once. You aren't told that someone else keeps it.
 - **Download my watchlist** downloads the movies on your watchlist, and new episodes of its shows. It is off for new profiles, and on for those from before this setting. Unlike saved titles, these copies can be deleted when the server needs room. Save one to keep it. Taking a title off the watchlist removes what was downloaded for it, and an episode's copy goes once you watched it.
-- **Your limit**, when an administrator set one, counts saved titles and watchlist downloads. When it is full, remove something to save more.
+- **Your limit**, when an administrator set one, counts saved titles and watchlist downloads. When it is full, remove something, or press **Ask for more space** to send the administrators a request; they see how much you use, not which titles. You get a notification when 80% is used.
 - **What you only watch** isn't kept, and doesn't count.
+- **Free up space** suggests up to five titles you may not need any more, the largest first: those you finished, and those you haven't watched for two months. A show is suggested only when you finished every episode you keep, or watched none of them lately.
+- **Remove what I watched** removes finished movies and episodes from your storage by themselves, 7, 14 or 30 days after you watched them. It is off until you choose. Titles you haven't finished stay, and so does one you saved again after watching it. A notification lists what was removed. What other profiles keep isn't touched.
 
 ## Password and QR-code sign-in
 
@@ -96,9 +100,9 @@ Trakt is an optional service for keeping track of what you watch. Connect your a
 - **Import my Trakt history:** what you watch elsewhere counts as watched here, and can be continued from Home.
 - **Keep watchlists in sync:** adding or removing a title in one place does the same in the other. It is off when you first connect. Turning it on adds your Trakt watchlist to this one; titles that were only here aren't sent to Trakt.
 
-My profile shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched in the last 90 days once it's back. If Trakt no longer accepts the connection, My profile says so: connect the same account again, and what you watched in the last 90 days is still sent.
+My profile shows when it last synced, and **Sync now** does it at once. When Trakt can't be reached, Miauwatch keeps trying, and sends what you watched in the last 90 days once it's back. If Trakt no longer accepts the connection, you get a notification: connect the same account again, and what you watched in the last 90 days is still sent.
 
-A Trakt account belongs to one profile on a server. If another profile uses the one you sign in to, Miauwatch asks before moving it. That profile then stops syncing, and its My profile page says why.
+A Trakt account belongs to one profile on a server. If another profile uses the one you sign in to, Miauwatch asks before moving it. That profile then stops syncing and is told.
 
 **Disconnect** keeps your progress here, your watchlist and the imported history. Titles you paused elsewhere leave Continue watching.
 
@@ -107,6 +111,16 @@ You can also browse Trakt's popular and trending titles, personal watchlists, fa
 ## Notifications and Notify me
 
 Miauwatch can tell you when a better movie source becomes available, when a new episode is available, or when something you requested becomes watchable. For example, a movie on your watchlist may later gain a better-quality release.
+
+It also tells you:
+
+- when a title you saved is ready to watch. A season comes as one notification, sent once every episode is ready, or after six hours with those that are.
+- when your storage is almost full, or a title you saved waits because the server has no room.
+- when Trakt needs connecting again.
+- when an administrator answered your request for more storage, when a copy you kept was deleted, and which watched titles were removed for you.
+- for administrators, when someone asks for storage.
+
+**Notifications**, in My profile, has a switch for new episodes, better quality, saved titles, storage and Trakt, and for storage requests if you're an administrator. All are on until you turn them off. What happens while a switch is off isn't told later, except that Trakt still needs connecting again. Answers to something you asked for, and titles that were deleted, are always told.
 
 For an unavailable title, Notify me saves an availability request. Notifications stay in your account's inbox, where you can read them, mark them read, and open the related title. These are in-app notifications, not an email or mobile push-notification service.
 
@@ -124,4 +138,4 @@ The [UI task list](../../ToDo.md#ui) also proposes using the same form controls 
 - [Personal ratings and watchlist controls](../../frontend/src/features/details/ui/MediaDetails.tsx)
 - [My storage](../../frontend/src/pages/my-storage/MyStoragePage.tsx) and [saving and watchlist downloads](../../backend/src/services/library/profile-library.service.ts)
 - [Trakt synchronization](../architecture/trakt-playback-sync.md)
-- [Notification behavior](../../backend/src/services/notifications/notification.service.ts)
+- [Notification behavior](../../backend/src/services/notifications/notification.service.ts) and [removing watched titles](../../backend/src/services/library/library-cleanup.service.ts)

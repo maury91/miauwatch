@@ -5,6 +5,7 @@ import type {
   LibraryStatus,
   LibrarySummary,
   LibraryTarget,
+  OpenStorageRequest,
   PreloadIntentRequest,
   SaveResult,
 } from '@miauwatch/backend';
@@ -111,6 +112,18 @@ export const libraryApi = createApi({
           routes.remove.$post({ json: { ids } }, options)
         ),
     }),
+
+    /** Ask the administrators for more storage, or change what was asked. */
+    requestStorage: builder.mutation<
+      OpenStorageRequest,
+      Owned & { requestedBytes: number; message: string | null }
+    >({
+      invalidatesTags: ['Library'],
+      queryFn: ({ session, ...body }, { dispatch }) =>
+        profileRequest<OpenStorageRequest>(session, dispatch, t('library.requestFailed'), options =>
+          routes['storage-request'].$post({ json: body }, options)
+        ),
+    }),
   }),
 });
 
@@ -121,4 +134,5 @@ export const {
   useSaveToLibraryMutation,
   useGetRemovalPreviewQuery,
   useRemoveFromLibraryMutation,
+  useRequestStorageMutation,
 } = libraryApi;

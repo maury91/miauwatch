@@ -32,9 +32,12 @@ import {
   SourceJourneyRecorder,
 } from '@services/diagnostics/source-journey.recorder';
 import { SourceJourneyService } from '@services/diagnostics/source-journey.service';
+import { LibraryCleanupService } from '@services/library/library-cleanup.service';
 import { LibraryReconciler } from '@services/library/library-reconciler.service';
 import { LibraryViewService } from '@services/library/library-view.service';
 import { ProfileLibraryService } from '@services/library/profile-library.service';
+import { StorageNoticesService } from '@services/library/storage-notices.service';
+import { StorageRequestsService } from '@services/library/storage-requests.service';
 import { ListClientService } from '@services/list/list-client.service';
 import { SuspendedProfilesSync } from '@services/list/suspended-profiles.sync';
 import { TraktSyncService } from '@services/list/trakt-sync.service';
@@ -281,6 +284,11 @@ try {
       dedupeKey: `watchlist:movie:${movieMediaId}`,
       payload: { movieMediaId },
     });
+  const storageNotices = new StorageNoticesService({
+    db,
+    library: profileLibrary,
+    notifications: notificationService,
+  });
   const profileLibraryService = new ProfileLibraryService({
     db,
     library: profileLibrary,
@@ -289,6 +297,7 @@ try {
     mediaService,
     preparation: playablePreparationService,
     profiles: profileService,
+    notices: storageNotices,
     canConvertHevc: () => audioPlaybackService.canConvertHevc(),
     onRoom: reconcileSoon,
     downloadMovie,
@@ -298,6 +307,7 @@ try {
     library: profileLibrary,
     service: profileLibraryService,
     mediaLoad: mediaLoadClient,
+    notices: storageNotices,
     watchlists: {
       movieOwners: mediaId => listService.getLocalMovieWatchlistOwners(mediaId),
       downloadMovie,
@@ -316,10 +326,25 @@ try {
         logger.warn('App', 'Could not remove what the watchlist downloaded yet', error)
       );
   });
+  /** What a profile may keep changed. */
+  const storageChanged = (userId: string) => {
+    void storageNotices.usageChanged(userId);
+    profileLibraryService
+      .automaticChanged(userId)
+      .catch(error => logger.warn('App', 'Could not apply a storage change yet', error));
+    reconcileSoon();
+  };
+  const storageRequestsService = new StorageRequestsService({
+    db,
+    notifications: notificationService,
+    auditLogService,
+    onStorageChanged: storageChanged,
+  });
   const libraryViewService = new LibraryViewService({
     db,
     library: profileLibrary,
     mediaLoad: mediaLoadClient,
+    requests: storageRequestsService,
   });
   const storageInventoryService = new StorageInventoryService({
     contentSources: db.getContentSourceRepository(),
@@ -392,6 +417,7 @@ try {
     db.getWatchEventRepository(),
     episodeNumbering,
     mediaService,
+    notificationService,
     disableBackgroundTasks ? null : backgroundJobs
   );
   const progressService = new ProgressService(
@@ -468,12 +494,7 @@ try {
     playback: playbackSessionService,
     auditLogService,
     onStatusChanged: () => void suspendedProfiles.sync(),
-    onStorageChanged: userId => {
-      profileLibraryService
-        .automaticChanged(userId)
-        .catch(error => logger.warn('App', 'Could not apply a storage change yet', error));
-      reconcileSoon();
-    },
+    onStorageChanged: storageChanged,
   });
   const profileLinksService = new ProfileLinksService({
     db,
@@ -591,8 +612,15 @@ try {
     logger.info('App', 'Background tasks disabled - running in on-demand mode only');
   } else {
     logger.info('App', 'Starting background tasks...');
+    const libraryCleanup = new LibraryCleanupService({
+      db,
+      view: libraryViewService,
+      service: profileLibraryService,
+      notifications: notificationService,
+    });
     registerBackgroundJobHandlers({
       library: profileLibraryService,
+      cleanUpLibrary: () => libraryCleanup.cleanUp(),
       reconcileLibrary: () => libraryReconciler.reconcile(),
       syncTrakt: (subjectId, attempt) => traktSyncService.sync(subjectId, attempt),
       backgroundJobs,
@@ -699,10 +727,12 @@ try {
       listClient,
       auditLogService,
       profileLibrary,
-      profileLibraryService
+      profileLibraryService,
+      storageRequestsService
     ),
     profileLibraryService,
     libraryViewService,
+    storageRequestsService,
     auditLogService,
     sourceJourneyService: new SourceJourneyService(
       db.getSourceJourneyRepository(),

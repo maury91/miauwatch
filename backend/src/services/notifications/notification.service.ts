@@ -7,6 +7,8 @@ import type { SourceQuality } from '@entities/content-source.entity';
 import { Movie } from '@entities/movie.entity';
 import { Notification, type NotificationType } from '@entities/notification.entity';
 import { TVShow } from '@entities/tvshow.entity';
+import { User } from '@entities/user.entity';
+import type { NotificationTopic, NotifiedTitle } from '@mytypes/notification.types';
 import { playableKey, type PlayableRef } from '@mytypes/playable.types';
 import type { MediaListRepository } from '@repositories/mediaList.repository';
 import type { ProgressRepository } from '@repositories/progress.repository';
@@ -15,10 +17,13 @@ import { EncryptedColumns } from '@utils/encrypted-column.util';
 export interface NotificationDto {
   id: number;
   type: NotificationType;
-  mediaType: 'movie' | 'tv';
-  mediaId: number;
+  /** The title it is about; null when it is about none. */
+  mediaType: 'movie' | 'tv' | null;
+  mediaId: number | null;
   title: string;
   message: string;
+  /** The titles it is about, when they are several. */
+  titles: NotifiedTitle[] | null;
   seasonNumber: number | null;
   episodeNumber: number | null;
   quality: SourceQuality | null;
@@ -42,6 +47,17 @@ export interface NotifiedSource {
   quality: SourceQuality | null;
   sourceType: Source | null;
 }
+
+/** What a profile turns off to not be told; the types that aren't here are always told. */
+const TOPICS: Partial<Record<NotificationType, NotificationTopic>> = {
+  library_ready: 'library',
+  library_waiting: 'storage',
+  movie_quality_upgrade: 'betterQuality',
+  storage_almost_full: 'storage',
+  storage_request: 'storageRequests',
+  trakt_reconnect: 'trakt',
+  tv_episode_available: 'newEpisodes',
+};
 
 export const NOTIFICATIONS_PAGE_LIMIT = 50;
 
@@ -234,6 +250,130 @@ export class NotificationService {
     await this.availabilityRequests.delete({ playableKey: key, userId: In(userIds) });
   }
 
+  /** Something happened to a profile's storage; the texts are for clients that don't know it. */
+  async aboutStorage(
+    userIds: string[],
+    notice:
+      | { type: 'storage_almost_full' }
+      | { type: 'storage_request_approved' | 'storage_request_declined'; requestId: string }
+      | { type: 'storage_request'; requestId: string; name: string }
+  ): Promise<void> {
+    await this.insertForUsers(userIds, {
+      dedupeKey: `${STORAGE_KEYS[notice.type]}:${'requestId' in notice ? notice.requestId : Date.now()}`,
+      type: notice.type,
+      mediaType: null,
+      mediaId: null,
+      ...(notice.type === 'storage_request'
+        ? { title: notice.name, message: 'Asked for more storage.' }
+        : STORAGE_TEXTS[notice.type]),
+      seasonNumber: null,
+      episodeNumber: null,
+      ...sourceColumns(),
+      previousSourceType: null,
+    });
+  }
+
+  /** The user's Trakt account has to be connected again; told once for each time it was lost. */
+  async traktConnectionLost(userId: string, lostAt: string): Promise<void> {
+    await this.insertForUsers([userId], {
+      dedupeKey: `trakt:${Date.parse(lostAt)}`,
+      type: 'trakt_reconnect',
+      mediaType: null,
+      mediaId: null,
+      title: 'Trakt is disconnected',
+      message: 'Connect it again in My profile to keep what you watch in sync.',
+      seasonNumber: null,
+      episodeNumber: null,
+      ...sourceColumns(),
+      previousSourceType: null,
+    });
+  }
+
+  /** Something happened to a title the user keeps. */
+  async aboutLibraryItem(
+    userId: string,
+    playable: PlayableRef,
+    type: 'library_removed' | 'library_too_large'
+  ): Promise<void> {
+    const episode = playable.kind === 'episode' ? playable : null;
+    const mediaId = playable.kind === 'movie' ? playable.mediaId : playable.showMediaId;
+    await this.insertForUsers([userId], {
+      dedupeKey: `${type === 'library_removed' ? 'rm' : 'big'}:${Date.now()}:${mediaId}:${episode ? `${episode.seasonNumber}:${episode.episodeNumber}` : ''}`,
+      type,
+      mediaType: episode ? 'tv' : 'movie',
+      mediaId,
+      title: await this.titleOf(playable),
+      message:
+        type === 'library_removed'
+          ? 'An administrator deleted the copy you kept.'
+          : 'The copy is larger than expected and no longer fits your storage.',
+      seasonNumber: episode?.seasonNumber ?? null,
+      episodeNumber: episode?.episodeNumber ?? null,
+      ...sourceColumns(),
+      previousSourceType: null,
+    });
+  }
+
+  /** Titles the user saved are ready, or wait for the server: a movie, or episodes of a season. */
+  async aboutSavedTitles(
+    userId: string,
+    notice: 'ready' | 'waiting',
+    playables: PlayableRef[],
+    at: Date
+  ): Promise<void> {
+    const [first] = playables;
+    if (!first) return;
+    const title = await this.titleOf(first);
+    const season = first.kind === 'episode' ? first : null;
+    const many = playables.length > 1;
+    const mediaId = first.kind === 'movie' ? first.mediaId : first.showMediaId;
+    await this.insertForUsers([userId], {
+      dedupeKey: `${notice}:${mediaId}:${season?.seasonNumber ?? ''}:${at.getTime()}`,
+      type: notice === 'ready' ? 'library_ready' : 'library_waiting',
+      mediaType: season ? 'tv' : 'movie',
+      mediaId,
+      title,
+      message:
+        notice === 'ready'
+          ? `${many ? `${playables.length} episodes are` : 'What you saved is'} ready to watch.`
+          : 'The server has no room yet. It downloads by itself once there is.',
+      titles:
+        season && many
+          ? [{ title, seasonNumber: season.seasonNumber, episodes: playables.length }]
+          : null,
+      seasonNumber: season?.seasonNumber ?? null,
+      episodeNumber: season && !many ? season.episodeNumber : null,
+      ...sourceColumns(),
+      previousSourceType: null,
+    });
+  }
+
+  /** What the user watched is no longer kept, as they chose. */
+  async libraryCleaned(userId: string, titles: NotifiedTitle[]): Promise<void> {
+    await this.insertForUsers([userId], {
+      dedupeKey: `clean:${Date.now()}`,
+      type: 'library_cleaned',
+      mediaType: null,
+      mediaId: null,
+      title: 'Watched titles removed',
+      message: `No longer kept: ${titles.map(({ title }) => title).join(', ')}.`,
+      titles,
+      seasonNumber: null,
+      episodeNumber: null,
+      ...sourceColumns(),
+      previousSourceType: null,
+    });
+  }
+
+  private async titleOf(playable: PlayableRef): Promise<string> {
+    const title =
+      playable.kind === 'movie'
+        ? (await this.database.getRepository(Movie).findOneBy({ mediaId: playable.mediaId }))?.title
+        : (await this.database.getRepository(TVShow).findOneBy({ mediaId: playable.showMediaId }))
+            ?.name;
+    return title ?? '';
+  }
+
   /** Playables someone is waiting on, so background checks can look for their sources. */
   async requestedPlayableKeys(limit = 50, offset = 0): Promise<string[]> {
     const rows = await this.availabilityRequests
@@ -251,7 +391,11 @@ export class NotificationService {
   /** Posters are looked up when listing, so notifications stored before artwork arrived get one. */
   private async postersFor(rows: Notification[]): Promise<Map<string, string>> {
     const ids = (mediaType: 'movie' | 'tv') => [
-      ...new Set(rows.filter(row => row.mediaType === mediaType).map(row => row.mediaId)),
+      ...new Set(
+        rows.flatMap(row =>
+          row.mediaType === mediaType && row.mediaId !== null ? [row.mediaId] : []
+        )
+      ),
     ];
     const movieIds = ids('movie');
     const showIds = ids('tv');
@@ -279,23 +423,63 @@ export class NotificationService {
     return posters;
   }
 
+  /** Of these users, those who didn't turn such notifications off. */
+  private async wanting(userIds: string[], type: NotificationType): Promise<string[]> {
+    const topic = TOPICS[type];
+    if (!topic || !userIds.length) return userIds;
+    const users = await this.database.getRepository(User).find({
+      select: { id: true, mutedNotifications: true },
+      where: { id: In(userIds), mutedNotifications: Not(IsNull()) },
+    });
+    const muted = new Set(
+      users.filter(user => user.mutedNotifications?.includes(topic)).map(user => user.id)
+    );
+    return userIds.filter(id => !muted.has(id));
+  }
+
   private async insertForUsers(
     userIds: string[],
-    notification: Omit<Notification, 'createdAt' | 'id' | 'readAt' | 'user' | 'userId'>
+    notification: Omit<
+      Notification,
+      'createdAt' | 'id' | 'readAt' | 'titles' | 'user' | 'userId'
+    > & { titles?: NotifiedTitle[] | null }
   ): Promise<void> {
-    if (!userIds.length) return;
+    const recipients = await this.wanting(userIds, notification.type);
+    if (!recipients.length) return;
     await this.database.write(() =>
       this.repository
         .createQueryBuilder()
         .insert()
         .into(Notification)
-        .values(userIds.map(userId => ({ ...notification, userId, readAt: null })))
+        .values(recipients.map(userId => ({ ...notification, userId, readAt: null })))
         .orIgnore()
         .execute()
         .then(() => undefined)
     );
   }
 }
+
+const STORAGE_KEYS = {
+  storage_almost_full: 'full',
+  storage_request: 'ask',
+  storage_request_approved: 'yes',
+  storage_request_declined: 'no',
+} as const;
+
+const STORAGE_TEXTS = {
+  storage_almost_full: {
+    title: 'Your storage is almost full',
+    message: 'Remove titles you no longer need in My storage, or ask for more space.',
+  },
+  storage_request_approved: {
+    title: 'You have more storage',
+    message: 'An administrator gave you the space you asked for.',
+  },
+  storage_request_declined: {
+    title: 'Your storage stays as it is',
+    message: 'An administrator declined your request for more space.',
+  },
+} as const;
 
 function sourceColumns(source?: NotifiedSource): NotifiedSource {
   return { quality: source?.quality ?? null, sourceType: source?.sourceType ?? null };
@@ -313,6 +497,7 @@ function toDto(notification: Notification, poster: string | null): NotificationD
     mediaId: notification.mediaId,
     title: notification.title,
     message: notification.message,
+    titles: notification.titles ?? null,
     seasonNumber: notification.seasonNumber,
     episodeNumber: notification.episodeNumber,
     quality: notification.quality ?? null,

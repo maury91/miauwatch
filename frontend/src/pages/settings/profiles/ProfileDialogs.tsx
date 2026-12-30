@@ -1,4 +1,6 @@
+import { quotaFromValue, quotaItems, quotaValue } from '@features/library/lib/quota';
 import {
+  useAnswerStorageRequestMutation,
   useBlockProfileMutation,
   useCreateAccountMutation,
   useCreateResetLinkMutation,
@@ -17,6 +19,7 @@ import {
   Message,
   PasswordField,
   ProgressSpinner,
+  Select,
   Stack,
   Switch,
   Text,
@@ -57,7 +60,8 @@ export type ProfileView =
   | 'edit'
   | 'erase'
   | 'resetLink'
-  | 'signOut';
+  | 'signOut'
+  | 'storage';
 
 interface ProfileDialogProps {
   profile: ManagedProfileListItem;
@@ -87,6 +91,8 @@ export function ProfileDialog({
       return <DeleteDialog {...props} />;
     case 'erase':
       return <EraseDialog {...props} />;
+    case 'storage':
+      return <StorageRequestDialog {...props} />;
   }
 }
 
@@ -118,15 +124,23 @@ function DetailsDialog({
   );
   const edit = action(t('manageProfiles.edit'), () => onView('edit'));
   const remove = action(t('manageProfiles.delete'), () => onView('delete'));
+  const answerRequest =
+    profile.storageRequest && action(t('manageProfiles.storageAnswer'), () => onView('storage'));
 
   let actions: ReactNode = null;
   let notice: string | null = null;
   if (own) {
-    actions = edit;
+    actions = (
+      <>
+        {answerRequest}
+        {edit}
+      </>
+    );
     notice = t('manageProfiles.ownNotice');
   } else if (state.kind === 'active') {
     actions = (
       <>
+        {answerRequest}
         {edit}
         {action(t('manageProfiles.resetLink'), () => onView('resetLink'))}
         {action(t('manageProfiles.signOut'), () => onView('signOut'))}
@@ -297,6 +311,81 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
         )}
         <RequestError>{error}</RequestError>
       </DialogForm>
+    </Dialog>
+  );
+}
+
+/** A profile asked for more storage: give it, perhaps another size, or decline. */
+function StorageRequestDialog({ profile, onView, onDone }: ProfileDialogProps) {
+  const t = useT();
+  const { busy, error, run } = useRequest();
+  const [answerRequest] = useAnswerStorageRequestMutation();
+  const request = profile.storageRequest;
+  const [asked] = useState(request?.requestedBytes ?? null);
+  const [quota, setQuota] = useState(asked);
+  const name = profileName(profile);
+  const back = () => {
+    if (!busy) onView('details');
+  };
+  const answer = (approve: boolean) =>
+    void run(async () => {
+      await answerRequest({
+        id: profile.id,
+        answer: approve ? { answer: 'approve', storageQuotaBytes: quota } : { answer: 'decline' },
+      }).unwrap();
+      onDone(
+        approve
+          ? t('manageProfiles.storageApproved', { name })
+          : t('manageProfiles.storageDeclined')
+      );
+    });
+  return (
+    <Dialog
+      open
+      title={t('manageProfiles.storageAnswerTitle', { name })}
+      size="sm"
+      actionsLayout="column"
+      initialNavId="storage-request-quota"
+      onDismiss={back}
+      actions={
+        <>
+          <Button
+            navId="storage-request-approve"
+            fullWidth
+            disabled={busy || !request}
+            onClick={() => answer(true)}
+          >
+            {t('manageProfiles.storageApprove')}
+          </Button>
+          <Button
+            navId="storage-request-decline"
+            fullWidth
+            disabled={busy || !request}
+            onClick={() => answer(false)}
+          >
+            {t('manageProfiles.storageDecline')}
+          </Button>
+          <Button navId="storage-request-cancel" fullWidth disabled={busy} onClick={back}>
+            {t('common.cancel')}
+          </Button>
+        </>
+      }
+    >
+      <Stack gap="md">
+        <div>
+          <Text>{t('manageProfiles.storageAsked', { size: formatBytes(asked) })}</Text>
+          {request?.message && <Text tone="secondary">{request.message}</Text>}
+          <Text tone="secondary">{storageUsage(profile)}</Text>
+        </div>
+        <Select
+          navId="storage-request-quota"
+          label={t('manageProfiles.quota')}
+          value={quotaValue(quota)}
+          items={quotaItems(t, asked)}
+          onChange={value => setQuota(quotaFromValue(value))}
+        />
+        <RequestError>{error}</RequestError>
+      </Stack>
     </Dialog>
   );
 }

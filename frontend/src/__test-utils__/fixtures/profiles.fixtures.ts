@@ -29,6 +29,15 @@ const profile = (
     maxVideoQuality: null,
     maxBitrateKbps: null,
     autoDownloadWatchlist: false,
+    libraryCleanupDays: null,
+    notifications: {
+      betterQuality: true,
+      library: true,
+      newEpisodes: true,
+      storage: true,
+      storageRequests: true,
+      trakt: true,
+    },
   },
 });
 

@@ -63,6 +63,19 @@ function encryptOperand(value: unknown, deterministic: boolean): unknown {
   return typeof value === 'string' ? EncryptedColumns.encrypt(value, deterministic) : value;
 }
 
+/** Column transformer for a value stored as encrypted JSON; it can't be searched by parts. */
+export function encryptedJson(options: { deterministic: boolean }): ValueTransformer {
+  const text = encryptedText(options);
+  return {
+    to: (value: unknown) =>
+      value === null || value === undefined ? value : text.to(JSON.stringify(value)),
+    from: (value: string | null | undefined) => {
+      const json = text.from(value) as string | null;
+      return json === null ? null : JSON.parse(json);
+    },
+  };
+}
+
 /** Column transformer for an encrypted text column; null and undefined are stored as NULL. */
 export function encryptedText({ deterministic }: { deterministic: boolean }): ValueTransformer {
   return {

@@ -1,8 +1,9 @@
-import { type EntityManager, In, type Repository } from 'typeorm';
+import { type EntityManager, In, IsNull, Not, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
 import {
   CHARGED_STATES,
+  type LibraryNotice,
   type LibraryOrigin,
   type LibraryState,
   type LibraryStateReason,
@@ -181,10 +182,11 @@ export class ProfileLibraryRepository {
       const existing = replaced ? null : found;
       if (existing && isCharged(existing)) {
         const promoted = !automatic && existing.origin === 'watchlist';
-        if (promoted) await em.update(ProfileLibraryItem, existing.id, { origin });
+        const changes = promoted ? { origin, savedAt: now } : {};
+        if (promoted) await em.update(ProfileLibraryItem, existing.id, changes);
         return {
           status: 'kept',
-          item: Object.assign(existing, promoted ? { origin } : {}),
+          item: Object.assign(existing, changes),
           promoted,
         };
       }
@@ -238,6 +240,11 @@ export class ProfileLibraryRepository {
           stateReason: reason,
           stateChangedAt: unchanged && existing ? existing.stateChangedAt : now,
           completedAt: null,
+          // Trying again what waits is not asking for it again
+          savedAt:
+            existing?.state === 'awaiting_storage' && existing.origin === origin
+              ? existing.savedAt
+              : now,
         })
       );
       return { status: reason ? 'waiting' : 'reserved', item };
@@ -249,7 +256,9 @@ export class ProfileLibraryRepository {
     id: string,
     from: readonly LibraryState[],
     state: LibraryState,
-    changes: Partial<Pick<ProfileLibraryItem, 'chargedBytes' | 'completedAt' | 'stateReason'>> = {},
+    changes: Partial<
+      Pick<ProfileLibraryItem, 'chargedBytes' | 'completedAt' | 'notice' | 'stateReason'>
+    > = {},
     now = new Date()
   ): Promise<ProfileLibraryItem | null> {
     return this.database.transaction(async em => {
@@ -264,6 +273,19 @@ export class ProfileLibraryRepository {
       await em.update(ProfileLibraryItem, id, next);
       return Object.assign(item, next);
     });
+  }
+
+  /** The copies whose profile is still to be told something. */
+  findWithNotice(): Promise<ProfileLibraryItem[]> {
+    return this.repository.find({
+      where: { notice: Not(IsNull()) },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+  }
+
+  /** The profile was told; a newer notice stays. */
+  async clearNotice(ids: string[], notice: LibraryNotice): Promise<void> {
+    await this.repository.update({ id: In(ids), notice }, { notice: null });
   }
 
   /** Charge a file's real size, unless the profile has no room for it (false). */

@@ -19,6 +19,24 @@ export const preferences: Translation<typeof english> = {
   'myProfile.autoplay': 'Automatiškai leisti kitą seriją',
   'myProfile.autoplayDescription':
     'Serijai baigiantis pradedama atgalinė atskaita. Išjungus, kita serija siūloma, bet paleidžiama tik jums ją pasirinkus.',
+  'myProfile.notifications': 'Pranešimai',
+  'myProfile.notificationsDescription':
+    'Kas rodoma jūsų pranešimuose. Visada pranešama apie kūrinius, apie kuriuos prašėte pranešti, atsakymus į jūsų prašymus ir ištrintus išsaugotus kūrinius.',
+  'myProfile.notify.newEpisodes': 'Naujos serijos',
+  'myProfile.notify.newEpisodesDescription': 'Jau galima žiūrėti jūsų sekamo serialo seriją.',
+  'myProfile.notify.betterQuality': 'Geresnė kokybė',
+  'myProfile.notify.betterQualityDescription':
+    'Filmą, kurį žiūrėjote ar įtraukėte į sąrašą, galima žiūrėti geresne kokybe.',
+  'myProfile.notify.library': 'Išsaugoti kūriniai',
+  'myProfile.notify.libraryDescription': 'Jūsų išsaugotas kūrinys atsisiųstas.',
+  'myProfile.notify.storage': 'Saugykla',
+  'myProfile.notify.storageDescription':
+    'Jūsų saugykla beveik pilna arba išsaugotas kūrinys laukia vietos.',
+  'myProfile.notify.trakt': 'Trakt',
+  'myProfile.notify.traktDescription': '„Trakt“ paskyrą reikia susieti iš naujo.',
+  'myProfile.notify.storageRequests': 'Vietos prašymai',
+  'myProfile.notify.storageRequestsDescription':
+    'Administratoriams: kas nors prašo daugiau vietos.',
   'myProfile.security': 'Sauga',
   'myProfile.password': 'Slaptažodis',
   'myProfile.passwordDescription': 'Jį pakeitus, kiti jūsų įrenginiai atjungiami.',

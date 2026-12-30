@@ -19,6 +19,24 @@ export const preferences: Translation<typeof english> = {
   'myProfile.autoplay': 'Riproduci automaticamente l’episodio successivo',
   'myProfile.autoplayDescription':
     'Verso la fine di un episodio parte un conto alla rovescia. Se disattivi questa opzione, l’episodio successivo viene proposto e parte solo quando lo scegli.',
+  'myProfile.notifications': 'Notifiche',
+  'myProfile.notificationsDescription':
+    'Ciò che compare nelle tue notifiche. Ricevi sempre quelle sui titoli chiesti con Avvisami, le risposte alle tue richieste e i titoli salvati che vengono eliminati.',
+  'myProfile.notify.newEpisodes': 'Nuovi episodi',
+  'myProfile.notify.newEpisodesDescription': 'Un episodio di una serie che segui è disponibile.',
+  'myProfile.notify.betterQuality': 'Qualità migliore',
+  'myProfile.notify.betterQualityDescription':
+    'Un film che hai visto o messo nella watchlist è disponibile in qualità migliore.',
+  'myProfile.notify.library': 'Titoli salvati',
+  'myProfile.notify.libraryDescription': 'Il download di un titolo che hai salvato è finito.',
+  'myProfile.notify.storage': 'Spazio',
+  'myProfile.notify.storageDescription':
+    'Il tuo spazio è quasi pieno, o un titolo che hai salvato aspetta che ci sia posto.',
+  'myProfile.notify.trakt': 'Trakt',
+  'myProfile.notify.traktDescription': 'Il tuo account Trakt va ricollegato.',
+  'myProfile.notify.storageRequests': 'Richieste di spazio',
+  'myProfile.notify.storageRequestsDescription':
+    'Per gli amministratori: qualcuno chiede più spazio.',
   'myProfile.security': 'Sicurezza',
   'myProfile.password': 'Password',
   'myProfile.passwordDescription': 'Se la cambi, gli altri tuoi dispositivi vengono disconnessi.',

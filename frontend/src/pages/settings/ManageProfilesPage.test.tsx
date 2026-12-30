@@ -424,6 +424,36 @@ describe('ManageProfilesPage', () => {
     expect(screen.queryByRole('switch', { name: 'Can use AI subtitles' })).toBeNull();
   });
 
+  it.each([
+    [
+      'Give this space',
+      'Alex has more storage.',
+      { answer: 'approve', storageQuotaBytes: 200 * GIB },
+    ],
+    ['Decline', 'The request is declined.', { answer: 'decline' }],
+  ])('answers a storage request: %s', async (button, notice, body) => {
+    Object.assign(byName('Alex'), {
+      storageQuotaBytes: 100 * GIB,
+      storageRequest: {
+        id: 'r1',
+        requestedBytes: 200 * GIB,
+        message: 'For the holidays',
+        createdAt: '2026-12-20T10:00:00.000Z',
+      },
+    });
+    const { open, press, sent } = await setupTest();
+    expect(screen.getByText('Asks for storage')).toBeInTheDocument();
+    open('Alex');
+    press('Answer storage request');
+    expect(screen.getByText('Asks for 200 GiB of storage.')).toBeInTheDocument();
+    expect(screen.getByText('For the holidays')).toBeInTheDocument();
+    press(button);
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(sent('POST')).toMatchObject([
+      { path: `/api/admin/profiles/${byName('Alex').id}/storage-request`, body },
+    ]);
+  });
+
   it('creates an account without signing it in on this device', async () => {
     const { sent } = await setupTest();
     fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));

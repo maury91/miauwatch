@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { LIBRARY_CLEANUP_DAYS } from '@mytypes/library.types';
+import { NOTIFICATION_TOPICS } from '@mytypes/notification.types';
 import { MAX_VIDEO_QUALITIES } from '@services/playback/source-filters';
 
 const MAX_AVATAR_OPTIONS = 40;
@@ -48,6 +50,10 @@ export const playbackPreferencesSchema = playbackLimitsSchema
     autoDownloadWatchlist: z.boolean().optional(),
     autoplayNext: z.boolean().optional(),
     dualSourceOffer: z.boolean().optional(),
+    /** Stop keeping what was watched, this many days later; null keeps it. */
+    libraryCleanupDays: z.literal(LIBRARY_CLEANUP_DAYS).nullable().optional(),
+    /** The topics given; the others stay as they are. */
+    notifications: z.partialRecord(z.enum(NOTIFICATION_TOPICS), z.boolean()).optional(),
     showSourceStats: z.boolean().optional(),
     watchOnce: z.boolean().optional(),
   })

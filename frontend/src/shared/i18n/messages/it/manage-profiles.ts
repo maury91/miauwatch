@@ -39,6 +39,14 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.aiSubtitlesHint':
     'Traduzioni fatte dall’AI, se il server le offre. Crearle costa.',
   'manageProfiles.noAiSubtitles': 'Non può usare i sottotitoli AI',
+  'manageProfiles.asksStorage': 'Chiede spazio',
+  'manageProfiles.storageAsked': 'Chiede {size} di spazio.',
+  'manageProfiles.storageAnswer': 'Rispondi alla richiesta di spazio',
+  'manageProfiles.storageAnswerTitle': 'Spazio per {name}',
+  'manageProfiles.storageApprove': 'Concedi questo spazio',
+  'manageProfiles.storageDecline': 'Rifiuta',
+  'manageProfiles.storageApproved': '{name} ha più spazio.',
+  'manageProfiles.storageDeclined': 'La richiesta è stata rifiutata.',
   'manageProfiles.ownNotice':
     'Questo è il tuo profilo. Solo un altro amministratore può bloccarlo, eliminarlo o cambiarne il ruolo.',
   'manageProfiles.blockedNotice': 'Non può accedere né guardare. I suoi dati sono conservati.',
@@ -83,6 +91,7 @@ export const manageProfiles: Translation<typeof english> = {
     other: '{count} titoli salvati, {size}',
   },
   'manageProfiles.preview.reclaimable': 'Sul server si potranno poi liberare {size}',
+  'manageProfiles.error.no_request': 'A questa richiesta è già stato risposto.',
   'manageProfiles.preview.trakt': 'Il collegamento a Trakt',
   'manageProfiles.deletedDone': '{name} verrà eliminato tra 7 giorni.',
   'manageProfiles.restore': 'Ripristina',
@@ -121,6 +130,8 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.storage_changed': '{actor} ha modificato lo spazio di {target}',
   'manageProfiles.action.ai_subtitles_changed':
     '{actor} ha modificato i sottotitoli AI di {target}',
+  'manageProfiles.action.storage_request_declined':
+    '{actor} ha rifiutato una richiesta di spazio di {target}',
   'manageProfiles.action.deletion_requested': '{actor} ha eliminato {target}',
   'manageProfiles.action.restored': '{actor} ha ripristinato {target}',
   'manageProfiles.action.deleted': 'I dati di un profilo eliminato sono stati cancellati',

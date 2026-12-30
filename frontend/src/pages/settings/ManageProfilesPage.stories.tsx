@@ -52,6 +52,7 @@ const meta = {
     for (const hook of [
       managedProfilesApi.useCreateAccountMutation,
       managedProfilesApi.useUpdateManagedProfileMutation,
+      managedProfilesApi.useAnswerStorageRequestMutation,
       managedProfilesApi.useBlockProfileMutation,
       managedProfilesApi.useUnblockProfileMutation,
       managedProfilesApi.useRestoreProfileMutation,
@@ -129,6 +130,36 @@ export const Default: Story = {};
 export const Details: Story = {
   play: async () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Alex' }));
+  },
+};
+
+/** A profile that asked for storage. */
+export const StorageRequest: Story = {
+  beforeEach: () => {
+    const [own, alex, ...others] = managedProfiles();
+    mocked(useGetManagedProfilesQuery).mockReturnValue({
+      data: [
+        own,
+        {
+          ...alex,
+          storageUsedBytes: 46 * GIB,
+          storageQuotaBytes: 50 * GIB,
+          storageRequest: {
+            id: 'request-1',
+            requestedBytes: 100 * GIB,
+            message: 'For the holidays',
+            createdAt: new Date().toISOString(),
+          },
+        },
+        ...others,
+      ],
+      isLoading: false,
+      refetch: fn(),
+    } as never);
+  },
+  play: async context => {
+    await Details.play!(context);
+    await userEvent.click(await screen.findByRole('button', { name: 'Answer storage request' }));
   },
 };
 

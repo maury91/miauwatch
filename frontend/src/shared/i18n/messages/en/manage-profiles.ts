@@ -36,6 +36,14 @@ export const manageProfiles = {
   'manageProfiles.aiSubtitlesHint':
     'Translations made by AI, when the server has them. They cost money to make.',
   'manageProfiles.noAiSubtitles': "Can't use AI subtitles",
+  'manageProfiles.asksStorage': 'Asks for storage',
+  'manageProfiles.storageAsked': 'Asks for {size} of storage.',
+  'manageProfiles.storageAnswer': 'Answer storage request',
+  'manageProfiles.storageAnswerTitle': 'Storage for {name}',
+  'manageProfiles.storageApprove': 'Give this space',
+  'manageProfiles.storageDecline': 'Decline',
+  'manageProfiles.storageApproved': '{name} has more storage.',
+  'manageProfiles.storageDeclined': 'The request is declined.',
   'manageProfiles.ownNotice':
     'This is your profile. Only another administrator can block it, delete it or change its role.',
   'manageProfiles.blockedNotice': "Can't sign in or watch. Everything it has is kept.",
@@ -80,6 +88,7 @@ export const manageProfiles = {
     other: '{count} saved titles, {size}',
   },
   'manageProfiles.preview.reclaimable': '{size} can then be freed on the server',
+  'manageProfiles.error.no_request': 'This request was already answered.',
   'manageProfiles.preview.trakt': 'The Trakt connection',
   'manageProfiles.deletedDone': '{name} will be deleted in 7 days.',
   'manageProfiles.restore': 'Restore',
@@ -117,6 +126,8 @@ export const manageProfiles = {
   'manageProfiles.action.role_changed': '{actor} changed the role of {target}',
   'manageProfiles.action.storage_changed': '{actor} changed the storage of {target}',
   'manageProfiles.action.ai_subtitles_changed': '{actor} changed the AI subtitles of {target}',
+  'manageProfiles.action.storage_request_declined':
+    '{actor} declined a storage request from {target}',
   'manageProfiles.action.deletion_requested': '{actor} deleted {target}',
   'manageProfiles.action.restored': '{actor} restored {target}',
   'manageProfiles.action.deleted': 'The data of a deleted profile was erased',

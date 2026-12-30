@@ -17,6 +17,7 @@ import {
 } from '@repositories/profile-library.repository';
 import { toUserDto } from '@services/auth/user-dto.util';
 import type { ProfileLibraryService } from '@services/library/profile-library.service';
+import type { StorageRequestsService } from '@services/library/storage-requests.service';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { AuditLogService } from '@services/security/audit-log.service';
 
@@ -51,15 +52,17 @@ export class ManagedProfilesService {
     >,
     private readonly auditLogService: Pick<AuditLogService, 'flush'>,
     private readonly library: Pick<ProfileLibraryRepository, 'findByUser' | 'usages'>,
-    private readonly keeping: Pick<ProfileLibraryService, 'reclaimable'>
+    private readonly keeping: Pick<ProfileLibraryService, 'reclaimable'>,
+    private readonly requests: Pick<StorageRequestsService, 'openByProfile'>
   ) {}
 
   async list(): Promise<ManagedProfileListItem[]> {
     const users = this.db.getUserRepository();
-    const [profiles, lastActive, usages, trakt] = await Promise.all([
+    const [profiles, lastActive, usages, requests, trakt] = await Promise.all([
       users.findAll(),
       users.findLastActive(),
       this.library.usages(),
+      this.requests.openByProfile(),
       this.traktStates(),
     ]);
     return profiles.map(user => {
@@ -68,6 +71,7 @@ export class ManagedProfilesService {
         ...toManagedProfile(user),
         lastActiveAt: at === undefined ? null : new Date(at).toISOString(),
         storageUsedBytes: usages.get(user.id) ?? 0,
+        storageRequest: requests.get(user.id) ?? null,
         // Nothing is said of those Trakt is paused for
         trakt: trakt && user.status === 'active' ? (trakt.get(user.id) ?? 'not_connected') : null,
       };

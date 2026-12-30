@@ -422,6 +422,7 @@ describe('profile links', () => {
       {} as never,
       audit,
       {} as never,
+      {} as never,
       {} as never
     );
     const { token, invitation } = await links.createInvitation({}, actor);
@@ -493,6 +494,7 @@ describe('profile links', () => {
         database,
         {} as never,
         audit,
+        {} as never,
         {} as never,
         {} as never
       );

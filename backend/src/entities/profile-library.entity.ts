@@ -38,6 +38,9 @@ export type LibraryState =
 /** Why a copy waits (`queue`: its turn among the profile's automatic downloads), or failed. */
 export type LibraryStateReason = 'disk' | 'no_source' | 'permission' | 'queue' | 'quota';
 
+/** Something about a copy its profile is still to be told: it is ready, or waits for the server. */
+export type LibraryNotice = 'ready' | 'waiting';
+
 /** The states that count towards the profile's quota. */
 export const CHARGED_STATES = [
   'reserved',
@@ -106,6 +109,14 @@ export class ProfileLibraryItem {
 
   @Column({ type: 'datetime', nullable: true })
   completedAt: Date | null;
+
+  /** Set until `StorageNoticesService.announce` told the profile. */
+  @Column({ type: 'varchar', length: 8, nullable: true })
+  notice: LibraryNotice | null;
+
+  /** When it was last asked for: a viewing before that is no reason to stop keeping it. */
+  @Column({ type: 'datetime', nullable: true })
+  savedAt: Date | null;
 
   @CreateDateColumn()
   createdAt: Date;

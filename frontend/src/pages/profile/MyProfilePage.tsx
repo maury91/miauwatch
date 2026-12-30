@@ -36,6 +36,7 @@ import { useState } from 'react';
 import { SettingsLayout } from '../settings/SettingsLayout';
 import { EmailDialog, PasswordDialog, SignOutDialog } from './AccountDialogs';
 import * as styles from './myProfilePage.css';
+import { NotificationsSection } from './NotificationsSection';
 import { SaveResult } from './SaveResult';
 import { SecuritySections } from './SecuritySections';
 import { DisconnectTraktDialog, TraktSection } from './TraktSection';
@@ -102,8 +103,8 @@ type OpenDialog =
 
 /**
  * Everything of the watching profile in one place: its name, address and interface language, how
- * titles play, the languages they start with (anime has its own), Trakt, and its password and
- * devices. Each preference is saved as soon as it is chosen.
+ * titles play, the languages they start with (anime has its own), Trakt, what it is told about, and
+ * its password and devices. Each preference is saved as soon as it is chosen.
  */
 export default function MyProfilePage({
   onDismiss,
@@ -463,6 +464,7 @@ export default function MyProfilePage({
             onDisconnect={() => open({ type: 'traktDisconnect' })}
           />
         )}
+        {session && user?.notifications && <NotificationsSection session={session} user={user} />}
         {accountSupported && (
           <SecuritySections
             session={session}

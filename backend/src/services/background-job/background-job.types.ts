@@ -27,6 +27,8 @@ export interface BackgroundJobPayloads {
   'watchlist.movie.download': { movieMediaId: number };
   'watchlist.tv.scan': Record<string, never>;
   'watchlist.tv.acquire': { showMediaId: number };
+  /** Stop keeping what profiles watched, where they chose so. */
+  'library.cleanup': Record<string, never>;
   /** Bring what profiles keep and what media-load holds for them back together. */
   'library.reconcile': Record<string, never>;
   'watchlist.sync': {
@@ -79,6 +81,7 @@ export const BACKGROUND_JOB_QUEUES: Record<BackgroundJobName, string> = {
   'watchlist.tv.scan': 'miauflix-watchlist-downloads',
   'watchlist.tv.acquire': 'miauflix-watchlist-downloads',
   'watchlist.sync': 'miauflix-watchlist-sync',
+  'library.cleanup': 'miauwatch-library',
   'library.reconcile': 'miauwatch-library',
   'trakt.sync': 'miauwatch-trakt',
   'cache.cleanup': 'miauflix-maintenance',

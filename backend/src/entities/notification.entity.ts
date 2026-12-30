@@ -11,14 +11,25 @@ import {
   Unique,
 } from 'typeorm';
 
-import { encryptedText } from '@utils/encrypted-column.util';
+import type { NotifiedTitle } from '@mytypes/notification.types';
+import { encryptedJson, encryptedText } from '@utils/encrypted-column.util';
 
 import type { SourceQuality } from './content-source.entity';
 import { User } from './user.entity';
 
 export type NotificationType =
+  | 'library_cleaned'
+  | 'library_ready'
+  | 'library_removed'
+  | 'library_too_large'
+  | 'library_waiting'
   | 'movie_quality_upgrade'
   | 'source_available'
+  | 'storage_almost_full'
+  | 'storage_request_approved'
+  | 'storage_request_declined'
+  | 'storage_request'
+  | 'trakt_reconnect'
   | 'tv_episode_available';
 
 @Entity()
@@ -42,18 +53,27 @@ export class Notification {
   @Column({ type: 'varchar', length: 40 })
   type: NotificationType;
 
-  // The columns of the title allow null, for notifications about none; there are none of those yet
+  /** The title it is about; null when it is about none. */
   @Column({ type: 'varchar', length: 8, nullable: true })
-  mediaType: 'movie' | 'tv';
+  mediaType: 'movie' | 'tv' | null;
 
   @Column({ type: 'integer', nullable: true })
-  mediaId: number;
+  mediaId: number | null;
 
   @Column({ name: 'a', transformer: encryptedText({ deterministic: false }) })
   title: string;
 
   @Column({ name: 'b', transformer: encryptedText({ deterministic: false }) })
   message: string;
+
+  /** The titles it is about, when they are several. */
+  @Column({
+    type: 'varchar',
+    name: 'c',
+    nullable: true,
+    transformer: encryptedJson({ deterministic: false }),
+  })
+  titles: NotifiedTitle[] | null;
 
   @Column({ type: 'integer', nullable: true })
   seasonNumber: number | null;

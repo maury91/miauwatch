@@ -13,6 +13,7 @@ import type {
   LibraryPage,
   LibraryShow,
   LibraryStatus,
+  LibrarySuggestion,
   LibrarySummary,
   LibraryTotal,
 } from '@mytypes/library.types';
@@ -25,9 +26,14 @@ import {
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 
 import { clientState, LIBRARY_CLAIM_PREFIX, libraryClaimKey } from './profile-library.service';
+import type { StorageRequestsService } from './storage-requests.service';
 
 /** How far downloads are is asked again at most this often, whoever looks. */
 const PROGRESS_TTL_MS = 5_000;
+
+/** A title not saved or watched for this long is suggested for removal. */
+const UNUSED_AFTER_MS = 60 * 24 * 60 * 60 * 1000;
+const MAX_SUGGESTIONS = 5;
 
 export interface LibraryQuery {
   kind?: 'episode' | 'movie';
@@ -44,6 +50,7 @@ export interface LibraryViewServiceOptions {
   db: Pick<Database, 'getRepository'>;
   library: ProfileLibraryRepository;
   mediaLoad: Pick<MediaLoadClientService, 'listClaims' | 'supportsSavedClaims'>;
+  requests: Pick<StorageRequestsService, 'open'>;
   now?: () => number;
 }
 
@@ -63,6 +70,8 @@ interface Entry {
   playable: PlayableRef;
   watchedAt: Date | null;
   watched: boolean;
+  /** When it was watched to the end, if that was after it was last asked for. */
+  finishedAt: Date | null;
 }
 
 /** What a profile keeps, with titles and progress, for My storage. */
@@ -74,7 +83,10 @@ export class LibraryViewService {
   async summary(userId: string): Promise<LibrarySummary | null> {
     const user = await this.options.db.getRepository(User).findOneBy({ id: userId });
     if (!user) return null;
-    const entries = await this.entries(userId);
+    const [entries, request] = await Promise.all([
+      this.entries(userId),
+      this.options.requests.open(userId),
+    ]);
     const charged = entries.filter(({ item }) => isCharged(item));
     const byShow = new Map<number, Entry[]>();
     for (const entry of entries) {
@@ -110,7 +122,78 @@ export class LibraryViewService {
       waiting: entries.filter(({ item }) => item.state === 'awaiting_storage').length,
       watched: totalOf(charged.filter(entry => entry.watched)),
       shows: shows.sort((left, right) => left.title.localeCompare(right.title)),
+      suggestions: await this.suggestions(charged),
+      request,
     };
+  }
+
+  /** What the profile finished at least this long ago and still keeps, with names. */
+  async finishedBefore(
+    userId: string,
+    before: Date
+  ): Promise<Array<{ item: ProfileLibraryItem; playable: PlayableRef; title: string }>> {
+    const entries = (await this.entries(userId)).filter(
+      ({ finishedAt }) => finishedAt !== null && finishedAt <= before
+    );
+    const [movies, shows] = await this.titlesOf(entries);
+    return entries.sort(compareTitles).map(({ item, playable }) => ({
+      item,
+      playable,
+      title:
+        (playable.kind === 'movie'
+          ? movies.get(playable.mediaId)?.title
+          : shows.get(playable.showMediaId)?.name) ?? '',
+    }));
+  }
+
+  /** The movies, and the shows as a whole, that were watched or lie unused; the largest first. */
+  private async suggestions(charged: Entry[]): Promise<LibrarySuggestion[]> {
+    const unusedBefore = (this.options.now ?? Date.now)() - UNUSED_AFTER_MS;
+    const groups = new Map<string, Entry[]>();
+    for (const entry of charged) {
+      const { playable } = entry;
+      const key = playable.kind === 'movie' ? `m:${playable.mediaId}` : `s:${playable.showMediaId}`;
+      groups.set(key, [...(groups.get(key) ?? []), entry]);
+    }
+    const reasonOf = (entries: Entry[]): LibrarySuggestion['reason'] | null => {
+      if (entries.some(({ item }) => item.state !== 'ready')) return null;
+      if (entries.every(({ finishedAt }) => finishedAt)) return 'watched';
+      return entries.every(entry => touchedAt(entry) < unusedBefore) ? 'unused' : null;
+    };
+    const found = [...groups.values()]
+      .flatMap(entries => {
+        const reason = reasonOf(entries);
+        return reason ? [{ entries, reason, bytes: totalOf(entries).bytes }] : [];
+      })
+      .sort((left, right) => right.bytes - left.bytes)
+      .slice(0, MAX_SUGGESTIONS);
+    const [movies, shows] = await this.titlesOf(found.flatMap(({ entries }) => entries));
+    return found.map(({ entries, reason, bytes }) => {
+      const { playable } = entries[0];
+      const ids = entries.map(({ item }) => item.id);
+      if (playable.kind === 'movie') {
+        const movie = movies.get(playable.mediaId);
+        return {
+          kind: 'movie',
+          mediaId: playable.mediaId,
+          title: movie?.title ?? `#${playable.mediaId}`,
+          poster: movie?.poster || null,
+          reason,
+          ids,
+          bytes,
+        };
+      }
+      const show = shows.get(playable.showMediaId);
+      return {
+        kind: 'show',
+        mediaId: playable.showMediaId,
+        title: show?.name ?? `#${playable.showMediaId}`,
+        poster: show?.poster || null,
+        reason,
+        ids,
+        bytes,
+      };
+    });
   }
 
   async list(userId: string, query: LibraryQuery): Promise<LibraryPage> {
@@ -206,6 +289,10 @@ export class LibraryViewService {
               playable,
               watched: seen?.state === 'completed',
               watchedAt: seen?.updatedAt ?? null,
+              finishedAt:
+                seen?.state === 'completed' && seen.updatedAt >= (item.savedAt ?? item.createdAt)
+                  ? seen.updatedAt
+                  : null,
             },
           ]
         : [];
@@ -213,15 +300,11 @@ export class LibraryViewService {
   }
 
   private async describe(entries: Entry[]): Promise<LibraryItem[]> {
-    const movieIds = entries.flatMap(({ playable }) =>
-      playable.kind === 'movie' ? [playable.mediaId] : []
-    );
     const showIds = entries.flatMap(({ playable }) =>
       playable.kind === 'episode' ? [playable.showMediaId] : []
     );
-    const [movies, shows, names, progress] = await Promise.all([
-      this.movies(movieIds),
-      this.shows(showIds),
+    const [[movies, shows], names, progress] = await Promise.all([
+      this.titlesOf(entries),
       this.episodeNames(showIds),
       this.progressOf(entries),
     ]);
@@ -272,6 +355,16 @@ export class LibraryViewService {
         ),
       };
     return this.progress.claims;
+  }
+
+  private titlesOf(entries: Entry[]): Promise<[Map<number, Movie>, Map<number, TVShow>]> {
+    const ids = (kind: PlayableRef['kind']) =>
+      entries.flatMap(({ playable }) =>
+        playable.kind !== kind
+          ? []
+          : [playable.kind === 'movie' ? playable.mediaId : playable.showMediaId]
+      );
+    return Promise.all([this.movies(ids('movie')), this.shows(ids('episode'))]);
   }
 
   private async movies(mediaIds: number[]): Promise<Map<number, Movie>> {
@@ -325,6 +418,13 @@ function stateOf(
         : null,
   };
 }
+
+const touchedAt = ({ item, watchedAt }: Entry): number =>
+  Math.max(
+    (item.savedAt ?? item.createdAt).getTime(),
+    item.completedAt?.getTime() ?? 0,
+    watchedAt?.getTime() ?? 0
+  );
 
 const totalOf = (entries: Entry[]): LibraryTotal => ({
   count: entries.length,

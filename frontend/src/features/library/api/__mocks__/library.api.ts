@@ -18,3 +18,4 @@ export const useGetLibraryStatusQuery = query();
 export const useGetRemovalPreviewQuery = query();
 export const useSaveToLibraryMutation = mutation();
 export const useRemoveFromLibraryMutation = mutation();
+export const useRequestStorageMutation = mutation();

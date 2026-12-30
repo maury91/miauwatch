@@ -11,6 +11,7 @@ import {
 } from '@mytypes/playable.types';
 
 import type { RouteDeps } from './common.types';
+import { storageQuotaSchema } from './profile.schema';
 
 const MAX_PAGE = 100;
 /** A long show has a thousand episodes; the body limit allows about five times that. */
@@ -62,6 +63,19 @@ const removeSchema = z
   })
   .strict();
 
+const storageRequestSchema = z
+  .object({
+    requestedBytes: storageQuotaSchema,
+    message: z
+      .string()
+      .trim()
+      .max(200)
+      .nullable()
+      .optional()
+      .transform(message => message || null),
+  })
+  .strict();
+
 const titleSchema = z.object({ kind: z.enum(['movie', 'show']), mediaId: queryId });
 
 /** What the signed-in profile keeps on the server, mounted under `/api/library`. */
@@ -69,7 +83,11 @@ export const createLibraryRoutes = ({
   rateLimitGuard,
   libraryViewService,
   profileLibraryService,
-}: Pick<RouteDeps, 'libraryViewService' | 'profileLibraryService' | 'rateLimitGuard'>) =>
+  storageRequestsService,
+}: Pick<
+  RouteDeps,
+  'libraryViewService' | 'profileLibraryService' | 'rateLimitGuard' | 'storageRequestsService'
+>) =>
   new Hono()
     .get('/', rateLimitGuard(10), authGuard(), zValidator('query', listSchema), async c =>
       c.json(await libraryViewService.list(c.get('sessionInfo').user.id, c.req.valid('query')))
@@ -94,4 +112,16 @@ export const createLibraryRoutes = ({
       const { ids, dryRun = false } = c.req.valid('json');
       const { user } = c.get('sessionInfo');
       return c.json(await profileLibraryService.remove(user.id, ids, { dryRun, role: user.role }));
-    });
+    })
+    .post(
+      '/storage-request',
+      rateLimitGuard(1),
+      authGuard(),
+      zValidator('json', storageRequestSchema),
+      async c => {
+        const { requestedBytes, message } = c.req.valid('json');
+        return c.json(
+          await storageRequestsService.ask(c.get('sessionInfo').user.id, requestedBytes, message)
+        );
+      }
+    );

@@ -82,3 +82,28 @@ export const notificationReadItems: NotificationItem[] = [
     readAt: hoursAgo(190),
   }),
 ];
+
+/** About the titles the profile keeps on the server. */
+export const notificationLibraryItems: NotificationItem[] = [
+  notification({
+    id: 7,
+    type: 'library_ready',
+    mediaType: 'tv',
+    title: 'The End of Oak Street',
+    seasonNumber: 1,
+    titles: [{ title: 'The End of Oak Street', seasonNumber: 1, episodes: 8 }],
+    createdAt: hoursAgo(100),
+  }),
+  notification({
+    id: 8,
+    type: 'library_cleaned',
+    mediaType: null,
+    mediaId: null,
+    poster: null,
+    titles: [
+      { title: 'The Housemaid', seasonNumber: null, episodes: null },
+      { title: 'By Any Means', seasonNumber: 2, episodes: 6 },
+    ],
+    createdAt: hoursAgo(104),
+  }),
+];

@@ -11,7 +11,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - **Manage profiles**, in an administrator's settings, lists everyone with an account on the server. You can create accounts, change names, email addresses and roles, and sign a profile out everywhere.
 - Administrators can invite someone with a link that works once. Whoever opens it chooses their own name, email address and password, then their Plushie and preferences. Miauwatch sends no email: you share the link, or its QR code, yourself.
 - Forgot a password? An administrator can create a link to choose a new one, which works once within 24 hours. If no administrator can sign in, run [`reset-password`](docs/setup/docker-setup.md#nobody-can-sign-in-as-administrator) on the server.
-- Administrators can limit how much storage each profile uses, or stop it saving titles, in Manage profiles or in an invitation. Everyone starts without a limit, and lowering one deletes nothing.
+- Administrators can limit how much storage each profile uses, or stop it saving titles, in Manage profiles or in an invitation. Everyone starts without a limit, and lowering one deletes nothing. A profile can ask for more space.
 - Administrators can turn AI subtitles off for a profile, in Manage profiles or in an invitation.
 - Administrators can block a profile. This signs it out everywhere, stops what it's watching and pauses its Trakt sync, but keeps its watchlist and progress. The Trakt pause needs the updated list service, and starts later if that service is unavailable.
 - Administrators can delete a profile. It loses access at once and can be restored for 7 days, or deleted for good right away. If another Miauwatch service is unavailable, erasing its data waits and is tried again daily. Server backups made before then still contain it.
@@ -19,11 +19,13 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - You can stop the next episode from playing by itself: turn off **Play the next episode automatically** in My profile. It's still offered at the end of an episode.
 - **Save** a movie, an episode or a whole season to keep it on the server. Saved titles aren't deleted when the server needs room. **My storage**, in My profile, shows what you keep and how much space it takes, and lets you remove titles.
 - Each profile chooses whether its watchlist downloads by itself, with **Download my watchlist** in My storage. It stays on for existing profiles and is off for new ones. These downloads count towards the profile's limit.
-- The Storage page shows administrators how much all profiles keep, and how many keep a download before they delete it.
+- **My storage** suggests titles you may not need any more, and can remove watched ones by itself after 7, 14 or 30 days. This is off until you choose it.
+- Miauwatch tells you when a title you saved is ready to watch, with one notification for a season. Choose which notifications you get in My profile, under **Notifications**.
+- The Storage page shows administrators how much all profiles keep, and how many keep a download before they delete it. Those profiles are told.
 - Update the download service (media-load) together with the main server: until then, titles can't be saved.
 - **Trakt** has its own section in My profile. Choose whether to send what you watch, import your history and keep the watchlists in sync, see when it last synced, or press **Sync now**. Existing connections keep syncing everything; for new ones the watchlist starts off.
 - When watchlists are kept in sync, titles you add or remove on Trakt's website change here too.
-- If Trakt stops accepting your connection, My profile says so, and Miauwatch sends what you watched and changed on your watchlist meanwhile once you connect again.
+- If Trakt stops accepting your connection, Miauwatch tells you, and sends what you watched and changed on your watchlist meanwhile once you connect again.
 - Connecting a Trakt account that another profile on the server uses asks first, instead of taking it over.
 - Update the list service together with the main server: these Trakt changes need both.
 - **If you go back to an older version** by restoring a backup, blocks and deletions made since that backup are undone. [What to do](docs/setup/docker-setup.md#going-back-to-an-older-version)

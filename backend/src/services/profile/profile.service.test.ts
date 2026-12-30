@@ -22,6 +22,7 @@ const setupTest = async () => {
   const userRepository = {
     findById: jest.fn().mockResolvedValue({ id: USER_ID }),
     update: jest.fn().mockImplementation(async (id, changes) => ({ id, ...changes })),
+    updateFrom: jest.fn().mockImplementation(async id => ({ id })),
   } as unknown as jest.Mocked<UserRepository>;
   const db = { getUserRepository: () => userRepository } as unknown as Database;
   const service = new ProfileService(db, { getOrThrow: () => dataDir } as never);
@@ -87,6 +88,26 @@ describe('ProfileService', () => {
     await setup.service.updatePlaybackPreferences(USER_ID, changes);
     expect(setup.userRepository.update).toHaveBeenCalledWith(USER_ID, changes);
     expect(setup.service.knownPlaybackLimits(USER_ID)).toEqual({ maxBitrateKbps: 6_000 });
+  });
+
+  it('changes the notification choices given, keeping the others', async () => {
+    const setup = await setupTest();
+    dataDir = setup.dataDir;
+    const change = async (mutedNotifications: string[] | null, notifications: object) => {
+      await setup.service.updatePlaybackPreferences(USER_ID, {
+        autoplayNext: false,
+        notifications,
+      });
+      const [, changesOf] = setup.userRepository.updateFrom.mock.lastCall!;
+      return changesOf({ mutedNotifications } as never);
+    };
+    const muted = (topics: string[] | null) => ({
+      autoplayNext: false,
+      mutedNotifications: topics,
+    });
+    expect(await change(null, { trakt: false })).toEqual(muted(['trakt']));
+    expect(await change(['trakt'], { library: false })).toEqual(muted(['library', 'trakt']));
+    expect(await change(['trakt'], { trakt: true })).toEqual(muted(null));
   });
 
   it('keeps limits saved while an older read was under way', async () => {

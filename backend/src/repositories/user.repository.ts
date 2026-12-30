@@ -52,6 +52,15 @@ export class UserRepository {
     return this.findById(id);
   }
 
+  /** Change a profile by what it is now, with no other change in between. */
+  async updateFrom(id: string, changesOf: (user: User) => Partial<User>): Promise<User | null> {
+    await this.database.transaction(async em => {
+      const user = await em.findOneBy(User, { id });
+      if (user) await em.update(User, id, changesOf(user));
+    });
+    return this.findById(id);
+  }
+
   async delete(id: string): Promise<boolean> {
     const result = await this.repository.delete(id);
     return result.affected ? result.affected > 0 : false;

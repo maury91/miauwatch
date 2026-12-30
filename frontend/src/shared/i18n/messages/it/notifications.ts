@@ -28,4 +28,38 @@ export const notifications: Translation<typeof english> = {
   'notifications.minutesAgo': '{count} min fa',
   'notifications.hoursAgo': '{count} h fa',
   'notifications.daysAgo': '{count} g fa',
+  'notifications.libraryRemoved': 'Rimosso dal tuo spazio',
+  'notifications.libraryRemovedText': 'Un amministratore ha eliminato la copia che conservavi.',
+  'notifications.libraryTooLarge': 'Non ci sta nel tuo spazio',
+  'notifications.libraryTooLargeText':
+    'La copia è più grande del previsto, quindi non è stata conservata.',
+  'notifications.storageAlmostFull': 'Spazio quasi pieno',
+  'notifications.storageAlmostFullText': 'Usi più dell’80% del tuo spazio.',
+  'notifications.storageRequest': 'Richiesta di spazio',
+  'notifications.storageRequestText': '{name} chiede più spazio.',
+  'notifications.storageApproved': 'Più spazio',
+  'notifications.storageApprovedText': 'Un amministratore ti ha dato più spazio.',
+  'notifications.storageDeclined': 'Richiesta di spazio rifiutata',
+  'notifications.storageDeclinedText':
+    'Un amministratore ha rifiutato la tua richiesta di più spazio.',
+  'notifications.traktReconnect': 'Trakt è scollegato',
+  'notifications.traktReconnectText':
+    'Ricollegalo in Il mio profilo per continuare a sincronizzare ciò che guardi.',
+  'notifications.ready': 'Titolo salvato pronto',
+  'notifications.readyMovie': 'Pronto da guardare.',
+  'notifications.readyEpisode': 'S{season} E{episode} è pronto da guardare.',
+  'notifications.readySeason': {
+    one: '{count} episodio della stagione {season} è pronto da guardare.',
+    other: '{count} episodi della stagione {season} sono pronti da guardare.',
+  },
+  'notifications.libraryWaiting': 'In attesa di spazio',
+  'notifications.libraryWaitingText':
+    'Il server non ha ancora posto. Il download partirà da solo quando ce ne sarà.',
+  'notifications.libraryCleaned': 'Titoli visti rimossi',
+  'notifications.libraryCleanedText': 'Non più nel tuo spazio: {titles}.',
+  'notifications.cleanedSeason': {
+    one: '{title} S{season} ({count} episodio)',
+    other: '{title} S{season} ({count} episodi)',
+  },
+  'notifications.andMore': { one: '{titles} e {count} altro', other: '{titles} e altri {count}' },
 };

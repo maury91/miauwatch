@@ -7,8 +7,14 @@ import {
 import { itemTitle, stateLabel } from '@features/library/lib/library-copy';
 import { RemoveDialog } from '@features/library/ui/RemoveDialog';
 import { useUpdatePlaybackPreferencesMutation } from '@features/profiles/api/profiles.api';
-import type { LibraryItem, LibrarySummary, PlayableRef } from '@miauwatch/backend';
-import { useChoice, useSaveQueue } from '@pages/profile/useChoices';
+import type {
+  LibraryItem,
+  LibrarySuggestion,
+  LibrarySummary,
+  PlayableRef,
+  UserDto,
+} from '@miauwatch/backend';
+import { savesState, useChoice, useSaveQueue } from '@pages/profile/useChoices';
 import { skipToken } from '@reduxjs/toolkit/query';
 import {
   ActionGroup,
@@ -36,6 +42,7 @@ import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { useState } from 'react';
 
 import { SettingsLayout } from '../settings/SettingsLayout';
+import { AskStorageDialog } from './AskStorageDialog';
 import * as styles from './myStoragePage.css';
 
 import DeleteIcon from '~icons/mdi/delete-outline';
@@ -43,6 +50,8 @@ import MovieIcon from '~icons/mdi/movie-open-outline';
 
 const NAV = {
   auto: 'my-storage-auto',
+  cleanup: 'my-storage-cleanup',
+  ask: 'my-storage-ask',
   watched: 'my-storage-watched',
   retry: 'my-storage-retry',
   retryList: 'my-storage-retry-list',
@@ -61,6 +70,10 @@ const POLL_MS = 10_000;
 /** From this share of the quota on, the page says what can be done about it. */
 const ALMOST_FULL = 0.95;
 
+/** After how many days what was watched may be removed. */
+const CLEANUP_DAYS = [7, 14, 30] as const;
+const NEVER = 'never';
+
 const SHOW_PREFIX = 'show:';
 type Watched = 'any' | 'no' | 'yes';
 type Sort = LibraryFilters['sort'];
@@ -71,11 +84,8 @@ const ORDER: Record<Sort, LibraryFilters['order']> = {
   lastWatched: 'asc',
 };
 
-/** The titles about to be removed; one alone goes by its name. */
-interface Removal {
-  ids: string[];
-  name?: string;
-}
+/** What the page asks about; a title removed alone goes by its name. */
+type OpenDialog = { type: 'ask' } | { type: 'remove'; ids: string[]; name?: string };
 
 function filtersOf(kind: string, watched: Watched, sort: Sort): LibraryFilters {
   return {
@@ -125,13 +135,14 @@ export default function MyStoragePage({
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
   // A title may leave the list while it is ticked
   const ticked = items.filter(({ id }) => selected?.has(id)).map(({ id }) => id);
-  const [removal, setRemoval] = useState<Removal | null>(null);
-  /** What was just removed. */
-  const [notice, setNotice] = useState<string | null>(null);
-  const askToRemove = (next: Removal) => {
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  /** What was just done; removals are said by the list, where the user is. */
+  const [notice, setNotice] = useState<{ text: string; byList: boolean } | null>(null);
+  const open = (next: OpenDialog) => {
     setNotice(null);
-    setRemoval(next);
+    setDialog(next);
   };
+  const close = () => setDialog(null);
   const filter = (change: () => void) => {
     setNotice(null);
     if (selected) setSelected(new Set());
@@ -139,11 +150,16 @@ export default function MyStoragePage({
   };
 
   const [savePlayback] = useUpdatePlaybackPreferencesMutation();
-  const auto = useChoice<boolean>(useSaveQueue(), async autoDownloadWatchlist => {
+  const queue = useSaveQueue();
+  const auto = useChoice<boolean>(queue, async autoDownloadWatchlist => {
     await savePlayback({ session, preferences: { autoDownloadWatchlist } }).unwrap();
     // The server starts or stops waiting for the watchlist's titles
     dispatch(libraryApi.util.invalidateTags(['Library']));
   });
+  const cleanup = useChoice<{ days: UserDto['libraryCleanupDays'] }>(queue, ({ days }) =>
+    savePlayback({ session, preferences: { libraryCleanupDays: days } }).unwrap()
+  );
+  const cleanupDays = cleanup.draft ? cleanup.draft.days : user?.libraryCleanupDays;
 
   const { data } = summary;
   const filtered = kind !== 'all' || watched !== 'any';
@@ -155,21 +171,38 @@ export default function MyStoragePage({
       backLabel={t('common.back')}
       initialNavId={NAV.auto}
       overlay={
-        removal && (
-          <RemoveDialog
-            session={session}
-            ids={removal.ids}
-            name={removal.name}
-            onDone={text => {
-              setRemoval(null);
-              setSelected(null);
-              setNotice(text);
-            }}
-            onClose={() => setRemoval(null)}
-          />
-        )
+        <>
+          {dialog?.type === 'ask' && data && data.quotaBytes !== null && (
+            <AskStorageDialog
+              session={session}
+              quotaBytes={data.quotaBytes}
+              request={data.request}
+              onDone={text => {
+                close();
+                setNotice({ text, byList: false });
+              }}
+              onClose={close}
+            />
+          )}
+          {dialog?.type === 'remove' && (
+            <RemoveDialog
+              session={session}
+              ids={dialog.ids}
+              name={dialog.name}
+              onDone={text => {
+                close();
+                setSelected(null);
+                setNotice({ text, byList: true });
+              }}
+              onClose={close}
+            />
+          )}
+        </>
       }
     >
+      <div className={styles.status} role="status">
+        {notice?.byList === false && <Message tone="success">{notice.text}</Message>}
+      </div>
       <div className={styles.sections}>
         {summary.isLoading && <ProgressSpinner label={t('library.loading')} showLabel />}
         {!data && summary.error && (
@@ -193,7 +226,13 @@ export default function MyStoragePage({
             {t('library.loadFailed')}
           </Message>
         )}
-        {data && <Usage summary={data} onShowWatched={() => filter(() => setWatched('yes'))} />}
+        {data && (
+          <Usage
+            summary={data}
+            onAsk={() => open({ type: 'ask' })}
+            onShowWatched={() => filter(() => setWatched('yes'))}
+          />
+        )}
         <div>
           <List>
             <SettingRow
@@ -205,13 +244,55 @@ export default function MyStoragePage({
                 onCheckedChange: auto.choose,
               }}
             />
+            {/* A server from before the setting sends no value for it */}
+            {cleanupDays !== undefined && (
+              <SettingRow
+                title={t('library.cleanup')}
+                description={t('library.cleanupDescription')}
+                control={props => (
+                  <Select
+                    {...props}
+                    navId={NAV.cleanup}
+                    value={String(cleanupDays ?? NEVER)}
+                    items={[
+                      { value: NEVER, label: t('library.cleanupNever') },
+                      ...CLEANUP_DAYS.map(count => ({
+                        value: String(count),
+                        label: t('library.cleanupAfter', { count }),
+                      })),
+                    ]}
+                    onChange={value =>
+                      cleanup.choose({
+                        days: CLEANUP_DAYS.find(days => String(days) === value) ?? null,
+                      })
+                    }
+                  />
+                )}
+              />
+            )}
           </List>
-          {auto.state === 'failed' && (
+          {savesState([auto, cleanup]) === 'failed' && (
             <Message tone="danger" toneLabel={t('common.error')} live="assertive">
               {t('preferences.saveFailed')}
             </Message>
           )}
         </div>
+        {data && (data.suggestions?.length ?? 0) > 0 && (
+          <Section
+            title={t('library.suggestions')}
+            description={t('library.suggestionsDescription')}
+          >
+            <List label={t('library.suggestions')} divided>
+              {data.suggestions.map(suggestion => (
+                <Suggestion
+                  key={`${suggestion.kind}:${suggestion.mediaId}`}
+                  suggestion={suggestion}
+                  onRemove={name => open({ type: 'remove', ids: suggestion.ids, name })}
+                />
+              ))}
+            </List>
+          </Section>
+        )}
         {data && (
           <Section title={t('library.kept')}>
             <div className={styles.filters}>
@@ -258,7 +339,7 @@ export default function MyStoragePage({
               />
             </div>
             <div className={styles.status} role="status">
-              {notice && <Message tone="success">{notice}</Message>}
+              {notice?.byList && <Message tone="success">{notice.text}</Message>}
             </div>
             {list.isFetching && !pages && <ProgressSpinner label={t('library.loading')} />}
             {!pages && !list.isFetching && list.error && (
@@ -300,7 +381,7 @@ export default function MyStoragePage({
                         <Button
                           navId={NAV.remove}
                           disabled={ticked.length === 0}
-                          onClick={() => askToRemove({ ids: ticked })}
+                          onClick={() => open({ type: 'remove', ids: ticked })}
                         >
                           {t('library.remove')}
                         </Button>
@@ -346,7 +427,9 @@ export default function MyStoragePage({
                         key={item.id}
                         item={item}
                         onOpen={() => onOpenTitle(item.playable)}
-                        onRemove={() => askToRemove({ ids: [item.id], name: itemTitle(t, item) })}
+                        onRemove={() =>
+                          open({ type: 'remove', ids: [item.id], name: itemTitle(t, item) })
+                        }
                       />
                     ))}
                   </List>
@@ -372,9 +455,18 @@ export default function MyStoragePage({
 }
 
 /** How much of its space the profile uses, and what it can do when that runs out. */
-function Usage({ summary, onShowWatched }: { summary: LibrarySummary; onShowWatched: () => void }) {
+function Usage({
+  summary,
+  onAsk,
+  onShowWatched,
+}: {
+  summary: LibrarySummary;
+  onAsk: () => void;
+  onShowWatched: () => void;
+}) {
   const t = useT();
-  const { usedBytes, quotaBytes, movies, episodes, downloading, waiting, watched } = summary;
+  const { usedBytes, quotaBytes, movies, episodes, downloading, waiting, watched, request } =
+    summary;
   const used = formatBytes(usedBytes);
   const share = quotaBytes ? usedBytes / quotaBytes : quotaBytes === 0 ? 1 : null;
   return (
@@ -439,6 +531,16 @@ function Usage({ summary, onShowWatched }: { summary: LibrarySummary; onShowWatc
             </Message>
           )
         )}
+        {request && (
+          <Text>{t('library.asked', { size: formatBytes(request.requestedBytes) })}</Text>
+        )}
+        {quotaBytes !== null && (
+          <ActionGroup>
+            <Button navId={NAV.ask} onClick={onAsk}>
+              {t(request ? 'library.changeRequest' : 'library.askMore')}
+            </Button>
+          </ActionGroup>
+        )}
         <Text variant="caption" tone="secondary">
           {t('library.sharedNote')}
         </Text>
@@ -457,6 +559,50 @@ function factsOf(t: Translate, item: LibraryItem): string[] {
   ];
 }
 
+/** A movie or show that could go, with a button to remove it once confirmed. */
+function Suggestion({
+  suggestion: { kind, mediaId, title, poster, reason, ids, bytes },
+  onRemove,
+}: {
+  suggestion: LibrarySuggestion;
+  onRemove: (name: string) => void;
+}) {
+  const t = useT();
+  const name = kind === 'show' ? t('library.suggestedShow', { title, count: ids.length }) : title;
+  const size = formatBytes(bytes);
+  return (
+    <ListItem
+      leading={<Poster path={poster} />}
+      title={name}
+      description={t(
+        reason === 'watched' ? 'library.suggestedWatched' : 'library.suggestedUnused',
+        { size }
+      )}
+      trailing={
+        <IconButton
+          navId={`my-storage-suggestion:${kind}:${mediaId}`}
+          label={t('library.removeName', { name })}
+          tooltip={t('library.remove')}
+          icon={<DeleteIcon />}
+          onClick={() => onRemove(name)}
+        />
+      }
+    />
+  );
+}
+
+function Poster({ path }: { path: string | null }) {
+  return (
+    <span className={styles.poster}>
+      <Artwork
+        src={path ? artworkUrl(path, 'card', 96) : null}
+        ratio="portrait"
+        fallback={<MovieIcon />}
+      />
+    </span>
+  );
+}
+
 function Row({
   item,
   onOpen,
@@ -471,15 +617,7 @@ function Row({
   return (
     <ListItem
       navId={`my-storage-item:${item.id}`}
-      leading={
-        <span className={styles.poster}>
-          <Artwork
-            src={item.poster ? artworkUrl(item.poster, 'card', 96) : null}
-            ratio="portrait"
-            fallback={<MovieIcon />}
-          />
-        </span>
-      }
+      leading={<Poster path={item.poster} />}
       title={name}
       description={
         <span className={styles.details}>

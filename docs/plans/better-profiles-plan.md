@@ -1,6 +1,6 @@
 # Better profiles plan
 
-Status: Phases 1 to 4 and 6 are built, and Phase 5 without storage requests (unreleased); the rest is a proposal.
+Status: all seven phases are built (unreleased).
 
 Every profile manages its own account, storage, media and Trakt connection without affecting anyone else's. Administrators keep control of access, invitations and server resources.
 
@@ -262,7 +262,7 @@ Backups in `DATA_DIR/backups` still hold deleted profiles. Say so in the documen
 
 Built. See [accounts](../features/accounts.md#invite-someone) and [authentication](../../backend/docs/authentication.md#invitations-and-password-reset) for the behavior. Differences from the design below:
 
-- **Quota and download permission** aren't on invitations yet: they come with Phase 5.
+- **Quota and download permission** came to invitations with Phase 5.
 - **Trakt** isn't a step after accepting; it is connected from Home as before.
 - **Reset links** can't be made for one's own profile, or a blocked or deleted one. Using one doesn't sign in.
 - **Renewing** another administrator's invitation makes it one's own, so it ends with one's own access.
@@ -335,7 +335,7 @@ Most of these settings exist on `/profile/preferences` and in the profile editor
 | Autoplay      | Next episode countdown on or off                                        | New preference; the countdown exists       |
 | Storage       | Usage and library                                                       | Built in Phase 5                           |
 | Trakt         | Connection and settings                                                 | Built in Phase 6                           |
-| Notifications | One switch per type                                                     | Phase 7                                    |
+| Notifications | One switch per topic                                                    | Built in Phase 7                           |
 
 Show a section only once its phase has landed.
 
@@ -345,9 +345,8 @@ New screens need English, Italian and Lithuanian messages, remote navigation, an
 
 ## Phase 5: personal library and quotas
 
-Partly built. See [accounts](../features/accounts.md#my-storage) and [profile libraries](../../backend/docs/media-services.md#profile-libraries) for the behavior. Differences from the design below:
+Built. See [accounts](../features/accounts.md#my-storage) and [profile libraries](../../backend/docs/media-services.md#profile-libraries) for the behavior. Differences from the design below:
 
-- **Not there yet:** profiles can't ask for more storage. The `storage_request` table exists, but nothing uses it.
 - **An older media-load** makes saving unavailable instead of putting saved files at risk. Watchlist downloads keep working with it.
 - **Removing a copy** whose title is still on the watchlist, saved or automatic, keeps a `declined` row, so it isn't downloaded again.
 - **Watched episodes** that the watchlist downloaded are given up, and not downloaded again for whoever watched them.
@@ -490,7 +489,6 @@ Built. See [accounts](../features/accounts.md#trakt-integration) and [Trakt sync
 - **After a move** the other profile is `moved`, not `needs_reconnect`, so it can say what happened.
 - **A refused refresh** because of the server's own Trakt app (`invalid_client`) doesn't ask anyone to reconnect.
 - **No page shows `watch_event`** yet.
-- **No `trakt_reconnect` notification** yet; it comes with Phase 7. My profile and Manage profiles say it.
 
 Size: medium to large. Needs Phase 1. Independent of Phase 5, except for auto-download.
 
@@ -552,6 +550,14 @@ Built in Phase 1: the worker skips suspended subjects, and an import that was un
 Exporting old local history on first connection stays out of scope: it writes to a public profile and can't easily be undone.
 
 ## Phase 7: notifications and cleanup
+
+Built. See [accounts](../features/accounts.md#notifications-and-notify-me) and [profile libraries](../../backend/docs/media-services.md#profile-libraries) for the behavior. Differences from the design below:
+
+- **Names:** `storage_almost_full` for `storage_warning`, `library_waiting` for `awaiting_storage`, and `storage_request_approved` and `storage_request_declined` for `storage_request_resolved`. `library_cleaned` lists what automatic cleanup removed.
+- **One switch per topic**, not per type: new episodes, better quality, saved titles, storage, Trakt and storage requests. Answers to something the profile asked for, and deleted copies, have no switch.
+- **The muted topics** are stored, so a topic added later starts on.
+- **`library_ready`** waits at most six hours for the rest of a season, and is only for titles saved by hand.
+- **Automatic cleanup** works per episode, while a suggestion needs every kept episode of the show. It counts only what was watched after the title was last saved, and covers watchlist downloads.
 
 Size: small to medium. Needs Phases 5 and 6.
 

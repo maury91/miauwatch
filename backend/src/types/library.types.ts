@@ -8,6 +8,10 @@ import type { PlayableRef } from './playable.types';
 
 export type { LibraryOrigin, LibraryState, LibraryStateReason };
 
+/** After how many days what a profile watched may stop being kept. */
+export const LIBRARY_CLEANUP_DAYS = [7, 14, 30] as const;
+export type LibraryCleanupDays = (typeof LIBRARY_CLEANUP_DAYS)[number];
+
 /** What a client sees of a copy's state; the others are the server's own. */
 export type LibraryItemState = Extract<
   LibraryState,
@@ -59,6 +63,27 @@ export interface LibraryTotal {
   bytes: number;
 }
 
+/** A profile's open request for more storage. */
+export interface OpenStorageRequest {
+  id: string;
+  requestedBytes: number;
+  message: string | null;
+  createdAt: string;
+}
+
+/** A kept movie or show the profile may not need any more. */
+export interface LibrarySuggestion {
+  kind: 'movie' | 'show';
+  mediaId: number;
+  title: string;
+  poster: string | null;
+  /** Everything kept of it was watched, or none of it was touched for a long time. */
+  reason: 'unused' | 'watched';
+  /** The copies to remove: one, or a show's episodes. */
+  ids: string[];
+  bytes: number;
+}
+
 export interface LibrarySummary {
   usedBytes: number;
   /** Null is unlimited. */
@@ -75,6 +100,9 @@ export interface LibrarySummary {
   /** Of what is kept, what the profile finished watching. */
   watched: LibraryTotal;
   shows: LibraryShow[];
+  /** What could be removed, the largest first; only the first few. */
+  suggestions: LibrarySuggestion[];
+  request: OpenStorageRequest | null;
 }
 
 /** What to keep: a title, or every aired episode of a season or show. */

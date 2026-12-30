@@ -87,7 +87,8 @@ A connection in `needs_reconnect` isn't used until the user connects again; its 
 the same Trakt account continues the same connection, so what was waiting is sent. Another account starts
 a new one, and never receives the updates queued for the first.
 
-The profile's own page, My profile, and the administrators' Manage profiles say when its connection is lost.
+The backend notifies the profile once each time its connection is lost (`trakt_reconnect`), and its My profile page and
+the administrators' Manage profiles say so.
 
 ## An account another profile uses
 
@@ -95,7 +96,7 @@ A Trakt account belongs to one profile of a server. Signing in to one that anoth
 `in_use` and changes nothing. The new tokens are kept, encrypted, for ten minutes, in which the user can
 take the account over or cancel (`moveTraktConnection`). Cancelling, or letting the time run out, asks Trakt to revoke them.
 A backend from before this question can't ask it: there the account moves at once, as it did.
-After a move the other profile's connection is `moved`, which its My profile page says. The other profile isn't
+After a move the other profile's connection is `moved`: it is notified, and its My profile page says so. The other profile isn't
 named to the one taking over.
 
 ## Watch history

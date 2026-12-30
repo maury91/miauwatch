@@ -33,6 +33,8 @@ import type {
 } from '@services/preload/playable-preparation.service';
 import type { ProfileService } from '@services/profile/profile.service';
 
+import type { StorageNoticesService } from './storage-notices.service';
+
 /** Owner keys of the claims that keep profiles' copies start with this; the copy's id follows. */
 export const LIBRARY_CLAIM_PREFIX = 'library:';
 export const libraryClaimKey = (id: string): string => `${LIBRARY_CLAIM_PREFIX}${id}`;
@@ -70,6 +72,7 @@ export interface ProfileLibraryServiceOptions {
   mediaService: Pick<MediaService, 'getSeason' | 'getTVShowByMediaId'>;
   preparation: Pick<PlayablePreparationService, 'prepare'>;
   profiles: Pick<ProfileService, 'playbackLimits'>;
+  notices: Pick<StorageNoticesService, 'removedByAdministrator' | 'usageChanged'>;
   /** Whether the server converts H.265 for clients that can't play it. */
   canConvertHevc?: () => boolean;
   /** Space was freed or granted: copies that wait may start. */
@@ -172,6 +175,7 @@ export class ProfileLibraryService {
       default:
         this.startInBackground(reservation.item, found.target);
     }
+    void this.options.notices.usageChanged(userId);
     return { status: 'saved', saved: 1 };
   }
 
@@ -259,6 +263,7 @@ export class ProfileLibraryService {
     void (async () => {
       for (const { item, target: source } of starting) await this.startQuietly(item, source);
     })();
+    void this.options.notices.usageChanged(user.id);
     return { status: 'saved', saved };
   }
 
@@ -379,8 +384,13 @@ export class ProfileLibraryService {
    * Claim a reserved copy's file, which downloads it. No room puts the copy back to waiting; any
    * other failure is thrown, leaving it reserved for the reconciler. So is a copy claimed while
    * the network is cut off (`paused`): nothing would download it once the network is back.
+   * The profile hears of a title it saved that has to wait, unless this is only another `retry`.
    */
-  async start(item: ProfileLibraryItem, target: PlaybackTarget): Promise<StartOutcome> {
+  async start(
+    item: ProfileLibraryItem,
+    target: PlaybackTarget,
+    { retry = false }: { retry?: boolean } = {}
+  ): Promise<StartOutcome> {
     const { library, mediaLoad } = this.options;
     const ownerKey = libraryClaimKey(item.id);
     const kind = item.origin === 'manual' ? 'saved' : 'watchlist';
@@ -396,6 +406,7 @@ export class ProfileLibraryService {
       if (!noRoom && !isFileGone(error)) throw error;
       await library.transition(item.id, CHARGED_STATES, noRoom ? 'awaiting_storage' : 'failed', {
         stateReason: noRoom ? 'disk' : 'no_source',
+        ...(noRoom && !retry && item.origin === 'manual' && { notice: 'waiting' }),
       });
       // Admission may have recorded the claim before it was refused
       await mediaLoad.releaseClaims(target.source.id, ownerKey);
@@ -530,6 +541,7 @@ export class ProfileLibraryService {
       if (reservation.status !== 'reserved') continue;
       const start = await this.start(reservation.item, target);
       if (start !== 'removed' && outcome !== 'started') outcome = start;
+      await this.options.notices.usageChanged(userId);
     }
     return outcome;
   }
@@ -635,6 +647,8 @@ export class ProfileLibraryService {
         logger.warn('Library', `Could not let ${item.id} go yet; trying again later`, error);
       }
     }
+    for (const userId of new Set(going.map(item => item.userId)))
+      await this.options.notices.usageChanged(userId);
     if (going.some(isCharged)) this.options.onRoom();
   }
 
@@ -648,10 +662,11 @@ export class ProfileLibraryService {
     for (const item of await this.options.library.findByUser(userId)) await this.release(item);
   }
 
-  /** An administrator deleted a source's files: nobody keeps them any more. */
+  /** An administrator deleted a source's files: nobody keeps them any more, and is told. */
   async sourceRemoved(sourceId: number): Promise<number> {
     const items = await this.options.library.findBySource(sourceId);
     await this.removeItems(items);
+    for (const item of items) await this.options.notices.removedByAdministrator(item);
     return new Set(items.map(item => item.userId)).size;
   }
 }

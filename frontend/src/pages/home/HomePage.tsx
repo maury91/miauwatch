@@ -4,7 +4,10 @@ import { selectEmptyListSlugs } from '@features/home-feed/listPages';
 import { useTraktPrompt } from '@features/integrations/hooks/useTraktPrompt';
 import { TraktModal } from '@features/integrations/ui/TraktModal';
 import type { NotificationItem } from '@features/notifications/api/notifications.api';
-import { notificationPlayable } from '@features/notifications/lib/notification-copy';
+import {
+  isStorageNotification,
+  notificationPlayable,
+} from '@features/notifications/lib/notification-copy';
 import { getAvplay } from '@features/player/lib/avplay-media';
 import { storedLanguageChoice } from '@features/player/lib/language-choice';
 import {
@@ -521,9 +524,13 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   const onSidebarSearch = useStableCallback(navigation.openSearch);
   const openMyStorage = () => navigate({ type: 'myStorage' });
   const onOpenNotification = useStableCallback((notification: NotificationItem) => {
+    if (notification.type === 'storage_request')
+      return navigate({ type: 'manageProfiles' }, { parent: { type: 'home' } });
+    if (notification.type === 'trakt_reconnect') return navigate({ type: 'myProfile' });
+    if (isStorageNotification(notification)) return openMyStorage();
     const target = notificationPlayable(notification);
     if (target) navigation.openPlayer(target, { type: 'home' });
-    else
+    else if (notification.mediaId !== null)
       navigate(
         { type: 'showDetails', mediaId: notification.mediaId },
         { parent: { type: 'home' } }

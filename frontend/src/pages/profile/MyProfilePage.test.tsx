@@ -78,6 +78,8 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
   }
   if (path === '/session/password') return json(200, { success: true });
   const changes = { ...body };
+  if (body.notifications)
+    changes.notifications = { ...stored.notifications, ...body.notifications };
   delete changes.currentPassword;
   stored =
     path === '/session/preferences' && method === 'PUT'
@@ -94,6 +96,7 @@ const setupTest = async ({ olderServer = false } = {}) => {
     delete older.dualSourceOffer;
     delete older.maxVideoQuality;
     delete older.autoDownloadWatchlist;
+    delete older.notifications;
     stored = older as UserDto;
   }
   const store = configureStore({
@@ -351,5 +354,29 @@ describe('MyProfilePage', () => {
     expect(screen.queryByText('Security')).toBeNull();
     // Connecting Trakt is older than what this server lacks
     expect(calls.map(({ path }) => path)).toEqual(['/api/integrations/trakt/association']);
+  });
+
+  it('turns notifications off and on', async () => {
+    const { saves } = await setupTest();
+    await waitFor(() => expect(toggleOf('Trakt')).toBeInTheDocument());
+    fireEvent.click(toggleOf('New episodes'));
+    expect(await screen.findByText('Preferences saved')).toBeInTheDocument();
+    expect(toggleOf('New episodes')).toHaveAttribute('aria-checked', 'false');
+    expect(toggleOf('Better quality')).toHaveAttribute('aria-checked', 'true');
+    expect(saves().map(({ path, body }) => [path, body])).toEqual([
+      ['/session/preferences', { notifications: { newEpisodes: false } }],
+    ]);
+  });
+
+  it('offers storage requests to administrators, and Trakt where the server has it', async () => {
+    stored = { ...stored, role: 'user' as UserDto['role'] };
+    failures['GET /api/integrations/trakt/association'] = {
+      status: 503,
+      code: 'service_not_configured',
+    };
+    await setupTest();
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Trakt' })).toBeNull());
+    expect(toggleOf('Saved titles')).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Storage requests' })).toBeNull();
   });
 });
