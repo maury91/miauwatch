@@ -16,7 +16,7 @@ For how Miauwatch works today, use the [architecture references](../architecture
 | [TV GL rows plan](tv-gl-rows-plan.md)                       | Spike and plan       | Spike behind a flag; not decided                                                  |
 | [TV GL production plan](tv-gl-production-plan.md)           | Plan                 | Phases 0–1 landed; TV numbers to re-measure                                       |
 | [TV remux plan](tv-remux-plan.md)                           | Plan                 | Phase 1 mostly landed; Phase 2 deferred                                           |
-| [Better profiles plan](better-profiles-plan.md)             | Plan                 | Phases 1 to 4 and 6 built, and most of 5, unreleased; the rest is a proposal      |
+| [Better profiles plan](better-profiles-plan.md)             | Plan                 | Built, unreleased                                                                 |
 | [Learning subtitles plan](learning-subtitles-plan.md)       | Plan                 | Proposal; not started                                                             |
 | [Legacy UI deferred roadmap](legacy-ui-deferred-roadmap.md) | Deferred roadmap     | Deferred                                                                          |
 | [PR #48 CI review](pr48-ci-review-plan.md)                  | Record of a past fix | Applied; kept for the diagnosis and evidence                                      |

@@ -13,10 +13,12 @@ import MyStoragePage from './MyStoragePage';
 import {
   libraryItems,
   libraryPage,
+  librarySuggestions,
   librarySummary,
 } from '@/__test-utils__/fixtures/library.fixtures';
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
+const GIB = 1024 ** 3;
 const { session, user } = profilesFixture[0]!;
 
 interface Call {
@@ -70,6 +72,9 @@ const fakeFetch = async (input: unknown, init: RequestInit = {}) => {
         recoveredBytes: removed.reduce((sum, { bytes }) => sum + bytes, 0),
       });
     }
+    case '/library/storage-request':
+      summary = { ...summary, request: { id: 'r1', createdAt: '', ...call.body } as never };
+      return json(200, summary.request);
     default:
       return json(200, { ...user, ...call.body });
   }
@@ -98,7 +103,7 @@ const setupTest = async () => {
   const lastList = () => calls.filter(({ path }) => path === '/library').at(-1)?.query;
   const sent = (path: string) => calls.filter(call => call.path === path).map(({ body }) => body);
   const dialog = () => within(screen.getByRole('dialog'));
-  return { onOpenTitle, lastList, sent, dialog };
+  return { onOpenTitle, lastList, sent, dialog, store };
 };
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
@@ -203,6 +208,45 @@ describe('MyStoragePage', () => {
     expect(screen.getByText('The Housemaid')).toBeInTheDocument();
   });
 
+  it('asks for more space', async () => {
+    const { sent, dialog } = await setupTest();
+    await screen.findByText('The Housemaid');
+    press('Ask for more space');
+    fireEvent.change(dialog().getByRole('textbox', { name: /^Message/ }), {
+      target: { value: ' Holidays ' },
+    });
+    fireEvent.click(dialog().getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Request sent.')).toBeInTheDocument();
+    // The first size above the 25 GiB it has
+    expect(sent('/library/storage-request')).toEqual([
+      { requestedBytes: 50 * GIB, message: 'Holidays' },
+    ]);
+    expect(await screen.findByText(/You asked for 50 GiB/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change request' })).toBeInTheDocument();
+  });
+
+  it('asks for a size above the limit, also when that is raised meanwhile', async () => {
+    const { sent, dialog, store } = await setupTest();
+    await screen.findByText('The Housemaid');
+    press('Ask for more space');
+    const size = () => dialog().getByRole('combobox', { name: 'Space you need' });
+    const raise = async (quotaGib: number) => {
+      summary = { ...summary, quotaBytes: quotaGib * GIB };
+      act(() => void store.dispatch(libraryApi.util.invalidateTags(['Library'])));
+    };
+    fireEvent.change(size(), { target: { value: String(100 * GIB) } });
+    await raise(50);
+    await waitFor(() => expect(within(size()).queryByText('50 GiB')).toBeNull());
+    expect(size()).toHaveValue(String(100 * GIB));
+    await raise(100);
+    await waitFor(() => expect(size()).toHaveValue(String(200 * GIB)));
+    fireEvent.click(dialog().getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Request sent.')).toBeInTheDocument();
+    expect(sent('/library/storage-request')).toEqual([
+      { requestedBytes: 200 * GIB, message: null },
+    ]);
+  });
+
   it('saves the watchlist download choice, then reads the storage again', async () => {
     const { sent } = await setupTest();
     await screen.findByText('The Housemaid');
@@ -214,11 +258,36 @@ describe('MyStoragePage', () => {
     await waitFor(() => expect(sent('/library/summary').length).toBeGreaterThan(before));
   });
 
-  it('says that titles cannot be saved, and how much is used without a limit', async () => {
+  it('removes a suggested title', async () => {
+    summary = librarySummary({ suggestions: librarySuggestions() });
+    const { sent, dialog } = await setupTest();
+    const suggestions = within(await screen.findByRole('list', { name: 'Free up space' }));
+    expect(suggestions.getByText('Watched · 8 GiB')).toBeInTheDocument();
+    expect(suggestions.getByText('Not watched for two months · 2 GiB')).toBeInTheDocument();
+    fireEvent.click(suggestions.getByRole('button', { name: /The End of Oak Street · 1 episode/ }));
+    await dialog().findByText(/gives back/);
+    fireEvent.click(dialog().getByRole('button', { name: 'Remove' }));
+    await screen.findByText(/^Removed\./);
+    expect(sent('/library/remove').at(-1)).toEqual({ ids: [items[0]!.id.replace(/1$/, '2')] });
+  });
+
+  it('saves after how long watched titles are removed', async () => {
+    const { sent } = await setupTest();
+    await screen.findByText('Kept titles');
+    fireEvent.change(screen.getByRole('combobox', { name: /^Remove what I watched/ }), {
+      target: { value: '14' },
+    });
+    await waitFor(() =>
+      expect(sent('/auth/session/preferences')).toEqual([{ libraryCleanupDays: 14 }])
+    );
+  });
+
+  it('says that titles cannot be saved, and offers no more space without a limit', async () => {
     summary = librarySummary({ canDownload: false, quotaBytes: null });
     await setupTest();
     expect(await screen.findByText(/You can't save titles\./)).toBeInTheDocument();
     expect(screen.getByText('24 GiB used, no limit')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ask for more space' })).toBeNull();
   });
 
   it('offers another try when only the list fails', async () => {

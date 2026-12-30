@@ -10,6 +10,8 @@ import {
 
 import type { AvatarLook } from '@mytypes/avatar.types';
 import type { LanguagePreferences } from '@mytypes/language-preferences.types';
+import type { LibraryCleanupDays } from '@mytypes/library.types';
+import type { NotificationTopic } from '@mytypes/notification.types';
 import type { MaxVideoQuality } from '@services/playback/source-filters';
 
 import { RefreshToken } from './refresh-token.entity';
@@ -106,6 +108,14 @@ export class User {
   /** Download what is on the watchlist by itself, within the quota. */
   @Column({ default: false })
   autoDownloadWatchlist?: boolean;
+
+  /** Stop keeping what was watched, this many days later; null keeps it. */
+  @Column({ type: 'integer', nullable: true })
+  libraryCleanupDays?: LibraryCleanupDays | null;
+
+  /** What the profile doesn't want to be told about; null when it turned nothing off. */
+  @Column({ type: 'simple-json', nullable: true })
+  mutedNotifications?: NotificationTopic[] | null;
 
   /** The profile was told its storage is almost full; cleared once there is room again. */
   @Column({ default: false })

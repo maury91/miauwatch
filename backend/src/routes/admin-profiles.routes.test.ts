@@ -38,6 +38,10 @@ const setupTest = (role: UserRole = UserRole.ADMIN) => {
   const profileLinksService = {
     createResetLink: jest.fn().mockResolvedValue({ token: 'token', expiresAt: 'later' }),
   };
+  const storageRequestsService = {
+    approve: jest.fn().mockResolvedValue(true),
+    decline: jest.fn().mockResolvedValue(false),
+  };
   const actor = { id: 'admin-1', email: 'admin@example.com', role };
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -52,10 +56,18 @@ const setupTest = (role: UserRole = UserRole.ADMIN) => {
       profilePurgeService: profilePurgeService as never,
       managedProfilesService: managedProfilesService as never,
       profileLinksService: profileLinksService as never,
+      storageRequestsService: storageRequestsService as never,
     })
   );
   app.onError(handleError);
-  return { app, accountLifecycleService, profilePurgeService, managedProfilesService, actor };
+  return {
+    app,
+    accountLifecycleService,
+    profilePurgeService,
+    managedProfilesService,
+    storageRequestsService,
+    actor,
+  };
 };
 
 describe('admin profile routes', () => {
@@ -122,6 +134,25 @@ describe('admin profile routes', () => {
       actor
     );
     expect((await patch({ storageQuotaBytes: -1 })).status).toBe(400);
+  });
+
+  it("answers a profile's request for storage", async () => {
+    const { app, storageRequestsService, actor } = setupTest();
+    const requestId = crypto.randomUUID();
+    const answer = (body: object) =>
+      app.request(`/${ID}/storage-request`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await answer({ answer: 'approve', requestId, storageQuotaBytes: 5_000 })).status).toBe(
+      200
+    );
+    expect(storageRequestsService.approve).toHaveBeenCalledWith(ID, requestId, 5_000, actor);
+    // Another administrator answered it meanwhile
+    expect((await answer({ answer: 'decline', requestId })).status).toBe(404);
+    expect((await answer({ answer: 'decline' })).status).toBe(400);
+    expect((await answer({ answer: 'approve', requestId })).status).toBe(400);
   });
 
   it('changes whether a profile may use AI subtitles', async () => {

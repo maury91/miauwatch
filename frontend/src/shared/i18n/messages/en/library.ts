@@ -9,6 +9,7 @@ export const library = {
   'library.loadFailed': "Couldn't load your storage.",
   'library.saveFailed': "Couldn't save this. Try again.",
   'library.removeFailed': "Couldn't remove this. Try again.",
+  'library.requestFailed': "Couldn't send the request. Try again.",
   'library.unlimited': 'Unlimited',
   'library.episode': 'S{season} E{episode}',
   'library.profileRow': 'My storage',
@@ -35,9 +36,34 @@ export const library = {
     "You can't save titles. An administrator can allow it. What is already here stays until you remove it.",
   'library.notAvailable': "The server can't save titles at the moment.",
 
+  'library.askMore': 'Ask for more space',
+  'library.changeRequest': 'Change request',
+  'library.asked': 'You asked for {size}. An administrator will answer.',
+  'library.askTitle': 'Ask for more space',
+  'library.askDescription': 'Administrators see how much you use, not which titles.',
+  'library.askSize': 'Space you need',
+  'library.askMessage': 'Message',
+  'library.askSend': 'Send request',
+  'library.askSent': 'Request sent.',
+  'library.askNotMore': 'You already have at least this much space.',
+
   'library.auto': 'Download my watchlist',
   'library.autoDescription':
     'Movies on your watchlist and new episodes of its shows download by themselves while they fit. They can be deleted when the server needs room, unless you save them. Turning this off keeps what is already downloaded.',
+  'library.cleanup': 'Remove what I watched',
+  'library.cleanupDescription':
+    'Watched movies and episodes leave your storage by themselves, and a notification says which. What you saved again after watching it stays.',
+  'library.cleanupNever': 'Never',
+  'library.cleanupAfter': { one: 'After {count} day', other: 'After {count} days' },
+
+  'library.suggestions': 'Free up space',
+  'library.suggestionsDescription': 'Titles you may not need any more, the largest first.',
+  'library.suggestedWatched': 'Watched · {size}',
+  'library.suggestedUnused': 'Not watched for two months · {size}',
+  'library.suggestedShow': {
+    one: '{title} · {count} episode',
+    other: '{title} · {count} episodes',
+  },
 
   'library.kept': 'Kept titles',
   'library.filterKind': 'Show',
@@ -102,7 +128,7 @@ export const library = {
   'library.savedEpisodes': { one: '{count} episode saved.', other: '{count} episodes saved.' },
   'library.notSaved': 'Not saved',
   'library.refused.quota':
-    'Your storage is full: this needs {size} more. Remove some titles first.',
+    'Your storage is full: this needs {size} more. Remove some titles or ask for more space.',
   'library.refused.noRoom': 'The server has no room for this right now. Try again later.',
   'library.refused.noSource': 'No source to download was found. Try again later.',
   'library.refused.permission': "You can't save titles. An administrator can allow it.",

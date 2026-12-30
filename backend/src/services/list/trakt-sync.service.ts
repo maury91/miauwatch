@@ -10,6 +10,7 @@ import {
 } from '@services/media/episode-numbering.service';
 import type { ListService } from '@services/media/list.service';
 import type { MediaService } from '@services/media/media.service';
+import type { NotificationService } from '@services/notifications/notification.service';
 
 import type { ListClientService } from './list-client.service';
 
@@ -23,7 +24,7 @@ type ShowRefresher = (showMediaId: number) => ReturnType<MediaService['getTVShow
 
 /**
  * Takes over what the list service brings from Trakt: plays into the watch history, watchlist
- * changes into the local watchlist.
+ * changes into the local watchlist. Users whose connection was lost are told.
  */
 export class TraktSyncService {
   private readonly listeners = new Set<(userId: string) => void>();
@@ -38,6 +39,7 @@ export class TraktSyncService {
     private readonly events: Pick<WatchEventRepository, 'importPlays'>,
     private readonly numbering: Pick<EpisodeNumberingService, 'importRef' | 'layoutVersion'>,
     private readonly shows: Pick<MediaService, 'getTVShowByMediaId'>,
+    private readonly notifications: Pick<NotificationService, 'traktConnectionLost'>,
     /** Null while nobody runs background jobs. */
     private readonly jobs: Pick<BackgroundJobService, 'enqueueBestEffort'> | null
   ) {}
@@ -94,7 +96,9 @@ export class TraktSyncService {
         told = true;
         for (const listener of this.listeners) listener(userId);
       };
+      const { lostAt } = connection;
       const steps = [
+        lostAt && (() => this.notifications.traktConnectionLost(userId, lostAt)),
         connection.hasPlays && (() => this.importPlays(userId, changed)),
         // Read from Trakt by the call itself, so once is enough
         connection.syncWatchlist &&

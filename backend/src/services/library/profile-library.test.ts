@@ -7,16 +7,21 @@ import type { ClaimRecord } from '@miauwatch/service-contracts';
 import type { Database } from '@database/database';
 import { MediaList } from '@entities/list.entity';
 import { Movie } from '@entities/movie.entity';
+import { Notification } from '@entities/notification.entity';
 import { type LibraryState, ProfileLibraryItem } from '@entities/profile-library.entity';
 import { Progress } from '@entities/progress.entity';
 import { User, UserRole } from '@entities/user.entity';
 import type { LibraryTarget } from '@mytypes/library.types';
 import { playableKey, type PlayableRef } from '@mytypes/playable.types';
 import { ProfileLibraryRepository } from '@repositories/profile-library.repository';
+import { NotificationService } from '@services/notifications/notification.service';
 
+import { LibraryCleanupService } from './library-cleanup.service';
 import { LibraryReconciler } from './library-reconciler.service';
 import { LibraryViewService } from './library-view.service';
 import { libraryClaimKey, ProfileLibraryService } from './profile-library.service';
+import { StorageNoticesService } from './storage-notices.service';
+import { StorageRequestsService } from './storage-requests.service';
 
 const HOUR = 60 * 60 * 1000;
 const PREFERENCES = { allowHevc: true };
@@ -136,6 +141,8 @@ describe('profile library', () => {
     for (const number of [1, 2, 3]) offer(episode(number), 9, 40);
 
     const library = new ProfileLibraryRepository(database);
+    const notifications = new NotificationService(database);
+    const notices = new StorageNoticesService({ db: database, library, notifications, now });
     const onRoom = jest.fn();
     const downloadMovie = jest.fn();
     const service = new ProfileLibraryService({
@@ -163,6 +170,7 @@ describe('profile library', () => {
         },
       },
       profiles: { playbackLimits: async () => ({}) },
+      notices,
       onRoom,
       downloadMovie,
       now,
@@ -175,15 +183,25 @@ describe('profile library', () => {
       library,
       service,
       mediaLoad: mediaLoad as never,
+      notices,
       watchlists: { movieOwners, downloadMovie },
       now,
+    });
+    const onStorageChanged = jest.fn();
+    const requests = new StorageRequestsService({
+      db: database,
+      notifications,
+      auditLogService: { logSecurityEvent: jest.fn() },
+      onStorageChanged,
     });
     const view = new LibraryViewService({
       db: database,
       library,
       mediaLoad: mediaLoad as never,
+      requests,
       now,
     });
+    const cleanup = new LibraryCleanupService({ db: database, view, service, notifications, now });
     /** Saves start in the background, one after another: wait until none is left. */
     let starting = 0;
     const counted =
@@ -212,7 +230,12 @@ describe('profile library', () => {
       library,
       service,
       reconciler,
+      requests,
       view,
+      cleanup,
+      notices,
+      notifications,
+      onStorageChanged,
       onRoom,
       downloadMovie,
       movieOwners,
@@ -234,14 +257,24 @@ describe('profile library', () => {
         const { sourceId, filePath } = files.get(playableKey(playable))!;
         mediaLoad.complete.add(`${sourceId}|${filePath}`);
       },
-      watch: (user: User, playable: PlayableRef) =>
+      notified: async (user: User) =>
+        (await database.getRepository(Notification).findBy({ userId: user.id })).map(
+          ({ type }) => type as string
+        ),
+      watch: (
+        user: User,
+        playable: PlayableRef,
+        updatedAt = new Date(),
+        state: Progress['state'] = 'completed'
+      ) =>
         database.getRepository(Progress).save({
           userId: user.id,
           playableKind: playable.kind,
           playableKey: playableKey(playable),
           positionSeconds: 9,
           durationSeconds: 10,
-          state: 'completed',
+          state,
+          updatedAt,
         }),
       watchlist: async (user: User, mediaType: 'movie' | 'tv', mediaId: number) => {
         const lists = database.getMediaListRepository();
@@ -261,7 +294,7 @@ describe('profile library', () => {
     mediaLoad.claims.filter(claim => claim.ownerKey === libraryClaimKey(item.id));
 
   describe('saving', () => {
-    it('charges a title, claims it as saved and notes when it is ready', async () => {
+    it('charges a title, claims it as saved and tells when it is ready', async () => {
       const test = await setupTest();
       expect(await test.save(test.ann, movie(1))).toEqual({ status: 'saved', saved: 1 });
       const item = await test.item(test.ann, movie(1));
@@ -852,6 +885,7 @@ describe('profile library', () => {
       await test.reconciler.reconcile();
       expect(await test.states(test.ann)).toEqual({ 'm:1': 'awaiting_storage' });
       expect(test.mediaLoad.claims).toEqual([]);
+      expect(await test.notified(test.ann)).toContain('library_too_large');
     });
 
     it('releases claims nobody has a copy for, and adopts those from before', async () => {
@@ -907,7 +941,7 @@ describe('profile library', () => {
     });
   });
 
-  it('stops keeping a download an administrator deleted, for every profile', async () => {
+  it('tells the profiles that kept a download an administrator deleted', async () => {
     const test = await setupTest();
     await test.save(test.ann, movie(1));
     await test.save(test.bob, movie(1));
@@ -915,9 +949,307 @@ describe('profile library', () => {
     expect(await test.service.sourceRemoved(1)).toBe(2);
     expect(await test.states(test.ann)).toEqual({ 'm:3': 'downloading' });
     expect(await test.states(test.bob)).toEqual({});
+    for (const user of [test.ann, test.bob])
+      expect(await test.notified(user)).toContain('library_removed');
+  });
+
+  it('warns once when the storage gets full, and again after there was room', async () => {
+    const test = await setupTest();
+    const warnings = async () =>
+      (await test.notified(test.ann)).filter(type => type === 'storage_almost_full').length;
+    await test.save(test.ann, movie(1));
+    expect(await warnings()).toBe(0);
+    // One that could not be sent is tried again
+    const failing = jest.spyOn(test.notifications, 'aboutStorage');
+    failing.mockRejectedValueOnce(new Error('no'));
+    expect(await test.save(test.ann, movie(3))).toEqual({ status: 'saved', saved: 1 });
+    expect(await warnings()).toBe(0);
+    await test.notices.usageChanged(test.ann.id);
+    expect(await warnings()).toBe(1);
+    const remove = async () =>
+      test.service.remove(test.ann.id, [(await test.item(test.ann, movie(3))).id]);
+    await remove();
+    await Bun.sleep(2);
+    await test.save(test.ann, movie(3));
+    expect(await warnings()).toBe(2);
   });
 
   const LIST = { sort: 'size', order: 'desc', offset: 0, limit: 10 } as const;
+
+  describe('telling when saved titles are ready', () => {
+    const about = async (test: Test, user: User) =>
+      (await test.notifications.list(user.id, { status: 'unread' })).notifications.map(
+        ({ type, mediaId, seasonNumber, episodeNumber, titles }) => ({
+          type,
+          mediaId,
+          seasonNumber,
+          episodeNumber,
+          episodes: titles?.[0].episodes ?? null,
+        })
+      );
+
+    it('announces a movie, and a season once all of it is there', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null });
+      await test.save(test.ann, movie(1));
+      await test.save(test.ann, { kind: 'season', showMediaId: 9, seasonNumber: 1 }, 3);
+      for (const title of [movie(1), episode(1), episode(2)]) test.finish(title);
+      await test.reconciler.reconcile();
+      const ready = { type: 'library_ready', episodes: null, seasonNumber: null };
+      expect(await about(test, test.ann)).toEqual([{ ...ready, mediaId: 1, episodeNumber: null }]);
+      test.finish(episode(3));
+      await test.reconciler.reconcile();
+      await test.reconciler.reconcile();
+      expect(await about(test, test.ann)).toEqual([
+        { ...ready, mediaId: 9, seasonNumber: 1, episodeNumber: null, episodes: 3 },
+        { ...ready, mediaId: 1, episodeNumber: null },
+      ]);
+    });
+
+    it('waits only so long for the rest of a season', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null });
+      await test.save(test.ann, episode(1));
+      await test.save(test.ann, episode(2));
+      test.finish(episode(1));
+      await test.reconciler.reconcile();
+      expect(await about(test, test.ann)).toEqual([]);
+      test.clock.now += 7 * HOUR;
+      await test.reconciler.reconcile();
+      expect(await about(test, test.ann)).toEqual([
+        expect.objectContaining({ type: 'library_ready', episodeNumber: 1 }),
+      ]);
+    });
+
+    it('waits for an episode the server has no room for yet', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null });
+      await test.save(test.ann, episode(1));
+      test.mediaLoad.refuse = new Error('insufficient storage capacity');
+      await test.save(test.ann, episode(2));
+      test.finish(episode(1));
+      await test.reconciler.reconcile();
+      expect(await test.states(test.ann)).toEqual({
+        'e:9:1:1': 'ready',
+        'e:9:1:2': 'awaiting_storage',
+      });
+      expect(await test.notified(test.ann)).toEqual(['library_waiting']);
+      test.mediaLoad.refuse = null;
+      test.finish(episode(2));
+      await test.reconciler.reconcile();
+      expect(await about(test, test.ann)).toContainEqual({
+        type: 'library_ready',
+        mediaId: 9,
+        seasonNumber: 1,
+        episodeNumber: null,
+        episodes: 2,
+      });
+      expect(await test.notified(test.ann)).toEqual(['library_waiting', 'library_ready']);
+    });
+
+    it('says nothing of a title that was there already, or that the watchlist downloaded', async () => {
+      const test = await setupTest();
+      test.finish(movie(1));
+      await test.save(test.ann, movie(1));
+      await test.watchlist(test.bob, 'movie', 3);
+      const target = test.offer(movie(3), 3, 30);
+      await test.service.keepAutomatically(movie(3), [test.bob.id], target, false);
+      test.finish(movie(3));
+      await test.reconciler.reconcile();
+      expect(await test.item(test.bob, movie(3))).toMatchObject({ state: 'ready' });
+      expect(await test.notified(test.ann)).toEqual([]);
+      expect(await test.notified(test.bob)).toEqual([]);
+    });
+
+    it('says once that a title waits for the server, then that it is ready', async () => {
+      const test = await setupTest();
+      test.mediaLoad.refuse = new Error('insufficient storage capacity');
+      await test.save(test.ann, movie(1));
+      await test.reconciler.reconcile();
+      await test.reconciler.reconcile();
+      expect(await test.notified(test.ann)).toEqual(['library_waiting']);
+      test.mediaLoad.refuse = null;
+      await test.reconciler.reconcile();
+      test.finish(movie(1));
+      await test.reconciler.reconcile();
+      expect(await test.notified(test.ann)).toEqual(['library_waiting', 'library_ready']);
+    });
+
+    it('says that a title is ready when the wait ends with the file already there', async () => {
+      const test = await setupTest();
+      test.mediaLoad.refuse = new Error('insufficient storage capacity');
+      await test.save(test.ann, movie(1));
+      await test.reconciler.reconcile();
+      test.mediaLoad.refuse = null;
+      test.finish(movie(1));
+      await test.reconciler.reconcile();
+      expect(await test.item(test.ann, movie(1))).toMatchObject({ state: 'ready' });
+      expect(await test.notified(test.ann)).toEqual(['library_waiting', 'library_ready']);
+    });
+
+    it('leaves out what a profile turned off', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { mutedNotifications: ['library'] });
+      await test.save(test.ann, movie(1));
+      await test.save(test.bob, movie(1));
+      test.finish(movie(1));
+      await test.reconciler.reconcile();
+      expect(await test.notified(test.ann)).toEqual([]);
+      expect(await test.notified(test.bob)).toEqual(['library_ready']);
+      // Not told later either
+      await test.setUser(test.ann, { mutedNotifications: null });
+      await test.reconciler.reconcile();
+      expect(await test.notified(test.ann)).toEqual([]);
+    });
+  });
+
+  describe('cleaning up', () => {
+    const DAY = 24 * HOUR;
+
+    it('suggests what was watched or lies unused, the largest first', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null });
+      for (const title of [movie(1), movie(3), episode(1), episode(2)]) {
+        await test.save(test.ann, title);
+        test.finish(title);
+      }
+      await test.reconciler.reconcile();
+      const suggested = async () =>
+        (await test.view.summary(test.ann.id))!.suggestions.map(
+          ({ kind, mediaId, reason, bytes, ids }) => [kind, mediaId, reason, bytes, ids.length]
+        );
+      const later = new Date(Date.now() + 1000);
+      await test.watch(test.ann, movie(3), later);
+      await test.watch(test.ann, episode(1), later);
+      // One episode of the show is not watched
+      expect(await suggested()).toEqual([['movie', 3, 'watched', 30, 1]]);
+      await test.watch(test.ann, episode(2), later);
+      expect(await suggested()).toEqual([
+        ['show', 9, 'watched', 80, 2],
+        ['movie', 3, 'watched', 30, 1],
+      ]);
+      test.clock.now += 61 * DAY;
+      expect(await suggested()).toContainEqual(['movie', 1, 'unused', 60, 1]);
+    });
+
+    it('stops keeping what was watched long enough ago, for profiles that chose so', async () => {
+      const test = await setupTest();
+      const saved = [movie(1), episode(1), episode(2), episode(3)];
+      for (const user of [test.ann, test.bob]) {
+        await test.setUser(user, { storageQuotaBytes: null });
+        for (const title of saved) await test.save(user, title);
+      }
+      const later = new Date(Date.now() + 1000);
+      for (const user of [test.ann, test.bob]) {
+        for (const title of [movie(1), episode(1), episode(2)])
+          await test.watch(user, title, later);
+        await test.watch(user, episode(3), later, 'playing');
+      }
+      await test.setUser(test.ann, { libraryCleanupDays: 7 });
+
+      test.clock.now += 6 * DAY;
+      await test.cleanup.cleanUp();
+      expect(Object.keys(await test.states(test.ann))).toHaveLength(4);
+      test.clock.now += 2 * DAY;
+      await test.cleanup.cleanUp();
+      await test.cleanup.cleanUp();
+      expect(Object.keys(await test.states(test.ann))).toEqual(['e:9:1:3']);
+      expect(Object.keys(await test.states(test.bob))).toHaveLength(4);
+      expect(test.mediaLoad.claims.filter(({ sourceId }) => sourceId === 1)).toHaveLength(1);
+      const { notifications } = await test.notifications.list(test.ann.id, { status: 'unread' });
+      expect(notifications).toEqual([
+        expect.objectContaining({
+          type: 'library_cleaned',
+          titles: [
+            { title: '', seasonNumber: null, episodes: null },
+            { title: '', seasonNumber: 1, episodes: 2 },
+          ],
+        }),
+      ]);
+      expect(await test.notified(test.bob)).toEqual([]);
+    });
+
+    it('keeps what was saved after it was watched', async () => {
+      const test = await setupTest();
+      await test.setUser(test.bob, { libraryCleanupDays: 7 });
+      const longAgo = new Date(Date.now() - 30 * DAY);
+      await test.watch(test.bob, movie(1), longAgo);
+      await test.watch(test.bob, movie(3), longAgo);
+      await test.save(test.bob, movie(1));
+      // The watchlist brought this one; saving it asks for it again
+      const target = test.offer(movie(3), 3, 30);
+      await test.service.keepAutomatically(movie(3), [test.bob.id], target, false);
+      await database
+        .getRepository(ProfileLibraryItem)
+        .update({ playableKey: 'm:3' }, { savedAt: new Date(Date.now() - 40 * DAY) });
+      await test.save(test.bob, movie(3));
+      await test.cleanup.cleanUp();
+      expect(Object.keys(await test.states(test.bob)).sort()).toEqual(['m:1', 'm:3']);
+    });
+
+    it.each([
+      ['a movie', movie(1), movie(1)],
+      ['a season', episode(1), { kind: 'season', showMediaId: 9, seasonNumber: 1 } as const],
+    ])('keeps %s that is saved again once watched', async (_, title, target) => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null, libraryCleanupDays: 7 });
+      await test.save(test.ann, title);
+      await database
+        .getRepository(ProfileLibraryItem)
+        .update({ userId: test.ann.id }, { savedAt: new Date(Date.now() - 40 * DAY) });
+      await test.watch(test.ann, title, new Date(Date.now() - 30 * DAY));
+      const { claims } = test.mediaLoad;
+      await test.save(test.ann, target, 3);
+      expect(test.mediaLoad.claims).toEqual(expect.arrayContaining(claims));
+      await test.cleanup.cleanUp();
+      expect(await test.states(test.ann)).toHaveProperty([playableKey(title)]);
+    });
+
+    it('keeps what is saved again while the clean-up runs, and tells of the rest only', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null, libraryCleanupDays: 7 });
+      for (const title of [movie(1), movie(3)]) {
+        await test.save(test.ann, title);
+        await test.watch(test.ann, title, new Date(Date.now() - 30 * DAY));
+      }
+      await database
+        .getRepository(ProfileLibraryItem)
+        .update({ userId: test.ann.id }, { savedAt: new Date(Date.now() - 40 * DAY) });
+      const find = test.view.finishedBefore.bind(test.view);
+      jest.spyOn(test.view, 'finishedBefore').mockImplementation(async (...args) => {
+        const found = await find(...args);
+        await test.save(test.ann, movie(1));
+        return found;
+      });
+      await test.cleanup.cleanUp();
+      expect(await test.states(test.ann)).toEqual({ 'm:1': 'downloading' });
+      expect(claimsOf(test, await test.item(test.ann, movie(1)))).toHaveLength(1);
+      const { notifications } = await test.notifications.list(test.ann.id, { status: 'unread' });
+      expect(notifications.map(({ type, titles }) => [type, titles?.length])).toEqual([
+        ['library_cleaned', 1],
+      ]);
+    });
+
+    it('does not take the watchlist trying again for saving again', async () => {
+      const test = await setupTest();
+      const savedAt = new Date(Date.now() - 40 * DAY);
+      const file = { sourceId: 1, filePath: 'm:1.mkv', bytes: 60 };
+      const reserve = (origin: 'manual' | 'watchlist') =>
+        test.library.reserve({ userId: test.ann.id, playable: movie(1), file, origin });
+      await test.save(test.ann, movie(1));
+      const { id } = await test.item(test.ann, movie(1));
+      const wait = () =>
+        database
+          .getRepository(ProfileLibraryItem)
+          .update(id, { state: 'awaiting_storage', savedAt });
+      await wait();
+      await reserve('watchlist');
+      expect((await test.item(test.ann, movie(1))).savedAt).toEqual(savedAt);
+      await wait();
+      await reserve('manual');
+      expect((await test.item(test.ann, movie(1))).savedAt).not.toEqual(savedAt);
+    });
+  });
 
   it('describes what a profile keeps', async () => {
     const test = await setupTest();
@@ -972,6 +1304,48 @@ describe('profile library', () => {
       items: [{ playable: episode(1), state: 'downloading' }],
     });
     expect((await test.view.list(test.bob.id, LIST)).total).toBe(0);
+  });
+
+  it('asks the administrators for more storage', async () => {
+    const test = await setupTest();
+    const actor = { id: test.admin.id, email: test.admin.email };
+    await expect(test.requests.ask(test.ann.id, 100, null)).rejects.toMatchObject({
+      code: 'not_more',
+    });
+    // Not recorded without telling the administrators: asking again tells them
+    const telling = jest.spyOn(test.notifications, 'aboutStorage');
+    telling.mockRejectedValueOnce(new Error('no'));
+    await expect(test.requests.ask(test.ann.id, 200, null)).rejects.toThrow('no');
+    expect(await test.requests.open(test.ann.id)).toBeNull();
+    const { id } = await test.requests.ask(test.ann.id, 200, null);
+    // Asking again changes the request, and tells nobody again
+    await test.requests.ask(test.ann.id, 300, 'please');
+    expect(await test.requests.open(test.ann.id)).toMatchObject({
+      requestedBytes: 300,
+      message: 'please',
+    });
+    expect(await test.notified(test.admin)).toEqual(['storage_request']);
+
+    // Nor answered without telling the profile
+    telling.mockRejectedValueOnce(new Error('no'));
+    await expect(test.requests.approve(test.ann.id, id, 250, actor)).rejects.toThrow('no');
+    expect(await test.requests.open(test.ann.id)).toMatchObject({ id });
+    expect(await database.getUserRepository().findById(test.ann.id)).toMatchObject({
+      storageQuotaBytes: 100,
+    });
+
+    expect(await test.requests.approve(test.ann.id, id, 250, actor)).toBe(true);
+    expect(await database.getUserRepository().findById(test.ann.id)).toMatchObject({
+      storageQuotaBytes: 250,
+    });
+    expect(test.onStorageChanged.mock.calls).toEqual([[test.ann.id]]);
+    expect(await test.requests.open(test.ann.id)).toBeNull();
+    expect(await test.notified(test.ann)).toEqual(['storage_request_approved']);
+    // An answer to that one leaves a newer request open
+    await test.requests.ask(test.ann.id, 500, null);
+    expect(await test.requests.decline(test.ann.id, id, actor)).toBe(false);
+    expect(await test.requests.open(test.ann.id)).toMatchObject({ requestedBytes: 500 });
+    expect(await test.library.totalQuota()).toBe(350);
   });
 
   it('never leaves a copy charged in a state that is not', async () => {

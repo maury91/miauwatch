@@ -9,6 +9,7 @@ export const library: Translation<typeof english> = {
   'library.loadFailed': 'Impossibile caricare il tuo spazio.',
   'library.saveFailed': 'Impossibile salvare. Riprova.',
   'library.removeFailed': 'Impossibile rimuovere. Riprova.',
+  'library.requestFailed': 'Impossibile inviare la richiesta. Riprova.',
   'library.unlimited': 'Senza limite',
   'library.episode': 'S{season} E{episode}',
   'library.profileRow': 'Il mio spazio',
@@ -35,9 +36,34 @@ export const library: Translation<typeof english> = {
     'Non puoi salvare titoli. Un amministratore può permetterlo. Quello che c’è già resta finché non lo rimuovi.',
   'library.notAvailable': 'Al momento il server non può salvare titoli.',
 
+  'library.askMore': 'Chiedi più spazio',
+  'library.changeRequest': 'Modifica richiesta',
+  'library.asked': 'Hai chiesto {size}. Un amministratore risponderà.',
+  'library.askTitle': 'Chiedi più spazio',
+  'library.askDescription': 'Gli amministratori vedono quanto spazio usi, non quali titoli.',
+  'library.askSize': 'Spazio che ti serve',
+  'library.askMessage': 'Messaggio',
+  'library.askSend': 'Invia richiesta',
+  'library.askSent': 'Richiesta inviata.',
+  'library.askNotMore': 'Hai già almeno questo spazio.',
+
   'library.auto': 'Scarica la mia watchlist',
   'library.autoDescription':
     'I film della tua watchlist e i nuovi episodi delle sue serie si scaricano da soli finché c’è posto. Possono essere eliminati quando al server serve spazio, a meno che tu non li salvi. Se lo disattivi, quello già scaricato resta.',
+  'library.cleanup': 'Rimuovi ciò che ho visto',
+  'library.cleanupDescription':
+    'I film e gli episodi visti escono da soli dal tuo spazio, e una notifica dice quali. Quelli salvati di nuovo dopo averli visti restano.',
+  'library.cleanupNever': 'Mai',
+  'library.cleanupAfter': { one: 'Dopo {count} giorno', other: 'Dopo {count} giorni' },
+
+  'library.suggestions': 'Libera spazio',
+  'library.suggestionsDescription': 'Titoli che forse non ti servono più, dal più grande.',
+  'library.suggestedWatched': 'Visto · {size}',
+  'library.suggestedUnused': 'Non guardato da due mesi · {size}',
+  'library.suggestedShow': {
+    one: '{title} · {count} episodio',
+    other: '{title} · {count} episodi',
+  },
 
   'library.kept': 'Titoli conservati',
   'library.filterKind': 'Mostra',
@@ -102,7 +128,7 @@ export const library: Translation<typeof english> = {
   'library.savedEpisodes': { one: '{count} episodio salvato.', other: '{count} episodi salvati.' },
   'library.notSaved': 'Non salvato',
   'library.refused.quota':
-    'Il tuo spazio è pieno: servono altri {size}. Rimuovi prima qualche titolo.',
+    'Il tuo spazio è pieno: servono altri {size}. Rimuovi qualche titolo o chiedi più spazio.',
   'library.refused.noRoom': 'Ora il server non ha posto. Riprova più tardi.',
   'library.refused.noSource': 'Nessuna fonte da scaricare trovata. Riprova più tardi.',
   'library.refused.permission': 'Non puoi salvare titoli. Un amministratore può permetterlo.',

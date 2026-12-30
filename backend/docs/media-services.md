@@ -66,10 +66,11 @@ What a profile keeps on the server is in `profile_library`, one row for each mov
 | Method and path                                                               | Behavior                                                                                                                                                             |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /?kind=&showMediaId=&seasonNumber=&watched=&sort=&order=&offset=&limit=` | What it keeps, with titles and progress; `sort` is `added`, `size` or `lastWatched`                                                                                  |
-| `GET /summary`                                                                | Usage, quota, permission and totals by state                                                                                                                         |
+| `GET /summary`                                                                | Usage, quota, permission, totals by state, an open storage request, and up to five suggestions                                                                       |
 | `GET /status?kind=&mediaId=`                                                  | How a movie, or a show's episodes, stand                                                                                                                             |
 | `POST /` with `{ target, preferences, confirmed? }`                           | Saves a movie or episode. For a season or show, the first call answers `confirm` with how many episodes fit; repeating it with that number as `confirmed` saves them |
 | `POST /remove` with `{ ids, dryRun? }`                                        | Stops keeping them; `dryRun` only says what that gives back                                                                                                          |
+| `POST /storage-request` with `{ requestedBytes, message? }`                   | Asks the administrators for a larger quota; asking again changes the open request. 409 `not_more` when the quota is already that large                               |
 
 A save that can't be done is not an error: it answers `{ status: "refused", reason, missingBytes }`.
 
@@ -78,9 +79,12 @@ A save that can't be done is not an error: it answers `{ status: "refused", reas
 - **Usage** is the sum of the charged bytes of rows that are reserved, downloading or ready, with a file holding two episodes counted once. Every profile is charged in full for a shared file.
 - **`library.reconcile`** runs at startup and every 15 minutes. It claims again what lost its claim, records finished and evicted copies, releases claims without a row after an hour, gives up watchlist copies whose title is no longer on the watchlist, starts waiting copies that fit by now, and starts again those claimed while the network was cut off. When media-load can't be reached it changes nothing.
 - **Watchlist downloads** go to active profiles with `canDownload` and `autoDownloadWatchlist`, at most five unfinished ones each. An evicted copy waits a day before it is tried again. Removing any copy whose title is still on the watchlist is remembered (`declined`), so it isn't downloaded again. An episode waiting for room holds back only the profile it waits for.
+- **Suggestions** are movies and shows whose kept copies are all ready, and either all watched or untouched for 60 days, the largest first.
+- **`library.cleanup`** runs at startup and once a day, for active profiles with `libraryCleanupDays` (7, 14 or 30). It removes what was finished that long ago, but only when it was finished after `savedAt`, the last time it was saved. Watchlist downloads go too, and aren't downloaded again.
+- **Notices.** A row saved by hand carries a pending `notice` until `library.reconcile` announces it: `library_ready` once the season's other pending episodes are ready too, or after six hours, and `library_waiting` once when the server is full. Copies that were already there aren't announced.
 - **An older media-load** (before contract 1.9) doesn't know `saved` claims, so saving is refused until it is updated. Watchlist downloads work.
 
-Implementation: [saving and removing](../src/services/library/profile-library.service.ts), [reconciler](../src/services/library/library-reconciler.service.ts), [listing](../src/services/library/library-view.service.ts) and [routes](../src/routes/library.routes.ts).
+Implementation: [saving and removing](../src/services/library/profile-library.service.ts), [reconciler](../src/services/library/library-reconciler.service.ts), [listing](../src/services/library/library-view.service.ts), [automatic removal](../src/services/library/library-cleanup.service.ts), [notices](../src/services/library/storage-notices.service.ts), [requests](../src/services/library/storage-requests.service.ts) and [routes](../src/routes/library.routes.ts).
 
 ## Sources and availability
 

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { expect, fn, waitFor, within } from 'storybook/test';
 
 import {
+  notificationLibraryItems as libraryItems,
   notificationReadItems as readItems,
   notificationUnreadItems as unreadItems,
 } from '../notifications.fixtures';
@@ -66,6 +67,11 @@ export const Unread: Story = {
     await userEvent.click(rows[2]);
     await expect(args.onOpen).toHaveBeenCalledWith(unreadItems[2]);
   },
+};
+
+/** Saved titles that are ready, and watched ones that were removed. */
+export const SavedTitles: Story = {
+  args: { unread: stream(libraryItems), unreadCount: libraryItems.length },
 };
 
 /** Delivers the first page to the mounted ArrivingLater, when the story's play says so. */

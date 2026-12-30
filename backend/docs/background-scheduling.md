@@ -8,7 +8,7 @@ their owning domain:
 - [`services/media/list.schedule.ts`](../src/services/media/list.schedule.ts) — one refresh schedule per configured list
 - [`services/catalog/catalog.schedule.ts`](../src/services/catalog/catalog.schedule.ts) — catalog change scans and season hydration
 - [`services/security/security-cleanup.ts`](../src/services/security/security-cleanup.ts) — expired audit logs, QR logins, refresh tokens and streaming keys
-- [`services/library/library.schedule.ts`](../src/services/library/library.schedule.ts) — what profiles keep, compared with media-load's claims
+- [`services/library/library.schedule.ts`](../src/services/library/library.schedule.ts) — what profiles keep, compared with media-load's claims, and the removal of watched titles
 - [`services/list/trakt.schedule.ts`](../src/services/list/trakt.schedule.ts) — plays and watchlist changes the list service brought from Trakt
 
 `ServiceScheduleCoordinator` is the lifecycle boundary. It connects to Bunqueue,
@@ -26,6 +26,7 @@ schedules, and waits for reconciliation to finish during shutdown.
 | Cache cleanup            |          6 hours |         No         |
 | Security cleanup         |         24 hours |        Yes         |
 | Library reconciliation   |       15 minutes |        Yes         |
+| Library cleanup          |         24 hours |        Yes         |
 | Trakt synchronization    |       15 minutes |        Yes         |
 
 Every schedule is durable, prevents overlap, retries failed jobs with exponential

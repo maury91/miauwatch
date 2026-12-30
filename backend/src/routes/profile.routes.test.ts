@@ -112,6 +112,15 @@ describe('profile routes', () => {
       watchOnce: false,
       showSourceStats: false,
       dualSourceOffer: true,
+      libraryCleanupDays: null,
+      notifications: {
+        betterQuality: true,
+        library: true,
+        newEpisodes: true,
+        storage: true,
+        storageRequests: true,
+        trakt: true,
+      },
       autoDownloadWatchlist: false,
       autoplayNext: true,
       maxVideoQuality: null,
@@ -427,8 +436,13 @@ describe('profile routes', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ...changes, dualSourceOffer: true });
     expect(profileService.updatePlaybackPreferences).toHaveBeenCalledWith(USER_ID, changes);
+    const more = { libraryCleanupDays: 14, notifications: { trakt: false } };
+    expect((await patch(more)).status).toBe(200);
+    expect(profileService.updatePlaybackPreferences).toHaveBeenLastCalledWith(USER_ID, more);
     expect((await patch({ role: 'admin' })).status).toBe(400);
+    expect((await patch({ libraryCleanupDays: 1 })).status).toBe(400);
+    expect((await patch({ notifications: { weather: true } })).status).toBe(400);
     expect((await patch({ autoplayNext: 'no' })).status).toBe(400);
-    expect(profileService.updatePlaybackPreferences).toHaveBeenCalledTimes(1);
+    expect(profileService.updatePlaybackPreferences).toHaveBeenCalledTimes(2);
   });
 });

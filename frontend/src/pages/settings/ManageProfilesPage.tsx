@@ -284,6 +284,9 @@ function ProfileBadges({ profile, own }: { profile: ManagedProfileListItem; own:
     <span className={styles.badges}>
       {own && <Badge>{t('manageProfiles.you')}</Badge>}
       {profile.role === 'admin' && <Badge>{t('manageProfiles.administrator')}</Badge>}
+      {state.kind === 'active' && profile.storageRequest && (
+        <Badge tone="info">{t('manageProfiles.asksStorage')}</Badge>
+      )}
       {state.kind === 'blocked' && <Badge tone="warning">{t('manageProfiles.blocked')}</Badge>}
       {state.kind === 'recoverable' && (
         <Badge tone="danger">{t('manageProfiles.deletedIn', { count: state.daysLeft })}</Badge>

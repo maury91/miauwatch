@@ -1,3 +1,4 @@
+import type { OpenStorageRequest } from './library.types';
 import type { UserDto, UserRole, UserStatus } from './user.types';
 
 /** A profile as an administrator manages it: account data only, never what it watches. */
@@ -24,6 +25,8 @@ export interface ManagedProfileListItem extends ManagedProfile {
   lastActiveAt: string | null;
   /** What it keeps on the server. */
   storageUsedBytes: number;
+  /** Its open request for more storage. */
+  storageRequest: OpenStorageRequest | null;
   /** Null when it isn't known, or the profile isn't active. */
   trakt: 'connected' | 'needs_reconnect' | 'not_connected' | null;
 }
@@ -69,6 +72,7 @@ export type ProfileAction =
   | 'role_changed'
   | 'signed_out'
   | 'storage_changed'
+  | 'storage_request_declined'
   | 'unblocked';
 
 /** Someone in an activity entry; null when they no longer exist. */

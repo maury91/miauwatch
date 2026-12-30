@@ -38,6 +38,7 @@ export type * from './types/diagnostics.types';
 export type * from './types/error.types';
 export type * from './types/library.types';
 export type * from './types/managed-profile.types';
+export type * from './types/notification.types';
 export type * from './types/playable.types';
 export type * from './types/preload.types';
 export type * from './types/profile-link.types';

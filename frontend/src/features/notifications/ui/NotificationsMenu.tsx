@@ -102,7 +102,8 @@ const NotificationRow: FC<{
       title={copy.heading}
       description={
         <>
-          {notification.title}. {copy.text}
+          {copy.title && `${copy.title}. `}
+          {copy.text}
           {copy.qualityLabel && (
             <span className={styles.inlineBadge}>
               <Badge>{copy.qualityLabel}</Badge>

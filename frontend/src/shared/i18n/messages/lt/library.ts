@@ -9,6 +9,7 @@ export const library: Translation<typeof english> = {
   'library.loadFailed': 'Nepavyko įkelti jūsų saugyklos.',
   'library.saveFailed': 'Nepavyko išsaugoti. Bandykite dar kartą.',
   'library.removeFailed': 'Nepavyko pašalinti. Bandykite dar kartą.',
+  'library.requestFailed': 'Nepavyko išsiųsti prašymo. Bandykite dar kartą.',
   'library.unlimited': 'Be ribos',
   'library.episode': '{season} sez. {episode} ser.',
   'library.profileRow': 'Mano saugykla',
@@ -57,9 +58,40 @@ export const library: Translation<typeof english> = {
     'Negalite išsaugoti kūrinių. Tai gali leisti administratorius. Kas jau yra, lieka, kol pašalinsite.',
   'library.notAvailable': 'Šiuo metu serveris negali išsaugoti kūrinių.',
 
+  'library.askMore': 'Prašyti daugiau vietos',
+  'library.changeRequest': 'Keisti prašymą',
+  'library.asked': 'Paprašėte {size}. Administratorius atsakys.',
+  'library.askTitle': 'Prašyti daugiau vietos',
+  'library.askDescription':
+    'Administratoriai mato, kiek vietos naudojate, bet ne kuriuos kūrinius.',
+  'library.askSize': 'Kiek vietos reikia',
+  'library.askMessage': 'Žinutė',
+  'library.askSend': 'Siųsti prašymą',
+  'library.askSent': 'Prašymas išsiųstas.',
+  'library.askNotMore': 'Jau turite bent tiek vietos.',
+
   'library.auto': 'Atsisiųsti sąrašą „Žiūrėti vėliau“',
   'library.autoDescription':
     'Filmai iš sąrašo „Žiūrėti vėliau“ ir naujos jo serialų serijos atsisiunčiamos savaime, kol telpa. Jei jų neišsaugosite, jie gali būti ištrinti, kai serveriui prireiks vietos. Išjungus lieka tai, kas jau atsisiųsta.',
+  'library.cleanup': 'Šalinti, ką pažiūrėjau',
+  'library.cleanupDescription':
+    'Pažiūrėti filmai ir serijos savaime pašalinami iš jūsų saugyklos, o pranešime nurodoma, kurie. Po peržiūros iš naujo išsaugoti kūriniai lieka.',
+  'library.cleanupNever': 'Niekada',
+  'library.cleanupAfter': {
+    one: 'Po {count} dienos',
+    few: 'Po {count} dienų',
+    other: 'Po {count} dienų',
+  },
+
+  'library.suggestions': 'Atlaisvinkite vietos',
+  'library.suggestionsDescription': 'Kūriniai, kurių galbūt nebereikia, didžiausi viršuje.',
+  'library.suggestedWatched': 'Pažiūrėta · {size}',
+  'library.suggestedUnused': 'Nežiūrėta du mėnesius · {size}',
+  'library.suggestedShow': {
+    one: '{title} · {count} serija',
+    few: '{title} · {count} serijos',
+    other: '{title} · {count} serijų',
+  },
 
   'library.kept': 'Laikomi kūriniai',
   'library.filterKind': 'Rodyti',
@@ -157,7 +189,7 @@ export const library: Translation<typeof english> = {
   },
   'library.notSaved': 'Neišsaugota',
   'library.refused.quota':
-    'Jūsų saugykla pilna: reikia dar {size}. Pirmiausia pašalinkite kūrinių.',
+    'Jūsų saugykla pilna: reikia dar {size}. Pašalinkite kūrinių arba paprašykite daugiau vietos.',
   'library.refused.noRoom': 'Serveryje dabar nėra vietos. Bandykite vėliau.',
   'library.refused.noSource': 'Atsisiuntimo šaltinis nerastas. Bandykite vėliau.',
   'library.refused.permission': 'Negalite išsaugoti kūrinių. Tai gali leisti administratorius.',

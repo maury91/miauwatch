@@ -147,6 +147,22 @@ export const managedProfilesApi = createApi({
           return result;
         },
       }),
+      /** Give a profile that asked for storage this much, or turn the request down. */
+      answerStorageRequest: builder.mutation<
+        { success: true },
+        {
+          id: string;
+          answer:
+            | { answer: 'approve'; requestId: string; storageQuotaBytes: number | null }
+            | { answer: 'decline'; requestId: string };
+        }
+      >({
+        invalidatesTags: ['ManagedProfile'],
+        queryFn: ({ id, answer }, api) =>
+          adminRequest<{ success: true }>(api, t('manageProfiles.actionFailed'), options =>
+            routes[':id']['storage-request'].$post({ param: { id }, json: answer }, options)
+          ),
+      }),
       blockProfile: action((id, options) => routes[':id'].block.$post({ param: { id } }, options)),
       unblockProfile: action((id, options) =>
         routes[':id'].unblock.$post({ param: { id } }, options)
@@ -232,6 +248,7 @@ export const {
   useGetDeletionPreviewQuery,
   useCreateAccountMutation,
   useUpdateManagedProfileMutation,
+  useAnswerStorageRequestMutation,
   useBlockProfileMutation,
   useUnblockProfileMutation,
   useRestoreProfileMutation,

@@ -1,5 +1,5 @@
 import { authApi } from '@features/auth/api/auth.api';
-import type { PlayableRef } from '@miauwatch/backend';
+import type { NotifiedTitle, PlayableRef } from '@miauwatch/backend';
 import { createApi } from '@reduxjs/toolkit/query/react';
 import { authenticatedRequest } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
@@ -8,13 +8,33 @@ import type { SourceQuality, SourceReleaseType } from '@shared/lib/source-qualit
 import { selectCurrentSessionId } from '@store/slices/auth';
 import type { RootState } from '@store/store';
 
+export type StorageNotificationType =
+  | 'library_cleaned'
+  | 'library_removed'
+  | 'library_too_large'
+  | 'library_waiting'
+  | 'storage_almost_full'
+  | 'storage_request'
+  | 'storage_request_approved'
+  | 'storage_request_declined';
+
 export interface NotificationItem {
   id: number;
-  type: 'movie_quality_upgrade' | 'source_available' | 'tv_episode_available';
-  mediaType: 'movie' | 'tv';
-  mediaId: number;
+  type:
+    | StorageNotificationType
+    | 'library_ready'
+    | 'movie_quality_upgrade'
+    | 'source_available'
+    | 'trakt_reconnect'
+    | 'tv_episode_available';
+  /** Null for a notification about the storage itself, or Trakt. */
+  mediaType: 'movie' | 'tv' | null;
+  mediaId: number | null;
+  /** The title it is about; for `storage_request`, who asks. */
   title: string;
   message: string;
+  /** The titles it is about, when they are several; absent on an older server. */
+  titles?: NotifiedTitle[] | null;
   seasonNumber: number | null;
   episodeNumber: number | null;
   /** The announced source's resolution and release type, when known. */

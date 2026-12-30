@@ -53,13 +53,13 @@ When the seeding period ends, Miauwatch can disconnect the torrent while retaini
 
 Miauwatch tracks downloaded and reserved space against its storage budget. When it needs to reclaim space, it considers how files are currently being used and protects active playback. Retained downloads may eventually be removed to make room for other content.
 
-This means a previously downloaded title is not guaranteed to stay on disk forever. It may need downloading again after cleanup. To keep one, [save it](accounts.md#my-storage): no cleanup deletes a saved title. What all profiles save together is limited to the storage budget minus the playback reserve, so there is always room to watch something else.
+This means a previously downloaded title is not guaranteed to stay on disk forever. It may need downloading again after cleanup. To keep one, [save it](accounts.md#my-storage): a saved title stays when the server needs room, and goes by itself only if you turned on **Remove what I watched**. What all profiles save together is limited to the storage budget minus the playback reserve, so there is always room to watch something else.
 
 ## Storage dashboard and manual cleanup
 
 Administrators can see storage use, the configured budget, reserved space, and free disk space. The download list shows completion, disk use, activity, and whether a download is seeding or retained locally.
 
-An administrator can confirm removal of an inactive download to free space. Removal is blocked while it is being actively streamed. If profiles keep the download, the list says how many, and they lose their copy.
+An administrator can confirm removal of an inactive download to free space. Removal is blocked while it is being actively streamed. If profiles keep the download, the list says how many, and they are told that it was deleted.
 
 **Storage of profiles** shows how much all profiles keep together, how much is saved because several keep the same file, and how much can be freed.
 

@@ -384,7 +384,7 @@ export function AppShell() {
         return (
           <MyStoragePage
             key="my-storage"
-            // Also opened from a title's page
+            // Also opened from a title's page, or a notification
             onDismiss={() => navigateBack(getRouteParent() ?? MY_PROFILE)}
             onOpenTitle={(playable: PlayableRef) =>
               navigate(

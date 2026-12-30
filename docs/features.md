@@ -57,7 +57,8 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - Keep a personal watchlist and rate titles with Like, Dislike, or Love.
 - Save movies and episodes on the server within your own storage limit, and download your watchlist automatically.
 - Connect Trakt to synchronize watchlists, playback progress and watch history, and choose which of them.
-- Get notifications about better movie sources and newly available episodes.
+- Get notifications about better movie sources, newly available episodes and saved titles that are ready, and choose which ones you want.
+- See which saved titles you may not need any more, or have watched ones removed after some days.
 - Ask to be notified when an unavailable title becomes playable.
 - Read notifications and mark them individually or all at once as read.
 - **Planned:** signing in an existing account from Who's watching.

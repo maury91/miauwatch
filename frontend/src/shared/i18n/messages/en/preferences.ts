@@ -19,6 +19,24 @@ export const preferences = {
   'myProfile.autoplay': 'Play the next episode automatically',
   'myProfile.autoplayDescription':
     'A countdown starts near the end of an episode. When this is off, the next episode is offered and plays only when you choose it.',
+  'myProfile.notifications': 'Notifications',
+  'myProfile.notificationsDescription':
+    'What appears in your notifications. You always hear about titles you asked for with Notify me, answers to your requests, and saved titles that were deleted.',
+  'myProfile.notify.newEpisodes': 'New episodes',
+  'myProfile.notify.newEpisodesDescription': 'An episode of a show you follow can be watched.',
+  'myProfile.notify.betterQuality': 'Better quality',
+  'myProfile.notify.betterQualityDescription':
+    'A movie you watched or put on your watchlist is available in better quality.',
+  'myProfile.notify.library': 'Saved titles',
+  'myProfile.notify.libraryDescription': 'A title you saved has finished downloading.',
+  'myProfile.notify.storage': 'Storage',
+  'myProfile.notify.storageDescription':
+    'Your storage is almost full, or a title you saved waits for room.',
+  'myProfile.notify.trakt': 'Trakt',
+  'myProfile.notify.traktDescription': 'Your Trakt account has to be connected again.',
+  'myProfile.notify.storageRequests': 'Storage requests',
+  'myProfile.notify.storageRequestsDescription':
+    'For administrators: someone asks for more storage.',
   'myProfile.security': 'Security',
   'myProfile.password': 'Password',
   'myProfile.passwordDescription': 'Changing it signs out your other devices.',

@@ -105,6 +105,8 @@ const ERROR_KEYS: Record<string, MessageKey> = {
   invitation_accepted: 'manageProfiles.error.invitation_accepted',
   invitation_expired: 'manageProfiles.error.invitation_expired',
   invitation_revoked: 'manageProfiles.error.invitation_revoked',
+  no_request: 'manageProfiles.error.no_request',
+  not_more: 'library.askNotMore',
 };
 
 /** Why a request failed, in the user's language when the reason is a known one. */
@@ -132,6 +134,7 @@ const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
   role_changed: 'manageProfiles.action.role_changed',
   signed_out: 'manageProfiles.action.signed_out',
   storage_changed: 'manageProfiles.action.storage_changed',
+  storage_request_declined: 'manageProfiles.action.storage_request_declined',
   unblocked: 'manageProfiles.action.unblocked',
 };
 

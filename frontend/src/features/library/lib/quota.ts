@@ -16,10 +16,16 @@ export const quotaFromValue = (value: string): number | null =>
 
 /** The offered sizes, with the one in use when it is not among them. */
 export function quotaItems(t: Translate, current: number | null): SelectItems {
-  const sizes =
-    current === null || SIZES.includes(current) ? SIZES : [...SIZES, current].sort((a, b) => a - b);
-  return [
-    { value: UNLIMITED, label: t('library.unlimited') },
-    ...sizes.map(size => ({ value: String(size), label: formatBytes(size) })),
-  ];
+  return [{ value: UNLIMITED, label: t('library.unlimited') }, ...sizeItems(current)];
 }
+
+/** Only the sizes above `quota`, for asking for more. */
+export const largerSizes = (quota: number): number[] => {
+  const larger = SIZES.filter(size => size > quota);
+  return larger.length ? larger : [quota * 2];
+};
+
+export const sizeItems = (extra: number | null, sizes = SIZES) =>
+  (extra === null || sizes.includes(extra) ? sizes : [...sizes, extra].sort((a, b) => a - b)).map(
+    size => ({ value: String(size), label: formatBytes(size) })
+  );

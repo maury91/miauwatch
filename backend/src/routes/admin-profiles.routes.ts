@@ -44,6 +44,7 @@ export const createAdminProfileRoutes = ({
   managedProfilesService,
   profilePurgeService,
   profileLinksService,
+  storageRequestsService,
 }: Pick<
   RouteDeps,
   | 'accountLifecycleService'
@@ -51,6 +52,7 @@ export const createAdminProfileRoutes = ({
   | 'profileLinksService'
   | 'profilePurgeService'
   | 'rateLimitGuard'
+  | 'storageRequestsService'
 >) =>
   new Hono()
     .get('/', rateLimitGuard(5), authGuard(UserRole.ADMIN), async c =>
@@ -137,6 +139,45 @@ export const createAdminProfileRoutes = ({
           ) satisfies PasswordResetLink,
           201
         )
+    )
+    // Answers the request for more storage the administrator saw: yes sets the profile's quota
+    .post(
+      '/:id/storage-request',
+      rateLimitGuard(2),
+      authGuard(UserRole.ADMIN),
+      zValidator('param', profileParam),
+      zValidator(
+        'json',
+        z.discriminatedUnion('answer', [
+          z
+            .object({
+              answer: z.literal('approve'),
+              requestId: z.uuid(),
+              storageQuotaBytes: storageQuotaSchema.nullable(),
+            })
+            .strict(),
+          z.object({ answer: z.literal('decline'), requestId: z.uuid() }).strict(),
+        ])
+      ),
+      async c => {
+        const { id } = c.req.valid('param');
+        const answer = c.req.valid('json');
+        const { user: actor } = c.get('sessionInfo');
+        const answered =
+          answer.answer === 'approve'
+            ? await storageRequestsService.approve(
+                id,
+                answer.requestId,
+                answer.storageQuotaBytes,
+                actor
+              )
+            : await storageRequestsService.decline(id, answer.requestId, actor);
+        if (!answered)
+          throw new HttpError(404, 'This profile is not asking for storage any more', {
+            code: 'no_request',
+          });
+        return c.json({ success: true as const });
+      }
     )
     .delete(
       '/:id/sessions',

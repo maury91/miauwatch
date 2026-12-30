@@ -98,7 +98,8 @@ describe('ProfilePurgeService', () => {
       lists as never,
       auditLogService,
       libraryRepository,
-      library
+      library,
+      { openByProfile: async () => new Map() }
     );
     const actor = { id: admin.id, email: admin.email };
     return { purge, lifecycle, managed, lists, mediaLoad, onPurged, users, gone, kept, actor };

@@ -154,7 +154,7 @@ export const storage = {
     'The limits add up to more than Miauwatch can use, so the server can fill up before the profiles reach them.',
   'storage.keptBy': { one: 'Kept by {count} profile', other: 'Kept by {count} profiles' },
   'storage.confirmKept': {
-    one: '{count} profile keeps this. It loses its copy.',
-    other: '{count} profiles keep this. They lose their copy.',
+    one: '{count} profile keeps this. It is told that the copy was deleted.',
+    other: '{count} profiles keep this. They are told that the copy was deleted.',
   },
 } satisfies MessageSection;

@@ -1,4 +1,9 @@
-import type { LibraryItem, LibraryPage, LibrarySummary } from '@miauwatch/backend';
+import type {
+  LibraryItem,
+  LibraryPage,
+  LibrarySuggestion,
+  LibrarySummary,
+} from '@miauwatch/backend';
 
 const GIB = 1024 ** 3;
 
@@ -49,6 +54,28 @@ export const libraryPage = (items = libraryItems()): LibraryPage => ({
   nextOffset: null,
 });
 
+/** A watched movie, and a show nobody watched for long. */
+export const librarySuggestions = (): LibrarySuggestion[] => [
+  {
+    kind: 'movie',
+    mediaId: 1,
+    title: 'The Housemaid',
+    poster: null,
+    reason: 'watched',
+    ids: [libraryItems()[0]!.id],
+    bytes: 8 * GIB,
+  },
+  {
+    kind: 'show',
+    mediaId: 20,
+    title: 'The End of Oak Street',
+    poster: null,
+    reason: 'unused',
+    ids: [libraryItems()[1]!.id],
+    bytes: 2 * GIB,
+  },
+];
+
 export const librarySummary = (overrides: Partial<LibrarySummary> = {}): LibrarySummary => ({
   usedBytes: 24 * GIB,
   quotaBytes: 25 * GIB,
@@ -63,5 +90,7 @@ export const librarySummary = (overrides: Partial<LibrarySummary> = {}): Library
   shows: [
     { mediaId: 20, title: 'The End of Oak Street', episodes: 1, bytes: 2 * GIB, seasons: [1] },
   ],
+  suggestions: [],
+  request: null,
   ...overrides,
 });

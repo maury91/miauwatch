@@ -160,7 +160,7 @@ export const storage: Translation<typeof english> = {
     other: 'Conservato da {count} profili',
   },
   'storage.confirmKept': {
-    one: '{count} profilo lo conserva. Perderà la sua copia.',
-    other: '{count} profili lo conservano. Perderanno la loro copia.',
+    one: '{count} profilo lo conserva. Verrà avvisato che la copia è stata eliminata.',
+    other: '{count} profili lo conservano. Verranno avvisati che la copia è stata eliminata.',
   },
 };

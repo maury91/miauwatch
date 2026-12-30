@@ -108,6 +108,7 @@ const setupTest = () => {
 
   registerBackgroundJobHandlers({
     library,
+    cleanUpLibrary: jest.fn(),
     reconcileLibrary: jest.fn(),
     syncTrakt: jest.fn(),
     backgroundJobs: backgroundJobs as never,

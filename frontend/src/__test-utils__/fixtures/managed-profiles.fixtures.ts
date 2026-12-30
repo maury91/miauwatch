@@ -31,6 +31,7 @@ const managed = (
     canDownload: true,
     canUseAiSubtitles: true,
     storageUsedBytes: 0,
+    storageRequest: null,
     lastActiveAt: ago(2 * 3_600_000),
     trakt: 'not_connected',
     ...overrides,

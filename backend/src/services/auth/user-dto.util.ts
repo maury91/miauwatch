@@ -1,5 +1,6 @@
 import type { User } from '@entities/user.entity';
 import { withDefaultLanguagePreferences } from '@mytypes/language-preferences.types';
+import { NOTIFICATION_TOPICS, type NotificationChoices } from '@mytypes/notification.types';
 import type { UserDto } from '@mytypes/user.types';
 
 /** The user fields a client may see. */
@@ -11,8 +12,10 @@ export function toUserDto(
       | 'autoplayNext'
       | 'dualSourceOffer'
       | 'languagePreferences'
+      | 'libraryCleanupDays'
       | 'maxBitrateKbps'
       | 'maxVideoQuality'
+      | 'mutedNotifications'
       | 'showSourceStats'
       | 'watchOnce'
     >
@@ -32,6 +35,10 @@ export function toUserDto(
     dualSourceOffer: user.dualSourceOffer ?? true,
     autoplayNext: user.autoplayNext ?? true,
     autoDownloadWatchlist: user.autoDownloadWatchlist ?? false,
+    libraryCleanupDays: user.libraryCleanupDays ?? null,
+    notifications: Object.fromEntries(
+      NOTIFICATION_TOPICS.map(topic => [topic, !user.mutedNotifications?.includes(topic)])
+    ) as NotificationChoices,
     maxVideoQuality: user.maxVideoQuality ?? null,
     maxBitrateKbps: user.maxBitrateKbps ?? null,
   };

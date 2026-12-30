@@ -12,7 +12,11 @@ import { fn, mocked, screen, userEvent } from 'storybook/test';
 
 import MyStoragePage from './MyStoragePage';
 
-import { libraryPage, librarySummary } from '@/__test-utils__/fixtures/library.fixtures';
+import {
+  libraryPage,
+  librarySuggestions,
+  librarySummary,
+} from '@/__test-utils__/fixtures/library.fixtures';
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
 const [{ session, user }] = profilesFixture as [(typeof profilesFixture)[number]];
@@ -65,6 +69,11 @@ type Story = StoryObj<typeof meta>;
 /** Almost full, with a title in every state. */
 export const Default: Story = {};
 
+/** Titles that could go, above the list. */
+export const Suggestions: Story = {
+  beforeEach: () => show(librarySummary({ suggestions: librarySuggestions() })),
+};
+
 /** Nothing kept, and no limit. */
 export const Empty: Story = {
   beforeEach: () =>
@@ -97,6 +106,13 @@ export const Remove: Story = {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Remove The Housemaid from my storage' })
     );
+    await screen.findByRole('dialog');
+  },
+};
+
+export const AskForMore: Story = {
+  play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask for more space' }));
     await screen.findByRole('dialog');
   },
 };

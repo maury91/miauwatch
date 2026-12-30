@@ -21,6 +21,7 @@ import {
   libraryClaimKey,
   type ProfileLibraryService,
 } from './profile-library.service';
+import type { StorageNoticesService } from './storage-notices.service';
 
 /** A claim nobody recorded is left this long, so a save under way isn't undone. */
 const ORPHAN_AFTER_MS = 60 * 60 * 1000;
@@ -40,6 +41,7 @@ export interface LibraryReconcilerOptions {
     MediaLoadClientService,
     'isFileComplete' | 'listClaims' | 'releaseClaims' | 'supportsSavedClaims'
   >;
+  notices: Pick<StorageNoticesService, 'announce' | 'copyTooLarge' | 'usageChanged'>;
   /** The profiles with a movie on their watchlist, and a request to download it for them. */
   watchlists: {
     movieOwners(mediaId: number): Promise<string[]>;
@@ -116,6 +118,7 @@ export class LibraryReconciler {
       });
     await this.releaseOrphans(claims);
     await this.startWaiting();
+    await this.quietly('what to tell', () => this.options.notices.announce());
   }
 
   /** The active profiles that may keep titles. */
@@ -183,7 +186,7 @@ export class LibraryReconciler {
   }
 
   private async reconcileItem(item: ProfileLibraryItem, claims: ClaimRecord[]): Promise<void> {
-    const { library, service } = this.options;
+    const { library, service, notices } = this.options;
     const starting =
       item.state === 'reserved' && this.now() - item.stateChangedAt.getTime() < STARTING_MS;
     const manual = item.origin === 'manual';
@@ -201,6 +204,7 @@ export class LibraryReconciler {
       await library.transition(item.id, ['downloading', 'ready'], 'awaiting_storage', {
         stateReason: 'disk',
       });
+      await notices.usageChanged(item.userId);
       return;
     }
     if (claim.bytes && claim.bytes !== item.chargedBytes) {
@@ -210,8 +214,11 @@ export class LibraryReconciler {
           chargedBytes: claim.bytes,
         });
         await service.release(item);
+        await notices.copyTooLarge(item);
+        await notices.usageChanged(item.userId);
         return;
       }
+      await notices.usageChanged(item.userId);
     }
     // Claimed while the network was cut off, or its start was cut short: nothing downloads it
     if (item.state === 'reserved' && !claim.complete) {
@@ -222,6 +229,7 @@ export class LibraryReconciler {
     if (item.state !== state)
       await library.transition(item.id, CHARGED_STATES, state, {
         completedAt: claim.complete ? new Date(this.now()) : null,
+        ...(claim.complete && manual && { notice: 'ready' }),
       });
   }
 
@@ -278,7 +286,7 @@ export class LibraryReconciler {
   }
 
   private async startItem(item: ProfileLibraryItem): Promise<void> {
-    const { library, service, mediaLoad } = this.options;
+    const { library, service, mediaLoad, notices } = this.options;
     const playable = playableFromKey(item.playableKey);
     if (!playable) return;
     if (
@@ -311,7 +319,8 @@ export class LibraryReconciler {
       new Date(this.now())
     );
     if (reservation.status !== 'reserved') return;
-    await service.start(reservation.item, target);
+    await service.start(reservation.item, target, { retry: true });
+    await notices.usageChanged(item.userId);
   }
 
   /** One copy's failure leaves the others to be looked at. */

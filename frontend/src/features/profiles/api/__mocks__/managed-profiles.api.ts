@@ -27,6 +27,7 @@ export const useGetDeletionPreviewQuery = fn().mockReturnValue({
 });
 export const useCreateAccountMutation = mutation();
 export const useUpdateManagedProfileMutation = mutation();
+export const useAnswerStorageRequestMutation = mutation();
 export const useBlockProfileMutation = mutation();
 export const useUnblockProfileMutation = mutation();
 export const useRestoreProfileMutation = mutation();

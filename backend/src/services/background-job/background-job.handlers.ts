@@ -124,6 +124,7 @@ export function registerBackgroundJobHandlers({
   worker,
   journeys,
   library,
+  cleanUpLibrary,
   reconcileLibrary,
   syncTrakt,
 }: {
@@ -146,6 +147,8 @@ export function registerBackgroundJobHandlers({
     ProfileLibraryService,
     'automaticNeed' | 'automaticNeeds' | 'automaticProfiles' | 'keepAutomatically'
   >;
+  /** Stop keeping what profiles watched, where they chose so. */
+  cleanUpLibrary: () => Promise<void>;
   /** Bring what profiles keep and media-load's claims back together. */
   reconcileLibrary: () => Promise<void>;
   /** Take over what the list service brought from Trakt. */
@@ -679,6 +682,11 @@ export function registerBackgroundJobHandlers({
         if (stop) return;
       }
     },
+  });
+  worker.register('library.cleanup', {
+    concurrency: 1,
+    leaseMs: 10 * 60 * 1000,
+    run: () => cleanUpLibrary(),
   });
   worker.register('library.reconcile', {
     concurrency: 1,

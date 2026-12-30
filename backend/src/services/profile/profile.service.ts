@@ -11,6 +11,7 @@ import {
   type LanguagePreferencesUpdate,
   withDefaultLanguagePreferences,
 } from '@mytypes/language-preferences.types';
+import { NOTIFICATION_TOPICS } from '@mytypes/notification.types';
 import type { PreferenceChanges } from '@mytypes/user.types';
 import type { UserRepository } from '@repositories/user.repository';
 import { applyLimits, type SourceLimits } from '@services/playback/source-filters';
@@ -138,10 +139,17 @@ export class ProfileService {
   @traced('ProfileService')
   async updatePlaybackPreferences(
     userId: string,
-    changes: PreferenceChanges
+    { notifications, ...changes }: PreferenceChanges
   ): Promise<User | null> {
-    if (!Object.keys(changes).length) return this.userRepository.findById(userId);
-    const updated = await this.userRepository.update(userId, changes);
+    if (!notifications && !Object.keys(changes).length) return this.userRepository.findById(userId);
+    const updated = notifications
+      ? await this.userRepository.updateFrom(userId, ({ mutedNotifications }) => {
+          const muted = NOTIFICATION_TOPICS.filter(
+            topic => !(notifications[topic] ?? !mutedNotifications?.includes(topic))
+          );
+          return { ...changes, mutedNotifications: muted.length ? muted : null };
+        })
+      : await this.userRepository.update(userId, changes);
     if (updated) this.limits.set(userId, limitsOf(updated));
     return updated;
   }

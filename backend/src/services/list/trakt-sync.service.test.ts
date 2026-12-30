@@ -4,8 +4,10 @@ jest.unmock('@database/database');
 import { createTestDatabase } from '@__test-utils__/database.helpers';
 import type { TraktPlay, WatchlistRef } from '@miauwatch/service-contracts';
 
+import { Notification } from '@entities/notification.entity';
 import { StaleLayoutError } from '@services/media/episode-numbering.service';
 import { ListService } from '@services/media/list.service';
+import { NotificationService } from '@services/notifications/notification.service';
 
 import { TraktSyncService } from './trakt-sync.service';
 
@@ -64,6 +66,7 @@ describe('TraktSyncService', () => {
       database.getWatchEventRepository(),
       { importRef, layoutVersion } as never,
       { getTVShowByMediaId },
+      new NotificationService(database),
       runsJobs ? (jobs as never) : null
     );
     const connection = {
@@ -399,6 +402,20 @@ describe('TraktSyncService', () => {
     const events = await database.getWatchEventRepository().findByUser(userId);
     expect(events.map(event => event.externalId)).toEqual(['2']);
     expect(trakt.plays).toEqual([]);
+  });
+
+  it('tells a user once each time the connection is lost', async () => {
+    const { database, service, connection, userId } = await setupTest();
+    connection.lostAt = '2026-12-10T10:00:00.000Z';
+    await service.sync();
+    await service.sync();
+    connection.lostAt = '2026-12-12T10:00:00.000Z';
+    await service.sync();
+    const rows = await database.getRepository(Notification).find();
+    expect(rows.map(row => [row.userId, row.type])).toEqual([
+      [userId, 'trakt_reconnect'],
+      [userId, 'trakt_reconnect'],
+    ]);
   });
 
   it('looks again while the history that was asked for is still being read', async () => {

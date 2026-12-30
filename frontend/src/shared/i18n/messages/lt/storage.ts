@@ -189,9 +189,9 @@ export const storage: Translation<typeof english> = {
     other: 'Laiko {count} profilių',
   },
   'storage.confirmKept': {
-    one: 'Tai laiko {count} profilis. Jis neteks savo kopijos.',
-    few: 'Tai laiko {count} profiliai. Jie neteks savo kopijos.',
-    many: 'Tai laiko {count} profilio. Jie neteks savo kopijos.',
-    other: 'Tai laiko {count} profilių. Jie neteks savo kopijos.',
+    one: 'Tai laiko {count} profilis. Jam bus pranešta, kad kopija ištrinta.',
+    few: 'Tai laiko {count} profiliai. Jiems bus pranešta, kad kopija ištrinta.',
+    many: 'Tai laiko {count} profilio. Jiems bus pranešta, kad kopija ištrinta.',
+    other: 'Tai laiko {count} profilių. Jiems bus pranešta, kad kopija ištrinta.',
   },
 };
