@@ -266,6 +266,22 @@ describe('profile links', () => {
     });
   });
 
+  it('tells no space at all from no limit in an invitation', async () => {
+    const { accept, actor, links } = await setupTest();
+    const users = database.getUserRepository();
+    const none = await links.createInvitation({ storageQuotaBytes: 0, canDownload: false }, actor);
+    const cleared = await links.createInvitation({ storageQuotaBytes: 0 }, actor);
+    await links.updateInvitation(cleared.invitation.id, { storageQuotaBytes: null }, actor);
+
+    expect((await accept(none.token)).status).toBe(201);
+    expect((await accept(cleared.token, { email: 'joe@example.com' })).status).toBe(201);
+    expect(await users.findByEmail('eve@example.com')).toMatchObject({
+      storageQuotaBytes: 0,
+      canDownload: false,
+    });
+    expect(await users.findByEmail('joe@example.com')).toMatchObject({ storageQuotaBytes: null });
+  });
+
   it('changes a pending invitation, keeping its link', async () => {
     const { links, actor } = await setupTest();
     const { invitation, token } = await links.createInvitation({ label: 'Eve' }, actor);

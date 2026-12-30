@@ -816,6 +816,17 @@ describe('Storage settings page', () => {
     expect(await dialog.findByText("Couldn't delete the backups. Try again.")).toBeInTheDocument();
   });
 
+  it('compares the limits of profiles with the disk when it is smaller than the storage limit', () => {
+    Object.assign(storageApi.data!.summary, {
+      storageBudgetBytes: 500 * 1024 ** 3,
+      filesystem: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
+      keptByProfilesBytes: 20 * 1024 ** 3,
+      quotaBytes: 200 * 1024 ** 3,
+    });
+    render(<StoragePage onDismiss={vi.fn()} />);
+    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
+  });
+
   it('says what profiles keep, and that their limits exceed the disk', () => {
     const { rerender } = render(<StoragePage onDismiss={vi.fn()} />);
     // An older server says nothing about it
@@ -833,7 +844,7 @@ describe('Storage settings page', () => {
     expect(facts.getAllByRole('listitem').map(item => item.textContent)).toEqual([
       'Kept by profiles20 GiB',
       'Saved by sharing5 GiB',
-      'Limits of all profiles200 GiB',
+      'Total of the limits set200 GiB',
     ]);
     expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
     expect(screen.getByText(/Kept by 2 profiles/)).toBeInTheDocument();

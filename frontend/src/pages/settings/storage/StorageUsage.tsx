@@ -138,7 +138,7 @@ export function StorageUsage({
         <Profiles
           summary={profiles}
           keptBytes={profiles.keptByProfilesBytes}
-          budgetBytes={limitBytes ?? totalBytes}
+          budgetBytes={Math.min(limitBytes ?? totalBytes, usage.capacityBytes ?? Infinity)}
         />
       )}
       {databases.length > 0 && (
@@ -160,7 +160,7 @@ function Profiles({
 }: {
   summary: Partial<StorageInventoryResponse['summary']>;
   keptBytes: number;
-  /** What Miauwatch may use. */
+  /** What Miauwatch may use, and the disk has. */
   budgetBytes: number;
 }) {
   const t = useT();

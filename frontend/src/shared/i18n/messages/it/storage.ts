@@ -152,7 +152,7 @@ export const storage: Translation<typeof english> = {
   'storage.keptByProfiles': 'Conservati dai profili',
   'storage.sharedSaved': 'Risparmiati condividendo',
   'storage.reclaimable': 'Si possono liberare',
-  'storage.quotaTotal': 'Limiti di tutti i profili',
+  'storage.quotaTotal': 'Somma dei limiti impostati',
   'storage.quotaOverDisk':
     'I limiti sommati superano lo spazio che Miauwatch può usare: il server può riempirsi prima che i profili li raggiungano.',
   'storage.keptBy': {

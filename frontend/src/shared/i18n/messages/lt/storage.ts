@@ -179,7 +179,7 @@ export const storage: Translation<typeof english> = {
   'storage.keptByProfiles': 'Laiko profiliai',
   'storage.sharedSaved': 'Sutaupyta dalijantis',
   'storage.reclaimable': 'Galima atlaisvinti',
-  'storage.quotaTotal': 'Visų profilių ribos',
+  'storage.quotaTotal': 'Nustatytų ribų suma',
   'storage.quotaOverDisk':
     'Ribų suma didesnė už vietą, kurią gali naudoti „Miauwatch“, todėl serveris gali prisipildyti anksčiau, nei profiliai pasieks savo ribas.',
   'storage.keptBy': {

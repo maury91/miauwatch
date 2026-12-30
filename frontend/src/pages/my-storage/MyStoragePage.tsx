@@ -45,6 +45,7 @@ const NAV = {
   auto: 'my-storage-auto',
   watched: 'my-storage-watched',
   retry: 'my-storage-retry',
+  retryList: 'my-storage-retry-list',
   kind: 'my-storage-kind',
   filterWatched: 'my-storage-filter-watched',
   sort: 'my-storage-sort',
@@ -102,8 +103,6 @@ export default function MyStoragePage({
   const [busy, setBusy] = useState(false);
   const polling = { refetchOnMountOrArgChange: true, pollingInterval: busy ? POLL_MS : 0 };
   const summary = useGetLibrarySummaryQuery(session || skipToken, polling);
-  const unfinished = Boolean(summary.data && summary.data.downloading + summary.data.waiting > 0);
-  if (unfinished !== busy) setBusy(unfinished);
 
   const [kind, setKind] = useState('all');
   const [watched, setWatched] = useState<Watched>('any');
@@ -115,6 +114,12 @@ export default function MyStoragePage({
   // Only the titles of these filters: the earlier ones would be selected and removed by mistake
   const pages = list.currentData?.pages;
   const items = pages?.flatMap(page => page.items) ?? [];
+
+  // Until both agree: the list may have been read just before the summary's last title finished
+  const unfinished =
+    (summary.data?.downloading ?? 0) + (summary.data?.waiting ?? 0) > 0 ||
+    items.some(({ state }) => state === 'awaiting_storage' || state === 'downloading');
+  if (unfinished !== busy) setBusy(unfinished);
 
   /** The titles ticked; null while not selecting. */
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
@@ -257,7 +262,15 @@ export default function MyStoragePage({
             </div>
             {list.isFetching && !pages && <ProgressSpinner label={t('library.loading')} />}
             {!pages && !list.isFetching && list.error && (
-              <Message tone="danger" toneLabel={t('common.error')}>
+              <Message
+                tone="danger"
+                toneLabel={t('common.error')}
+                actions={
+                  <Button navId={NAV.retryList} onClick={() => void list.refetch()}>
+                    {t('common.tryAgain')}
+                  </Button>
+                }
+              >
                 {t('library.loadFailed')}
               </Message>
             )}

@@ -149,7 +149,7 @@ export const storage = {
   'storage.keptByProfiles': 'Kept by profiles',
   'storage.sharedSaved': 'Saved by sharing',
   'storage.reclaimable': 'Can be freed',
-  'storage.quotaTotal': 'Limits of all profiles',
+  'storage.quotaTotal': 'Total of the limits set',
   'storage.quotaOverDisk':
     'The limits add up to more than Miauwatch can use, so the server can fill up before the profiles reach them.',
   'storage.keptBy': { one: 'Kept by {count} profile', other: 'Kept by {count} profiles' },

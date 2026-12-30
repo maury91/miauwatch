@@ -4,7 +4,7 @@ import { profilesApi } from '@features/profiles/api/profiles.api';
 import type { LibraryItem, LibrarySummary } from '@miauwatch/backend';
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -146,7 +146,7 @@ describe('MyStoragePage', () => {
   });
 
   it('removes a title once it said what that gives back', async () => {
-    const { sent, dialog } = await setupTest();
+    const { onOpenTitle, sent, dialog } = await setupTest();
     await screen.findByText('The Housemaid');
     press('Remove The Housemaid from my storage');
     expect(await dialog().findByText('This gives back 8 GiB of your space.')).toBeInTheDocument();
@@ -154,6 +154,7 @@ describe('MyStoragePage', () => {
     fireEvent.click(dialog().getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('Removed. 8 GiB given back.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('The Housemaid')).toBeNull());
+    expect(onOpenTitle).not.toHaveBeenCalled();
   });
 
   it('keeps the question open when removing fails', async () => {
@@ -218,6 +219,33 @@ describe('MyStoragePage', () => {
     await setupTest();
     expect(await screen.findByText(/You can't save titles\./)).toBeInTheDocument();
     expect(screen.getByText('24 GiB used, no limit')).toBeInTheDocument();
+  });
+
+  it('offers another try when only the list fails', async () => {
+    summary = librarySummary({ downloading: 0, waiting: 0 });
+    failures['GET /library'] = { status: 500 };
+    await setupTest();
+    expect(await screen.findByText("Couldn't load your storage.")).toBeInTheDocument();
+    failures = {};
+    press('Try again');
+    expect(await screen.findByText('The Housemaid')).toBeInTheDocument();
+  });
+
+  it('reads the list again until it shows what the summary says is finished', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      summary = librarySummary({ downloading: 0, waiting: 0 });
+      await setupTest();
+      expect(await screen.findByText('Downloading, 42% · 2 GiB')).toBeInTheDocument();
+      items = items.map(item => ({ ...item, state: 'ready' as const, progressPercent: null }));
+      await act(() => vi.advanceTimersByTimeAsync(11_000));
+      await waitFor(() => expect(screen.queryByText(/^Downloading/)).toBeNull());
+      const reads = calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(25_000));
+      expect(calls).toHaveLength(reads);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers another try when nothing loads', async () => {
