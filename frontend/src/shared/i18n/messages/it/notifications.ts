@@ -34,11 +34,11 @@ export const notifications: Translation<typeof english> = {
   'notifications.libraryTooLargeText':
     'La copia è più grande del previsto, quindi non è stata conservata.',
   'notifications.storageAlmostFull': 'Spazio quasi pieno',
-  'notifications.storageAlmostFullText': 'Usi più dell’80% del tuo spazio.',
+  'notifications.storageAlmostFullText': 'Usi almeno l’80% del tuo spazio.',
   'notifications.storageRequest': 'Richiesta di spazio',
   'notifications.storageRequestText': '{name} chiede più spazio.',
-  'notifications.storageApproved': 'Più spazio',
-  'notifications.storageApprovedText': 'Un amministratore ti ha dato più spazio.',
+  'notifications.storageApproved': 'Risposta alla richiesta di spazio',
+  'notifications.storageApprovedText': 'Un amministratore ha modificato il tuo limite di spazio.',
   'notifications.storageDeclined': 'Richiesta di spazio rifiutata',
   'notifications.storageDeclinedText':
     'Un amministratore ha rifiutato la tua richiesta di più spazio.',

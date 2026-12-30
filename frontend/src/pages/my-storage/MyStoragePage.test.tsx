@@ -103,7 +103,7 @@ const setupTest = async () => {
   const lastList = () => calls.filter(({ path }) => path === '/library').at(-1)?.query;
   const sent = (path: string) => calls.filter(call => call.path === path).map(({ body }) => body);
   const dialog = () => within(screen.getByRole('dialog'));
-  return { onOpenTitle, lastList, sent, dialog };
+  return { onOpenTitle, lastList, sent, dialog, store };
 };
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
@@ -223,6 +223,28 @@ describe('MyStoragePage', () => {
     ]);
     expect(await screen.findByText(/You asked for 50 GiB/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Change request' })).toBeInTheDocument();
+  });
+
+  it('asks for a size above the limit, also when that is raised meanwhile', async () => {
+    const { sent, dialog, store } = await setupTest();
+    await screen.findByText('The Housemaid');
+    press('Ask for more space');
+    const size = () => dialog().getByRole('combobox', { name: 'Space you need' });
+    const raise = async (quotaGib: number) => {
+      summary = { ...summary, quotaBytes: quotaGib * GIB };
+      act(() => void store.dispatch(libraryApi.util.invalidateTags(['Library'])));
+    };
+    fireEvent.change(size(), { target: { value: String(100 * GIB) } });
+    await raise(50);
+    await waitFor(() => expect(within(size()).queryByText('50 GiB')).toBeNull());
+    expect(size()).toHaveValue(String(100 * GIB));
+    await raise(100);
+    await waitFor(() => expect(size()).toHaveValue(String(200 * GIB)));
+    fireEvent.click(dialog().getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Request sent.')).toBeInTheDocument();
+    expect(sent('/library/storage-request')).toEqual([
+      { requestedBytes: 200 * GIB, message: null },
+    ]);
   });
 
   it('saves the watchlist download choice, then reads the storage again', async () => {

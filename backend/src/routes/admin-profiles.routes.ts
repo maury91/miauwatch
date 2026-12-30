@@ -140,7 +140,7 @@ export const createAdminProfileRoutes = ({
           201
         )
     )
-    // Answers the profile's request for more storage: yes sets its quota
+    // Answers the request for more storage the administrator saw: yes sets the profile's quota
     .post(
       '/:id/storage-request',
       rateLimitGuard(2),
@@ -152,10 +152,11 @@ export const createAdminProfileRoutes = ({
           z
             .object({
               answer: z.literal('approve'),
+              requestId: z.uuid(),
               storageQuotaBytes: storageQuotaSchema.nullable(),
             })
             .strict(),
-          z.object({ answer: z.literal('decline') }).strict(),
+          z.object({ answer: z.literal('decline'), requestId: z.uuid() }).strict(),
         ])
       ),
       async c => {
@@ -164,8 +165,13 @@ export const createAdminProfileRoutes = ({
         const { user: actor } = c.get('sessionInfo');
         const answered =
           answer.answer === 'approve'
-            ? await storageRequestsService.approve(id, answer.storageQuotaBytes, actor)
-            : await storageRequestsService.decline(id, actor);
+            ? await storageRequestsService.approve(
+                id,
+                answer.requestId,
+                answer.storageQuotaBytes,
+                actor
+              )
+            : await storageRequestsService.decline(id, answer.requestId, actor);
         if (!answered)
           throw new HttpError(404, 'This profile is not asking for storage any more', {
             code: 'no_request',

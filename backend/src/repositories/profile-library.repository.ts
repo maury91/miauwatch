@@ -55,6 +55,12 @@ export type Reservation =
   | { status: 'refused'; reason: 'quota'; missingBytes: number }
   | { status: 'reserved' | 'waiting'; item: ProfileLibraryItem };
 
+/** Of copies about to be removed, those that still should be, by what is stored right then. */
+export type StillGoing = (
+  items: ProfileLibraryItem[],
+  em: EntityManager
+) => ProfileLibraryItem[] | Promise<ProfileLibraryItem[]>;
+
 export const isCharged = ({ state }: Pick<ProfileLibraryItem, 'state'>): boolean =>
   (CHARGED_STATES as readonly LibraryState[]).includes(state);
 
@@ -182,8 +188,8 @@ export class ProfileLibraryRepository {
       const existing = replaced ? null : found;
       if (existing && isCharged(existing)) {
         const promoted = !automatic && existing.origin === 'watchlist';
-        const changes = promoted ? { origin, savedAt: now } : {};
-        if (promoted) await em.update(ProfileLibraryItem, existing.id, changes);
+        const changes = automatic ? {} : { origin, savedAt: now };
+        if (!automatic) await em.update(ProfileLibraryItem, existing.id, changes);
         return {
           status: 'kept',
           item: Object.assign(existing, changes),
@@ -240,11 +246,8 @@ export class ProfileLibraryRepository {
           stateReason: reason,
           stateChangedAt: unchanged && existing ? existing.stateChangedAt : now,
           completedAt: null,
-          // Trying again what waits is not asking for it again
-          savedAt:
-            existing?.state === 'awaiting_storage' && existing.origin === origin
-              ? existing.savedAt
-              : now,
+          // The watchlist, or trying again what waits, is not the profile asking for it again
+          savedAt: existing && (automatic || retryOf) ? existing.savedAt : now,
         })
       );
       return { status: reason ? 'waiting' : 'reserved', item };
@@ -316,19 +319,17 @@ export class ProfileLibraryRepository {
 
   /**
    * Stop charging these copies at once: `declined` ones are remembered, the others wait to be
-   * deleted until media-load let their files go. `automatic` leaves out those the profile saved
-   * meanwhile. Returns the ones marked, as they were.
+   * deleted until media-load let their files go. `stillGoing` leaves out those that are to stay
+   * after all. Returns the ones marked, as they were.
    */
   async markRemoved(
     ids: string[],
     state: Extract<LibraryState, 'declined' | 'removing'>,
-    automatic = false
+    stillGoing: StillGoing = items => items
   ): Promise<ProfileLibraryItem[]> {
     if (!ids.length) return [];
     return this.database.transaction(async em => {
-      const items = (await em.findBy(ProfileLibraryItem, { id: In(ids) })).filter(
-        item => !automatic || isFromWatchlist(item)
-      );
+      const items = await stillGoing(await em.findBy(ProfileLibraryItem, { id: In(ids) }), em);
       await em.update(
         ProfileLibraryItem,
         { id: In(items.map(item => item.id)) },

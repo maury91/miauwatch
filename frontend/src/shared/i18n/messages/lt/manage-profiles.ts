@@ -47,7 +47,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.storageAnswerTitle': 'Vieta profiliui „{name}“',
   'manageProfiles.storageApprove': 'Suteikti šią vietą',
   'manageProfiles.storageDecline': 'Atmesti',
-  'manageProfiles.storageApproved': '„{name}“ turi daugiau vietos.',
+  'manageProfiles.storageApproved': '„{name}“ saugyklos riba išsaugota.',
   'manageProfiles.storageDeclined': 'Prašymas atmestas.',
   'manageProfiles.ownNotice':
     'Tai jūsų profilis. Jį užblokuoti, ištrinti ar pakeisti jo vaidmenį gali tik kitas administratorius.',

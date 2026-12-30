@@ -289,10 +289,7 @@ export class LibraryViewService {
               playable,
               watched: seen?.state === 'completed',
               watchedAt: seen?.updatedAt ?? null,
-              finishedAt:
-                seen?.state === 'completed' && seen.updatedAt >= (item.savedAt ?? item.createdAt)
-                  ? seen.updatedAt
-                  : null,
+              finishedAt: finishedAt(item, seen),
             },
           ]
         : [];
@@ -418,6 +415,15 @@ function stateOf(
         : null,
   };
 }
+
+/** When a copy was watched to the end, if that was after it was last asked for. */
+export const finishedAt = (
+  { savedAt, createdAt }: Pick<ProfileLibraryItem, 'createdAt' | 'savedAt'>,
+  progress: Pick<Progress, 'state' | 'updatedAt'> | undefined
+): Date | null =>
+  progress?.state === 'completed' && progress.updatedAt >= (savedAt ?? createdAt)
+    ? progress.updatedAt
+    : null;
 
 const touchedAt = ({ item, watchedAt }: Entry): number =>
   Math.max(

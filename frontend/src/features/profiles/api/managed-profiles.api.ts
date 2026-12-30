@@ -152,7 +152,9 @@ export const managedProfilesApi = createApi({
         { success: true },
         {
           id: string;
-          answer: { answer: 'approve'; storageQuotaBytes: number | null } | { answer: 'decline' };
+          answer:
+            | { answer: 'approve'; requestId: string; storageQuotaBytes: number | null }
+            | { answer: 'decline'; requestId: string };
         }
       >({
         invalidatesTags: ['ManagedProfile'],

@@ -29,7 +29,10 @@ export function AskStorageDialog({
   // The request may be older than a raise that already covers it
   const asked = request && request.requestedBytes > quotaBytes ? request.requestedBytes : null;
   const items = sizeItems(asked, largerSizes(quotaBytes));
-  const [size, setSize] = useState(asked ? String(asked) : items[0]!.value);
+  const [chosen, setSize] = useState<string | null>(null);
+  // The limit may change while this is open: what it covers by then can't be asked for
+  const size =
+    items.find(({ value }) => value === chosen)?.value ?? (asked ? String(asked) : items[0]!.value);
   const [message, setMessage] = useState(request?.message ?? '');
   const close = () => {
     if (!busy) onClose();

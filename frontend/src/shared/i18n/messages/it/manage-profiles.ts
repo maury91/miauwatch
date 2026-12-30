@@ -45,7 +45,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.storageAnswerTitle': 'Spazio per {name}',
   'manageProfiles.storageApprove': 'Concedi questo spazio',
   'manageProfiles.storageDecline': 'Rifiuta',
-  'manageProfiles.storageApproved': '{name} ha più spazio.',
+  'manageProfiles.storageApproved': 'Il limite di spazio di {name} è stato salvato.',
   'manageProfiles.storageDeclined': 'La richiesta è stata rifiutata.',
   'manageProfiles.ownNotice':
     'Questo è il tuo profilo. Solo un altro amministratore può bloccarlo, eliminarlo o cambiarne il ruolo.',

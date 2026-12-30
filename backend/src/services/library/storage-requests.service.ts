@@ -26,7 +26,10 @@ const toOpenRequest = (request: StorageRequest): OpenStorageRequest => ({
   createdAt: request.createdAt.toISOString(),
 });
 
-/** Profiles asking the administrators for more storage. */
+/**
+ * Profiles asking the administrators for more storage. Who is to know is told in the transaction
+ * that records a request or its answer: neither is ever there without the other.
+ */
 export class StorageRequestsService {
   constructor(private readonly options: StorageRequestsServiceOptions) {}
 
@@ -49,7 +52,7 @@ export class StorageRequestsService {
     requestedBytes: number,
     message: string | null
   ): Promise<OpenStorageRequest> {
-    const { request, isNew, administrators, name } = await this.options.db.transaction(async em => {
+    const request = await this.options.db.transaction(async em => {
       const user = await em.findOneByOrFail(User, { id: userId });
       const quota = user.storageQuotaBytes;
       if (quota === null || quota === undefined || requestedBytes <= quota)
@@ -58,64 +61,66 @@ export class StorageRequestsService {
       const saved = await em.save(
         em.create(StorageRequest, { ...existing, userId, requestedBytes, message, state: 'open' })
       );
-      const admins = await em.find(User, {
-        select: { id: true },
-        where: { role: UserRole.ADMIN, status: 'active' },
-      });
-      return {
-        // Read back for the columns' defaults
-        request: await em.findOneByOrFail(StorageRequest, { id: saved.id }),
-        isNew: !existing,
-        administrators: admins.map(admin => admin.id),
-        name: user.displayName ?? user.email,
-      };
+      if (!existing) {
+        const administrators = await em.find(User, {
+          select: { id: true },
+          where: { role: UserRole.ADMIN, status: 'active' },
+        });
+        await this.options.notifications.aboutStorage(
+          administrators.map(({ id }) => id),
+          { type: 'storage_request', requestId: saved.id, name: user.displayName ?? user.email },
+          em
+        );
+      }
+      // Read back for the columns' defaults
+      return em.findOneByOrFail(StorageRequest, { id: saved.id });
     });
-    if (isNew)
-      await this.options.notifications.aboutStorage(administrators, {
-        type: 'storage_request',
-        requestId: request.id,
-        name,
-      });
     return toOpenRequest(request);
   }
 
-  /** Give the profile a quota, answering its request with yes; null when it has none open. */
+  /** Give the profile a quota, answering this request with yes; false when it isn't open. */
   approve(
     userId: string,
+    requestId: string,
     storageQuotaBytes: number | null,
     actor: LifecycleActor
   ): Promise<boolean> {
-    return this.answer(userId, actor, 'approved', async em => {
+    return this.answer(userId, requestId, actor, 'approved', async em => {
       await em.update(User, userId, { storageQuotaBytes });
     });
   }
 
-  decline(userId: string, actor: LifecycleActor): Promise<boolean> {
-    return this.answer(userId, actor, 'declined', async () => undefined);
+  decline(userId: string, requestId: string, actor: LifecycleActor): Promise<boolean> {
+    return this.answer(userId, requestId, actor, 'declined', async () => undefined);
   }
 
   private async answer(
     userId: string,
+    requestId: string,
     actor: LifecycleActor,
     state: 'approved' | 'declined',
     apply: (em: EntityManager) => Promise<void>
   ): Promise<boolean> {
-    const requestId = await this.options.db.transaction(async em => {
-      const request = await em.findOneBy(StorageRequest, { userId, state: 'open' });
-      if (!request) return null;
+    const answered = await this.options.db.transaction(async em => {
+      const request = await em.findOneBy(StorageRequest, { id: requestId, userId, state: 'open' });
+      if (!request) return false;
       await em.update(StorageRequest, request.id, {
         state,
         resolvedBy: actor.id,
         resolvedAt: new Date(),
       });
       await apply(em);
-      return request.id;
+      await this.options.notifications.aboutStorage(
+        [userId],
+        {
+          type: state === 'approved' ? 'storage_request_approved' : 'storage_request_declined',
+          requestId,
+        },
+        em
+      );
+      return true;
     });
-    if (!requestId) return false;
-    await this.options.notifications.aboutStorage([userId], {
-      type: state === 'approved' ? 'storage_request_approved' : 'storage_request_declined',
-      requestId,
-    });
+    if (!answered) return false;
     await this.options.auditLogService.logSecurityEvent({
       eventType: AuditEventType.USER_UPDATE,
       severity: AuditEventSeverity.INFO,

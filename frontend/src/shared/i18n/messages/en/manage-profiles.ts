@@ -42,7 +42,7 @@ export const manageProfiles = {
   'manageProfiles.storageAnswerTitle': 'Storage for {name}',
   'manageProfiles.storageApprove': 'Give this space',
   'manageProfiles.storageDecline': 'Decline',
-  'manageProfiles.storageApproved': '{name} has more storage.',
+  'manageProfiles.storageApproved': 'The storage limit of {name} is saved.',
   'manageProfiles.storageDeclined': 'The request is declined.',
   'manageProfiles.ownNotice':
     'This is your profile. Only another administrator can block it, delete it or change its role.',

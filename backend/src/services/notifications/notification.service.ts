@@ -1,5 +1,5 @@
 import type { Source } from '@miauwatch/source-metadata-extractor';
-import { In, IsNull, LessThan, Not, type Repository } from 'typeorm';
+import { type EntityManager, In, IsNull, LessThan, Not, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { AvailabilityRequest } from '@entities/availability-request.entity';
@@ -250,27 +250,35 @@ export class NotificationService {
     await this.availabilityRequests.delete({ playableKey: key, userId: In(userIds) });
   }
 
-  /** Something happened to a profile's storage; the texts are for clients that don't know it. */
+  /**
+   * Something happened to a profile's storage; the texts are for clients that don't know it.
+   * `em` tells it in the transaction in which it happens.
+   */
   async aboutStorage(
     userIds: string[],
     notice:
       | { type: 'storage_almost_full' }
       | { type: 'storage_request_approved' | 'storage_request_declined'; requestId: string }
-      | { type: 'storage_request'; requestId: string; name: string }
+      | { type: 'storage_request'; requestId: string; name: string },
+    em?: EntityManager
   ): Promise<void> {
-    await this.insertForUsers(userIds, {
-      dedupeKey: `${STORAGE_KEYS[notice.type]}:${'requestId' in notice ? notice.requestId : Date.now()}`,
-      type: notice.type,
-      mediaType: null,
-      mediaId: null,
-      ...(notice.type === 'storage_request'
-        ? { title: notice.name, message: 'Asked for more storage.' }
-        : STORAGE_TEXTS[notice.type]),
-      seasonNumber: null,
-      episodeNumber: null,
-      ...sourceColumns(),
-      previousSourceType: null,
-    });
+    await this.insertForUsers(
+      userIds,
+      {
+        dedupeKey: `${STORAGE_KEYS[notice.type]}:${'requestId' in notice ? notice.requestId : Date.now()}`,
+        type: notice.type,
+        mediaType: null,
+        mediaId: null,
+        ...(notice.type === 'storage_request'
+          ? { title: notice.name, message: 'Asked for more storage.' }
+          : STORAGE_TEXTS[notice.type]),
+        seasonNumber: null,
+        episodeNumber: null,
+        ...sourceColumns(),
+        previousSourceType: null,
+      },
+      em
+    );
   }
 
   /** The user's Trakt account has to be connected again; told once for each time it was lost. */
@@ -442,20 +450,21 @@ export class NotificationService {
     notification: Omit<
       Notification,
       'createdAt' | 'id' | 'readAt' | 'titles' | 'user' | 'userId'
-    > & { titles?: NotifiedTitle[] | null }
+    > & { titles?: NotifiedTitle[] | null },
+    em?: EntityManager
   ): Promise<void> {
     const recipients = await this.wanting(userIds, notification.type);
     if (!recipients.length) return;
-    await this.database.write(() =>
-      this.repository
+    const insert = () =>
+      (em?.getRepository(Notification) ?? this.repository)
         .createQueryBuilder()
         .insert()
         .into(Notification)
         .values(recipients.map(userId => ({ ...notification, userId, readAt: null })))
         .orIgnore()
-        .execute()
-        .then(() => undefined)
-    );
+        .execute();
+    // A transaction is in the write lane already: waiting for it would never end
+    await (em ? insert() : this.database.write(insert));
   }
 }
 
@@ -472,8 +481,8 @@ const STORAGE_TEXTS = {
     message: 'Remove titles you no longer need in My storage, or ask for more space.',
   },
   storage_request_approved: {
-    title: 'You have more storage',
-    message: 'An administrator gave you the space you asked for.',
+    title: 'Your storage request was answered',
+    message: 'An administrator changed your storage limit.',
   },
   storage_request_declined: {
     title: 'Your storage stays as it is',

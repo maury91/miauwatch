@@ -22,6 +22,7 @@ import {
   isListed,
   type LibraryFile,
   type ProfileLibraryRepository,
+  type StillGoing,
 } from '@repositories/profile-library.repository';
 import type { MediaService } from '@services/media/media.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -384,7 +385,8 @@ export class ProfileLibraryService {
    * Claim a reserved copy's file, which downloads it. No room puts the copy back to waiting; any
    * other failure is thrown, leaving it reserved for the reconciler. So is a copy claimed while
    * the network is cut off (`paused`): nothing would download it once the network is back.
-   * The profile hears of a title it saved that has to wait, unless this is only another `retry`.
+   * The profile hears of a title it saved that has to wait. On another `retry` it knows that, and
+   * hears when the file turns out to be there.
    */
   async start(
     item: ProfileLibraryItem,
@@ -419,7 +421,10 @@ export class ProfileLibraryService {
       item.id,
       CHARGED_STATES,
       complete ? 'ready' : 'downloading',
-      { completedAt: complete ? (item.completedAt ?? new Date(this.now())) : null }
+      {
+        completedAt: complete ? (item.completedAt ?? new Date(this.now())) : null,
+        ...(complete && retry && kind === 'saved' && { notice: 'ready' }),
+      }
     );
     // Removed meanwhile: that release may have come before this claim
     if (!started) {
@@ -469,9 +474,8 @@ export class ProfileLibraryService {
     );
   }
 
-  /** Turn an automatic download into one that stays. */
+  /** Saving what is kept already: an automatic download now stays, and counts as just asked for. */
   private async keepForGood(item: ProfileLibraryItem): Promise<void> {
-    if (item.origin === 'manual') return;
     const { playableKey: key, userId, sourceId, filePath, chargedBytes } = item;
     const playable = playableFromKey(key);
     if (!playable || sourceId === null || filePath === null) return;
@@ -482,6 +486,7 @@ export class ProfileLibraryService {
       origin: 'manual',
     });
     if (reservation.status === 'refused' || reservation.status === 'waiting') return;
+    if (reservation.status === 'kept' && !reservation.promoted) return;
     this.restartInBackground(reservation.item);
   }
 
@@ -622,22 +627,29 @@ export class ProfileLibraryService {
   /**
    * Free the profile's space at once, then let media-load's files go. What its watchlist
    * downloaded, or would download again, is remembered as declined. `automatic` clears up after the
-   * watchlist: nothing is remembered, and what the profile saved meanwhile stays.
+   * watchlist: nothing is remembered, and what the profile saved meanwhile stays. `stillGoing`
+   * has the last word on what goes. Returns what went.
    */
   async removeItems(
     items: ProfileLibraryItem[],
-    { automatic = false }: { automatic?: boolean } = {}
-  ): Promise<void> {
-    if (!items.length) return;
+    { automatic = false, stillGoing }: { automatic?: boolean; stillGoing?: StillGoing } = {}
+  ): Promise<ProfileLibraryItem[]> {
+    if (!items.length) return [];
     const { library } = this.options;
     const ids = (list: ProfileLibraryItem[]) => list.map(item => item.id);
-    let going = items;
-    if (automatic) going = await library.markRemoved(ids(items), 'removing', true);
+    let going: ProfileLibraryItem[];
+    if (automatic)
+      going = await library.markRemoved(ids(items), 'removing', found =>
+        found.filter(isFromWatchlist)
+      );
     else {
       const watchlists = await library.findWatchlistKeys();
       const declined = items.filter(item => isFromWatchlist(item) || isListed(item, watchlists));
-      await library.markRemoved(ids(declined), 'declined');
-      await library.markRemoved(ids(items.filter(item => !declined.includes(item))), 'removing');
+      const others = items.filter(item => !declined.includes(item));
+      going = [
+        ...(await library.markRemoved(ids(declined), 'declined', stillGoing)),
+        ...(await library.markRemoved(ids(others), 'removing', stillGoing)),
+      ];
     }
     for (const item of going) {
       try {
@@ -650,6 +662,7 @@ export class ProfileLibraryService {
     for (const userId of new Set(going.map(item => item.userId)))
       await this.options.notices.usageChanged(userId);
     if (going.some(isCharged)) this.options.onRoom();
+    return going;
   }
 
   async release({ id, sourceId }: Pick<ProfileLibraryItem, 'id' | 'sourceId'>): Promise<void> {

@@ -427,10 +427,10 @@ describe('ManageProfilesPage', () => {
   it.each([
     [
       'Give this space',
-      'Alex has more storage.',
-      { answer: 'approve', storageQuotaBytes: 200 * GIB },
+      'The storage limit of Alex is saved.',
+      { answer: 'approve', requestId: 'r1', storageQuotaBytes: 200 * GIB },
     ],
-    ['Decline', 'The request is declined.', { answer: 'decline' }],
+    ['Decline', 'The request is declined.', { answer: 'decline', requestId: 'r1' }],
   ])('answers a storage request: %s', async (button, notice, body) => {
     Object.assign(byName('Alex'), {
       storageQuotaBytes: 100 * GIB,

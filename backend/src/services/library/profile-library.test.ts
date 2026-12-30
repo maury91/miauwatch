@@ -233,6 +233,7 @@ describe('profile library', () => {
       requests,
       view,
       cleanup,
+      notices,
       notifications,
       onStorageChanged,
       onRoom,
@@ -958,7 +959,12 @@ describe('profile library', () => {
       (await test.notified(test.ann)).filter(type => type === 'storage_almost_full').length;
     await test.save(test.ann, movie(1));
     expect(await warnings()).toBe(0);
-    await test.save(test.ann, movie(3));
+    // One that could not be sent is tried again
+    const failing = jest.spyOn(test.notifications, 'aboutStorage');
+    failing.mockRejectedValueOnce(new Error('no'));
+    expect(await test.save(test.ann, movie(3))).toEqual({ status: 'saved', saved: 1 });
+    expect(await warnings()).toBe(0);
+    await test.notices.usageChanged(test.ann.id);
     expect(await warnings()).toBe(1);
     const remove = async () =>
       test.service.remove(test.ann.id, [(await test.item(test.ann, movie(3))).id]);
@@ -1015,6 +1021,32 @@ describe('profile library', () => {
       ]);
     });
 
+    it('waits for an episode the server has no room for yet', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null });
+      await test.save(test.ann, episode(1));
+      test.mediaLoad.refuse = new Error('insufficient storage capacity');
+      await test.save(test.ann, episode(2));
+      test.finish(episode(1));
+      await test.reconciler.reconcile();
+      expect(await test.states(test.ann)).toEqual({
+        'e:9:1:1': 'ready',
+        'e:9:1:2': 'awaiting_storage',
+      });
+      expect(await test.notified(test.ann)).toEqual(['library_waiting']);
+      test.mediaLoad.refuse = null;
+      test.finish(episode(2));
+      await test.reconciler.reconcile();
+      expect(await about(test, test.ann)).toContainEqual({
+        type: 'library_ready',
+        mediaId: 9,
+        seasonNumber: 1,
+        episodeNumber: null,
+        episodes: 2,
+      });
+      expect(await test.notified(test.ann)).toEqual(['library_waiting', 'library_ready']);
+    });
+
     it('says nothing of a title that was there already, or that the watchlist downloaded', async () => {
       const test = await setupTest();
       test.finish(movie(1));
@@ -1040,6 +1072,18 @@ describe('profile library', () => {
       await test.reconciler.reconcile();
       test.finish(movie(1));
       await test.reconciler.reconcile();
+      expect(await test.notified(test.ann)).toEqual(['library_waiting', 'library_ready']);
+    });
+
+    it('says that a title is ready when the wait ends with the file already there', async () => {
+      const test = await setupTest();
+      test.mediaLoad.refuse = new Error('insufficient storage capacity');
+      await test.save(test.ann, movie(1));
+      await test.reconciler.reconcile();
+      test.mediaLoad.refuse = null;
+      test.finish(movie(1));
+      await test.reconciler.reconcile();
+      expect(await test.item(test.ann, movie(1))).toMatchObject({ state: 'ready' });
       expect(await test.notified(test.ann)).toEqual(['library_waiting', 'library_ready']);
     });
 
@@ -1142,6 +1186,69 @@ describe('profile library', () => {
       await test.cleanup.cleanUp();
       expect(Object.keys(await test.states(test.bob)).sort()).toEqual(['m:1', 'm:3']);
     });
+
+    it.each([
+      ['a movie', movie(1), movie(1)],
+      ['a season', episode(1), { kind: 'season', showMediaId: 9, seasonNumber: 1 } as const],
+    ])('keeps %s that is saved again once watched', async (_, title, target) => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null, libraryCleanupDays: 7 });
+      await test.save(test.ann, title);
+      await database
+        .getRepository(ProfileLibraryItem)
+        .update({ userId: test.ann.id }, { savedAt: new Date(Date.now() - 40 * DAY) });
+      await test.watch(test.ann, title, new Date(Date.now() - 30 * DAY));
+      const { claims } = test.mediaLoad;
+      await test.save(test.ann, target, 3);
+      expect(test.mediaLoad.claims).toEqual(expect.arrayContaining(claims));
+      await test.cleanup.cleanUp();
+      expect(await test.states(test.ann)).toHaveProperty([playableKey(title)]);
+    });
+
+    it('keeps what is saved again while the clean-up runs, and tells of the rest only', async () => {
+      const test = await setupTest();
+      await test.setUser(test.ann, { storageQuotaBytes: null, libraryCleanupDays: 7 });
+      for (const title of [movie(1), movie(3)]) {
+        await test.save(test.ann, title);
+        await test.watch(test.ann, title, new Date(Date.now() - 30 * DAY));
+      }
+      await database
+        .getRepository(ProfileLibraryItem)
+        .update({ userId: test.ann.id }, { savedAt: new Date(Date.now() - 40 * DAY) });
+      const find = test.view.finishedBefore.bind(test.view);
+      jest.spyOn(test.view, 'finishedBefore').mockImplementation(async (...args) => {
+        const found = await find(...args);
+        await test.save(test.ann, movie(1));
+        return found;
+      });
+      await test.cleanup.cleanUp();
+      expect(await test.states(test.ann)).toEqual({ 'm:1': 'downloading' });
+      expect(claimsOf(test, await test.item(test.ann, movie(1)))).toHaveLength(1);
+      const { notifications } = await test.notifications.list(test.ann.id, { status: 'unread' });
+      expect(notifications.map(({ type, titles }) => [type, titles?.length])).toEqual([
+        ['library_cleaned', 1],
+      ]);
+    });
+
+    it('does not take the watchlist trying again for saving again', async () => {
+      const test = await setupTest();
+      const savedAt = new Date(Date.now() - 40 * DAY);
+      const file = { sourceId: 1, filePath: 'm:1.mkv', bytes: 60 };
+      const reserve = (origin: 'manual' | 'watchlist') =>
+        test.library.reserve({ userId: test.ann.id, playable: movie(1), file, origin });
+      await test.save(test.ann, movie(1));
+      const { id } = await test.item(test.ann, movie(1));
+      const wait = () =>
+        database
+          .getRepository(ProfileLibraryItem)
+          .update(id, { state: 'awaiting_storage', savedAt });
+      await wait();
+      await reserve('watchlist');
+      expect((await test.item(test.ann, movie(1))).savedAt).toEqual(savedAt);
+      await wait();
+      await reserve('manual');
+      expect((await test.item(test.ann, movie(1))).savedAt).not.toEqual(savedAt);
+    });
   });
 
   it('describes what a profile keeps', async () => {
@@ -1205,7 +1312,12 @@ describe('profile library', () => {
     await expect(test.requests.ask(test.ann.id, 100, null)).rejects.toMatchObject({
       code: 'not_more',
     });
-    await test.requests.ask(test.ann.id, 200, null);
+    // Not recorded without telling the administrators: asking again tells them
+    const telling = jest.spyOn(test.notifications, 'aboutStorage');
+    telling.mockRejectedValueOnce(new Error('no'));
+    await expect(test.requests.ask(test.ann.id, 200, null)).rejects.toThrow('no');
+    expect(await test.requests.open(test.ann.id)).toBeNull();
+    const { id } = await test.requests.ask(test.ann.id, 200, null);
     // Asking again changes the request, and tells nobody again
     await test.requests.ask(test.ann.id, 300, 'please');
     expect(await test.requests.open(test.ann.id)).toMatchObject({
@@ -1214,14 +1326,25 @@ describe('profile library', () => {
     });
     expect(await test.notified(test.admin)).toEqual(['storage_request']);
 
-    expect(await test.requests.approve(test.ann.id, 250, actor)).toBe(true);
+    // Nor answered without telling the profile
+    telling.mockRejectedValueOnce(new Error('no'));
+    await expect(test.requests.approve(test.ann.id, id, 250, actor)).rejects.toThrow('no');
+    expect(await test.requests.open(test.ann.id)).toMatchObject({ id });
+    expect(await database.getUserRepository().findById(test.ann.id)).toMatchObject({
+      storageQuotaBytes: 100,
+    });
+
+    expect(await test.requests.approve(test.ann.id, id, 250, actor)).toBe(true);
     expect(await database.getUserRepository().findById(test.ann.id)).toMatchObject({
       storageQuotaBytes: 250,
     });
     expect(test.onStorageChanged.mock.calls).toEqual([[test.ann.id]]);
-    expect(await test.requests.decline(test.ann.id, actor)).toBe(false);
     expect(await test.requests.open(test.ann.id)).toBeNull();
     expect(await test.notified(test.ann)).toEqual(['storage_request_approved']);
+    // An answer to that one leaves a newer request open
+    await test.requests.ask(test.ann.id, 500, null);
+    expect(await test.requests.decline(test.ann.id, id, actor)).toBe(false);
+    expect(await test.requests.open(test.ann.id)).toMatchObject({ requestedBytes: 500 });
     expect(await test.library.totalQuota()).toBe(350);
   });
 

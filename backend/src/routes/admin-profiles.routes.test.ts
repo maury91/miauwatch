@@ -138,17 +138,21 @@ describe('admin profile routes', () => {
 
   it("answers a profile's request for storage", async () => {
     const { app, storageRequestsService, actor } = setupTest();
+    const requestId = crypto.randomUUID();
     const answer = (body: object) =>
       app.request(`/${ID}/storage-request`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-    expect((await answer({ answer: 'approve', storageQuotaBytes: 5_000 })).status).toBe(200);
-    expect(storageRequestsService.approve).toHaveBeenCalledWith(ID, 5_000, actor);
+    expect((await answer({ answer: 'approve', requestId, storageQuotaBytes: 5_000 })).status).toBe(
+      200
+    );
+    expect(storageRequestsService.approve).toHaveBeenCalledWith(ID, requestId, 5_000, actor);
     // Another administrator answered it meanwhile
-    expect((await answer({ answer: 'decline' })).status).toBe(404);
-    expect((await answer({ answer: 'approve' })).status).toBe(400);
+    expect((await answer({ answer: 'decline', requestId })).status).toBe(404);
+    expect((await answer({ answer: 'decline' })).status).toBe(400);
+    expect((await answer({ answer: 'approve', requestId })).status).toBe(400);
   });
 
   it('changes whether a profile may use AI subtitles', async () => {

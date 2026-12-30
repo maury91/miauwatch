@@ -21,7 +21,7 @@ const SEASON_WAIT_MS = 6 * 60 * 60 * 1000;
 
 /** The state a notice is about, and those of episodes the rest of their season waits for. */
 const NOTICE_STATES: Record<LibraryNotice, { about: LibraryState; unsettled: LibraryState[] }> = {
-  ready: { about: 'ready', unsettled: ['reserved', 'downloading'] },
+  ready: { about: 'ready', unsettled: ['reserved', 'downloading', 'awaiting_storage'] },
   waiting: { about: 'awaiting_storage', unsettled: ['reserved'] },
 };
 
@@ -49,21 +49,19 @@ export class StorageNoticesService {
 
   private async checkUsage(userId: string): Promise<void> {
     const { db, library, notifications } = this.options;
-    const crossed = await db.transaction(async em => {
+    await db.transaction(async em => {
       const user = await em.findOneBy(User, { id: userId });
       const quota = user?.storageQuotaBytes;
-      if (!user) return false;
+      if (!user) return;
       const share = quota ? (await library.usage(userId, em)) / quota : 0;
       const sent = user.storageNoticeSent ?? false;
       if (!sent && share >= NOTICE_AT) {
+        // Together, so one that could not be sent is tried again
         await em.update(User, userId, { storageNoticeSent: true });
-        return true;
-      }
-      if (sent && share < NOTICE_AGAIN_BELOW)
+        await notifications.aboutStorage([userId], { type: 'storage_almost_full' }, em);
+      } else if (sent && share < NOTICE_AGAIN_BELOW)
         await em.update(User, userId, { storageNoticeSent: false });
-      return false;
     });
-    if (crossed) await notifications.aboutStorage([userId], { type: 'storage_almost_full' });
   }
 
   /** Tell profiles which titles they saved are ready, or have to wait; a season at once. */

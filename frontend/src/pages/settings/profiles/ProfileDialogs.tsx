@@ -320,8 +320,9 @@ function StorageRequestDialog({ profile, onView, onDone }: ProfileDialogProps) {
   const t = useT();
   const { busy, error, run } = useRequest();
   const [answerRequest] = useAnswerStorageRequestMutation();
-  const request = profile.storageRequest;
-  const [asked] = useState(request?.requestedBytes ?? null);
+  // What is answered is what is shown, whatever the profile asks meanwhile
+  const [request] = useState(profile.storageRequest);
+  const asked = request?.requestedBytes ?? null;
   const [quota, setQuota] = useState(asked);
   const name = profileName(profile);
   const back = () => {
@@ -329,9 +330,13 @@ function StorageRequestDialog({ profile, onView, onDone }: ProfileDialogProps) {
   };
   const answer = (approve: boolean) =>
     void run(async () => {
+      if (!request) return;
+      const requestId = request.id;
       await answerRequest({
         id: profile.id,
-        answer: approve ? { answer: 'approve', storageQuotaBytes: quota } : { answer: 'decline' },
+        answer: approve
+          ? { answer: 'approve', requestId, storageQuotaBytes: quota }
+          : { answer: 'decline', requestId },
       }).unwrap();
       onDone(
         approve
