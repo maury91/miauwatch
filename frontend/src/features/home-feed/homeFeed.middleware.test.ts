@@ -276,6 +276,28 @@ describe('homeFeedMiddleware', () => {
     expect(selectListPage(state(), 'popular', 0).data).toMatchObject({ total: 10 });
   });
 
+  it('leaves a retry alone when an answer from two resets ago arrives', async () => {
+    vi.useFakeTimers();
+    const { store, state } = setupTest({ popular: 10 });
+    held.slugs.add('popular');
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await vi.advanceTimersByTimeAsync(0);
+    store.dispatch(listsApi.util.resetApiState());
+    await vi.advanceTimersByTimeAsync(0);
+    store.dispatch(listsApi.util.resetApiState());
+    failing.statuses.popular = [503];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests).toHaveLength(3);
+    held.slugs.clear();
+    const [, second, third] = held.release;
+    third!();
+    await vi.advanceTimersByTimeAsync(0);
+    second!();
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(requests).toHaveLength(4);
+    expect(selectListPage(state(), 'popular', 0).data).toMatchObject({ total: 10 });
+  });
+
   it('loads the rows of the next profile, named after the cache is emptied', async () => {
     const { store, state, settle } = setupTest({ popular: 10 });
     store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));

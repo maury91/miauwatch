@@ -69,6 +69,9 @@ export const homeFeedMiddleware: Middleware = store => {
   const releases = new Map<string, ReturnType<typeof setTimeout>>();
   // Pages that failed: how many times in a row, and when to ask again
   const failures = new Map<string, { count: number; retryAt: number; refused: boolean }>();
+  // The running request of each page: a reset may not cancel one that started right after another
+  // reset, and its answer says nothing about the page's request since
+  const running = new Map<string, string>();
   /** When the requests of the last second started. */
   let started: number[] = [];
   let nextTurn: ReturnType<typeof setTimeout> | undefined;
@@ -144,6 +147,7 @@ export const homeFeedMiddleware: Middleware = store => {
     releases.clear();
     subscriptions.clear();
     failures.clear();
+    running.clear();
     clearTimeout(nextTurn);
     nextTurn = setTimeout(reconcile, 0);
   };
@@ -156,12 +160,18 @@ export const homeFeedMiddleware: Middleware = store => {
       reset();
       return result;
     }
-    const { matchFulfilled, matchRejected } = listsApi.endpoints.getList;
+    const { matchPending, matchFulfilled, matchRejected } = listsApi.endpoints.getList;
+    if (matchPending(action)) {
+      const { category, page } = action.meta.arg.originalArgs;
+      running.set(pageKey(category, page), action.meta.requestId);
+    }
     const answered = matchFulfilled(action);
     const refused = matchRejected(action);
     if (answered || refused) {
       const { category, page } = action.meta.arg.originalArgs;
       const key = pageKey(category, page);
+      if (running.get(key) !== action.meta.requestId) return result;
+      running.delete(key);
       if (answered) {
         failures.delete(key);
         answers();

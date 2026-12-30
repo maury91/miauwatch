@@ -328,7 +328,11 @@ Bun.serve({
       // Older recordings contain the full image response without this filter.
       // Replay them only for TMDB details and apply the same filter locally.
       if (method === 'GET' && !(await Bun.file(filePath).exists())) {
-        for (const recordedQuery of tmdbFixtureQueries(path, queryParams)) {
+        for (const recordedQuery of tmdbFixtureQueries(
+          path,
+          queryParams,
+          RECORD_PROVIDER_FIXTURES
+        )) {
           const recordedPath = getFilePath(path, recordedQuery, method);
           if (!(await Bun.file(recordedPath).exists())) continue;
           filePath = recordedPath;

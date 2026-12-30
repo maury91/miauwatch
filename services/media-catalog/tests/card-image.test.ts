@@ -1,11 +1,12 @@
 import { CARD_IMAGE_SIZES } from '@miauwatch/service-contracts';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import sharp from 'sharp';
 
 import {
   approvedImageUrl,
   cardImageCacheBytes,
   CardImageService,
+  FALLBACK_TTL_MS,
   fetchImage,
   providerImageUrl,
 } from '../src/services/card-image.service';
@@ -253,6 +254,44 @@ describe('CardImageService', () => {
     expect((await service.render(titled, 'sm', 'jpeg')).etag).toBe(next.etag);
     gone = false;
     expect((await service.render(titled, 'sm', 'jpeg')).etag).not.toBe(next.etag);
+  });
+
+  it('keeps a card drawn without a backdrop that failed only for a while', async () => {
+    let gone = true;
+    const requests: string[] = [];
+    const service = new CardImageService(10 * 1024 * 1024, async url => {
+      requests.push(url.split('/').at(-1)!);
+      if (gone && url.includes('best')) throw new Error('image gone');
+      return solid(780, 439, url.includes('white') ? '#fff' : '#234');
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const titled = { ...source, titled: [url('best'), url('next')] };
+    const started = Date.now();
+    const now = spyOn(Date, 'now').mockReturnValue(started);
+    try {
+      expect((await service.render(titled, 'sm', 'jpeg')).temporary).toBe(true);
+      expect(requests.splice(0)).toEqual(['best.jpg', 'next.jpg']);
+      gone = false;
+      now.mockReturnValue(started + FALLBACK_TTL_MS - 1);
+      expect((await service.render(titled, 'sm', 'jpeg')).temporary).toBe(true);
+      // A size drawn from it lasts no longer than it does
+      expect((await service.render(titled, 'md', 'jpeg')).temporary).toBe(true);
+      expect(requests).toEqual([]);
+      now.mockReturnValue(started + FALLBACK_TTL_MS);
+      expect((await service.render(titled, 'md', 'jpeg')).temporary).toBe(false);
+      expect((await service.render(titled, 'sm', 'jpeg')).temporary).toBe(false);
+      expect(requests.splice(0)).toEqual(['best.jpg']);
+      // The one it settles for when all are too bright, although one that failed may not be
+      gone = true;
+      const bright = { ...source, titled: [url('white'), url('best')] };
+      expect((await service.render(bright, 'sm', 'jpeg')).temporary).toBe(true);
+      // For good: nothing failed, whatever was passed over
+      const passed = { ...source, titled: [url('white'), url('next')] };
+      expect((await service.render(passed, 'sm', 'jpeg')).temporary).toBe(false);
+      expect((await service.render(source, 'sm', 'jpeg')).temporary).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('fails without caching when an image cannot be downloaded', async () => {

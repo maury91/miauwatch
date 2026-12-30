@@ -216,7 +216,7 @@ export const createCatalogService = (context: ServiceContext): Service => {
         etag: image.etag,
       };
       // Only a drawing the artwork revision fully determines may be cached for that revision
-      if (source.revision !== null)
+      if (source.revision !== null && !image.temporary)
         headers['x-artwork-revision'] = cardImageVersion(source.revision);
       return new Response(image.bytes, { headers });
     },

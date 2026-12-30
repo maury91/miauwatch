@@ -17,6 +17,10 @@ describe('TMDB recorded image language replay', () => {
         include_image_language: 'en,null',
       },
     ]);
+    // Recording: one without the other languages would keep them from being fetched
+    expect(tmdbFixtureQueries('/3/movie/550', query, true)).toEqual([
+      { append_to_response: 'translations,images', language: 'en' },
+    ]);
     expect(tmdbFixtureQueries('/3/tv/100', query)).toHaveLength(2);
     expect(tmdbFixtureQueries('/3/movie/popular', query)).toEqual([]);
     expect(tmdbFixtureQueries('/3/movie/550', { language: 'en' })).toEqual([]);
