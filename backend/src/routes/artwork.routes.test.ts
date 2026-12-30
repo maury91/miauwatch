@@ -37,7 +37,10 @@ describe('artwork routes', () => {
     expect(response.headers.get('content-type')).toBe('image/jpeg');
     expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
     expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2, 3]);
-    expect(cardImage).toHaveBeenCalledWith('tv', 42, 'sm', 'webp');
+    expect(cardImage).toHaveBeenCalledWith('tv', 42, 'sm', 'webp', {
+      language: undefined,
+      overlaid: false,
+    });
   });
 
   it('keeps an unversioned or outdated URL only briefly', async () => {
@@ -47,7 +50,26 @@ describe('artwork routes', () => {
       const response = await app.request(url);
       expect(response.headers.get('cache-control')).toBe('public, max-age=300');
     }
-    expect(cardImage).toHaveBeenLastCalledWith('movie', 7, 'lg', 'jpeg');
+    expect(cardImage).toHaveBeenLastCalledWith('movie', 7, 'lg', 'jpeg', {
+      language: undefined,
+      overlaid: false,
+    });
+  });
+
+  it("passes on the title's language and a line of text over the card", async () => {
+    const { app, cardImage } = setupTest();
+    cardImage.mockImplementation(async () => image());
+    await app.request('/artwork/card/movie/7/sm.jpg?rev=4&lang=it&overlaid=1');
+    expect(cardImage).toHaveBeenLastCalledWith('movie', 7, 'sm', 'jpeg', {
+      language: 'it',
+      overlaid: true,
+    });
+    // A language cards don't have shows the English title
+    expect((await app.request('/artwork/card/movie/7/sm.jpg?lang=fr')).status).toBe(200);
+    expect(cardImage).toHaveBeenLastCalledWith('movie', 7, 'sm', 'jpeg', {
+      language: undefined,
+      overlaid: false,
+    });
   });
 
   it('rejects unknown sizes, formats and media types', async () => {

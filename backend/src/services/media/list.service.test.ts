@@ -421,6 +421,49 @@ describe('ListService refresh safety', () => {
     expect(result.total).toBe(140);
   });
 
+  it('answers with the provider estimate when counting the rest is slow', async () => {
+    const { database, listClient, catalogClient, mediaListRepository, service } = setupTest();
+    mediaListRepository.findBySlug = jest
+      .fn()
+      .mockResolvedValue({ id: 1, activeGeneration: null } as never);
+    const pageOf = (page: number) => ({
+      listId: 'trakt-community-1',
+      page,
+      totalPages: 3,
+      totalItems: 150,
+      items: Array.from({ length: 40 }, (_, index) => {
+        const tmdb = (page - 1) * 40 + index + 1;
+        return {
+          key: `movie:${tmdb}`,
+          rank: tmdb,
+          media: { mediaType: 'movie' as const, ids: { tmdb } },
+        };
+      }),
+    });
+    let slow = true;
+    listClient.getPage.mockImplementation((_subjectId, _slug, page) =>
+      page !== 1 && slow ? new Promise(() => {}) : Promise.resolve(pageOf(page))
+    );
+    echoCatalog(catalogClient, database);
+
+    const answer = service.getListPage('trakt-community-1', 'en', 0, 20);
+    await jest.advanceTimersByTimeAsync(250);
+    const first = await answer;
+    expect(first.medias).toHaveLength(20);
+    expect(first.total).toBe(140);
+    expect(
+      listClient.getPage.mock.calls.map(([, , page, background]) => [page, background])
+    ).toEqual([
+      [1, undefined],
+      [2, true],
+      [3, true],
+    ]);
+
+    // The count went on: its pages are cached by the next request
+    slow = false;
+    expect((await service.getListPage('trakt-community-1', 'en', 0, 20)).total).toBe(120);
+  });
+
   it('counts every title of an unpaginated list, past the 50 of a provider page', async () => {
     const { database, listClient, catalogClient, mediaListRepository, service } = setupTest();
     mediaListRepository.findBySlug = jest

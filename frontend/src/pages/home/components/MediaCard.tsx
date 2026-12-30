@@ -50,11 +50,17 @@ export function MediaCard({ media, onSelect, progress: playback, focused, width 
         selectedArtwork.backdrop ? artworkUrl(selectedArtwork.backdrop, 'card', width) : null
       }
       logo={selectedArtwork.logo ? artworkUrl(selectedArtwork.logo, 'logo', width * 0.7) : null}
-      // One image with the logo (or the name) drawn in; the two layers above if it fails. Without
+      // One image with the title in it; the two layers above if it fails. Without
       // a logo or a name the catalog can draw, it would only be the backdrop again.
       titledArtwork={
         selectedArtwork.backdrop && (selectedArtwork.logo || cardTitleRenderable(title))
-          ? cardImageUrl(mediaType, media.mediaId, selectedArtwork.artworkRevision ?? 0, width)
+          ? cardImageUrl(
+              mediaType,
+              media.mediaId,
+              selectedArtwork.artworkRevision ?? 0,
+              width,
+              episode !== undefined
+            )
           : null
       }
       labelPlacement="overlay"

@@ -223,9 +223,36 @@ describe('TmdbClient', () => {
         : []
     );
     expect(urls[0]).toContain('append_to_response=external_ids,translations,images');
-    expect(urls[0]).toContain('include_image_language=en,null');
-    expect(cacheKeys).toContain('tmdb:v1:tv:100:v3');
+    expect(urls[0]).toContain('include_image_language=en,it,lt,null');
+    expect(cacheKeys).toContain('tmdb:v1:tv:100:v4');
   });
+
+  it.each([
+    [[45, 50], 72, [45, 50]],
+    [[], 72, [72]],
+    [[], null, []],
+  ])(
+    'takes a show with lengths %j and a latest episode of %p as %j',
+    async (own, latest, expected) => {
+      globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) =>
+        String(input).endsWith('/configuration')
+          ? Response.json({ images: { secure_base_url: 'https://image.test/' } })
+          : Response.json({
+              id: 100,
+              external_ids: {},
+              episode_run_time: own,
+              last_episode_to_air: { runtime: latest },
+              genres: [],
+              seasons: [],
+              translations: { translations: [] },
+            })) as unknown as typeof fetch;
+      const client = new TmdbClient(makeCache([]), {
+        apiUrl: 'https://tmdb.example/3',
+        accessToken: 'token',
+      });
+      expect((await client.getTVShowDetails(100)).episodeRunTime).toEqual(expected);
+    }
+  );
 
   it('orders eligible movie logos by configured language then neutral and removes duplicate assets', async () => {
     const urls: string[] = [];
@@ -275,8 +302,59 @@ describe('TmdbClient', () => {
       'https://image.test/original/neutral.png',
     ]);
     expect(urls.find(url => url.includes('/movie/50?'))).toContain(
-      'include_image_language=fr,null'
+      'include_image_language=fr,en,it,lt,null'
     );
+  });
+
+  it('keeps the best three backdrops with the title in them per card language', async () => {
+    const backdrop = (file: string, language: string | null, vote_average = 0, vote_count = 0) => ({
+      file_path: file,
+      iso_639_1: language,
+      vote_average,
+      vote_count,
+    });
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) =>
+      String(input).endsWith('/configuration')
+        ? Response.json({ images: { secure_base_url: 'https://image.test/' } })
+        : Response.json({
+            id: 51,
+            imdb_id: null,
+            title: 'Film',
+            overview: '',
+            tagline: null,
+            release_date: '2025-01-01',
+            poster_path: null,
+            backdrop_path: null,
+            runtime: 100,
+            genres: [],
+            popularity: 1,
+            vote_average: 7,
+            images: {
+              backdrops: [
+                backdrop('/untitled.jpg', null, 9, 90),
+                backdrop('/unrated.jpg', 'en'),
+                backdrop('/disliked.jpg', 'en', 1, 4),
+                backdrop('/one-vote.jpg', 'en', 10, 1),
+                backdrop('/liked.jpg', 'en', 8, 40),
+                backdrop('/italian.jpg', 'it'),
+                backdrop('/french.jpg', 'fr', 9, 9),
+              ],
+            },
+            translations: { translations: [] },
+          })) as unknown as typeof fetch;
+    const client = new TmdbClient(makeCache([]), {
+      apiUrl: 'https://tmdb.example/3',
+      accessToken: 'token',
+    });
+
+    const { titledBackdrops } = await client.getMovieDetails(51);
+
+    expect(titledBackdrops).toEqual([
+      { url: 'https://image.test/original/liked.jpg', language: 'en' },
+      { url: 'https://image.test/original/one-vote.jpg', language: 'en' },
+      { url: 'https://image.test/original/unrated.jpg', language: 'en' },
+      { url: 'https://image.test/original/italian.jpg', language: 'it' },
+    ]);
   });
 
   it('shares concurrent movie and TV genre requests', async () => {

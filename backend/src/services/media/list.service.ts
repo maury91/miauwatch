@@ -33,7 +33,9 @@ import { MIRROR_LANGUAGE } from './mirror-language';
 export const DEFAULT_LIST_REFRESH_PAGES = 6;
 /** Provider pages an unstored list with dropped items reads to count what it keeps. */
 const ON_DEMAND_COUNT_PAGES = 10;
-/** How long an unstored list's order of resolved entries is reused (its provider pages are cached 2 to 15 min). */
+/** How long an answer waits for that count; a longer one goes on for the next request. */
+const ON_DEMAND_COUNT_WAIT_MS = 250;
+/** How long an unstored list's order of resolved entries is reused (its provider pages are cached 2 to 60 min). */
 const ON_DEMAND_ORDER_TTL_MS = 5 * 60 * 1000;
 /** Unstored lists whose order is remembered at once; the least recently used one goes first. */
 const ON_DEMAND_ORDER_LIMIT = 200;
@@ -836,8 +838,7 @@ export class ListService {
     let totalPages = 1;
     let rawSeen = 0;
     let providerPage = 1;
-    const fetchProviderPage = async () => {
-      const result = await this.listClient.getPage(subjectId, slug, providerPage);
+    const addProviderPage = (result: Awaited<ReturnType<typeof this.listClient.getPage>>) => {
       providerTotal = result.totalItems;
       totalPages = result.totalPages;
       // An unpaginated list (Trakt's related titles) is one page of any length: count all of it
@@ -846,6 +847,8 @@ export class ListService {
       providerItems.push(...result.items);
       providerPage += 1;
     };
+    const fetchProviderPage = async () =>
+      addProviderPage(await this.listClient.getPage(subjectId, slug, providerPage));
     // A provider page that fails once this page already has items ends the walk: the page is
     // served short (the next request continues from where it stopped) instead of failing. With
     // nothing to show yet the failure is a real one, never an empty page
@@ -864,15 +867,30 @@ export class ListService {
     do await fetchMore(providerItems.length);
     while (!providerFailed && providerItems.length < start + limit && providerPage <= totalPages);
     // The provider's count includes what was dropped: once some was, count the kept ones to the
-    // end (pages are cached), or a row would offer cards past the list's end. Counting only
-    // refines the total, so a failure there keeps the provider's estimate
+    // end, or a row would offer cards past the list's end. Counting only refines the total, so a
+    // failure there keeps the provider's estimate, and so does a slow count: it goes on, and the
+    // next request finds its pages cached
     const filtered = providerItems.length < rawSeen;
-    while (
-      !providerFailed &&
-      filtered &&
-      providerPage <= Math.min(totalPages, ON_DEMAND_COUNT_PAGES)
-    ) {
-      await fetchMore(Infinity);
+    const countPages = Math.min(totalPages, ON_DEMAND_COUNT_PAGES);
+    if (!providerFailed && filtered && providerPage <= countPages) {
+      const firstPage = providerPage;
+      const counting = Promise.all(
+        Array.from({ length: countPages - firstPage + 1 }, (_, index) =>
+          this.listClient.getPage(subjectId, slug, firstPage + index, true)
+        )
+      ).catch(error => {
+        logger.warn('ListService', `${slug} could not be counted`, error);
+        return null;
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const counted = await Promise.race([
+        counting,
+        new Promise<null>(resolve => {
+          timer = setTimeout(() => resolve(null), ON_DEMAND_COUNT_WAIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      counted?.forEach(addProviderPage);
     }
     // Entries can still drop after that: an IMDb id that doesn't resolve, an item the catalog
     // doesn't return. Fill the page from the next entries, remembering the order that resolved so

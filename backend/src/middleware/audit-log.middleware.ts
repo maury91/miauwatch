@@ -17,16 +17,16 @@ export function createAuditLogMiddleware(auditLogService: AuditLogService): Midd
           return await next();
         }
 
-        // Queued, not awaited: the request must not wait on the database to be audited.
-        void auditLogService.logSecurityEvent({
-          eventType: AuditEventType.API_ACCESS,
-          severity: AuditEventSeverity.INFO,
-          description: `${c.req.method} ${redactPath(path)}`,
-          context: c,
-          metadata: { path },
-        });
-
-        await next();
+        // Queued once answered, not awaited: the request must not wait on the database to be audited.
+        const recordRequest = auditLogService.startRequest(c);
+        let statusCode: number | undefined;
+        try {
+          await next();
+        } finally {
+          // Reading `c.res` before there is a response would create one.
+          statusCode = c.finalized ? c.res.status : undefined;
+          recordRequest(statusCode);
+        }
 
         // The response itself comes from the app's onError handler; this only records the error.
         if (c.error) {
@@ -34,6 +34,7 @@ export function createAuditLogMiddleware(auditLogService: AuditLogService): Midd
             await auditLogService.logUnauthorizedAccess({
               context: c,
               reason: c.error.message,
+              statusCode,
             });
             return;
           }
@@ -42,6 +43,7 @@ export function createAuditLogMiddleware(auditLogService: AuditLogService): Midd
             await auditLogService.logUnauthorizedAccess({
               context: c,
               reason: c.error.message,
+              statusCode,
               userEmail: c.error.email,
               metadata: {
                 role: c.error.role,
@@ -67,6 +69,7 @@ export function createAuditLogMiddleware(auditLogService: AuditLogService): Midd
             severity: AuditEventSeverity.ERROR,
             description: `API Error: ${errorMessage}`,
             context: c,
+            statusCode,
             metadata: {
               path,
               error: errorDetails,

@@ -11,6 +11,8 @@ export interface MovieRow {
   backdrop: string;
   logo: string;
   logo_candidates: string | null;
+  /** Null until the details are fetched again: filled in by the artwork scan (CatalogService). */
+  titled_backdrops: string | null;
   popularity: number;
   rating: number;
   details_synced_at: number | null;
@@ -27,6 +29,8 @@ export interface TVShowRow {
   backdrop: string;
   logo: string | null;
   logo_candidates: string | null;
+  /** Null until the details are fetched again: filled in by the artwork scan (CatalogService). */
+  titled_backdrops: string | null;
   status: string;
   type: string;
   in_production: number;
@@ -54,6 +58,7 @@ export interface EpisodeRow {
   overview: string;
   air_date: string | null;
   still: string | null;
+  runtime: number | null;
 }
 export interface TranslationRow {
   language: string;
@@ -81,6 +86,7 @@ export interface UpsertableMovie {
     voteAverage: number;
     voteCount: number;
   }>;
+  titledBackdrops?: Array<{ url: string; language: string }>;
   genreIds: number[];
   popularity: number;
   rating: number;
@@ -108,6 +114,7 @@ export interface UpsertableTVShow {
     voteAverage: number;
     voteCount: number;
   }>;
+  titledBackdrops?: Array<{ url: string; language: string }>;
   genreIds: number[];
   episodeRunTime: number[];
   popularity: number;
@@ -137,6 +144,7 @@ export interface UpsertableSeason {
     overview: string;
     airDate: string | null;
     still: string;
+    runtime: number | null;
   }>;
 }
 export const SYNC_STATE_MOVIES = 'movies';

@@ -1,7 +1,10 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { clearAuth, setSession } from '@store/slices/auth';
 
-/** How much a row wants its list: on screen, or ahead of navigation. */
+/**
+ * How much a row wants its list: on screen, with the pages around its selection, or ahead of
+ * navigation, with only the page it shows.
+ */
 export type RowIntent = 'visible' | 'prefetch';
 
 interface HomeFeedState {

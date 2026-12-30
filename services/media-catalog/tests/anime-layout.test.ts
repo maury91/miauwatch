@@ -52,6 +52,7 @@ const season: ProviderSeason = {
     overview: '',
     airDate: date(episodeDay(i)),
     still: '',
+    runtime: null,
   })),
 };
 const specials: ProviderSeason = { ...season, mediaId: 5000, seasonNumber: 0, episodes: [] };

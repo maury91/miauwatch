@@ -54,6 +54,10 @@ export class Episode {
   @Column({ type: 'integer', nullable: true })
   providerEpisodeNumber: number | null;
 
+  /** Its length in minutes; null when the catalog doesn't know it. */
+  @Column({ type: 'integer', nullable: true })
+  runtime: number | null;
+
   @ManyToOne(() => Season, season => season.episodes)
   season: Relation<Season>;
 

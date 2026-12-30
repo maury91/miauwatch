@@ -64,6 +64,27 @@
       "when": 1794300000000,
       "tag": "0008_original_language",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798542940130,
+      "tag": "0009_artwork_queue_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798543489270,
+      "tag": "0010_titled_backdrops",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798652569905,
+      "tag": "0011_episode_runtime",
+      "breakpoints": true
     }
   ]
 }

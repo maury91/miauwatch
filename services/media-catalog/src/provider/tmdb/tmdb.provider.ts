@@ -103,6 +103,7 @@ export class TmdbProvider implements CatalogProvider {
       overview: episode.overview,
       airDate: episode.air_date,
       still: episode.still_path ?? '',
+      runtime: episode.runtime || null,
     }));
     return {
       tvMediaId,

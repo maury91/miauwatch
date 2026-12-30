@@ -118,6 +118,7 @@ export class CatalogLocalizer {
           overview: episode.overview,
           airDate: episode.air_date,
           still: episode.still,
+          runtime: episode.runtime,
         })
       ),
     };

@@ -11,6 +11,10 @@ import {
 
 const PUBLIC_PAGE_TTL_MS = 15 * 60 * 1000;
 const PERSONAL_PAGE_TTL_MS = 2 * 60 * 1000;
+/** Community lists and titles like one title change rarely, and home shows dozens of them. */
+const SLOW_PAGE_TTL_MS = 60 * 60 * 1000;
+/** How old such a page can be and still be served, while a new one is fetched for the next time. */
+const SLOW_PAGE_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** One Trakt endpoint of a list; `bare` endpoints answer movie objects, not `{ movie }` entries. */
 type Part = { path: string; mediaType: 'movie' | 'tv'; bare: boolean };
@@ -92,6 +96,8 @@ interface Flight {
   result: Promise<unknown>;
   controller: AbortController;
   waiting: number;
+  /** Its requests let the others go first, so a caller that waits starts its own fetch. */
+  background: boolean;
   /** Of a personal page: aborts once its user is suspended or erased. */
   access?: AbortSignal;
 }
@@ -139,7 +145,7 @@ type Page = {
 type FetchPage = (
   path: string,
   token?: string,
-  options?: { paginated?: boolean; signal?: AbortSignal }
+  options?: { paginated?: boolean; signal?: AbortSignal; background?: boolean }
 ) => Promise<Page>;
 
 /**
@@ -148,11 +154,13 @@ type FetchPage = (
  */
 const relatedPart = async (
   { type, tmdbId }: { type: 'movie' | 'show'; tmdbId: number },
-  fetchPage: FetchPage
+  fetchPage: FetchPage,
+  background?: boolean
 ): Promise<Part | undefined> => {
   // Neither the id lookup nor related titles carry Trakt's pagination headers
   const found = await fetchPage(`/search/tmdb/${tmdbId}?type=${type}`, undefined, {
     paginated: false,
+    background,
   });
   const entry = found.items[0] as
     | { movie?: { ids?: TraktIds }; show?: { ids?: TraktIds } }
@@ -179,6 +187,8 @@ export const listPage = async (args: {
   aniList?: AniListLists;
   /** The caller's cancel (the RPC's): stops an AniList page once every caller sharing it left. */
   signal?: AbortSignal;
+  /** Nobody waits for the page: its Trakt requests let the others go first. */
+  background?: boolean;
 }) => {
   const { database, listId, subjectId, page, association, accessToken, fetchPage, seal, open } =
     args;
@@ -202,7 +212,8 @@ export const listPage = async (args: {
     )
     .get(cacheSubject, listId, page) as { payload: string; fetched_at: number } | null;
   const parseCached = () => JSON.parse(open(cached!.payload));
-  const ttl = personal ? PERSONAL_PAGE_TTL_MS : PUBLIC_PAGE_TTL_MS;
+  const slow = Boolean(communityPath || related);
+  const ttl = personal ? PERSONAL_PAGE_TTL_MS : slow ? SLOW_PAGE_TTL_MS : PUBLIC_PAGE_TTL_MS;
   const assertStillAllowed = () => {
     if (access?.aborted) throw new Error('The user is suspended');
     if (personal && association(subjectId!)?.connection_id !== connectionId)
@@ -210,9 +221,17 @@ export const listPage = async (args: {
   };
 
   if (cached && cached.fetched_at + ttl > Date.now()) return parseCached();
+  const refreshing = Boolean(slow && cached && cached.fetched_at + SLOW_PAGE_STALE_MS > Date.now());
   const flight = flights.get(cacheKey);
+  if (refreshing && flight) return parseCached();
+  const background = refreshing || Boolean(args.background);
   // A fetch every earlier caller left, or cut by a suspension, is ending: this caller starts its own
-  if (flight && !flight.controller.signal.aborted && !flight.access?.aborted) {
+  if (
+    flight &&
+    !flight.controller.signal.aborted &&
+    !flight.access?.aborted &&
+    (background || !flight.background)
+  ) {
     joinFlight(flight, args.signal);
     const result = await flight.result;
     assertStillAllowed();
@@ -229,13 +248,15 @@ export const listPage = async (args: {
         result = await fromAniList.page(listId, page, controller.signal);
         items = mapMixedItems(result.items as TraktItem[]);
       } else if (communityPath) {
-        result = await fetchPage(withPage(communityPath, page), token);
+        result = await fetchPage(withPage(communityPath, page), token, { background });
         items = mapMixedItems(normalizeMixedListItems(result.items));
       } else {
         // Related titles are one page, like recommendations.
         const paginated = fixed ? fixed.paginated !== false : false;
         const relatedTo =
-          related && (paginated || page === 1) ? await relatedPart(related, fetchPage) : undefined;
+          related && (paginated || page === 1)
+            ? await relatedPart(related, fetchPage, background)
+            : undefined;
         const parts = fixed?.parts ?? (relatedTo ? [relatedTo] : []);
         // An unpaginated endpoint has only the first page.
         const pages = await Promise.all(
@@ -244,6 +265,7 @@ export const listPage = async (args: {
               ? fetchPage(paginated ? withPage(part.path, page) : part.path, token, {
                   paginated,
                   signal: access,
+                  background,
                 })
               : { items: [], totalItems: 0, totalPages: 1 }
           )
@@ -291,12 +313,13 @@ export const listPage = async (args: {
       throw error;
     }
   })();
-  const started: Flight = { result: refresh, controller, waiting: 0, access };
+  const started: Flight = { result: refresh, controller, waiting: 0, background, access };
   joinFlight(started, args.signal);
   flights.set(cacheKey, started);
-  try {
-    return await refresh;
-  } finally {
+  const settled = refresh.finally(() => {
     if (flights.get(cacheKey) === started) flights.delete(cacheKey);
-  }
+  });
+  if (!refreshing) return settled;
+  settled.catch(error => console.warn(`Could not refresh list page ${listId}/${page}:`, error));
+  return parseCached();
 };

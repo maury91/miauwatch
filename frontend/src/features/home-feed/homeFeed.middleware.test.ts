@@ -5,11 +5,19 @@ import { homeNavigationActions, homeNavigationSlice } from '@store/slices/homeNa
 import type { RootState } from '@store/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { homeFeedMiddleware, wantedListPages } from './homeFeed.middleware';
+import {
+  homeFeedMiddleware,
+  RELEASE_AFTER_MS,
+  REQUESTS_PER_SECOND,
+  RETRY_MS,
+  wantedListPages,
+} from './homeFeed.middleware';
 import { homeFeedActions, homeFeedSlice } from './homeFeed.slice';
 import { listPageArgs, selectEmptyListSlugs, selectListPage } from './listPages';
 
 const requests = vi.hoisted(() => [] as Array<{ slug: string; page: number; priority: string }>);
+/** The errors a list answers with, in turn, before it answers. */
+const failing = vi.hoisted(() => ({ statuses: {} as Record<string, number[]> }));
 const totals = vi.hoisted(() => ({ value: {} as Record<string, number> }));
 
 vi.mock('@shared/api/backend-client', () => ({
@@ -33,14 +41,17 @@ vi.mock('@shared/api/backend-client', () => ({
   },
 }));
 vi.mock('@shared/api/authenticated-request', () => ({
-  authenticatedRequest: async ({ requestFn }: { requestFn: () => unknown }) => ({
-    data: await requestFn(),
-  }),
+  authenticatedRequest: async ({ requestFn }: { requestFn: () => { slug: string } }) => {
+    const data = requestFn();
+    const status = failing.statuses[data.slug]?.shift();
+    return status ? { error: { status, data: 'failed' } } : { data };
+  },
 }));
 
 const setupTest = (listTotals: Record<string, number> = {}) => {
   requests.length = 0;
   totals.value = listTotals;
+  failing.statuses = {};
   const store = configureStore({
     reducer: {
       [authSlice.name]: authSlice.reducer,
@@ -91,6 +102,20 @@ describe('homeFeedMiddleware', () => {
     expect(subscribedPages(state())).toEqual(['popular|0', 'popular|1', 'popular|2']);
   });
 
+  it('loads only the page they show for rows ahead of navigation', async () => {
+    const { store, state, settle } = setupTest({ popular: 70, trending: 70 });
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'prefetch', trending: 'prefetch' }));
+    await settle();
+    expect(requests).toEqual([
+      { slug: 'popular', page: 0, priority: 'prefetch' },
+      { slug: 'trending', page: 0, priority: 'prefetch' },
+    ]);
+    // Focus gets there
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', trending: 'prefetch' }));
+    await settle();
+    expect(subscribedPages(state())).toEqual(['popular|0', 'popular|1', 'trending|0']);
+  });
+
   it('does not ask for pages past the end of the list', async () => {
     const { store, state, settle } = setupTest({ popular: 15 });
     store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
@@ -116,10 +141,100 @@ describe('homeFeedMiddleware', () => {
     vi.useFakeTimers();
 
     store.dispatch(homeFeedActions.rowsWanted({ trending: 'visible' }));
-    // The cache drops a page once it has had no subscriber for a minute.
-    await vi.advanceTimersByTimeAsync(61_000);
+    // Released after a while; the cache drops a page once it has had no subscriber for a minute.
+    await vi.advanceTimersByTimeAsync(RELEASE_AFTER_MS + 61_000);
 
     expect(subscribedPages(state())).toEqual(['trending|0']);
+  });
+
+  it('keeps a page wanted again before its release', async () => {
+    const { store, state, settle } = setupTest({ popular: 10, trending: 10 });
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', trending: 'visible' }));
+    await settle();
+    vi.useFakeTimers();
+
+    store.dispatch(homeFeedActions.rowsWanted({ trending: 'visible' }));
+    await vi.advanceTimersByTimeAsync(RELEASE_AFTER_MS / 2);
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', trending: 'visible' }));
+    await vi.advanceTimersByTimeAsync(RELEASE_AFTER_MS + 61_000);
+
+    expect(subscribedPages(state())).toEqual(['popular|0', 'trending|0']);
+    expect(requests.filter(request => request.slug === 'popular')).toHaveLength(1);
+  });
+
+  it('starts no more requests in a second than the backend takes, in the order of the rows', async () => {
+    vi.useFakeTimers();
+    const slugs = Array.from({ length: 2 * REQUESTS_PER_SECOND + 4 }, (_, index) => `list${index}`);
+    const { store, state } = setupTest(Object.fromEntries(slugs.map(slug => [slug, 10])));
+    store.dispatch(
+      homeFeedActions.rowsWanted(Object.fromEntries(slugs.map(slug => [slug, 'prefetch' as const])))
+    );
+    await vi.advanceTimersByTimeAsync(900);
+    expect(requests.map(request => request.slug)).toEqual(slugs.slice(0, REQUESTS_PER_SECOND));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requests).toHaveLength(2 * REQUESTS_PER_SECOND);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requests.map(request => request.slug)).toEqual(slugs);
+    expect(slugs.every(slug => selectListPage(state(), slug, 0).data)).toBe(true);
+  });
+
+  it('loads rows with nothing to show before the next pages of others', async () => {
+    const { store, state, settle } = setupTest({ popular: 70, trending: 10 });
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await settle();
+    store.dispatch(homeNavigationActions.setCategorySelection({ slug: 'popular', index: 25 }));
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', trending: 'prefetch' }));
+
+    expect([...wantedListPages(state()).keys()].slice(0, 2)).toEqual(['popular|1', 'trending|0']);
+  });
+
+  it('asks again for a page the backend refused, waiting longer each time', async () => {
+    vi.useFakeTimers();
+    const { store, state } = setupTest({ popular: 10 });
+    failing.statuses.popular = [429, 503];
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await vi.advanceTimersByTimeAsync(RETRY_MS - 1);
+    expect(requests).toHaveLength(1);
+    // Refused for now: the row waits for its titles rather than showing an error
+    expect(selectListPage(state(), 'popular', 0)).toMatchObject({ isError: false });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2 * RETRY_MS - 1);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests).toHaveLength(3);
+    expect(selectListPage(state(), 'popular', 0)).toMatchObject({
+      data: { total: 10 },
+      isError: false,
+    });
+    // Answered: nothing more to ask, and the page keeps its one subscription
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(requests).toHaveLength(3);
+    expect(subscribedPages(state())).toEqual(['popular|0']);
+  });
+
+  it('asks again soon for pages that failed once another is answered', async () => {
+    vi.useFakeTimers();
+    const { store } = setupTest({ popular: 10, trending: 10 });
+    // The network drops out for longer and longer waits, then it is back
+    failing.statuses.popular = [500, 500, 500, 500];
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await vi.advanceTimersByTimeAsync((1 + 2 + 4) * RETRY_MS);
+    expect(requests).toHaveLength(4);
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', trending: 'prefetch' }));
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(requests.map(request => request.slug).slice(4)).toEqual(['trending', 'popular']);
+  });
+
+  it('asks for a refused page no more once its row is left, nor for one that is not there', async () => {
+    vi.useFakeTimers();
+    const { store } = setupTest({ popular: 10, gone: 10 });
+    failing.statuses = { popular: [429], gone: [404] };
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', gone: 'visible' }));
+    await vi.advanceTimersByTimeAsync(RETRY_MS / 2);
+    store.dispatch(homeFeedActions.rowsWanted({ gone: 'visible' }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(requests).toHaveLength(2);
   });
 });
 

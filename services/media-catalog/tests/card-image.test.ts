@@ -194,6 +194,31 @@ describe('CardImageService', () => {
     );
   });
 
+  it('uses a backdrop with the title in it as it is, skipping ones that are too bright', async () => {
+    const requests: string[] = [];
+    const service = new CardImageService(10 * 1024 * 1024, async url => {
+      requests.push(url.split('/').at(-1)!);
+      return solid(
+        780,
+        439,
+        url.includes('white') ? '#fff' : url.includes('pale') ? '#eee' : '#234'
+      );
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const centre = async (titled: string[]) => {
+      const { bytes } = await service.render({ ...source, titled }, 'sm', 'jpeg');
+      const { channels } = await sharp(bytes).stats();
+      return Math.round(channels[0]!.mean);
+    };
+    expect(await centre([url('white'), url('dark')])).toBeLessThan(60);
+    // Neither the logo nor the plain backdrop is downloaded
+    expect(requests.splice(0)).toEqual(['white.jpg', 'dark.jpg']);
+    expect(await centre([url('dark'), url('white')])).toBeLessThan(60);
+    expect(requests.splice(0)).toEqual(['dark.jpg']);
+    // All too bright: the best rated
+    expect(await centre([url('white'), url('pale')])).toBeGreaterThan(250);
+  });
+
   it('fails without caching when an image cannot be downloaded', async () => {
     const provider = fakeProvider();
     const service = new CardImageService(10 * 1024 * 1024, provider.fetcher);

@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { sql } from 'drizzle-orm';
 
 import { ArtworkRepository } from '../src/db/artwork.repo';
+import type { MovieRow } from '../src/db/catalog-db.types';
 import { CatalogDatabase } from '../src/db/database';
 import { MovieRepository } from '../src/db/movie.repo';
 import { mediaArtwork } from '../src/db/schema/artwork';
@@ -261,6 +263,46 @@ describe('artwork selection', () => {
       now.mockRestore();
     }
     database.close();
+  });
+
+  it('looks for queued work only when a title needs some, and by its status', async () => {
+    const database = new CatalogDatabase(makeDatabasePath());
+    const repository = new ArtworkRepository(database);
+    const provider = {
+      name: 'tmdb',
+      getBackdropAnalysisSource: (backdrop: string) => ({ key: backdrop, url: backdrop }),
+    } as unknown as CatalogProvider;
+    const worker = {
+      prepare: () => new Promise<never>(() => undefined),
+      measure: () => new Promise<never>(() => undefined),
+      close: async () => undefined,
+    } satisfies Pick<ArtworkAnalysisWorkerClient, 'prepare' | 'measure' | 'close'>;
+    const service = new ArtworkSelectionService(repository, provider, worker);
+    const next = spyOn(repository, 'nextPending');
+    const title = (mediaId: number, logo: string) => ({
+      ref: { mediaType: 'movie' as const, mediaId },
+      // The columns the selection reads
+      row: { backdrop: '/backdrop.jpg', logo, logo_candidates: '[]', popularity: 1 } as MovieRow,
+      priority: 60_000,
+    });
+    try {
+      service.start();
+      next.mockClear();
+      // Nothing to choose from: done as it's queued, and again on each list page that has it
+      service.enqueue(title(1, ''));
+      service.enqueue(title(1, ''));
+      expect(repository.get('movie', 1)?.status).toBe('ready');
+      expect(next).not.toHaveBeenCalled();
+      service.enqueue(title(2, '/logo.png'));
+      expect(next).toHaveBeenCalledTimes(1);
+      const plan = database.db.all<{ detail: string }>(
+        sql`EXPLAIN QUERY PLAN SELECT * FROM media_artwork WHERE status IN ('pending', 'failed') AND (retry_after IS NULL OR retry_after <= 1) ORDER BY priority DESC LIMIT 1`
+      );
+      expect(plan.map(step => step.detail).join()).toContain('media_artwork_queue (status=?');
+    } finally {
+      await service.stop();
+      database.close();
+    }
   });
 
   it('skips logos the worker cannot download (SVG) for good instead of retrying them', async () => {

@@ -44,6 +44,7 @@ export class TVShowRepository {
         backdrop: tvShows.backdrop,
         logo: tvShows.logo,
         logoCandidates: tvShows.logoCandidates,
+        titledBackdrops: tvShows.titledBackdrops,
         popularity: tvShows.popularity,
         watching: tvShows.watching,
       })
@@ -101,6 +102,7 @@ export class TVShowRepository {
           backdrop: show.backdrop,
           logo: show.logo,
           logoCandidates: JSON.stringify(show.logoCandidates ?? []),
+          titledBackdrops: JSON.stringify(show.titledBackdrops ?? []),
           status: show.status,
           type: show.type,
           inProduction: show.inProduction ? 1 : 0,
@@ -124,6 +126,7 @@ export class TVShowRepository {
             backdrop: show.backdrop,
             logo: show.logo,
             logoCandidates: JSON.stringify(show.logoCandidates ?? []),
+            titledBackdrops: JSON.stringify(show.titledBackdrops ?? []),
             status: show.status,
             type: show.type,
             inProduction: show.inProduction ? 1 : 0,
@@ -284,6 +287,7 @@ export class TVShowRepository {
               overview: episode.overview,
               airDate: episode.airDate,
               still: episode.still,
+              runtime: episode.runtime,
               updatedAt: now,
             },
           })

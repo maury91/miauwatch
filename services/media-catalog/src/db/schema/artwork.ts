@@ -11,6 +11,8 @@ export const mediaArtwork = sqliteTable(
     backdropUrl: text('backdrop_url').notNull(),
     displayBackdrop: text('display_backdrop').notNull(),
     candidates: text().notNull(),
+    /** The provider's backdrops with the title in them (JSON), as the title's row has them. */
+    titledBackdrops: text('titled_backdrops').notNull().default('[]'),
     measurements: text().notNull().default('[]'),
     cursor: integer().notNull().default(0),
     popularity: real().notNull().default(0),
@@ -32,7 +34,7 @@ export const mediaArtwork = sqliteTable(
   },
   table => [
     primaryKey({ columns: [table.mediaType, table.mediaId] }),
-    index('media_artwork_queue').on(table.retryAfter, table.queuedAt),
+    index('media_artwork_queue').on(table.status, table.retryAfter),
   ]
 );
 

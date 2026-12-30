@@ -1,6 +1,7 @@
 /**
- * Card images: a title's backdrop with its logo (or, without one, its name) drawn in, so a Home
- * card paints one image instead of two layers. Shared by the catalog (which draws them), the
+ * Card images: a title's backdrop with the title in it, so a Home card paints one image instead of
+ * two layers. The provider's own when it has one in the viewer's language or English, else the
+ * backdrop with the logo (or, without one, the name) drawn in. Shared by the catalog (which draws them), the
  * backend (which serves them) and the frontend (which picks a size and keeps the overlay text in
  * step). No runtime dependencies: the frontend imports it.
  */
@@ -11,6 +12,9 @@ export const CARD_IMAGE_SIZES = {
   md: { width: 576, height: 324 },
   lg: { width: 780, height: 439 },
 } as const;
+
+/** The interface languages (the frontend's `INTERFACE_LANGUAGES`) a card can have its title in. */
+export const CARD_IMAGE_LANGUAGES = ['en', 'it', 'lt'] as const;
 
 export type CardImageSize = keyof typeof CARD_IMAGE_SIZES;
 export type CardImageFormat = 'jpeg' | 'webp';

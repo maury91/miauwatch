@@ -303,6 +303,7 @@ export class TVShowRepository {
           imdbId: '',
           providerSeasonNumber: episode.providerSeasonNumber ?? null,
           providerEpisodeNumber: episode.providerEpisodeNumber ?? null,
+          runtime: episode.runtime ?? null,
         };
         if (existing) {
           await episodeRepo.update(existing.id, episodePayload);

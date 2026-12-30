@@ -2817,7 +2817,8 @@ describe('PlayablePreparationService', () => {
       packMatch: { source: object; videoFilePath: string } = {
         source: pack,
         videoFilePath: 'Show S01/Show.S01E02.mkv',
-      }
+      },
+      runtime: number | null = null
     ) => {
       const service = new PlayablePreparationService({
         mediaService: {
@@ -2825,9 +2826,9 @@ describe('PlayablePreparationService', () => {
             local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime },
           }),
           markShowAsWatching: jest.fn(),
-          getSeason: jest
-            .fn()
-            .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 2, airDate: null }] }),
+          getSeason: jest.fn().mockResolvedValue({
+            episodes: [{ id: 81, episodeNumber: 2, airDate: null, runtime }],
+          }),
         } as never,
         sourceService: {
           getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue([
@@ -3055,8 +3056,17 @@ describe('PlayablePreparationService', () => {
       await expect(prepare(8_000)).resolves.toMatchObject({ source: ambiguous });
     });
 
-    it('keeps the order when the show episode length is unknown', async () => {
-      await expect(setup(null)(8_000)).resolves.toMatchObject({ source: heavy });
+    it("measures by the episode's own length before the show's", async () => {
+      // 6 GB over 120 minutes is about 7.2 Mbit/s, though the show's episodes usually last 45
+      await expect(setup(45, undefined, 120)(8_000)).resolves.toMatchObject({ source: heavy });
+      // A short episode of a show with long ones
+      await expect(setup(120, undefined, 45)(8_000)).resolves.toMatchObject({ source: pack });
+      await expect(setup(null, undefined, 45)(8_000)).resolves.toMatchObject({ source: pack });
+    });
+
+    it('still holds files to the cap when no episode length is known', async () => {
+      await expect(setup(null)(8_000)).resolves.toMatchObject({ source: pack });
+      await expect(setup(null)()).resolves.toMatchObject({ source: heavy });
     });
   });
 

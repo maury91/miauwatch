@@ -1,6 +1,8 @@
+import { CARD_IMAGE_LANGUAGES } from '@miauwatch/service-contracts/card-image/v1';
+import { INTERFACE_LANGUAGES } from '@shared/i18n';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { artworkUrl, formatRuntime, getImageUrl } from './media.utils';
+import { artworkUrl, cardImageUrl, formatRuntime, getImageUrl } from './media.utils';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -28,6 +30,17 @@ describe('artwork sizing', () => {
     expect(artworkUrl('/image.jpg', 'card', 253)).toContain('/w780/');
     expect(artworkUrl('/image.jpg', 'logo', 280)).toContain('/w500/');
     expect(artworkUrl('/image.jpg', 'backdrop', 1280)).toContain('/original/');
+  });
+});
+
+describe('card images', () => {
+  it('asks for the title in the interface language, and room for a line of text over it', () => {
+    expect(cardImageUrl('movie', 7, 4, 253)).toMatch(/\/movie\/7\/sm\.webp\?rev=4\.\d+&lang=en$/u);
+    expect(cardImageUrl('tv', 7, 4, 253, true)).toMatch(/&lang=en&overlaid=1$/u);
+  });
+
+  it('covers every interface language', () => {
+    expect([...CARD_IMAGE_LANGUAGES]).toEqual([...INTERFACE_LANGUAGES]);
   });
 });
 

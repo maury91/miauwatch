@@ -74,14 +74,46 @@ export class AuditLogService {
     context?: Context;
     userEmail?: string;
     metadata?: Record<string, unknown>;
+    statusCode?: number;
   }): Promise<void> {
+    const entry = this.buildEntry(params);
+    if (entry) this.enqueue(entry);
+  }
+
+  /**
+   * Describe a request as it arrives, while its connection (and so its address) is known.
+   * The returned function records it with the status it was answered with.
+   */
+  startRequest(context: Context): (statusCode?: number) => void {
+    const path = new URL(context.req.url).pathname;
+    const entry = this.buildEntry({
+      eventType: AuditEventType.API_ACCESS,
+      severity: AuditEventSeverity.INFO,
+      description: `${context.req.method} ${redactPath(path)}`,
+      context,
+      metadata: { path },
+    });
+    return statusCode => {
+      if (entry) this.enqueue({ ...entry, statusCode });
+    };
+  }
+
+  private buildEntry(params: {
+    eventType: AuditEventType;
+    severity?: AuditEventSeverity;
+    description?: string;
+    context?: Context;
+    userEmail?: string;
+    metadata?: Record<string, unknown>;
+    statusCode?: number;
+  }): Partial<AuditLog> | null {
     try {
-      const { eventType, severity, description, context, userEmail, metadata } = params;
+      const { eventType, severity, description, context, userEmail, metadata, statusCode } = params;
       const ipAddress =
         getRealClientIp(context, this.config.get('REVERSE_PROXY_SECRET') ?? '') || 'unknown';
       const userAgent = context?.req.header('user-agent') || undefined;
 
-      const logData = {
+      return {
         eventType,
         severity,
         description,
@@ -97,13 +129,13 @@ export class AuditLogService {
         }),
         ipAddress,
         userAgent,
+        statusCode,
         // The event time, not the time the batch is written.
         createdAt: new Date(),
       };
-
-      this.enqueue(logData);
     } catch (error) {
       logger.error('AuditLogService', 'Error logging security event', { error });
+      return null;
     }
   }
 
@@ -357,6 +389,7 @@ export class AuditLogService {
       eventType: AuditEventType.RATE_LIMIT_EXCEEDED,
       severity: AuditEventSeverity.WARNING,
       description: `Rate limit of ${limit} exceeded`,
+      statusCode: 429,
       ...rest,
     });
   }
@@ -369,6 +402,7 @@ export class AuditLogService {
     context?: Context;
     reason?: string;
     metadata?: Record<string, unknown>;
+    statusCode?: number;
   }): Promise<void> {
     const { reason, ...rest } = params;
 

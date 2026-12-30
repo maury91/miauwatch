@@ -38,6 +38,7 @@ export class MovieRepository {
         backdrop: movies.backdrop,
         logo: movies.logo,
         logoCandidates: movies.logoCandidates,
+        titledBackdrops: movies.titledBackdrops,
         popularity: movies.popularity,
       })
       .from(movies)
@@ -75,6 +76,7 @@ export class MovieRepository {
           backdrop: movie.backdrop,
           logo: movie.logo,
           logoCandidates: JSON.stringify(movie.logoCandidates ?? []),
+          titledBackdrops: JSON.stringify(movie.titledBackdrops ?? []),
           popularity: movie.popularity,
           rating: movie.rating,
           detailsSyncedAt: now,
@@ -95,6 +97,7 @@ export class MovieRepository {
             backdrop: movie.backdrop,
             logo: movie.logo,
             logoCandidates: JSON.stringify(movie.logoCandidates ?? []),
+            titledBackdrops: JSON.stringify(movie.titledBackdrops ?? []),
             popularity: movie.popularity,
             rating: movie.rating,
             detailsSyncedAt: now,

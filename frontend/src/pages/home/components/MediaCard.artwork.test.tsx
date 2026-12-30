@@ -75,7 +75,7 @@ afterEach(() => vi.unstubAllGlobals());
 /** The `rev` a card image URL carries for an artwork revision (the layout version follows it). */
 const rev = (revision: number) => cardImageVersion(revision).replace('.', '\\.');
 const revised = (revision: number) =>
-  expect.stringMatching(new RegExp(`\\?rev=${rev(revision)}$`, 'u'));
+  expect.stringMatching(new RegExp(`\\?rev=${rev(revision)}&lang=en$`, 'u'));
 
 describe('live media artwork', () => {
   it('selects the backdrop and logo together and ignores older artwork', () => {
@@ -114,7 +114,7 @@ describe('live media artwork', () => {
     // One card image, versioned by the newer artwork's revision
     expect(sources()).toEqual([
       expect.stringMatching(
-        new RegExp(`/api/artwork/card/movie/1/sm\\.webp\\?rev=${rev(2)}$`, 'u')
+        new RegExp(`/api/artwork/card/movie/1/sm\\.webp\\?rev=${rev(2)}&lang=en$`, 'u')
       ),
     ]);
     view.rerender(

@@ -135,18 +135,19 @@ export class CatalogClientService extends RemoteService<typeof catalog> {
   }
 
   /**
-   * A title's card image: its backdrop with the card logo (or its name) drawn in, as the catalog
-   * answered (an error status included). `x-artwork-revision` names the artwork revision drawn.
+   * A title's card image (see the contract's `cardImage` for `language` and `overlaid`), as the
+   * catalog answered (an error status included). `x-artwork-revision` names the artwork revision drawn.
    */
   async cardImage(
     mediaType: MediaRef['mediaType'],
     mediaId: number,
     size: CardImageSize,
-    format: CardImageFormat
+    format: CardImageFormat,
+    options: { language?: string; overlaid?: boolean } = {}
   ): Promise<Response> {
     // The bytes transport sets no deadline of its own: the catalog timeout covers the whole image
     const response = await this.client.cardImage.open(
-      { mediaType, mediaId, size, format },
+      { mediaType, mediaId, size, format, ...options },
       { signal: AbortSignal.timeout(this.timeoutMs()) }
     );
     return new Response(response.body, {

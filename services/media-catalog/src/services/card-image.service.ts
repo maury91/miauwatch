@@ -27,6 +27,11 @@ const MAX_CONCURRENT_MASTERS = 4;
 /** The name's size without a logo, as a share of the card's height (shrunk to fit the box). */
 const TITLE_SIZE = 0.105;
 const TITLE_SHADOW_BLUR = 5;
+/**
+ * How bright a backdrop with the title in it can be on average (0 to 255) before another is tried:
+ * a white one glares among a dark Home's cards.
+ */
+const MAX_TITLED_BRIGHTNESS = 165;
 
 export interface CardImageSource {
   /** The backdrop's URL (a TMDB URL or path, any size: the master size is requested). */
@@ -35,6 +40,8 @@ export interface CardImageSource {
   logo: string;
   /** The title's name, drawn when there is no logo. */
   title: string;
+  /** Backdrops with the title already in them, best first: one of these is the card, if any. */
+  titled?: readonly string[];
 }
 
 export interface CardImage {
@@ -134,8 +141,8 @@ export function defaultFontFile(): string | undefined {
 }
 
 /**
- * Draws card images: the backdrop at the largest size with the card logo (or the name) in the
- * logo box, then each requested size and format scaled from it. Masters and the sized images all
+ * Draws card images: a backdrop with the title already in it, or else the backdrop at the largest
+ * size with the card logo (or the name) in the logo box; then each requested size and format scaled from it. Masters and the sized images all
  * share one least-recently-used cache bounded in bytes, so the popular titles stay drawn.
  */
 export class CardImageService {
@@ -199,6 +206,11 @@ export class CardImageService {
   }
 
   private masterKey(source: CardImageSource): string {
+    if (source.titled?.length)
+      return createHash('sha1')
+        .update(JSON.stringify([CARD_IMAGE_LAYOUT_VERSION, 'titled', source.titled]))
+        .digest('base64url')
+        .slice(0, 22);
     const name = source.logo || !cardTitleRenderable(source.title) ? '' : source.title;
     return createHash('sha1')
       .update(JSON.stringify([CARD_IMAGE_LAYOUT_VERSION, source.backdrop, source.logo, name]))
@@ -218,7 +230,9 @@ export class CardImageService {
           // Drawing ignores the signal: keep it joinable until it is cached
           commit();
           const started = performance.now();
-          const master = await this.draw(source);
+          const master = source.titled?.length
+            ? await this.titledBackdrop(source.titled)
+            : await this.draw(source);
           this.cache.set(cacheKey, master);
           logger.debug(SCOPE, 'Card image drawn', {
             ms: Math.round(performance.now() - started),
@@ -229,6 +243,22 @@ export class CardImageService {
         }),
       signal
     );
+  }
+
+  /** The first backdrop that isn't too bright, or the first when they all are. */
+  private async titledBackdrop(urls: readonly string[]): Promise<Bytes> {
+    let first: Bytes | undefined;
+    for (const url of urls) {
+      const image = await sharp(await this.fetcher(approvedImageUrl(providerImageUrl(url, 'w780'))))
+        .resize(MASTER.width, MASTER.height, { fit: 'cover', position: 'centre' })
+        .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+        .toBuffer();
+      const card = new Uint8Array(image);
+      const { channels } = await sharp(image).greyscale().stats();
+      if (channels[0]!.mean <= MAX_TITLED_BRIGHTNESS) return card;
+      first ??= card;
+    }
+    return first!;
   }
 
   private async draw(source: CardImageSource): Promise<Bytes> {

@@ -75,6 +75,9 @@ describe('catalog Drizzle migrations', () => {
     original.db.run(sql`ALTER TABLE tv_shows DROP COLUMN logo_candidates`);
     original.db.run(sql`ALTER TABLE movies DROP COLUMN original_language`);
     original.db.run(sql`ALTER TABLE tv_shows DROP COLUMN original_language`);
+    original.db.run(sql`ALTER TABLE episodes DROP COLUMN runtime`);
+    original.db.run(sql`ALTER TABLE movies DROP COLUMN titled_backdrops`);
+    original.db.run(sql`ALTER TABLE tv_shows DROP COLUMN titled_backdrops`);
     original.db.run(sql`
       DELETE FROM __drizzle_migrations
       WHERE created_at > (SELECT MIN(created_at) FROM __drizzle_migrations)
@@ -116,6 +119,9 @@ describe('catalog Drizzle migrations', () => {
     original.db.run(sql`ALTER TABLE tv_shows DROP COLUMN logo_candidates`);
     original.db.run(sql`ALTER TABLE movies DROP COLUMN original_language`);
     original.db.run(sql`ALTER TABLE tv_shows DROP COLUMN original_language`);
+    original.db.run(sql`ALTER TABLE episodes DROP COLUMN runtime`);
+    original.db.run(sql`ALTER TABLE movies DROP COLUMN titled_backdrops`);
+    original.db.run(sql`ALTER TABLE tv_shows DROP COLUMN titled_backdrops`);
     original.db.run(sql`DELETE FROM __drizzle_migrations WHERE created_at >= 1791481200000`);
     original.close();
 
@@ -135,5 +141,61 @@ describe('catalog Drizzle migrations', () => {
       migrationCount
     );
     reopened.close();
+  });
+
+  it('takes the lengths of known episodes and shows from the cached TMDB answers', () => {
+    const path = directory();
+    const original = new CatalogDatabase(path);
+    const cache = (key: string, value: string) =>
+      original.db.run(
+        sql`INSERT INTO api_cache (key, value, expires_at, stale_until) VALUES (${key}, ${value}, 1, 1)`
+      );
+    for (const [id, runTime] of [
+      [10, '[]'],
+      [100, '[]'],
+      [101, '[42]'],
+    ] as const)
+      original.db.run(
+        sql`INSERT INTO tv_shows (media_id, episode_run_time, created_at, updated_at) VALUES (${id}, ${runTime}, 1, 1)`
+      );
+    original.db.run(
+      sql`INSERT INTO seasons (media_id, tv_media_id, season_number, created_at, updated_at) VALUES (1000, 100, 1, 1, 1)`
+    );
+    for (const number of [1, 2, 3])
+      original.db.run(
+        sql`INSERT INTO episodes (media_id, season_media_id, episode_number, created_at, updated_at) VALUES (${10000 + number}, 1000, ${number}, 1, 1)`
+      );
+    const season = (runtimes: Array<number | null>) =>
+      JSON.stringify({
+        episodes: runtimes.map((runtime, index) => ({ id: 10001 + index, runtime })),
+      });
+    // The same season in two languages, one fetched before TMDB knew the second length
+    cache('tmdb:v1:season:100:1:en', season([51, 48, null]));
+    cache('tmdb:v1:season:100:1:it', season([51, null, null]));
+    cache('tmdb:v1:season:100:2:en', 'not json');
+    cache('tmdb:v1:tv:100:v3', JSON.stringify({ last_episode_to_air: { runtime: 72 } }));
+    cache('tmdb:v1:tv:101:v3', JSON.stringify({ last_episode_to_air: { runtime: 90 } }));
+    original.db.run(sql`ALTER TABLE episodes DROP COLUMN runtime`);
+    original.db.run(
+      sql`DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)`
+    );
+    original.close();
+
+    const upgraded = new CatalogDatabase(path);
+    expect(
+      upgraded.db.values(sql`SELECT episode_number, runtime FROM episodes ORDER BY episode_number`)
+    ).toEqual([
+      [1, 51],
+      [2, 48],
+      [3, null],
+    ]);
+    expect(
+      upgraded.db.values(sql`SELECT media_id, episode_run_time FROM tv_shows ORDER BY media_id`)
+    ).toEqual([
+      [10, '[]'],
+      [100, '[72]'],
+      [101, '[42]'],
+    ]);
+    upgraded.close();
   });
 });

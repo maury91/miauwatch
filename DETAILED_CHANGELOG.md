@@ -62,10 +62,34 @@ Implementation and upgrade notes. For a shorter overview, see the [release notes
 - For viewers, peers are asked for the file when the sites take over 2 seconds or have none (`SourceService.findSourceFile`). Verification asks the sites before peers.
 - `SourceWarmupController` logs a pause that media-load doesn't answer and treats the source as still running, instead of leaving an unhandled rejection.
 - Guarded requests connect to a site's IPv4 address when it has one (`publicAddress`): with IPv6 listed first and no IPv6 connection, as on many VPNs, they failed.
+- **Bitrate limits on episodes** use the episode's own length, then the show's. TMDB leaves `episode_run_time` empty for many shows, and without a length `PlayablePreparationService` skipped `maxBitrateKbps`. When none is known, 20 minutes is assumed, so the estimate errs high.
+- The catalog stores TMDB's `runtime` of each episode and sends it as `EpisodeDetail.runtime` (minutes, optional). A show without `episode_run_time` gets the length of its latest episode.
+- **Upgrade:** the catalog migration `0011_episode_runtime` adds `episodes.runtime` and fills it, and the missing show lengths, from the cached TMDB answers. That takes a few seconds with thousands of shows. The backend's `AddEpisodeRuntime1798652189845` adds `episode.runtime`, filled whenever a season is read. Update the catalog and the backend together: until then, the show's length or the 20 minutes apply.
 - Removed the backend's own metadata queue (`getSourceMetadataFile`, `DynamicRateLimit`), which only asked the sources service again.
+
+### Home
+
+- Card images use TMDB's backdrops that have the title in them.
+  - The catalog reads them from the details request it already makes (`include_image_language` gains `it` and `lt`) and keeps the best three per interface language (`CARD_IMAGE_LANGUAGES`), by rating weighed with the number of votes, in `movies.titled_backdrops` and `tv_shows.titled_backdrops` (migration `0010_titled_backdrops`). Titles stored before have null there: the background artwork scan fetches their details again, without lists waiting for it.
+  - `media_artwork.titled_backdrops` holds what the card shows. When it changes, the artwork revision goes up (so card image URLs change and open apps are told) without choosing the logo again.
+  - `CardImageService` scales the first one that isn't too bright (average over 165 of 255), or the best rated when they all are. Without any, it draws the logo or the name over the backdrop as before.
+  - `GET /api/artwork/card/…` takes `lang` (a language without a titled backdrop, or no `lang`, gets the English one) and `overlaid=1`, which keeps the drawn card, whose bottom is clear for the episode line. Installed TV apps send neither, so they show the new images without an update, episode cards included.
+  - The hero still draws its logo over a backdrop without text, so logos are still analysed.
+- Home paces its list requests. Scrolling fast asked for a page and both its neighbours for every row passed, more than the 10 a second `GET /api/list/:slug` took from an address, and the refused rows (429) stayed on "Failed to load content".
+  - `homeFeedMiddleware` starts at most 15 list requests a second, rows with nothing to show first, and drops the ones for rows already left. Only rows on screen load the pages around their selection.
+  - A page that failed with 429, a server error or no network is asked for again while it's wanted, after 1 s and up to 30 s. After a 429 the row keeps its placeholders.
+  - A page no row wants keeps its subscription for 10 s, so going back up doesn't request it again.
+  - The server's limit for that route is 30 a second per address, for several devices behind one.
+- Public Trakt lists load several at a time. The list service sent every Trakt request one by one, about 0.65 s each, so a dozen community rows asked for together were answered up to 29 s later.
+  - Requests that name no user have their own lane (`BurstLane`): four at once and at most 450 in 5 minutes, as Trakt allows 500 per app and address. Requests for a user's account stay one at a time. A 429 holds both.
+  - Community lists and related titles are kept for an hour (15 minutes before). An older page, up to a week, is served at once while a new one is fetched. Those fetches wait for the requests someone waits for, and use at most half of the 450.
+  - A list with entries that aren't movies or shows reads up to ten pages to count its titles. The answer waits 250 ms for that count, then goes out with the provider's estimate, and the count goes on for the next request. `lists.page` takes an optional `background` for these pages; an older list service ignores it.
+- List pages no longer scan the catalog's artwork table once per title. `ArtworkSelectionService.enqueue` looked for the next queued artwork for every title a list returned, reading all of `media_artwork` (12.9 ms with 6,679 rows, so about 260 ms of a 20-title page, on the service's one thread: pages asked for together waited for each other, up to 3 s). The `media_artwork_queue` index is now on `status, retry_after` (catalog migration `0009_artwork_queue_status`), titles whose artwork is done don't look for work, and their row is written only when something changed.
 
 ### Security
 
+- `audit_logs.statusCode` holds the HTTP status of the response, on `API_ACCESS`, `UNAUTHORIZED_ACCESS`, `API_ERROR` and `RATE_LIMIT_EXCEEDED` events; it is null on the others and on older rows. `API_ACCESS` is now queued once the request is answered, still dated when it arrived. See [security logging](backend/docs/security-logging.md).
+- **Upgrade:** `AddAuditStatusCode1798649374170` adds the column without rewriting the table.
 - With `ENABLE_TRACING`, spans of `AuthService` don't record method arguments, which included passwords, session tokens and password hashes. Elsewhere, argument fields named like a secret are masked. Trace files and Jaeger data from before the update can still contain them: delete them, and change the passwords used while tracing was on if others could read them.
 
 ### Audio and subtitles

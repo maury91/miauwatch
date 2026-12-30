@@ -1,7 +1,12 @@
 import type { PlaybackEntry, PlaybackProgress, WatchlistRef } from '@miauwatch/service-contracts';
 import { z } from 'zod';
 
-import { coolDownTrakt, retryAfterMs, withTraktRequestSlot } from './trakt-rate-limit';
+import {
+  coolDownTrakt,
+  retryAfterMs,
+  withPublicTraktRequestSlot,
+  withTraktRequestSlot,
+} from './trakt-rate-limit';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -71,21 +76,23 @@ export class TraktClient {
   ) {}
 
   /**
-   * Queue a Trakt request in the shared provider lane, which also waits out its cooldown, and return
-   * parsed JSON and headers, or propagate request errors. `queueSignal` drops a request that wasn't sent yet
-   * but lets a sent one finish, for answers that can't be asked for twice.
+   * Queue a Trakt request in its lane (public reads have their own), which also waits out the
+   * cooldown, and return parsed JSON and headers, or propagate request errors. `queueSignal` drops a
+   * request that wasn't sent yet but lets a sent one finish, for answers that can't be asked for twice.
+   * A `background` public read lets the others go first.
    */
   private requestWithHeaders(
     path: string,
     init: RequestInit = {},
     accessToken?: string,
-    queueSignal = init.signal ?? undefined
+    queueSignal = init.signal ?? undefined,
+    background = false
   ): Promise<{ data: unknown; headers: Headers }> {
-    return withTraktRequestSlot(
-      init.method ?? 'GET',
-      () => this.performRequest(path, init, accessToken),
-      queueSignal
-    );
+    const request = () => this.performRequest(path, init, accessToken);
+    const method = init.method ?? 'GET';
+    return method === 'GET' && !accessToken
+      ? withPublicTraktRequestSlot(request, { signal: queueSignal, background })
+      : withTraktRequestSlot(method, request, queueSignal);
   }
 
   /**
@@ -588,9 +595,19 @@ export class TraktClient {
   async page<T>(
     path: string,
     accessToken?: string,
-    { paginated = true, signal }: { paginated?: boolean; signal?: AbortSignal } = {}
+    {
+      paginated = true,
+      signal,
+      background,
+    }: { paginated?: boolean; signal?: AbortSignal; background?: boolean } = {}
   ): Promise<{ items: T[]; totalPages: number; totalItems: number }> {
-    const response = await this.requestWithHeaders(path, { signal }, accessToken);
+    const response = await this.requestWithHeaders(
+      path,
+      { signal },
+      accessToken,
+      undefined,
+      background
+    );
     const items = z.array(z.unknown()).safeParse(response.data);
     if (!items.success) throw new TraktProviderError('Trakt API returned an invalid page', 502);
     if (!paginated)
