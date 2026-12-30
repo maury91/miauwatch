@@ -170,6 +170,23 @@ describe('AudioMenu', () => {
     expect(onPlaySource).toHaveBeenCalledWith(7, 'it');
   });
 
+  it("names the playing source's quality over its tracks, only where it has some", () => {
+    renderMenu({
+      sources: [
+        source(1, {
+          quality: '4K' as AudioSourceDto['quality'],
+          sourceType: 'BLURAY' as AudioSourceDto['sourceType'],
+        }),
+        source(7, { releaseLanguages: ['es'] }),
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'English tracks and sources' }));
+    expect(screen.getByText('Playing now: 4K · Blu-ray')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Spanish tracks and sources' }));
+    expect(screen.queryByText(/Playing now/u)).not.toBeInTheDocument();
+  });
+
   it('marks a direct link instead of showing peers it does not have', () => {
     renderMenu({
       tracks: [track(0, 'eng')],

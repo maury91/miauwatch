@@ -440,10 +440,22 @@ describe('ListService refresh safety', () => {
         };
       }),
     });
-    let slow = true;
-    listClient.getPage.mockImplementation((_subjectId, _slug, page) =>
-      page !== 1 && slow ? new Promise(() => {}) : Promise.resolve(pageOf(page))
-    );
+    // Like the list service: a page asked for once is not asked of the provider again
+    const pages = new Map<number, Promise<ReturnType<typeof pageOf>>>();
+    const upstream: number[] = [];
+    const slow: Array<() => void> = [];
+    listClient.getPage.mockImplementation((_subjectId, _slug, page) => {
+      let result = pages.get(page);
+      if (!result) {
+        upstream.push(page);
+        result =
+          page === 1
+            ? Promise.resolve(pageOf(page))
+            : new Promise(resolve => slow.push(() => resolve(pageOf(page))));
+        pages.set(page, result);
+      }
+      return result;
+    });
     echoCatalog(catalogClient, database);
 
     const answer = service.getListPage('trakt-community-1', 'en', 0, 20);
@@ -460,8 +472,48 @@ describe('ListService refresh safety', () => {
     ]);
 
     // The count went on: its pages are cached by the next request
-    slow = false;
+    for (const answerPage of slow) answerPage();
     expect((await service.getListPage('trakt-community-1', 'en', 0, 20)).total).toBe(120);
+    expect(upstream).toEqual([1, 2, 3]);
+  });
+
+  it("counts a personal list one page at a time, leaving room for the account's requests", async () => {
+    const { database, listClient, catalogClient, service } = setupTest();
+    const personal = {
+      ...publicDefinition,
+      id: 'trakt-collection',
+      slug: 'trakt-collection',
+      scope: 'personal' as const,
+    };
+    listClient.getDefinitions.mockResolvedValue([personal]);
+    let running = 0;
+    let most = 0;
+    listClient.getPage.mockImplementation(async (_subjectId, _slug, page) => {
+      most = Math.max(most, ++running);
+      await Promise.resolve();
+      running -= 1;
+      return {
+        listId: personal.id,
+        page,
+        totalPages: 4,
+        totalItems: 200,
+        items: Array.from({ length: 40 }, (_, index) => {
+          const tmdb = (page - 1) * 40 + index + 1;
+          return {
+            key: `movie:${tmdb}`,
+            rank: tmdb,
+            media: { mediaType: 'movie' as const, ids: { tmdb } },
+          };
+        }),
+      };
+    });
+    echoCatalog(catalogClient, database);
+
+    const result = await service.getListPage(personal.slug, 'en', 0, 20, 'user-1');
+
+    expect(result.total).toBe(160);
+    expect(listClient.getPage.mock.calls.map(([, , page]) => page)).toEqual([1, 2, 3, 4]);
+    expect(most).toBe(1);
   });
 
   it('counts every title of an unpaginated list, past the 50 of a provider page', async () => {

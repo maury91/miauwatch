@@ -1,6 +1,7 @@
 import type { MediaDto, ProgressEntry } from '@miauwatch/backend';
 import { cardTitleRenderable } from '@miauwatch/service-contracts/card-image/v1';
 import { MediaTile } from '@shared/design-system';
+import { useInterfaceLanguage } from '@shared/i18n';
 import { artworkUrl, cardImageUrl, getMediaTitle } from '@shared/lib/media.utils';
 import type { RootState } from '@store/store';
 import { useSelector } from 'react-redux';
@@ -31,6 +32,7 @@ function watchedShare(playback: ProgressEntry | undefined): number | undefined {
  */
 export function MediaCard({ media, onSelect, progress: playback, focused, width }: MediaCardProps) {
   const title = getMediaTitle(media);
+  const language = useInterfaceLanguage();
   const mediaType = media._type === 'movie' ? 'movie' : 'tv';
   const artwork = useSelector(
     (state: RootState) => state.artwork.byMedia[`${mediaType}:${media.mediaId}`]
@@ -50,15 +52,18 @@ export function MediaCard({ media, onSelect, progress: playback, focused, width 
         selectedArtwork.backdrop ? artworkUrl(selectedArtwork.backdrop, 'card', width) : null
       }
       logo={selectedArtwork.logo ? artworkUrl(selectedArtwork.logo, 'logo', width * 0.7) : null}
-      // One image with the title in it; the two layers above if it fails. Without
-      // a logo or a name the catalog can draw, it would only be the backdrop again.
+      // One image with the title in it; the two layers above if it fails, as when the catalog has
+      // no way to show the title. A card with an episode over it never gets a backdrop that comes
+      // with its title, so it needs a logo or a name the catalog can draw.
       titledArtwork={
-        selectedArtwork.backdrop && (selectedArtwork.logo || cardTitleRenderable(title))
+        selectedArtwork.backdrop &&
+        (episode === undefined || selectedArtwork.logo || cardTitleRenderable(title))
           ? cardImageUrl(
               mediaType,
               media.mediaId,
               selectedArtwork.artworkRevision ?? 0,
               width,
+              language,
               episode !== undefined
             )
           : null

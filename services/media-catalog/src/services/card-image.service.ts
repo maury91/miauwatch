@@ -132,6 +132,13 @@ export function cardImageCacheBytes(value: string | undefined): number {
   );
 }
 
+/**
+ * From the image itself: the same titled backdrops can give another card, once one that couldn't
+ * be downloaded is back.
+ */
+const etagOf = (bytes: Bytes): string =>
+  `"${createHash('sha1').update(bytes).digest('base64url').slice(0, 22)}"`;
+
 /** The bundled font for names, or the one CARD_IMAGE_FONT_FILE names; undefined if missing. */
 export function defaultFontFile(): string | undefined {
   const file =
@@ -180,9 +187,8 @@ export class CardImageService {
     const masterKey = this.masterKey(source);
     const key = `${masterKey}:${size}:${format}`;
     const contentType = CONTENT_TYPES[format];
-    const etag = `"${key}"`;
     const cached = this.cache.get(key);
-    if (cached) return { bytes: cached, contentType, etag };
+    if (cached) return { bytes: cached, contentType, etag: etagOf(cached) };
     const bytes = await this.jobs.run(
       key,
       async jobSignal => {
@@ -202,7 +208,7 @@ export class CardImageService {
       },
       signal
     );
-    return { bytes, contentType, etag };
+    return { bytes, contentType, etag: etagOf(bytes) };
   }
 
   private masterKey(source: CardImageSource): string {
@@ -245,20 +251,32 @@ export class CardImageService {
     );
   }
 
-  /** The first backdrop that isn't too bright, or the first when they all are. */
+  /**
+   * The first backdrop that isn't too bright, or the first when they all are. One that can't be
+   * downloaded or read is passed over; fails only when none can.
+   */
   private async titledBackdrop(urls: readonly string[]): Promise<Bytes> {
     let first: Bytes | undefined;
+    let failure: unknown;
     for (const url of urls) {
-      const image = await sharp(await this.fetcher(approvedImageUrl(providerImageUrl(url, 'w780'))))
-        .resize(MASTER.width, MASTER.height, { fit: 'cover', position: 'centre' })
-        .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
-        .toBuffer();
-      const card = new Uint8Array(image);
-      const { channels } = await sharp(image).greyscale().stats();
-      if (channels[0]!.mean <= MAX_TITLED_BRIGHTNESS) return card;
-      first ??= card;
+      try {
+        const source = await this.fetcher(approvedImageUrl(providerImageUrl(url, 'w780')));
+        const image = await sharp(source)
+          .resize(MASTER.width, MASTER.height, { fit: 'cover', position: 'centre' })
+          .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+          .toBuffer();
+        // stats() reads the image given, not what is done to it: grey has to be drawn first
+        const { channels } = await sharp(await sharp(image).greyscale().toBuffer()).stats();
+        const card = new Uint8Array(image);
+        if (channels[0]!.mean <= MAX_TITLED_BRIGHTNESS) return card;
+        first ??= card;
+      } catch (error) {
+        logger.warn(SCOPE, `Titled backdrop skipped: ${url}`, error);
+        failure ??= error;
+      }
     }
-    return first!;
+    if (!first) throw failure;
+    return first;
   }
 
   private async draw(source: CardImageSource): Promise<Bytes> {

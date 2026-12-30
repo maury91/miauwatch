@@ -1,6 +1,6 @@
 import { listsApi } from '@features/media/api/lists.api';
 import { configureStore } from '@reduxjs/toolkit';
-import { authSlice } from '@store/slices/auth';
+import { authSlice, clearAuth } from '@store/slices/auth';
 import { homeNavigationActions, homeNavigationSlice } from '@store/slices/homeNavigation';
 import type { RootState } from '@store/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,8 @@ import { listPageArgs, selectEmptyListSlugs, selectListPage } from './listPages'
 const requests = vi.hoisted(() => [] as Array<{ slug: string; page: number; priority: string }>);
 /** The errors a list answers with, in turn, before it answers. */
 const failing = vi.hoisted(() => ({ statuses: {} as Record<string, number[]> }));
+/** Answers held until the test gives them, in the order asked, for the lists named here. */
+const held = vi.hoisted(() => ({ slugs: new Set<string>(), release: [] as Array<() => void> }));
 const totals = vi.hoisted(() => ({ value: {} as Record<string, number> }));
 
 vi.mock('@shared/api/backend-client', () => ({
@@ -44,6 +46,7 @@ vi.mock('@shared/api/authenticated-request', () => ({
   authenticatedRequest: async ({ requestFn }: { requestFn: () => { slug: string } }) => {
     const data = requestFn();
     const status = failing.statuses[data.slug]?.shift();
+    if (held.slugs.has(data.slug)) await new Promise<void>(resolve => held.release.push(resolve));
     return status ? { error: { status, data: 'failed' } } : { data };
   },
 }));
@@ -52,6 +55,8 @@ const setupTest = (listTotals: Record<string, number> = {}) => {
   requests.length = 0;
   totals.value = listTotals;
   failing.statuses = {};
+  held.slugs.clear();
+  held.release.length = 0;
   const store = configureStore({
     reducer: {
       [authSlice.name]: authSlice.reducer,
@@ -224,6 +229,64 @@ describe('homeFeedMiddleware', () => {
     store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible', trending: 'prefetch' }));
     await vi.advanceTimersByTimeAsync(RETRY_MS);
     expect(requests.map(request => request.slug).slice(4)).toEqual(['trending', 'popular']);
+  });
+
+  it('loads the wanted pages again once the cache is emptied', async () => {
+    vi.useFakeTimers();
+    const { store, state } = setupTest({ popular: 10, trending: 10, failing: 10 });
+    failing.statuses.failing = [429];
+    const wanted = { popular: 'visible', failing: 'visible' } as const;
+    store.dispatch(homeFeedActions.rowsWanted({ ...wanted, trending: 'prefetch' }));
+    await vi.advanceTimersByTimeAsync(0);
+    // One page waits for its release and another for its retry
+    store.dispatch(homeFeedActions.rowsWanted(wanted));
+    requests.length = 0;
+
+    store.dispatch(listsApi.util.resetApiState());
+    store.dispatch(homeFeedActions.rowsWanted(wanted));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests.map(request => request.slug)).toEqual(['popular', 'failing']);
+    expect(selectListPage(state(), 'popular', 0).data).toMatchObject({ total: 10 });
+
+    // The timers from before it do nothing, and the new subscriptions keep the pages
+    await vi.advanceTimersByTimeAsync(RELEASE_AFTER_MS + 61_000);
+    expect(requests).toHaveLength(2);
+    expect(subscribedPages(state())).toEqual(['failing|0', 'popular|0']);
+  });
+
+  it('asks again for a page that failed although an answer from before the reset arrives', async () => {
+    vi.useFakeTimers();
+    const { store, state } = setupTest({ popular: 10 });
+    held.slugs.add('popular');
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await vi.advanceTimersByTimeAsync(0);
+    store.dispatch(listsApi.util.resetApiState());
+    failing.statuses.popular = [503];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests).toHaveLength(2);
+    held.slugs.clear();
+    const [before, after] = held.release;
+    after!();
+    await vi.advanceTimersByTimeAsync(0);
+    before!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(selectListPage(state(), 'popular', 0).data).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(requests).toHaveLength(3);
+    expect(selectListPage(state(), 'popular', 0).data).toMatchObject({ total: 10 });
+  });
+
+  it('loads the rows of the next profile, named after the cache is emptied', async () => {
+    const { store, state, settle } = setupTest({ popular: 10 });
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await settle();
+    store.dispatch(clearAuth());
+    store.dispatch(listsApi.util.resetApiState());
+    store.dispatch(homeFeedActions.rowsWanted({ popular: 'visible' }));
+    await settle();
+
+    expect(requests).toHaveLength(2);
+    expect(selectListPage(state(), 'popular', 0).data).toMatchObject({ total: 10 });
   });
 
   it('asks for a refused page no more once its row is left, nor for one that is not there', async () => {

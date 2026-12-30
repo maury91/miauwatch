@@ -874,11 +874,21 @@ export class ListService {
     const countPages = Math.min(totalPages, ON_DEMAND_COUNT_PAGES);
     if (!providerFailed && filtered && providerPage <= countPages) {
       const firstPage = providerPage;
-      const counting = Promise.all(
-        Array.from({ length: countPages - firstPage + 1 }, (_, index) =>
-          this.listClient.getPage(subjectId, slug, firstPage + index, true)
-        )
-      ).catch(error => {
+      const pageNumbers = Array.from(
+        { length: countPages - firstPage + 1 },
+        (_, index) => firstPage + index
+      );
+      const countPage = (page: number) => this.listClient.getPage(subjectId, slug, page, true);
+      const countAll = async () => {
+        if (this.listDefinitions.get(slug)?.scope !== 'personal')
+          return Promise.all(pageNumbers.map(countPage));
+        // Requests with an account share one lane without priorities: asked for one at a time, so
+        // what the user does meanwhile (a watchlist change) waits for one page, not all of them
+        const results: Awaited<ReturnType<typeof countPage>>[] = [];
+        for (const page of pageNumbers) results.push(await countPage(page));
+        return results;
+      };
+      const counting = countAll().catch(error => {
         logger.warn('ListService', `${slug} could not be counted`, error);
         return null;
       });

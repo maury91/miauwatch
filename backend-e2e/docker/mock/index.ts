@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 
 import { sanitize } from './sanitize';
-import { filterTmdbImages, tmdbFixtureQuery } from './tmdb-fixture';
+import { filterTmdbImages, tmdbFixtureQueries } from './tmdb-fixture';
 import { handleRequest } from './handleRequest';
 import type {
   AnonymizedBy,
@@ -327,12 +327,13 @@ Bun.serve({
     try {
       // Older recordings contain the full image response without this filter.
       // Replay them only for TMDB details and apply the same filter locally.
-      const recordedQuery = method === 'GET' ? tmdbFixtureQuery(path, queryParams) : null;
-      if (recordedQuery && !(await Bun.file(filePath).exists())) {
-        const recordedPath = getFilePath(path, recordedQuery, method);
-        if (await Bun.file(recordedPath).exists()) {
+      if (method === 'GET' && !(await Bun.file(filePath).exists())) {
+        for (const recordedQuery of tmdbFixtureQueries(path, queryParams)) {
+          const recordedPath = getFilePath(path, recordedQuery, method);
+          if (!(await Bun.file(recordedPath).exists())) continue;
           filePath = recordedPath;
           filterImageLanguages = queryParams.include_image_language;
+          break;
         }
       }
       // Check if the response is cached

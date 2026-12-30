@@ -44,6 +44,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Scrolling quickly through Home no longer leaves rows saying "Failed to load content": rows load at a pace the server accepts, and a row that fails is tried again.
 - After updating, cards change over the following hours, as the server fetches the new artwork.
 
+### Player
+
+- The player now shows the picture quality of what's playing, such as 4K or 1080p, with its controls. The Audio panel also names the playing source above its tracks.
+
 ### Security
 
 - The server's audit log now records how each request was answered, so you can tell whether a suspicious one was refused.

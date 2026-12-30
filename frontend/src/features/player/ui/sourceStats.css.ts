@@ -1,6 +1,16 @@
 import { color } from '@shared/design-system/tokens';
 import { style } from '@vanilla-extract/css';
 
+/** The picture quality, apart from the numbers that may follow it. */
+export const quality = style({
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+  selectors: {
+    '&:not(:last-child)': { marginRight: '0.75em' },
+    '[dir="rtl"] &:not(:last-child)': { marginRight: 0, marginLeft: '0.75em' },
+  },
+});
+
 /** Seeders and leechers, or download and upload speeds: two numbers side by side. */
 export const pair = style({
   display: 'inline-flex',

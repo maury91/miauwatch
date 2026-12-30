@@ -134,10 +134,28 @@ export const homeFeedMiddleware: Middleware = store => {
         failure.retryAt = Math.min(failure.retryAt, Date.now() + RETRY_MS);
   };
 
+  /**
+   * The cache was emptied (another profile signed in): the subscriptions went with it, so the
+   * pages wanted now load again: just after, as the reset still cancels every running request.
+   * The last second's requests still count towards the limit.
+   */
+  const reset = () => {
+    for (const release of releases.values()) clearTimeout(release);
+    releases.clear();
+    subscriptions.clear();
+    failures.clear();
+    clearTimeout(nextTurn);
+    nextTurn = setTimeout(reconcile, 0);
+  };
+
   return next => action => {
     const before = store.getState() as RootState;
     const result = next(action);
     const after = store.getState() as RootState;
+    if (listsApi.util.resetApiState.match(action)) {
+      reset();
+      return result;
+    }
     const { matchFulfilled, matchRejected } = listsApi.endpoints.getList;
     const answered = matchFulfilled(action);
     const refused = matchRejected(action);

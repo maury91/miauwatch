@@ -66,6 +66,7 @@ export const player: Translation<typeof english> = {
   'player.keepAudio': 'Mantieni questo audio',
   'player.switchingToBetterVideo': 'Passaggio a un video di qualità superiore',
   'player.switchingToStandby': 'Passaggio a una fonte più affidabile',
+  'player.quality': 'Qualità video: {quality}',
   'player.peers': '{seeders} seeder, {leechers} leecher',
   'player.transfer': 'Download a {download}, upload a {upload}',
   'player.audioUnavailable': "L'audio in {language} non si può riprodurre su questo dispositivo",

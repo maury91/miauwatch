@@ -35,8 +35,10 @@ describe('artwork sizing', () => {
 
 describe('card images', () => {
   it('asks for the title in the interface language, and room for a line of text over it', () => {
-    expect(cardImageUrl('movie', 7, 4, 253)).toMatch(/\/movie\/7\/sm\.webp\?rev=4\.\d+&lang=en$/u);
-    expect(cardImageUrl('tv', 7, 4, 253, true)).toMatch(/&lang=en&overlaid=1$/u);
+    expect(cardImageUrl('movie', 7, 4, 253, 'it')).toMatch(
+      /\/movie\/7\/sm\.webp\?rev=4\.\d+&lang=it$/u
+    );
+    expect(cardImageUrl('tv', 7, 4, 253, 'en', true)).toMatch(/&lang=en&overlaid=1$/u);
   });
 
   it('covers every interface language', () => {

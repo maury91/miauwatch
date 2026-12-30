@@ -228,6 +228,7 @@ export function AudioMenu({
     const language = trackLanguage(track.language);
     tracksIn.set(language, [...(tracksIn.get(language) ?? []), track]);
   }
+  const currentSource = sources?.find(source => source.id === currentSourceId);
   const alternatives = (sources ?? []).filter(source => source.id !== currentSourceId);
   const sourcesIn = new Map<string, AudioSourceDto[]>();
   for (const source of alternatives)
@@ -441,6 +442,11 @@ export function AudioMenu({
     ) : undefined,
   });
 
+  /** A source's picture and release: "4K · Blu-ray". */
+  const releaseLabel = (source: AudioSourceDto) =>
+    [qualityLabel(source.quality), sourceLabel(source.sourceType)].filter(Boolean).join(' · ');
+  const playingRelease = currentSource && releaseLabel(currentSource);
+
   const sourceRow = (source: AudioSourceDto, language: string) => {
     const track = source.audioTracks?.find(item => mediaLanguage(item.language) === language);
     return (
@@ -448,9 +454,7 @@ export function AudioMenu({
         key={source.id}
         navId={NAV.source(source.id)}
         leading={<PlayIcon aria-hidden="true" />}
-        title={[qualityLabel(source.quality), sourceLabel(source.sourceType)]
-          .filter(Boolean)
-          .join(' · ')}
+        title={releaseLabel(source)}
         description={[
           audioLabel(nameOf(language), language, track?.channels, originalLanguage),
           source.videoCodec?.toLowerCase().replace('_10bit', ' 10-bit'),
@@ -484,6 +488,13 @@ export function AudioMenu({
       <>
         {inFile.length > 0 && (
           <div className={styles.part}>
+            {playingRelease && (
+              <div className={styles.partHeading}>
+                <span className={styles.partTitle}>
+                  {t('audio.playingSource', { source: playingRelease })}
+                </span>
+              </div>
+            )}
             <RadioGroup
               navId={NAV.tracks}
               appearance="rows"

@@ -28,6 +28,7 @@ import { Button } from '@shared/design-system';
 import { useKeyboardNavigation } from '@shared/hooks/useKeyboardNavigation';
 import { languageName, mediaLanguage } from '@shared/i18n';
 import { useT } from '@shared/i18n';
+import { qualityLabel } from '@shared/lib/source-quality';
 import { FocusScope, NavigationProvider, useNavigation } from '@shared/navigation';
 import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { selectPlaybackBetterVideo, selectPlaybackSkipTimes } from '@store/slices/realtime';
@@ -46,7 +47,7 @@ import { AvplayVideo, type PlayerMediaEvents } from './AvplayVideo';
 import { LanguageButtons } from './LanguageButtons';
 import { PlayerControls, PlayerHeader, PlayerPrompt } from './PlayerControls';
 import * as styles from './playerView.css';
-import { PeerCounts, TransferRates } from './SourceStats';
+import { PeerCounts, SourceQuality, TransferRates } from './SourceStats';
 import { SubtitleCaption } from './SubtitleCaption';
 import { TvPrebuffer } from './TvPrebuffer';
 
@@ -834,23 +835,28 @@ function PlayerScreen({
               }
               downloadedRanges={source.downloadedRanges}
               sourceStats={
-                // Off unless the profile turned it on in My profile
-                currentUser?.showSourceStats ? (
+                (qualityLabel(session.source.quality) || currentUser?.showSourceStats) && (
                   <>
-                    <PeerCounts
-                      seeders={source.transfer?.seeders}
-                      leechers={source.transfer?.leechers}
-                    />
-                    {source.transfer && (
-                      <span className={styles.transferRates}>
-                        <TransferRates
-                          download={source.transfer.downloadSpeed}
-                          upload={source.transfer.uploadSpeed}
+                    <SourceQuality quality={session.source.quality} />
+                    {/* Off unless the profile turned it on in My profile */}
+                    {currentUser?.showSourceStats && (
+                      <>
+                        <PeerCounts
+                          seeders={source.transfer?.seeders}
+                          leechers={source.transfer?.leechers}
                         />
-                      </span>
+                        {source.transfer && (
+                          <span className={styles.transferRates}>
+                            <TransferRates
+                              download={source.transfer.downloadSpeed}
+                              upload={source.transfer.uploadSpeed}
+                            />
+                          </span>
+                        )}
+                      </>
                     )}
                   </>
-                ) : undefined
+                )
               }
               durationSeconds={audioDelivery?.durationSeconds}
               pendingPosition={audio.pendingPosition}

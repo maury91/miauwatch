@@ -6,7 +6,7 @@ import {
 } from '@miauwatch/service-contracts/card-image/v1';
 import { API_URL, builtForTizen } from '@shared/config/constants';
 import { getTvHeroBackdropSizes } from '@shared/config/tv-profile';
-import { getActiveLanguage } from '@shared/i18n';
+import type { InterfaceLanguage } from '@shared/i18n';
 
 export function getMediaTitle(media: MediaDto): string {
   return media._type === 'movie' ? media.title : media.name;
@@ -85,8 +85,8 @@ const CARD_IMAGE_FORMAT: CardImageFormat = builtForTizen ? 'jpeg' : 'webp';
 const CARD_IMAGE_EXTENSION: Record<CardImageFormat, string> = { jpeg: 'jpg', webp: 'webp' };
 
 /**
- * A title's card image from the backend: a backdrop with the title in it, in the interface's
- * language when there is one, at the smallest size covering `cssWidth`. `overlaid` when the card
+ * A title's card image from the backend: a backdrop with the title in it, in `language`
+ * (the interface's) when there is one, at the smallest size covering `cssWidth`. `overlaid` when the card
  * shows a line of text over its bottom: the title then keeps clear of it. `revision` (the media's
  * `artworkRevision`) and the drawing's layout version the URL.
  */
@@ -95,10 +95,11 @@ export function cardImageUrl(
   mediaId: number,
   revision: number,
   cssWidth: number,
+  language: InterfaceLanguage,
   overlaid = false
 ): string {
   const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
   const size = cardImageSizeFor(Math.max(1, cssWidth) * dpr);
   const base = API_URL.replace(/\/+$/u, '');
-  return `${base}/api/artwork/card/${mediaType}/${mediaId}/${size}.${CARD_IMAGE_EXTENSION[CARD_IMAGE_FORMAT]}?rev=${cardImageVersion(revision)}&lang=${getActiveLanguage()}${overlaid ? '&overlaid=1' : ''}`;
+  return `${base}/api/artwork/card/${mediaType}/${mediaId}/${size}.${CARD_IMAGE_EXTENSION[CARD_IMAGE_FORMAT]}?rev=${cardImageVersion(revision)}&lang=${language}${overlaid ? '&overlaid=1' : ''}`;
 }

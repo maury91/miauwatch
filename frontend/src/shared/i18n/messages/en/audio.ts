@@ -38,6 +38,7 @@ export const audio = {
   },
   'audio.languageOptions': '{language} tracks and sources',
   'audio.tracks': 'Audio tracks',
+  'audio.playingSource': 'Playing now: {source}',
   'audio.otherSources': 'Other sources',
   'audio.searchSources': 'Search for sources',
   'audio.noSources': 'No other sources in this language yet.',

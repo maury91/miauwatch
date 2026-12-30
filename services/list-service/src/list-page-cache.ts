@@ -102,6 +102,13 @@ interface Flight {
   access?: AbortSignal;
 }
 const flights = new Map<string, Flight>();
+/**
+ * The fetches under way of each page (two when a caller didn't wait for a background one), numbered
+ * in the order they started, with the latest that was stored: an older one that ends after it
+ * doesn't replace its page.
+ */
+const fetches = new Map<string, { running: number; stored: number }>();
+let lastFetch = 0;
 
 const joinFlight = (flight: Flight, signal: AbortSignal | undefined) => {
   flight.waiting += 1;
@@ -239,6 +246,10 @@ export const listPage = async (args: {
   }
 
   const controller = new AbortController();
+  const fetchNumber = ++lastFetch;
+  const pageFetches = fetches.get(cacheKey) ?? { running: 0, stored: 0 };
+  pageFetches.running += 1;
+  fetches.set(cacheKey, pageFetches);
   const refresh = (async () => {
     try {
       const token = personal ? await accessToken(subjectId!, connectionId!) : undefined;
@@ -296,6 +307,7 @@ export const listPage = async (args: {
         items,
       };
       assertStillAllowed();
+      if (pageFetches.stored > fetchNumber) return parsed;
       database
         .query(
           `INSERT INTO list_pages (subject_id, list_id, page, payload, fetched_at)
@@ -303,6 +315,7 @@ export const listPage = async (args: {
            ON CONFLICT(subject_id, list_id, page) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`
         )
         .run(cacheSubject, listId, page, seal(JSON.stringify(parsed)), Date.now());
+      pageFetches.stored = fetchNumber;
       return parsed;
     } catch (error) {
       assertStillAllowed();
@@ -318,6 +331,8 @@ export const listPage = async (args: {
   flights.set(cacheKey, started);
   const settled = refresh.finally(() => {
     if (flights.get(cacheKey) === started) flights.delete(cacheKey);
+    pageFetches.running -= 1;
+    if (!pageFetches.running) fetches.delete(cacheKey);
   });
   if (!refreshing) return settled;
   settled.catch(error => console.warn(`Could not refresh list page ${listId}/${page}:`, error));

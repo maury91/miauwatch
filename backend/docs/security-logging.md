@@ -23,7 +23,7 @@ The event types and severities (`INFO`, `WARNING`, `ERROR`, `CRITICAL`) are defi
 | `statusCode`  | HTTP status of the response; see below for the events without one                 |
 | `createdAt`   | When the event happened (not when its batch was written)                          |
 
-`statusCode` is set on `API_ACCESS`, `UNAUTHORIZED_ACCESS`, `API_ERROR` and `RATE_LIMIT_EXCEEDED`. Other events are logged before the response exists, so theirs is null, as in every row from before the column was added. An `API_ACCESS` row is queued once the request is answered, with the time it arrived as `createdAt`.
+`statusCode` is set on `API_ACCESS`, `UNAUTHORIZED_ACCESS`, `API_ERROR` and `RATE_LIMIT_EXCEEDED`. Other events are logged before the response exists, so theirs is null, as in every row from before the column was added. An `API_ACCESS` row is queued once the request is answered, with the time it arrived as `createdAt`. A request still running when the server stops is recorded with a null status.
 
 Indexes: `createdAt`, and `(eventType, createdAt)` for retention.
 

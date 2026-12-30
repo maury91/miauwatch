@@ -52,7 +52,8 @@ const season: ProviderSeason = {
     overview: '',
     airDate: date(episodeDay(i)),
     still: '',
-    runtime: null,
+    // The first of the second AniList entry is a longer one
+    runtime: i === 12 ? 47 : null,
   })),
 };
 const specials: ProviderSeason = { ...season, mediaId: 5000, seasonNumber: 0, episodes: [] };
@@ -178,7 +179,9 @@ describe('anime seasons by AniList entry', () => {
       providerSeasonNumber: 1,
       providerEpisodeNumber: 13,
       name: 'Episode 13',
+      runtime: 47,
     });
+    expect(second.episodes[1]!.runtime).toBeNull();
 
     const layout = await service.episodeLayout(SHOW);
     expect(layout.layout).toBe('anilist');

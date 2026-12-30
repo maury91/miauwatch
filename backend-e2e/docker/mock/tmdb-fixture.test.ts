@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'bun:test';
-import { filterTmdbImages, tmdbFixtureQuery } from './tmdb-fixture';
+import { filterTmdbImages, tmdbFixtureQueries } from './tmdb-fixture';
 
 describe('TMDB recorded image language replay', () => {
   it('reuses only details recordings and preserves other query parameters', () => {
     const query = {
       append_to_response: 'translations,images',
       language: 'en',
-      include_image_language: 'en,null',
+      include_image_language: 'en,it,lt,null',
     };
-    expect(tmdbFixtureQuery('/3/movie/550', query)).toEqual({
-      append_to_response: 'translations,images',
-      language: 'en',
-    });
-    expect(tmdbFixtureQuery('/3/tv/100', query)).not.toBeNull();
-    expect(tmdbFixtureQuery('/3/movie/popular', query)).toBeNull();
-    expect(tmdbFixtureQuery('/3/movie/550', { language: 'en' })).toBeNull();
+    // One recorded with every language first, then one with the languages asked for before
+    expect(tmdbFixtureQueries('/3/movie/550', query)).toEqual([
+      { append_to_response: 'translations,images', language: 'en' },
+      {
+        append_to_response: 'translations,images',
+        language: 'en',
+        include_image_language: 'en,null',
+      },
+    ]);
+    expect(tmdbFixtureQueries('/3/tv/100', query)).toHaveLength(2);
+    expect(tmdbFixtureQueries('/3/movie/popular', query)).toEqual([]);
+    expect(tmdbFixtureQueries('/3/movie/550', { language: 'en' })).toEqual([]);
   });
   it('filters images without mutating the recording', () => {
     const data = {

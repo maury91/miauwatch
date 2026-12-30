@@ -198,11 +198,8 @@ describe('CardImageService', () => {
     const requests: string[] = [];
     const service = new CardImageService(10 * 1024 * 1024, async url => {
       requests.push(url.split('/').at(-1)!);
-      return solid(
-        780,
-        439,
-        url.includes('white') ? '#fff' : url.includes('pale') ? '#eee' : '#234'
-      );
+      const colors = { white: '#fff', pale: '#eee', cyan: '#0ff', red: '#f00', dark: '#234' };
+      return solid(780, 439, colors[url.split('/').at(-1)!.slice(0, -4) as keyof typeof colors]);
     });
     const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
     const centre = async (titled: string[]) => {
@@ -217,6 +214,45 @@ describe('CardImageService', () => {
     expect(requests.splice(0)).toEqual(['dark.jpg']);
     // All too bright: the best rated
     expect(await centre([url('white'), url('pale')])).toBeGreaterThan(250);
+    requests.length = 0;
+    // Brightness is the eye's, not one channel's: cyan has no red, and red is not bright
+    await centre([url('cyan'), url('dark')]);
+    expect(requests.splice(0)).toEqual(['cyan.jpg', 'dark.jpg']);
+    await centre([url('red'), url('dark')]);
+    expect(requests.splice(0)).toEqual(['red.jpg']);
+  });
+
+  it('passes over titled backdrops that cannot be downloaded or read', async () => {
+    const service = new CardImageService(10 * 1024 * 1024, async url => {
+      if (url.includes('gone')) throw new Error('image gone');
+      if (url.includes('broken')) return Buffer.from('not an image');
+      return solid(780, 439, url.includes('white') ? '#fff' : '#234');
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const centre = async (titled: string[]) => {
+      const { bytes } = await service.render({ ...source, titled }, 'sm', 'jpeg');
+      const { channels } = await sharp(bytes).stats();
+      return Math.round(channels[0]!.mean);
+    };
+    expect(await centre([url('gone'), url('broken'), url('dark')])).toBeLessThan(60);
+    // The bright one that loaded, although one after it fails
+    expect(await centre([url('white'), url('gone')])).toBeGreaterThan(250);
+    await expect(centre([url('gone'), url('broken')])).rejects.toThrow('image gone');
+  });
+
+  it('names the image it drew: another once a better backdrop loads again', async () => {
+    let gone = true;
+    // No cache: each request draws the card again
+    const service = new CardImageService(0, async url => {
+      if (gone && url.includes('best')) throw new Error('image gone');
+      return solid(780, 439, url.includes('best') ? '#432' : '#234');
+    });
+    const url = (name: string) => `https://image.tmdb.org/t/p/original/${name}.jpg`;
+    const titled = { ...source, titled: [url('best'), url('next')] };
+    const next = await service.render(titled, 'sm', 'jpeg');
+    expect((await service.render(titled, 'sm', 'jpeg')).etag).toBe(next.etag);
+    gone = false;
+    expect((await service.render(titled, 'sm', 'jpeg')).etag).not.toBe(next.etag);
   });
 
   it('fails without caching when an image cannot be downloaded', async () => {

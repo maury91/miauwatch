@@ -1,8 +1,22 @@
 import { speedText } from '@features/player/lib/source-stats';
 import { visuallyHidden } from '@shared/design-system/a11y.css';
 import { useT } from '@shared/i18n';
+import { qualityLabel, type SourceQuality as SourceQualityValue } from '@shared/lib/source-quality';
 
 import * as styles from './sourceStats.css';
+
+/** The playing source's picture quality ("4K"). Nothing when its release doesn't say. */
+export function SourceQuality({ quality }: { quality: SourceQualityValue | null }) {
+  const t = useT();
+  const label = qualityLabel(quality);
+  if (!label) return null;
+  return (
+    <span className={styles.quality}>
+      <span className={visuallyHidden}>{t('player.quality', { quality: label })}</span>
+      <span aria-hidden="true">{label}</span>
+    </span>
+  );
+}
 
 /**
  * A source's seeders (green) and leechers (red), as two numbers; read out in words. Nothing when

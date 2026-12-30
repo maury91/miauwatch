@@ -262,8 +262,11 @@ describe('community pages past their time', () => {
     expect(asked).toEqual([true, false]);
     answers[1]!(20);
     expect(ids(await shown)).toEqual([20]);
-    answers[0]!(20);
+    // The older fetch answers last: what it found doesn't replace the newer page
+    answers[0]!(10);
     await counting;
+    expect(ids(await call())).toEqual([20]);
+    expect(asked).toHaveLength(2);
     database.close();
   });
 });
