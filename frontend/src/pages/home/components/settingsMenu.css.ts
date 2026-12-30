@@ -1,5 +1,5 @@
 import { color, radius, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The settings panel in the rail's flyout: a raised panel lined up with the rail's Settings item,
@@ -25,4 +25,14 @@ export const panel = style({
 
 export const header = style({
   padding: `${space.sm} ${space.sm} ${space.xs}`,
+});
+
+export const mobile = style({ display: 'grid', gap: 12 });
+
+globalStyle(`[data-mobile] ${mobile} button`, {
+  backgroundColor: color.surfaceRaised,
+  marginBottom: 10,
+  borderRadius: 12,
+  width: '100%',
+  textAlign: 'start',
 });

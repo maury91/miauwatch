@@ -51,6 +51,7 @@ export interface SettingsMenuProps {
    * The keyboard is in the panel (rather than on the rail): its areas become a contained
    * navigation scope, entered at the first.
    */
+  inline?: boolean;
   focused: boolean;
   onOpen: (area: SettingsArea) => void;
   /** Left or Back: hand the keyboard back to the rail, keeping the panel open. */
@@ -67,6 +68,7 @@ export interface SettingsMenuProps {
 export const SettingsMenu: FC<SettingsMenuProps> = ({
   areas,
   serverAddress,
+  inline = false,
   focused,
   onOpen,
   onExit,
@@ -105,6 +107,15 @@ export const SettingsMenu: FC<SettingsMenuProps> = ({
     </List>
   );
 
+  if (inline)
+    return (
+      <section className={styles.mobile}>
+        <Heading level={2} id="settings-menu-title">
+          {t('home.server')}
+        </Heading>
+        {list}
+      </section>
+    );
   return (
     <div
       ref={keysRef}

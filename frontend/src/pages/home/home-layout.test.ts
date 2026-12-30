@@ -4,6 +4,7 @@ import {
   homeMountedRows,
   homeRowLoadState,
   mediaBoxSizes,
+  mobileRows,
   selectMediaBoxSizes,
 } from './home-layout';
 
@@ -78,6 +79,20 @@ describe('homeRowLoadState warm rows', () => {
 });
 
 describe('homeMountedRows', () => {
+  // Home stays behind the intro until every row it loads has mounted and reported
+  it.each([2, 3, 4, 6])('covers every loaded row with %i rows on screen', rowsInView => {
+    for (const [active, shown] of [
+      [0, 0],
+      [3, 20],
+      [20, 3],
+    ] as const) {
+      const mounted = homeMountedRows(active, shown, 40, -1, rowsInView);
+      const { visible, prefetch } = homeRowLoadState(active, 40, -1, shown, rowsInView);
+      expect(visible.size).toBeGreaterThanOrEqual(rowsInView);
+      for (const row of [...visible, ...prefetch]) expect(mounted).toContain(row);
+    }
+  });
+
   it('mounts the warmed rows too', () => {
     expect(homeMountedRows(5, 5, 100, 16)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -124,4 +139,27 @@ describe('homeMountedRows', () => {
     expect(homeMountedRows(0, 0, 3)).toEqual([0, 1, 2]);
     expect(homeMountedRows(0, 0, 0)).toEqual([]);
   });
+});
+
+it.each([
+  [320, 568],
+  [390, 844],
+  [430, 932],
+  [844, 390],
+])('keeps mobile rows inside %i × %i', (width, height) => {
+  const layout = mobileRows(width);
+  for (const landscape of [true, false]) {
+    const row = landscape ? layout.resume : layout.posters;
+    expect(row.itemWidth).toBeGreaterThan(75);
+    expect(layout.rowHeight).toBeLessThan(height);
+    expect(row.perPage).toBeGreaterThanOrEqual(landscape ? 2 : 3);
+    // Never only whole cards: part of the next one shows at the edge
+    const next = row.peek + row.perPage * (row.itemWidth + row.gap);
+    expect((width - next) / row.itemWidth).toBeCloseTo(0.35);
+    expect(row.itemWidth * (landscape ? 9 / 16 : 1.5) + 56).toBeLessThanOrEqual(layout.rowHeight);
+  }
+  // Closed up, the resume row still holds its tiles
+  expect((layout.resume.itemWidth * 9) / 16 + 56).toBeLessThanOrEqual(
+    layout.rowHeight - layout.resumeSlack
+  );
 });

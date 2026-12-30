@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 import { thumbSize } from '../../slider/slider.css';
 import { color, duration, easing, fontFamily, space, typeScale } from '../../tokens';
@@ -160,3 +160,9 @@ export const paw = style({
   fontSize: '2rem',
   transform: 'translateY(-13%)',
 });
+
+globalStyle(`[data-mobile] ${toolbar}`, { padding: `${space['2xl']} ${space.md} ${space.md}` });
+globalStyle(`[data-mobile] ${primary}`, { marginRight: space.sm });
+globalStyle(`[data-mobile] ${time}[data-edge]`, { minWidth: 0 });
+globalStyle(`[data-mobile] ${controls}`, { flexWrap: 'wrap', rowGap: space.sm });
+globalStyle(`[data-mobile] ${controlsEnd}`, { marginLeft: 'auto' });

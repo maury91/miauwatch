@@ -8,7 +8,12 @@ import type { MediaLoadClientService } from '@services/media-load/media-load-cli
 import { HEAD_BYTES, SOURCE_TIMEOUT_MS } from '@services/playback/audio-hunt.service';
 import type { AudioPlaybackService, ProbeResult } from '@services/playback/audio-playback.service';
 import type { PlaybackTarget } from '@services/playback/playback-target';
-import { fitsBitrate, isStarvedPicture, maxQualityRank } from '@services/playback/source-filters';
+import {
+  fitsBitrate,
+  isStarvedPicture,
+  maxQualityRank,
+  pictureStep,
+} from '@services/playback/source-filters';
 import type {
   PlayablePreparationService,
   PlaybackPreferences,
@@ -213,6 +218,10 @@ type StreamVerdict = 'fragile' | 'slow' | 'steady';
 const average = (values: readonly number[]): number =>
   values.reduce((sum, value) => sum + value, 0) / values.length;
 
+/** The codec of a file's picture, as ffprobe names it. */
+const videoCodec = (probe: ProbeResult) =>
+  probe.streams?.find(stream => stream.codec_type === 'video' && stream.height)?.codec_name;
+
 /**
  * Looks, while a viewer watches a title, for a source with a better picture they can hear in
  * their language: one that has it itself, or one with the original audio whose sync map onto the
@@ -416,15 +425,27 @@ export class BetterVideoService {
       if (maxBitrateKbps && kbps !== null && kbps > maxBitrateKbps)
         return reject(`plays ${Math.round(kbps)} kbit/s, over ${maxBitrateKbps}`, 'skipped');
       const rank = pictureRank(aFile) >= 0 ? pictureRank(aFile) : qualityRank(target.source);
-      const codec = probe.streams?.find(
-        stream => stream.codec_type === 'video' && stream.height
-      )?.codec_name;
+      const codec = videoCodec(probe);
       // Only by its real length: a listed size can be far too small
       if (measured && isStarvedPicture(rank, kbps, codec))
         return reject(
           `has too little data for its picture (${Math.round(kbps ?? 0)} kbit/s)`,
           'skipped'
         );
+      // A higher resolution with less data than the playing file can look worse
+      if (!request.standby && measured) {
+        const playing = await this.bitrateKbps(b, bProbe);
+        const bRank = pictureRank(bFile) >= 0 ? pictureRank(bFile) : qualityRank(b.source);
+        if (
+          playing.measured &&
+          bRank >= 0 &&
+          pictureStep(rank, kbps, codec) <= pictureStep(bRank, playing.kbps, videoCodec(bProbe))
+        )
+          return reject(
+            `looks no better (${aFile.width}×${aFile.height} at ${Math.round(kbps ?? 0)} kbit/s against ${Math.round(playing.kbps ?? 0)})`,
+            'skipped'
+          );
+      }
       const language = streamLanguageCode(request.language);
       const native = trackIn(aFile, language) >= 0;
       if (request.standby && !native) return reject(`has no ${language} audio`, 'skipped');

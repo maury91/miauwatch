@@ -1,8 +1,9 @@
 import type { SearchResultDetailDto, SearchResultDto } from '@miauwatch/backend';
 import { ErrorNotice } from '@shared/components';
 import { Heading, MediaTile, Message, Text } from '@shared/design-system';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useT } from '@shared/i18n';
-import { artworkUrl, formatRuntime } from '@shared/lib/media.utils';
+import { artworkUrl, formatRuntime, getImageUrl } from '@shared/lib/media.utils';
 import { FocusGroup, useActiveIdWithin } from '@shared/navigation';
 import { searchResultKey } from '@store/slices/search';
 import { useEffect, useRef } from 'react';
@@ -65,6 +66,7 @@ export function SearchResults({
   onRetry,
   onClear,
 }: SearchResultsProps) {
+  const mobile = useMobileLayout();
   const t = useT();
   const panel = searchPanelKind(status, results.length);
   const tilePixels =
@@ -78,7 +80,19 @@ export function SearchResults({
   }, [activeId]);
 
   return (
-    <section className={styles.section} aria-label={heading} aria-busy={status === 'loading'}>
+    <section
+      onScroll={
+        mobile && hasMore && status === 'ready'
+          ? event => {
+              const list = event.currentTarget;
+              if (list.scrollTop + list.clientHeight >= list.scrollHeight - 100) onLoadMore();
+            }
+          : undefined
+      }
+      className={styles.section}
+      aria-label={heading}
+      aria-busy={status === 'loading'}
+    >
       {/* The panel says what happened, so it replaces the heading. */}
       {!panel && (
         <div className={styles.header}>
@@ -120,7 +134,7 @@ export function SearchResults({
         <FocusGroup
           id={SEARCH_NAV.results}
           layout="grid"
-          columns={styles.RESULT_COLUMNS}
+          columns={mobile ? 3 : styles.RESULT_COLUMNS}
           more={{ end: hasMore }}
           onMore={onLoadMore}
         >
@@ -138,11 +152,16 @@ export function SearchResults({
                     }}
                     navId={navId}
                     title={result.title}
-                    supportingText={resultMeta(result, details[key])}
+                    supportingText={mobile ? undefined : resultMeta(result, details[key])}
+                    ratio={mobile ? 'portrait' : 'landscape'}
                     artwork={
-                      result.backdrop ? artworkUrl(result.backdrop, 'card', tilePixels) : null
+                      mobile
+                        ? getImageUrl(result.poster, 'w342')
+                        : result.backdrop
+                          ? artworkUrl(result.backdrop, 'card', tilePixels)
+                          : null
                     }
-                    logo={logo ? artworkUrl(logo, 'logo', tilePixels * 0.7) : null}
+                    logo={!mobile && logo ? artworkUrl(logo, 'logo', tilePixels * 0.7) : null}
                     labelPlacement="overlay"
                     onClick={() => onOpen(index)}
                   />

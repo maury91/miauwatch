@@ -48,6 +48,38 @@ export function mediaBoxSizes({ width, height }: WindowSize): MediaBoxSizes {
   };
 }
 
+/** The strip a phone's logo sits on (px); what scrolls passes under it. */
+export const MOBILE_HEADER = 64;
+
+/** How much of the next card shows at a phone row's edge: there is more to scroll to. */
+const MOBILE_PART_CARD = 0.35;
+
+// Keep one stride for the virtual row window. The taller of the two tile formats
+// determines it, plus title, focus room and separation from the following row.
+export function mobileRows(width: number) {
+  const gap = 10;
+  const margin = 16;
+  const geometry = (perPage: number): CollectionGeometry => {
+    const itemWidth = Math.max(1, (width - margin - perPage * gap) / (perPage + MOBILE_PART_CARD));
+    return {
+      itemWidth,
+      gap,
+      perPage,
+      peek: margin,
+      contentWidth: itemWidth * perPage + gap * (perPage - 1),
+    };
+  };
+  const posters = geometry(Math.max(3, Math.round(width / 128)));
+  const resume = geometry(Math.max(2, Math.round(width / 200)));
+  return {
+    posters,
+    resume,
+    /** What the resume row leaves empty of that stride; the rows after it move up by it. */
+    resumeSlack: Math.max(0, Math.floor(posters.itemWidth * 1.5 - (resume.itemWidth * 9) / 16)),
+    rowHeight: Math.ceil(Math.max(posters.itemWidth * 1.5, (resume.itemWidth * 9) / 16)) + 64,
+  };
+}
+
 export const selectMediaBoxSizes = createSelector([selectWindowSize], mediaBoxSizes);
 
 /** Rows, beyond the visible ones, whose first page is fetched ahead of navigation. */
@@ -57,7 +89,7 @@ export const PREFETCH_ROWS = 4;
 export const WARM_ROWS = 10;
 
 export interface RowLoadState {
-  /** The rows on screen (the focused row, the first row in view, and the one below each): fully
+  /** The rows on screen (the focused row, the first row in view, and those below each): fully
    * loaded and promoted. */
   visible: Set<number>;
   /** The nearest other rows, fetched at prefetch priority. */
@@ -80,16 +112,21 @@ export function homeRowLoadState(
   activeCategory: number,
   categoryCount: number,
   warmUntil = -1,
-  shownRow = activeCategory
+  shownRow = activeCategory,
+  rowsInView = 2
 ): RowLoadState {
   const inRange = (index: number) => index >= 0 && index < categoryCount;
   const anchors = shownRow === activeCategory ? [activeCategory] : [activeCategory, shownRow];
-  const visible = new Set(anchors.flatMap(anchor => [anchor, anchor + 1]).filter(inRange));
+  const visible = new Set(
+    anchors
+      .flatMap(anchor => Array.from({ length: rowsInView }, (_, offset) => anchor + offset))
+      .filter(inRange)
+  );
   const prefetch = new Set<number>();
   for (const anchor of anchors) {
     let added = 0;
     for (let distance = 1; added < PREFETCH_ROWS && distance <= categoryCount; distance++) {
-      for (const index of [anchor + 1 + distance, anchor - distance]) {
+      for (const index of [anchor + rowsInView - 1 + distance, anchor - distance]) {
         if (inRange(index) && added < PREFETCH_ROWS && !visible.has(index)) {
           if (!prefetch.has(index)) prefetch.add(index);
           added++;
@@ -111,19 +148,23 @@ const MOUNTED_ROWS_BELOW = 4;
 
 /**
  * The rows Home mounts, ascending: those around the focused row and those around the rows
- * scrolled into view, covering every row `homeRowLoadState` loads (`warmUntil` as there). Every
+ * scrolled into view, covering every row `homeRowLoadState` loads (`warmUntil` and `rowsInView` as there). Every
  * other row is empty space.
  */
 export function homeMountedRows(
   activeCategory: number,
   firstShownRow: number,
   categoryCount: number,
-  warmUntil = -1
+  warmUntil = -1,
+  rowsInView = 2
 ) {
   const rows = new Set<number>();
   const lastWarm = Math.min(warmUntil, activeCategory + 1 + WARM_ROWS);
   for (const anchor of [activeCategory, firstShownRow]) {
-    const end = Math.min(categoryCount - 1, Math.max(anchor + 1 + MOUNTED_ROWS_BELOW, lastWarm));
+    const end = Math.min(
+      categoryCount - 1,
+      Math.max(anchor + rowsInView - 1 + MOUNTED_ROWS_BELOW, lastWarm)
+    );
     for (let row = Math.max(0, anchor - MOUNTED_ROWS_ABOVE); row <= end; row++) rows.add(row);
   }
   return [...rows].sort((left, right) => left - right);

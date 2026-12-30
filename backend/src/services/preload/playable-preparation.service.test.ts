@@ -2936,6 +2936,128 @@ describe('PlayablePreparationService', () => {
       expect(await locally([42], 8_000)).toBe(true);
     });
 
+    describe('without the torrent files', () => {
+      // 45 minutes at 8 Mbit/s is about 2.5 GB
+      const release = (id: number, quality: Quality, listed: number, score = 50) => ({
+        id,
+        quality,
+        streamingScore: score,
+        size: listed * GB,
+        broadcasters: 10,
+        hasVideo: true,
+        videoCodec: null,
+        file: null,
+      });
+      const prepareWith = (
+        sources: Array<ReturnType<typeof release>>,
+        lengths: Record<number, number>,
+        selection: 'immediate' | 'quality',
+        stored: number[] = []
+      ) => {
+        const path = (id: number) => `Show S01/Show.S01E02.${id}.mkv`;
+        const storage = {
+          getStorageStates: jest.fn(async (ids: number[]) =>
+            ids
+              .filter(id => stored.includes(id))
+              .map(sourceId => ({ sourceId, verifiedBytes: 1, videoComplete: true }))
+          ),
+          isFileComplete: jest.fn(async (id: number, file: string) =>
+            Boolean(stored.includes(id) && file === path(id))
+          ),
+          storedLayout: jest.fn(async ({ id }: { id: number }) => ({
+            pieceLength: 1024,
+            files: [
+              { path: 'Show S01/Show.S01E01.mkv', length: GB, offset: 0 },
+              { path: path(id), length: lengths[id]! * GB, offset: GB },
+            ],
+          })),
+          releaseClaims: jest.fn(async () => undefined),
+        };
+        const forEpisode = jest.fn(async (match: { source: { id: number } }) => ({
+          source: match.source,
+          filePath: path(match.source.id),
+          matchKind: 'single',
+        }));
+        const service = new PlayablePreparationService({
+          mediaService: {
+            getTVShowByMediaId: jest.fn().mockResolvedValue({
+              local: { id: 3, mediaId: 900, name: 'Show', imdbId: 'tt1', episodeRuntime: 45 },
+            }),
+            markShowAsWatching: jest.fn(),
+            getSeason: jest
+              .fn()
+              .mockResolvedValue({ episodes: [{ id: 81, episodeNumber: 2, airDate: null }] }),
+          } as never,
+          sourceService: {
+            getSourcesForEpisodeWithOnDemandSearch: jest.fn().mockResolvedValue(
+              sources.map(source => ({
+                source,
+                videoFilePath: `Show.S01E02.${source.id}.mkv`,
+                matchKind: 'single',
+              }))
+            ),
+          } as never,
+          storage: storage as never,
+          targets: { forEpisode } as never,
+        });
+        return {
+          storage,
+          forEpisode,
+          prepared: service.prepare(
+            { kind: 'episode', showMediaId: 900, seasonNumber: 1, episodeNumber: 2 },
+            {
+              through: 'warm',
+              selection,
+              resolveOnly: true,
+              preferences: { quality: 'auto', allowHevc: true, maxBitrateKbps: 8_000 },
+              workClass: selection === 'quality' ? 'background' : 'interactive',
+            }
+          ),
+        };
+      };
+
+      it('plays the finished episode of a pack', async () => {
+        const { prepared } = prepareWith(
+          [release(1, Quality['4K'], 2, 90), release(2, Quality['4K'], 2)],
+          { 1: 2, 2: 2 },
+          'immediate',
+          [2]
+        );
+        expect(await prepared).toMatchObject({ source: { id: 2 }, localStart: 'complete' });
+      });
+
+      it('fetches ahead only what playback accepts, by the real file size', async () => {
+        // Listed within the limit, its file is about 19 Mbit/s
+        const { prepared, storage, forEpisode } = prepareWith(
+          [release(1, Quality['4K'], 2.4), release(2, Quality['4K'], 1.9)],
+          { 1: 6, 2: 1.9 },
+          'quality'
+        );
+        expect((await prepared).source?.id).toBe(2);
+        expect(storage.releaseClaims).toHaveBeenCalledWith(1, expect.any(String), 'warmup');
+        // Each file is looked up once
+        expect(forEpisode).toHaveBeenCalledTimes(2);
+      });
+
+      it('takes the leanest file when every one is over the limit', async () => {
+        const { prepared } = prepareWith(
+          [release(1, Quality['4K'], 9), release(2, Quality['4K'], 6)],
+          { 1: 9, 2: 6 },
+          'quality'
+        );
+        expect((await prepared).source?.id).toBe(2);
+      });
+
+      it('fetches a good 1080p file rather than a 4K one with little data', async () => {
+        const { prepared } = prepareWith(
+          [release(1, Quality['4K'], 1), release(2, Quality.FHD, 1.9)],
+          { 1: 1, 2: 1.9 },
+          'quality'
+        );
+        expect((await prepared).source?.id).toBe(2);
+      });
+    });
+
     it('checks the bitrate cap against the stored file of a source linked twice', async () => {
       // The stored E02 is the 6 GB file; the same torrent's 1.2 GB E02 isn't stored.
       const twice = {

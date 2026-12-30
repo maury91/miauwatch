@@ -34,6 +34,7 @@ export interface ProfileMenuProps {
    * The keyboard is in the panel (rather than on the rail): its options become a contained
    * navigation scope, entered at Switch profile.
    */
+  inline?: boolean;
   focused: boolean;
   onSwitch: () => void;
   onEdit: () => void;
@@ -54,6 +55,7 @@ export interface ProfileMenuProps {
  */
 export const ProfileMenu: FC<ProfileMenuProps> = ({
   profile,
+  inline = false,
   focused,
   onSwitch,
   onEdit,
@@ -65,7 +67,7 @@ export const ProfileMenu: FC<ProfileMenuProps> = ({
   const t = useT();
   const bottom = useFlyoutBottom(`[${PROFILE_RAIL_ITEM_ATTRIBUTE}]`);
   // Hidden until measured, the panel can only take the keyboard once it is placed
-  const placed = bottom !== null;
+  const placed = inline || bottom !== null;
   const inUse = focused && placed;
   const keysRef = useKeyboardNavigation({
     enabled: inUse,
@@ -119,13 +121,13 @@ export const ProfileMenu: FC<ProfileMenuProps> = ({
   return (
     <div
       ref={keysRef}
-      className={styles.zone}
+      className={inline ? undefined : styles.zone}
       {...{ [PROFILE_PANEL_ATTRIBUTE]: '' }}
       // Bottom-aligned with the avatar on the rail; hidden for the moment before it is measured
       style={{ bottom: bottom ?? undefined, visibility: placed ? undefined : 'hidden' }}
       onMouseEnter={onPointerEnter}
     >
-      <section className={styles.panel} aria-label={t('profileMenu.label')}>
+      <section className={inline ? undefined : styles.panel} aria-label={t('profileMenu.label')}>
         <header className={styles.header}>
           <span className={styles.avatar} aria-hidden="true">
             <ProfileAvatar user={profile.user} session={profile.session} />

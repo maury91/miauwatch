@@ -1,5 +1,5 @@
 import { color, fontFamily, layer, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The settings pages (Configuration, Storage, Sources) and the first-run configuration wizard: the
@@ -55,3 +55,15 @@ export const header = style({
 export const description = style({
   marginTop: space.xs,
 });
+
+globalStyle(`[data-mobile] ${rail}`, {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  zIndex: 5,
+  height: '4rem',
+});
+
+globalStyle(`[data-mobile] ${page}`, { bottom: 'var(--mobile-footer,0px)' });
+
+globalStyle(`[data-mobile] ${content}`, { paddingTop: '5rem' });

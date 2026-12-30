@@ -35,6 +35,8 @@ export const home: Translation<typeof english> = {
   'home.navigation': 'Pradžios meniu',
   'home.profile': 'Profilis',
   'home.profileWatching': 'Profilis „{name}“',
+  'home.activeProfile': 'Aktyvus profilis',
+  'home.server': 'Serveris',
   'home.settings': 'Nustatymai',
   'home.notifications': 'Pranešimai',
   'home.unread': 'Neperskaityti: {count}',

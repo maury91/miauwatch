@@ -3,12 +3,17 @@ import { useLogoutMutation } from '@features/auth/api/auth.api';
 import { logOutSessions } from '@features/auth/logOutSessions';
 import type { NotificationItem } from '@features/notifications/api/notifications.api';
 import { NotificationsMenu } from '@features/notifications/ui/NotificationsMenu';
+import { ProfileAvatar } from '@features/profiles/avatar/ProfileAvatar';
 import { ProfileMenu } from '@features/profiles/ui/ProfileMenu';
 import { changeTvServer } from '@features/server-discovery/lib/connect';
 import { displayServerAddress } from '@features/server-discovery/lib/server-address';
+import { brandLogoUrl } from '@shared/brand/logo/brandLogo';
 import { API_URL, builtForTizen } from '@shared/config/constants';
+import { IconButton, ListItem } from '@shared/design-system';
 import { useKeyboardNavigation } from '@shared/hooks/useKeyboardNavigation';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useStableCallback } from '@shared/hooks/useStableCallback';
+import { useT } from '@shared/i18n';
 import { FocusScope, type InputKind, useActiveIdWithin, useNavigation } from '@shared/navigation';
 import { useAppSelector } from '@store/hooks';
 import {
@@ -27,6 +32,8 @@ import { useHomeNotifications } from '../hooks/useHomeNotifications';
 import * as styles from './homeBrowse.css';
 import { HomeSidebar } from './HomeSidebar';
 import { type SettingsArea, SettingsMenu } from './SettingsMenu';
+
+import BackIcon from '~icons/mdi/arrow-left';
 
 type Panel = 'notifications' | 'profile' | 'settings';
 
@@ -65,6 +72,8 @@ export function HomeBrowse({
   onOpenNotification,
   children,
 }: HomeBrowseProps) {
+  const mobile = useMobileLayout();
+  const t = useT();
   const dispatch = useDispatch<AppDispatch>();
   const { focus, getActiveId, lastInput, lockPointer } = useNavigation();
   const sessionId = useSelector(selectCurrentSessionId);
@@ -107,8 +116,11 @@ export function HomeBrowse({
   const activeInRows = useActiveIdWithin(HOME_NAV.rows);
   const activeRow = rowSlugOf(activeInRows);
   const [panelInUse, setPanelInUse] = useState<Panel | null>(null);
+  const mobilePanel = mobile && startOnRail ? returnRailItem : null;
   const open = (panel: Panel) =>
-    interactive && (panelInUse === panel || (panelInUse === null && railItem === panel));
+    mobile
+      ? mobilePanel === panel
+      : interactive && (panelInUse === panel || (panelInUse === null && railItem === panel));
   const notificationsOpen = open('notifications');
   const profileOpen = open('profile') && profile !== null;
   const settingsOpen = open('settings') && settingsAreas.length > 0;
@@ -138,13 +150,14 @@ export function HomeBrowse({
   // nothing can take it.
   useEffect(() => {
     if (!interactive) return;
-    dispatch(homeNavigationActions.setActiveRegion('carousel'));
+    if (!mobile) dispatch(homeNavigationActions.setActiveRegion('carousel'));
     const initialId =
-      initialRail ?? (latestInitialRow.current && HOME_NAV.row(latestInitialRow.current));
+      (!mobile && initialRail) ||
+      (latestInitialRow.current && HOME_NAV.row(latestInitialRow.current));
     if (getActiveId() === null && !(initialId && focus(initialId))) focus(HOME_NAV.scope);
     // Only becoming interactive takes focus; later rows are the layer's
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [interactive]);
+  }, [interactive, mobile]);
 
   // Continue watching appears once its cards load, after the lists: focus already rests on the
   // first list. Until a key or the pointer moves anything, focus belongs on the first row, so it
@@ -184,7 +197,17 @@ export function HomeBrowse({
     if (panel === 'notifications' && !hasNotifications) return;
     setPanelInUse(panel);
   };
+  const closeMobilePanel = () =>
+    dispatch(
+      mobilePanel === 'profile'
+        ? homeNavigationActions.returnToRail('settings')
+        : homeNavigationActions.setActiveRegion('carousel')
+    );
   const leavePanel = (panel: Panel) => {
+    if (mobile) {
+      closeMobilePanel();
+      return;
+    }
     setPanelInUse(null);
     focus(HOME_NAV.railItem(panel));
   };
@@ -202,6 +225,11 @@ export function HomeBrowse({
   const keysRef = useKeyboardNavigation({
     enabled: interactive && panelInUse === null,
     onBack: () => {
+      if (mobile) {
+        if (!mobilePanel) return false;
+        closeMobilePanel();
+        return true;
+      }
       if (railItem !== null) focus(HOME_NAV.rows);
       else focus(HOME_NAV.rail);
       return true;
@@ -247,13 +275,15 @@ export function HomeBrowse({
       onMarkAllRead={notifications.markAllRead}
       onOpen={notification => {
         if (!notification.readAt) notifications.markRead(notification.id);
+        if (mobile) dispatch(homeNavigationActions.setActiveRegion('carousel'));
         onOpenNotification(notification);
       }}
       onExit={() => leavePanel('notifications')}
-      onPointerEnter={() => setPanelInUse('notifications')}
+      onPointerEnter={() => !mobile && setPanelInUse('notifications')}
     />
   ) : profileOpen && profile ? (
     <ProfileMenu
+      inline={mobile}
       profile={profile}
       focused={panelInUse === 'profile'}
       onSwitch={() => openPanelScreen('profile', { type: 'profiles' })}
@@ -271,16 +301,17 @@ export function HomeBrowse({
         );
       }}
       onExit={() => leavePanel('profile')}
-      onPointerEnter={() => setPanelInUse('profile')}
+      onPointerEnter={() => !mobile && setPanelInUse('profile')}
     />
   ) : settingsOpen ? (
     <SettingsMenu
+      inline={mobile}
       areas={settingsAreas}
       serverAddress={displayServerAddress(API_URL)}
       focused={panelInUse === 'settings'}
       onOpen={openSettingsArea}
       onExit={() => leavePanel('settings')}
-      onPointerEnter={() => setPanelInUse('settings')}
+      onPointerEnter={() => !mobile && setPanelInUse('settings')}
     />
   ) : null;
 
@@ -291,28 +322,67 @@ export function HomeBrowse({
       initialId={initialRail ?? (initialRowSlug ? HOME_NAV.row(initialRowSlug) : undefined)}
     >
       <div ref={keysRef} className={styles.page} inert={!interactive}>
-        {flyout && <div className={styles.panelScrim} aria-hidden="true" />}
-        <HomeSidebar
-          showSettings={settingsAreas.length > 0}
-          onEnterSettings={onEnterSettings}
-          onSearch={onSearch}
-          profile={profile}
-          onEnterProfile={onEnterProfile}
-          onEnterNotifications={onEnterNotifications}
-          openPanel={
-            notificationsOpen
-              ? 'notifications'
-              : profileOpen
-                ? 'profile'
-                : settingsOpen
-                  ? 'settings'
-                  : null
-          }
-          onPointerLeave={onRailPointerLeave}
-          unreadCount={notifications.unreadCount}
-          flyout={flyout}
-        />
-        {children}
+        {mobile ? (
+          mobilePanel && (
+            <div className={styles.mobilePanel}>
+              <header className={styles.header}>
+                <IconButton
+                  label={t('common.back')}
+                  onClick={closeMobilePanel}
+                  icon={<BackIcon />}
+                />
+                <img src={brandLogoUrl} alt={t('common.logo')} height="22" />
+              </header>
+              {mobilePanel === 'settings' && profile && (
+                <div className={styles.profile}>
+                  <ListItem
+                    title={profile.user.displayName || profile.user.email}
+                    description={t('home.activeProfile')}
+                    leading={
+                      <span className={styles.avatar}>
+                        <ProfileAvatar user={profile.user} session={profile.session} live />
+                      </span>
+                    }
+                    metadata="›"
+                    onClick={() => dispatch(homeNavigationActions.returnToRail('profile'))}
+                  />
+                </div>
+              )}
+              {flyout}
+            </div>
+          )
+        ) : (
+          <>
+            {flyout && <div className={styles.panelScrim} aria-hidden="true" />}
+            <HomeSidebar
+              showSettings={settingsAreas.length > 0}
+              onEnterSettings={onEnterSettings}
+              onSearch={onSearch}
+              profile={profile}
+              onEnterProfile={onEnterProfile}
+              onEnterNotifications={onEnterNotifications}
+              openPanel={
+                notificationsOpen
+                  ? 'notifications'
+                  : profileOpen
+                    ? 'profile'
+                    : settingsOpen
+                      ? 'settings'
+                      : null
+              }
+              onPointerLeave={onRailPointerLeave}
+              unreadCount={notifications.unreadCount}
+              flyout={flyout}
+            />
+          </>
+        )}
+        {mobile ? (
+          <div className={styles.content} inert={!!mobilePanel}>
+            {children}
+          </div>
+        ) : (
+          children
+        )}
       </div>
     </FocusScope>
   );

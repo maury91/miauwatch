@@ -37,6 +37,7 @@ import { Logo, type LogoPosition } from '@shared/brand/logo/Logo';
 import { ErrorBoundary } from '@shared/components';
 import { builtForTizen } from '@shared/config/constants';
 import { useKeyboard } from '@shared/hooks/useKeyboard';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useAppDispatch, useAppSelector } from '@store';
 import { dismissConfigWizard, dismissSourcesPrompt } from '@store/slices/appState';
 import {
@@ -50,6 +51,7 @@ import {
 import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { MobileFooter } from './shell/MobileFooter';
 import { NotFoundScreen } from './shell/NotFoundScreen';
 import * as styles from './appShell.css';
 
@@ -252,6 +254,28 @@ export function AppShell() {
   const logoPulsing =
     logoPosition === 'intro' && !(homeEligible && (introReady || introPhase === 'playing'));
 
+  const mobile = useMobileLayout();
+  const footer =
+    mobile &&
+    isAuthenticated &&
+    // The player takes the whole screen
+    route.type !== 'moviePlayer' &&
+    route.type !== 'episodePlayer' &&
+    [
+      'media',
+      'configuration',
+      'storage',
+      'diagnostics',
+      'sources',
+      'manageProfiles',
+      'search',
+      'myProfile',
+      'myStorage',
+      'editProfile',
+      'newProfile',
+      'notFound',
+    ].includes(screen.kind) &&
+    (!homeEligible || introPhase === 'complete');
   const renderPage = () => {
     switch (screen.kind) {
       case 'qrApproval':
@@ -422,24 +446,32 @@ export function AppShell() {
 
   return (
     <ErrorBoundary>
-      <Logo
-        key={logoElement}
-        position={logoPosition}
-        homeLeft={homeLeft}
-        disableMotion={logoMotionDisabled}
-        visible={showSharedLogo}
-        aboveIntro={homeEligible && (introPhase === 'pending' || introPhase === 'centering')}
-        pulsing={logoPulsing}
-        onPulseSettled={handleLogoSettled}
-        onPositionTransitionEnd={handleLogoMoved}
-      />
-      <MotionConfig transition={{ duration: 0.5 }}>
-        <AnimatePresence initial={false} mode="wait">
-          {renderPage()}
-        </AnimatePresence>
-      </MotionConfig>
+      <div
+        className={styles.layout}
+        data-mobile={mobile || undefined}
+        data-footer={footer || undefined}
+        data-no-back={(screen.kind === 'whosWatching' && screen.startup) || undefined}
+      >
+        <Logo
+          key={logoElement}
+          position={logoPosition}
+          homeLeft={homeLeft}
+          disableMotion={logoMotionDisabled}
+          visible={showSharedLogo}
+          aboveIntro={homeEligible && (introPhase === 'pending' || introPhase === 'centering')}
+          pulsing={logoPulsing}
+          onPulseSettled={handleLogoSettled}
+          onPositionTransitionEnd={handleLogoMoved}
+        />
+        <MotionConfig transition={{ duration: 0.5 }}>
+          <AnimatePresence initial={false} mode="wait">
+            {renderPage()}
+          </AnimatePresence>
+        </MotionConfig>
+        {footer && <MobileFooter route={route} />}
+      </div>
       {/* Home, details and player (`media`) stay chrome-free; the intro and redirects show nothing. */}
-      {!['media', 'loading', 'redirect'].includes(screen.kind) && <VersionBadge />}
+      {!footer && !['media', 'loading', 'redirect'].includes(screen.kind) && <VersionBadge />}
       {homeEligible && introPhase !== 'complete' && (
         <IntroAnimation
           ref={logoRef}

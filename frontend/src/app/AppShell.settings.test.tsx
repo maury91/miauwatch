@@ -1,5 +1,7 @@
 import type { AppState } from '@app/hooks/useAppState';
 import { configureStore } from '@reduxjs/toolkit';
+import * as mobileLayout from '@shared/hooks/useMobileLayout';
+import { homeNavigationSlice } from '@store/slices/homeNavigation';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { Provider } from 'react-redux';
@@ -11,6 +13,10 @@ const state = vi.hoisted(() => ({
   page: 'home' as AppState,
 }));
 
+vi.mock('@features/notifications/api/notifications.api', async original => ({
+  ...(await original<typeof import('@features/notifications/api/notifications.api')>()),
+  useGetNotificationCountsQuery: () => ({ data: { unreadCount: 4 } }),
+}));
 vi.mock('@app/hooks/useAppState', () => ({ useAppState: () => state.page }));
 vi.mock('@app/shell/IntroAnimation', () => ({ IntroAnimation: () => null }));
 vi.mock('@shared/brand/logo/Logo', () => ({ Logo: () => null }));
@@ -74,7 +80,11 @@ function createTestStore() {
   const initialAppState = appStateSlice.reducer(undefined, { type: 'test/init' });
   const initialAuthState = authSlice.reducer(undefined, { type: 'test/init' });
   return configureStore({
-    reducer: { appState: appStateSlice.reducer, auth: authSlice.reducer },
+    reducer: {
+      homeNavigation: homeNavigationSlice.reducer,
+      appState: appStateSlice.reducer,
+      auth: authSlice.reducer,
+    },
     preloadedState: {
       appState: { ...initialAppState, introPhase: 'complete' },
       auth: {
@@ -126,6 +136,21 @@ afterEach(() => {
 });
 
 describe('Settings areas', () => {
+  it('keeps mobile navigation on details and storage and hides it on profile selection', async () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    navigate({ type: 'movieDetails', mediaId: 123 }, { replace: true });
+    await renderApp();
+    const nav = screen.getByRole('navigation', { name: 'Home navigation' });
+    expect(nav).toHaveTextContent('Notifications');
+    expect(nav).toHaveTextContent('4');
+    act(() => navigate({ type: 'storage' }));
+    expect(screen.getByText('Settings')).toHaveAttribute('aria-current', 'page');
+    act(() => navigate({ type: 'profiles' }));
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    act(() => navigate({ type: 'moviePlayer', mediaId: 123 }));
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  });
+
   it('opens configuration from Home and returns there', async () => {
     await renderApp();
     fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));

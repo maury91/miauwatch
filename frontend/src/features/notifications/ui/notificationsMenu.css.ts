@@ -1,5 +1,5 @@
 import { color, radius, space, typeScale } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The notifications panel in the rail's flyout, at the top of the screen: it starts right at the
@@ -91,3 +91,13 @@ export const showRead = style({
 export const sentinel = style({
   height: '1px',
 });
+
+globalStyle(`[data-mobile] ${zone}`, { position: 'relative', padding: 0 });
+
+globalStyle(`[data-mobile] ${panel}`, {
+  width: '100%',
+  maxWidth: 'none',
+  maxHeight: 'calc(100dvh - 5rem - var(--mobile-footer))',
+});
+
+globalStyle(`[data-mobile] ${header}`, { flexWrap: 'wrap' });

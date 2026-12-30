@@ -1,5 +1,5 @@
 import { color, fontFamily, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The profile editor (docs/plans/style-guide.md, section 13, recipe 5): the back rail, the live
@@ -104,4 +104,23 @@ export const formContent = style({
     '(max-width: 760px)': { padding: `5rem ${space.md} ${space.md}` },
     [NARROW]: { padding: `${space.md} ${space.md} ${space.xl}` },
   },
+});
+
+globalStyle(`[data-mobile] ${page}`, { bottom: 'var(--mobile-footer,0px)' });
+globalStyle(`[data-mobile] ${rail}`, { position: 'absolute', height: 64 });
+
+/** A phone held upright: the Plushie stays in sight beside Surprise me, the form gets the rest. */
+globalStyle(`[data-mobile] ${preview}`, {
+  '@media': {
+    [NARROW]: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      padding: `4rem ${space.md} ${space.xs}`,
+      borderBottom: `1px solid ${color.borderSubtle}`,
+    },
+  },
+});
+globalStyle(`[data-mobile] ${title}`, { '@media': { [NARROW]: { flex: '0 0 100%' } } });
+globalStyle(`[data-mobile] ${stage}`, {
+  '@media': { [NARROW]: { width: '6rem', margin: `${space.xs} ${space.lg} 0 0` } },
 });

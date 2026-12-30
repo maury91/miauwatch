@@ -1,4 +1,6 @@
 import { navigate } from '@app/router';
+import { MobileFooter } from '@app/shell/MobileFooter';
+import * as mobileLayout from '@shared/hooks/useMobileLayout';
 import type { RootState } from '@store/store';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,6 +97,9 @@ vi.mock('@features/integrations/api/trakt.api', () => ({
 }));
 
 vi.mock('@features/media/api/lists.api', () => ({
+  useGetWatchlistMembershipQuery: () => ({ data: { inWatchlist: false } }),
+  useAddToWatchlistMutation: () => [vi.fn(), {}],
+  useRemoveFromWatchlistMutation: () => [vi.fn(), {}],
   useGetListsInfiniteQuery,
 }));
 vi.mock('@features/home-feed/listPages', () => ({ selectEmptyListSlugs: () => emptyRows.value }));
@@ -478,6 +483,50 @@ describe('HomePage focus transitions', () => {
     expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument();
   });
 
+  it('keeps the profile under Settings and exposes exactly four mobile destinations', () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    currentSession.mockReturnValue('session');
+    currentUser.mockReturnValue({ id: 'miau', displayName: 'Miau', email: 'miau@example.com' });
+    render(
+      <>
+        <HomePage />
+        <MobileFooter route={{ type: 'home' }} />
+      </>
+    );
+    const nav = within(screen.getByRole('navigation', { name: 'Home navigation' }));
+    expect(nav.getAllByRole('button').map(b => b.textContent)).toEqual([
+      'Home',
+      'Search',
+      'Notifications',
+      'Settings',
+    ]);
+    fireEvent.click(nav.getByText('Settings'));
+    expect(screen.queryByText('Configuration')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Miau'));
+    expect(screen.getByText('Switch profile')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('Active profile')).toBeInTheDocument();
+    fireEvent.click(nav.getByText('Notifications'));
+    expect(screen.getByRole('region', { name: 'Notifications' })).toBeInTheDocument();
+    fireEvent.click(nav.getByText('Home'));
+    expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument();
+    fireEvent.click(nav.getByText('Search'));
+    expect(window.location.pathname).toBe('/search');
+  });
+
+  it('shows admin areas under the mobile profile and opens Storage', () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    currentUserIsAdmin.mockReturnValue(true);
+    render(
+      <>
+        <HomePage />
+        <MobileFooter route={{ type: 'home' }} />
+      </>
+    );
+    fireEvent.click(screen.getByText('Settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Storage' }));
+    expect(window.location.pathname).toBe('/settings/storage');
+  });
   it('opens the settings panel from the rail and an area from the panel', () => {
     currentUserIsAdmin.mockReturnValue(true);
     render(<HomePage />);

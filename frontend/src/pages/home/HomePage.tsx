@@ -45,6 +45,7 @@ import {
   useGlAvailable,
   useGlBackendReady,
 } from '@shared/design-system/gl';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useStableCallback } from '@shared/hooks/useStableCallback';
 import { useT } from '@shared/i18n';
 import { getMediaTitle } from '@shared/lib/media.utils';
@@ -71,6 +72,7 @@ import { useDispatch, useSelector, useStore } from 'react-redux';
 
 import { CategoryRow, type CategoryRowHandle } from './components/CategoryRow';
 import { HomeBrowse } from './components/HomeBrowse';
+import { MobileHeroActions } from './components/MobileHeroActions';
 import { PreparedMediaDetails, PreparedMediaHero } from './components/PreparedViews';
 import { FocusPrefetch } from './hooks/useFocusPrefetch';
 import { useHomeArtwork } from './hooks/useHomeArtwork';
@@ -86,7 +88,14 @@ import { useRestedRow } from './hooks/useRestedRow';
 import { useSessionChange } from './hooks/useSessionChange';
 import { useSmoothScroller } from './hooks/useSmoothScroller';
 import { CONTINUE_CATEGORY } from './home-feed';
-import { homeMountedRows, homeRowLoadState, type RowLoadState, WARM_ROWS } from './home-layout';
+import {
+  homeMountedRows,
+  homeRowLoadState,
+  MOBILE_HEADER,
+  mobileRows,
+  type RowLoadState,
+  WARM_ROWS,
+} from './home-layout';
 import { HOME_GL_LAYERS } from './homeGlLayers';
 import { homeLayout } from './homeLayout';
 import { HOME_NAV } from './homeNav';
@@ -166,6 +175,7 @@ function HomeRows({
   categories,
   callbacksForRow,
   continueMedia,
+  rowTop,
   ...row
 }: Omit<
   ComponentProps<typeof HomeRow>,
@@ -181,6 +191,7 @@ function HomeRows({
 > & {
   categories: readonly ComponentProps<typeof HomeRow>['category'][];
   callbacksForRow: (slug: string, index: number) => RowCallbacks;
+  rowTop: (index: number) => number;
   continueMedia: ComponentProps<typeof HomeRow>['mediaOverride'];
 }) {
   const { mountedRows, activeCategory, rowLoadState } = useContext(RowsWindowContext);
@@ -192,7 +203,7 @@ function HomeRows({
       <HomeRow
         key={category.slug}
         {...row}
-        top={index * row.rowHeight}
+        top={rowTop(index)}
         rowRef={callbacks.ref}
         category={category}
         categoryIndex={index}
@@ -242,6 +253,11 @@ const HomePage: FC<HomePageProps> = props => (
 
 const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated }) => {
   const t = useT();
+  const mobile = useMobileLayout();
+  const onPanel = useSelector(
+    (state: RootState) => state.homeNavigation.activeRegion === 'sidebar'
+  );
+  const mobilePanel = mobile && onPanel;
   // The rows drawn by WebGL; the DOM rows stay (invisible) for focus and semantics.
   // Decided once; a surface that loses its context for good turns it off (the DOM rows remount)
   const [glWanted] = useState(() => glRowsEnabled && glSurfaceSupported());
@@ -267,7 +283,18 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     sessionId,
     userId: currentUser?.id,
   });
-  const { geometry, margin, rowHeight, windowWidth, windowHeight } = useMediaBoxSizes();
+  const {
+    geometry,
+    margin,
+    rowHeight: desktopHeight,
+    windowWidth,
+    windowHeight,
+  } = useMediaBoxSizes();
+  const phoneRows = useMemo(
+    () => (mobile ? mobileRows(windowWidth) : undefined),
+    [mobile, windowWidth]
+  );
+  const rowHeight = phoneRows?.rowHeight ?? desktopHeight;
 
   // The hero lines up with the rows' left edge (the app logo computes the same margin itself).
   useEffect(() => {
@@ -294,11 +321,37 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
         : feed.displayCategories,
     [emptySlugs, feed.displayCategories]
   );
+  // On a phone the Continue watching tiles are shorter than the posters: the rows after it close up
+  const rowSlack =
+    phoneRows && displayCategories[0]?.slug === CONTINUE_CATEGORY.slug ? phoneRows.resumeSlack : 0;
+  const rowTop = useCallback(
+    (index: number) => Math.max(0, index * rowHeight - rowSlack),
+    [rowHeight, rowSlack]
+  );
   const subtitleLanguage = subtitleLanguageForMedia(
     selectedMedia,
     progressEntries,
     currentUser?.id
   );
+
+  /** The rows' list: on a phone the hero scrolls above it, in the same content. */
+  const rowsList = useRef<HTMLDivElement>(null);
+  /** Where a phone's Home was scrolled to: it is still there after a title's page. */
+  const leftAt = useRef<number | null>(null);
+  useSessionChange(sessionId, () => {
+    leftAt.current = null;
+  });
+  /** Where the first row rests: under the logo's strip on a phone, past the hero. */
+  const rowsStart = useCallback(
+    () => (mobile ? Math.max(0, (rowsList.current?.offsetTop ?? 0) - MOBILE_HEADER) : 0),
+    [mobile]
+  );
+  /** The scroll position that shows row `index`; a phone's first row shows with the hero. */
+  const rowScroll = useCallback(
+    (index: number) => (mobile && index === 0 ? 0 : rowsStart() + rowTop(index)),
+    [mobile, rowTop, rowsStart]
+  );
+  const [scrolled, setScrolled] = useState(false);
 
   const contentRest = useRef(() => {});
   const content = useSmoothScroller('y', {
@@ -404,10 +457,13 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   // On the TV the rows around the focused one mount, unmount and load once the slide between
   // rows has ended (the content's onRest), not during it or on every move of a quick run.
   const { restedRow: loadAnchor, rested: rowsRested } = useRestedRow(activeCategory, builtForTizen);
+  // A phone's rows fill the screen once the hero has scrolled away
+  const rowsInView = phoneRows ? Math.max(2, Math.ceil(windowHeight / rowHeight)) : undefined;
   const rowLoadState = useMemo(
     // Rows scrolled into view (a wheel or touch scroll moves no focus) load like the focused one
-    () => homeRowLoadState(loadAnchor, displayCategories.length, warmUntil, firstShownRow),
-    [loadAnchor, displayCategories.length, warmUntil, firstShownRow]
+    () =>
+      homeRowLoadState(loadAnchor, displayCategories.length, warmUntil, firstShownRow, rowsInView),
+    [loadAnchor, displayCategories.length, warmUntil, firstShownRow, rowsInView]
   );
   const { onRowDataReady, onHeroReady } = useIntroReadiness({
     onHydrated,
@@ -422,7 +478,11 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   const handleContentScroll = useStableCallback(() => {
     publishInterestAfterScroll();
     const position = glScroller.current ? glScroller.current.position() : content.position();
-    setFirstShownRow(Math.floor(position / rowHeight));
+    if (mobile) {
+      leftAt.current = position;
+      setScrolled(position > 8);
+    }
+    setFirstShownRow(Math.max(0, Math.floor((position - rowsStart() + rowSlack) / rowHeight)));
   });
   contentRest.current = () => {
     handleContentScroll();
@@ -434,22 +494,21 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   useEffect(() => {
     if (scrolledRowHeight.current === rowHeight) return;
     scrolledRowHeight.current = rowHeight;
-    scrollRows(activeCategory * rowHeight, { instant: true });
-  }, [activeCategory, rowHeight, scrollRows]);
+    scrollRows(rowScroll(activeCategory), { instant: true });
+  }, [activeCategory, rowHeight, rowScroll, scrollRows]);
   // Back on the rows (from details or the player): the GL scroller is a new one, at the top until
   // told otherwise; it starts on the focused row
   useEffect(() => {
-    if (glRows && browsing) scrollRows(activeCategory * rowHeight, { instant: true });
+    if (glRows && browsing) scrollRows(rowTop(activeCategory), { instant: true });
     // Only on arriving: later moves are the focus's
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [glRows, browsing]);
   // The DOM rows took over from the GL ones: bring the focused row into view there
   const wasGlRows = useRef(glRows);
   useEffect(() => {
-    if (wasGlRows.current && !glRows)
-      content.scrollTo(activeCategory * rowHeight, { instant: true });
+    if (wasGlRows.current && !glRows) content.scrollTo(rowTop(activeCategory), { instant: true });
     wasGlRows.current = glRows;
-  }, [activeCategory, content, glRows, rowHeight]);
+  }, [activeCategory, content, glRows, rowTop]);
   // A row above the focused one leaving Home moves the rows below it up: follow the focused row.
   const followedRow = useRef({
     categories: displayCategories,
@@ -462,7 +521,8 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       if (index >= 0 && index < activeCategory) {
         followedRow.current = { categories: displayCategories, slug: previous.slug };
         dispatch(homeNavigationActions.setActiveCategory(index));
-        scrollRows(index * rowHeight, { instant: true });
+        // On a phone a finger scrolls away from the focused row: the page stays where it is
+        if (!mobile) scrollRows(rowTop(index), { instant: true });
         return;
       }
       if (index < 0 && displayCategories.length) {
@@ -472,7 +532,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
         followedRow.current = { categories: displayCategories, slug };
         if (next !== activeCategory) dispatch(homeNavigationActions.setActiveCategory(next));
         // The navigation layer moves focus to that row too
-        scrollRows(next * rowHeight, { instant: true });
+        if (!mobile) scrollRows(rowTop(next), { instant: true });
         return;
       }
     }
@@ -480,7 +540,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       categories: displayCategories,
       slug: displayCategories[activeCategory]?.slug,
     };
-  }, [activeCategory, dispatch, displayCategories, rowHeight, scrollRows]);
+  }, [activeCategory, dispatch, displayCategories, mobile, rowTop, scrollRows]);
   /**
    * Focus moved to another row: Home follows it (the hero, the rows that load). A key brings it
    * into view with the slide between rows; the pointer focuses without scrolling; focus placed by
@@ -491,9 +551,12 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     if (index < 0) return;
     if (index !== activeCategory) dispatch(homeNavigationActions.setActiveCategory(index));
     if (input === 'pointer') return;
-    scrollRows(index * rowHeight, input === 'key' ? undefined : { instant: true });
+    scrollRows(
+      mobile && input !== 'key' && leftAt.current !== null ? leftAt.current : rowScroll(index),
+      input === 'key' ? undefined : { instant: true }
+    );
     // Web scroll events refine the visible row. On TV, wait until the slide stops.
-    if (!builtForTizen) setFirstShownRow(index);
+    if (!builtForTizen && !mobile) setFirstShownRow(index);
   });
   // Which lists load is the store's (homeFeedMiddleware): Home says which rows it wants.
   useEffect(() => {
@@ -557,17 +620,32 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     [dispatch]
   );
   const hero = (
-    <PreparedMediaHero
-      media={selectedMedia}
-      preparationInputs={preparationInputs}
-      onReady={onHeroReady}
-    />
+    <>
+      <PreparedMediaHero
+        media={selectedMedia}
+        preparationInputs={preparationInputs}
+        onReady={onHeroReady}
+      />
+      {mobile && selectedMedia && (
+        <MobileHeroActions
+          key={selectedMedia._type + selectedMedia.mediaId}
+          media={selectedMedia}
+          onOpen={() => navigation.openDetails(selectedMedia)}
+          onPlay={() =>
+            navigation.openPlayer(
+              { kind: 'movie', mediaId: selectedMedia.mediaId },
+              { type: 'home' }
+            )
+          }
+        />
+      )}
+    </>
   );
   const initialRowSlug = displayCategories[activeCategory]?.slug;
   const rowsWindow = useMemo<RowsWindow>(
     () => ({
       mountedRows: withRowsAround(
-        homeMountedRows(loadAnchor, firstShownRow, displayCategories.length, warmUntil),
+        homeMountedRows(loadAnchor, firstShownRow, displayCategories.length, warmUntil, rowsInView),
         activeCategory,
         displayCategories.length
       ),
@@ -580,6 +658,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       firstShownRow,
       displayCategories.length,
       warmUntil,
+      rowsInView,
       activeCategory,
       rowLoadState,
       initialRowSlug,
@@ -600,6 +679,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
         className={glRows ? styles.contentGl : builtForTizen ? styles.contentTv : styles.contentWeb}
         onScroll={builtForTizen ? undefined : handleContentScroll}
       >
+        {mobile && !glRows && <BrowseHero />}
         <FocusGroup
           id={HOME_NAV.rows}
           layout="vertical"
@@ -610,22 +690,26 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
           }}
         >
           <div
-            ref={builtForTizen ? contentRef : undefined}
+            ref={builtForTizen ? contentRef : rowsList}
             className={builtForTizen ? styles.rowsTv : styles.rows}
             // Room for the last row to scroll to the top like the others: stopped short, the row
             // above it showed under the fade
             style={{
-              height: Math.max(
-                displayCategories.length * rowHeight,
-                (displayCategories.length - 1) * rowHeight + layout.rowsViewport
-              ),
+              height: mobile
+                ? rowTop(displayCategories.length)
+                : Math.max(
+                    rowTop(displayCategories.length),
+                    rowTop(displayCategories.length - 1) + layout.rowsViewport
+                  ),
             }}
           >
             <HomeRows
               categories={displayCategories}
               callbacksForRow={callbacksForRow}
               rowHeight={rowHeight}
+              rowTop={rowTop}
               initialIndexOf={initialIndexOf}
+              phoneRows={phoneRows}
               geometry={geometry}
               onDataReady={onRowReady}
               onActive={onRowActive}
@@ -695,7 +779,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
           </GlSurface>
         ) : (
           <>
-            <BrowseHero />
+            {!mobile && <BrowseHero />}
             {rowsContent}
           </>
         )}
@@ -706,14 +790,17 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     windowWidth,
     windowHeight,
     geometry,
+    phoneRows,
     displayCategories,
     callbacksForRow,
     contentRef,
     glRows,
+    mobile,
     handleContentScroll,
     hasMoreRows,
     requestNextPage,
     rowHeight,
+    rowTop,
     initialIndexOf,
     onRowReady,
     onRowActive,
@@ -728,7 +815,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     onOpenNotification,
   ]);
 
-  if (view === 'browse' && isLoading) {
+  if (view === 'browse' && !mobilePanel && isLoading) {
     return (
       <main className={styles.page}>
         <div className={styles.fullPageState}>
@@ -737,7 +824,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       </main>
     );
   }
-  if (view === 'browse' && feed.failed) {
+  if (view === 'browse' && !mobilePanel && feed.failed) {
     return (
       <main className={styles.page}>
         <div className={styles.fullPageState}>
@@ -768,6 +855,9 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
       <div inert={trakt.open} className={styles.contents}>
         {view === 'browse' ? (
           <NavigationProvider>
+            {mobile && (
+              <div className={styles.header} data-scrolled={scrolled || undefined} aria-hidden />
+            )}
             <HeroContext.Provider value={hero}>
               <RowsWindowContext.Provider value={rowsWindow}>
                 {browseLayout}

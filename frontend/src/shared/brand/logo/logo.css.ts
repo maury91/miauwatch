@@ -120,3 +120,19 @@ for (const position of ['home', 'inner', 'details']) {
 }
 
 globalStyle(`body[data-miauwatch-player='true'] ${image}`, { display: 'none' });
+
+/** A phone's header: Back on the left, the logo on the right. */
+const MOBILE_LOGO_HEIGHT = 22;
+export const MOBILE_LOGO_RIGHT = `calc(100% - ${MOBILE_LOGO_HEIGHT * BRAND_LOGO_ASPECT + 16}px)`;
+for (const position of ['inner', 'details']) {
+  globalStyle(`[data-mobile] ${image}[data-position="${position}"]`, {
+    left: MOBILE_LOGO_RIGHT,
+    top: 21,
+    height: MOBILE_LOGO_HEIGHT,
+  });
+}
+
+globalStyle(`[data-mobile] ${image}[data-position="home"]`, { left: 16, top: 21, height: 22 });
+
+// Who's watching at startup has no back button opposite
+globalStyle(`[data-mobile][data-no-back] ${image}[data-position="inner"]`, { left: 16 });

@@ -64,3 +64,12 @@ export const legend = style({
 /** A loaded torrent's connected seeders and leechers, then its speeds, side by side. */
 export const transfer = style({});
 globalStyle(`${transfer} > * + *`, { marginLeft: space.md });
+
+globalStyle(`[data-mobile] ${details}`, { overflowWrap: 'anywhere' });
+
+globalStyle(`[data-mobile] ${transfer}`, {
+  display: 'flex',
+  flexWrap: 'wrap',
+  columnGap: space.md,
+});
+globalStyle(`[data-mobile] ${transfer} > * + *`, { marginLeft: 0 });

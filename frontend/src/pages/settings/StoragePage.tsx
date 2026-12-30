@@ -353,33 +353,37 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
           {data.items.length === 0 ? (
             <Text tone="secondary">{t('storage.empty')}</Text>
           ) : (
-            <List label={t('storage.list')} divided>
-              {items.map(item => (
-                <ListItem
-                  key={item.sourceId}
-                  navId={`storage-item:${item.sourceId}`}
-                  leading={<Thumbnail item={item} />}
-                  title={item.title}
-                  metadata={
-                    KIND_LABELS[item.kind] ? <Badge>{t(KIND_LABELS[item.kind]!)}</Badge> : undefined
-                  }
-                  description={<ItemDetails item={item} />}
-                  onClick={() => setChartsId(item.sourceId)}
-                  trailing={
-                    <IconButton
-                      navId={STORAGE_NAV.free(item.sourceId)}
-                      label={t('storage.freeLabel', { name: itemName(item) })}
-                      tooltip={t(
-                        item.activeStreams > 0 ? 'storage.beingWatched' : 'storage.freeSpace'
-                      )}
-                      icon={<DeleteIcon />}
-                      disabled={item.activeStreams > 0 || removal.isLoading}
-                      onClick={() => openConfirmation(item)}
-                    />
-                  }
-                />
-              ))}
-            </List>
+            <div data-stack-metadata="">
+              <List label={t('storage.list')} divided>
+                {items.map(item => (
+                  <ListItem
+                    key={item.sourceId}
+                    navId={`storage-item:${item.sourceId}`}
+                    leading={<Thumbnail item={item} />}
+                    title={item.title}
+                    metadata={
+                      KIND_LABELS[item.kind] ? (
+                        <Badge>{t(KIND_LABELS[item.kind]!)}</Badge>
+                      ) : undefined
+                    }
+                    description={<ItemDetails item={item} />}
+                    onClick={() => setChartsId(item.sourceId)}
+                    trailing={
+                      <IconButton
+                        navId={STORAGE_NAV.free(item.sourceId)}
+                        label={t('storage.freeLabel', { name: itemName(item) })}
+                        tooltip={t(
+                          item.activeStreams > 0 ? 'storage.beingWatched' : 'storage.freeSpace'
+                        )}
+                        icon={<DeleteIcon />}
+                        disabled={item.activeStreams > 0 || removal.isLoading}
+                        onClick={() => openConfirmation(item)}
+                      />
+                    }
+                  />
+                ))}
+              </List>
+            </div>
           )}
           <div className={styles.legend}>
             <Text variant="caption" tone="secondary">

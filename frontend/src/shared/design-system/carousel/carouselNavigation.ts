@@ -112,6 +112,8 @@ export interface CarouselNavigation {
   pointerFocus: (index: number) => void;
   /** Make an item focused and visible (a remembered item). */
   reveal: (index: number) => void;
+  /** The track was scrolled natively to this leading item: focus stays where it is. */
+  scrolledTo: (leading: number) => void;
 }
 
 interface CarouselStore extends CarouselNavigation {
@@ -177,6 +179,7 @@ function createCarouselStore(initialLayout: CarouselLayout, initialIndex: number
     },
     pointerFocus: index => set({ ...position, focused: index }),
     reveal: index => set(revealItem(position, index, layout)),
+    scrolledTo: leading => set({ ...position, leading: clamp(leading, 0, maxLeading(layout)) }),
   };
 }
 

@@ -1,5 +1,5 @@
 import { space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /** Tiles per mosaic row: the `search-results` grid group's columns. */
 export const RESULT_COLUMNS = 4;
@@ -56,3 +56,7 @@ export const header = style({
 export const count = style({ flex: 'none', marginLeft: space.lg, whiteSpace: 'nowrap' });
 
 export const notice = style({ marginBottom: space.sm });
+
+globalStyle(`[data-mobile] ${cell}`, { width: '33.333%', flexBasis: '33.333%' });
+
+globalStyle(`[data-mobile] ${header}`, { flexWrap: 'wrap' });

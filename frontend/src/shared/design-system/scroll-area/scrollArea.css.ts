@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 import { focusRing } from '../tokens';
 
@@ -29,6 +29,12 @@ export const viewport = style({
     '&[data-mode="transform"]': { overflowY: 'hidden' },
   },
 });
+
+/**
+ * On a phone a page scrolls as one column, with areas like this inside it. Newer browsers apply
+ * `contain` to an area with nothing to scroll too, and a touch on it moved nothing.
+ */
+globalStyle(`[data-mobile] ${viewport}`, { overscrollBehavior: 'auto' });
 
 export const content = style({
   // The offset parent of what it holds, so reveals measure within it

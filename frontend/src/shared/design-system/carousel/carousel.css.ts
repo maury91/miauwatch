@@ -50,6 +50,27 @@ export const track = style({
   },
 });
 
+/** `nativeScroll`: the browser scrolls the items sideways; up and down moves the page. */
+export const scrollViewport = style({
+  position: 'relative',
+  zIndex: 0,
+  boxSizing: 'content-box',
+  padding: `${space.xs} 0`,
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  overscrollBehaviorX: 'contain',
+  scrollbarWidth: 'none',
+  selectors: { '&::-webkit-scrollbar': { display: 'none' } },
+});
+
+export const scrollTrack = style({
+  position: 'relative',
+  height: '100%',
+  margin: 0,
+  padding: 0,
+  listStyle: 'none',
+});
+
 export const slot = style({
   position: 'absolute',
   top: 0,

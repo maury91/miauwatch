@@ -1,5 +1,5 @@
 import { color, fontFamily, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The search screen (docs/plans/style-guide.md, section 8): the back rail, then the keyboard and
@@ -65,3 +65,32 @@ export const main = style({
 });
 
 export const field = style({ flex: 'none', marginBottom: space.xl });
+
+globalStyle(`[data-mobile] ${rail}`, {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  zIndex: 5,
+  height: '4rem',
+});
+
+globalStyle(`[data-mobile] ${page}`, { bottom: 'var(--mobile-footer)' });
+
+globalStyle(`[data-mobile] ${body}`, { flexDirection: 'column', padding: '4.5rem 16px 0' });
+
+globalStyle(`[data-mobile] ${main}`, { order: -1, flex: '0 0 auto', height: 'auto' });
+
+globalStyle(`[data-mobile] ${main}[data-results]`, { flex: '1 1 0%', minHeight: 0 });
+
+globalStyle(`[data-mobile] ${side}`, {
+  flex: '1 1 auto',
+  minHeight: 0,
+  width: '100%',
+  margin: 0,
+  display: 'flex',
+  flexDirection: 'column',
+});
+
+globalStyle(`[data-mobile] ${side}[data-results]`, { display: 'none' });
+
+globalStyle(`[data-mobile] ${field}`, { marginBottom: 18 });

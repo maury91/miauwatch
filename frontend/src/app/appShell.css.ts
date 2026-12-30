@@ -24,3 +24,12 @@ export const notFound = style({
   justifyContent: 'center',
   backgroundColor: color.canvas,
 });
+
+export const layout = style({
+  display: 'contents',
+  selectors: {
+    '&[data-footer]': {
+      vars: { '--mobile-footer': 'calc(4rem + env(safe-area-inset-bottom, 0px))' },
+    },
+  },
+});

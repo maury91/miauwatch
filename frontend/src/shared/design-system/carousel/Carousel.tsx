@@ -5,6 +5,7 @@ import { useRenderMode } from '../gl';
 import { CarouselDom } from './CarouselDom';
 import { CarouselGl } from './CarouselGl';
 import type { CarouselNavigation } from './carouselNavigation';
+import { CarouselScroll } from './CarouselScroll';
 import type { CollectionGeometry } from './collectionGeometry';
 
 export interface CarouselItemState {
@@ -67,6 +68,11 @@ export interface CarouselProps {
   };
   /** Items mounted beyond each edge of the visible ones; a page by default. */
   overscan?: number;
+  /**
+   * The row scrolls natively (a phone): a finger drags it freely, with no page buttons or edge
+   * fades. Needs `navigation`, which follows the leading item. DOM only.
+   */
+  nativeScroll?: boolean;
   /** What the carousel sits on: the peeking items fade into it. */
   surface?: 'canvas' | 'black';
 }
@@ -77,8 +83,9 @@ export interface CarouselProps {
  * `useCarouselNavigation`'s `move` and feeds the result back, so Left/Right, item memory and exits
  * live in one place. Memoized: with a stable `renderItem`, `navigation` and `pageButtons`, the
  * owner re-rendering (a row whose data or load state changed) leaves the carousel alone. Drawn by
- * the GlSurface it's in (CarouselGl), or as DOM (CarouselDom).
+ * the GlSurface it's in (CarouselGl), or as DOM (CarouselDom, CarouselScroll).
  */
 export const Carousel = memo(function Carousel(props: CarouselProps) {
-  return useRenderMode() === 'gl' ? <CarouselGl {...props} /> : <CarouselDom {...props} />;
+  if (useRenderMode() === 'gl') return <CarouselGl {...props} />;
+  return props.nativeScroll ? <CarouselScroll {...props} /> : <CarouselDom {...props} />;
 });

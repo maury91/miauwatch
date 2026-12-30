@@ -1,5 +1,5 @@
 import { color, fontFamily, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /** The login screen: the canvas over the whole window, its content centred. */
 export const page = style({
@@ -32,3 +32,20 @@ export const legend = style({
   left: 0,
   right: 0,
 });
+
+// A phone scrolls when the keyboard or a short screen leaves too little room, so the content is
+// centred with margins: centred by the page, its top would be out of reach.
+globalStyle(`[data-mobile] ${page}`, {
+  bottom: 0,
+  width: '100%',
+  height: 'auto',
+  boxSizing: 'border-box',
+  justifyContent: 'flex-start',
+  overflowY: 'auto',
+  padding: '24px 16px 48px',
+});
+globalStyle(`[data-mobile] ${page} > :first-child`, { marginTop: 'auto', maxWidth: '72vw' });
+globalStyle(`[data-mobile] ${content}`, { maxWidth: '27.5rem', marginBottom: 'auto' });
+
+/** No remote on a phone. */
+globalStyle(`[data-mobile] ${legend}`, { display: 'none' });

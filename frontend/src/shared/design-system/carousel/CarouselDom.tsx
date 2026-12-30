@@ -106,7 +106,7 @@ export interface CarouselSlotProps {
 }
 
 /** One positioned item. Memoized: a focus move re-renders only the slots whose focus changed. */
-const DomSlot = memo(function DomSlot({
+export const DomSlot = memo(function DomSlot({
   index,
   count,
   x,

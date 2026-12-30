@@ -100,3 +100,26 @@ globalStyle(`${definitions} dd`, { margin: 0, wordBreak: 'break-word' });
 /** Charts one under the other. */
 export const charts = style({});
 globalStyle(`${charts} > * + *`, { marginTop: space.lg });
+
+/** A phone: two figures a line, pickers under each other, and a table's first column stays put. */
+globalStyle(`[data-mobile] ${stat}`, {
+  boxSizing: 'border-box',
+  flexBasis: `calc(50% - 2 * ${space.xs})`,
+  minWidth: 0,
+  padding: space.sm,
+});
+globalStyle(`[data-mobile] ${filters}`, { rowGap: space.xs, columnGap: space.md });
+globalStyle(`[data-mobile] ${filters} > * + *`, { marginLeft: 0 });
+// Its own layer, so the pinned column passes under the page's header
+globalStyle(`[data-mobile] ${tableWrap}`, { position: 'relative', zIndex: 0 });
+globalStyle(`[data-mobile] ${table} th:first-child, [data-mobile] ${table} td:first-child`, {
+  position: 'sticky',
+  left: 0,
+  zIndex: 1,
+  minWidth: '8.5rem',
+  maxWidth: '9rem',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  background: color.canvas,
+});
+globalStyle(`[data-mobile] ${table} ${picked} td:first-child`, { background: color.surfaceHover });

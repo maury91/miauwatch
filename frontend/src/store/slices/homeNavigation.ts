@@ -6,7 +6,7 @@ import { clearAuth, setSession } from '@store/slices/auth';
 interface HomeNavigationState {
   activeRegion: HomeRegion;
   /** With `activeRegion: 'sidebar'`: the rail item whose panel opened the screen being left. */
-  railItem: 'profile' | 'settings';
+  railItem: 'profile' | 'settings' | 'notifications';
   activeCategory: number;
   selectedByCategory: Record<string, number>;
 }
@@ -26,7 +26,7 @@ export const homeNavigationSlice = createSlice({
       state.activeRegion = action.payload;
     },
     /** Leaving Home from a rail panel: coming back, its rail item has the keyboard. */
-    returnToRail(state, action: PayloadAction<'profile' | 'settings'>) {
+    returnToRail(state, action: PayloadAction<'profile' | 'settings' | 'notifications'>) {
       state.activeRegion = 'sidebar';
       state.railItem = action.payload;
     },

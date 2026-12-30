@@ -38,6 +38,9 @@ import type { PlaybackTarget } from '@services/playback/playback-target';
 import { RemoteService } from '@services/remote/remote-service';
 import { isTorrentFile } from '@utils/torrent-file.util';
 
+/** How long to wait for a file list media-load has on record. */
+const STORED_LAYOUT_TIMEOUT_MS = 3_000;
+
 /** Contract codes that keep meaning the backend's `ErrorWithStatus` codes. */
 const ENGINE_ERRORS = new Set<string>([
   'add_error',
@@ -393,6 +396,19 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
           source.transport === 'http' ? { timeoutMs: HTTP_LAYOUT_TIMEOUT_MS } : undefined
         ),
       options
+    );
+  }
+
+  /**
+   * The file list of a source media-load already knows (it stored part of it, or resolved it).
+   * Answered from its records, so no link is looked up and it is not waited for long. Any other
+   * source would be opened to find out: use `resolveLayout` for those.
+   */
+  storedLayout(source: ContentSource): Promise<EncryptedStorageLayout> {
+    return this.engine(() =>
+      this.withDescribed(source, () =>
+        this.client.resolveLayout({ sourceId: source.id }, { timeoutMs: STORED_LAYOUT_TIMEOUT_MS })
+      )
     );
   }
 

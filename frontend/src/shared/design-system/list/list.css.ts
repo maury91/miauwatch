@@ -215,3 +215,23 @@ export const settingToggle = style({
   minWidth: 0,
   padding: `${space.sm} ${space.md}`,
 });
+
+// A control wrapped under its setting starts where the setting's text does
+globalStyle(`[data-mobile] ${settingText}`, { marginRight: space.md });
+globalStyle(`[data-mobile] ${setting}`, { rowGap: space.xs });
+globalStyle(`[data-mobile] ${settingControl}`, { maxWidth: '100%', margin: 0 });
+
+// `data-stack-metadata` around a List: rows with long text give it the width, their metadata under it
+globalStyle(`[data-mobile] [data-stack-metadata] ${primary}`, {
+  flexWrap: 'wrap',
+  alignItems: 'flex-start',
+});
+globalStyle(`[data-mobile] [data-stack-metadata] ${text}`, {
+  flexBasis: 0,
+  // Never narrow enough for the metadata to share its line
+  minWidth: '50%',
+});
+globalStyle(`[data-mobile] [data-stack-metadata] ${metadata}`, {
+  flexBasis: '100%',
+  margin: `${space.xs} 0 0`,
+});

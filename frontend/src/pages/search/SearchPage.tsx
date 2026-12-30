@@ -9,6 +9,7 @@ import {
   SurfaceContextProvider,
 } from '@shared/design-system';
 import { useKeyboardNavigation } from '@shared/hooks/useKeyboardNavigation';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { type Translate, useT } from '@shared/i18n';
 import {
   FocusGroup,
@@ -67,6 +68,7 @@ export default function SearchPage(props: SearchPageProps) {
 }
 
 function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
+  const mobile = useMobileLayout();
   const t = useT();
   const keys = useMemo(() => searchKeys(t), [t]);
   const dispatch = useAppDispatch();
@@ -211,8 +213,8 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
   // Off TV the field starts ready to type, unless focus comes back to a result
   const mainRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!tv && initialId === SEARCH_NAV.field) fieldRef.current?.focus();
-  }, [initialId, tv]);
+    if (!mobile && !tv && initialId === SEARCH_NAV.field) fieldRef.current?.focus();
+  }, [initialId, tv, mobile]);
   // A text field holds no DOM focus outside edit mode: keep it on the page so its keys (typing,
   // Back) still reach it after editing ends
   const keepFocusInPage = (event: FocusEvent) => {
@@ -255,8 +257,8 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
             <NavItem
               navId={SEARCH_NAV.back}
               icon={<ArrowLeftIcon />}
-              label={t('common.backToHome')}
-              onClick={leave}
+              label={mobile && showResults ? t('search.clearSearch') : t('common.backToHome')}
+              onClick={mobile && showResults ? clearSearch : leave}
             />
           </NavRail>
         </div>
@@ -264,7 +266,7 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
           <FocusGroup id={SEARCH_NAV.content} layout="horizontal">
             <div className={styles.body}>
               <FocusGroup id={SEARCH_NAV.side} layout="vertical">
-                <div ref={sideRef} className={styles.side}>
+                <div ref={sideRef} className={styles.side} data-results={showResults || undefined}>
                   {tv && (
                     <div className={styles.keyboard}>
                       <SearchKeyboard
@@ -298,7 +300,7 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
                 </div>
               </FocusGroup>
               <FocusGroup id={SEARCH_NAV.main} layout="vertical">
-                <div className={styles.main}>
+                <div className={styles.main} data-results={showResults || undefined}>
                   <div className={styles.field}>
                     <SearchField
                       ref={fieldRef}
