@@ -32,6 +32,7 @@ describe('application routes', () => {
     [{ type: 'sources' }, '/settings/sources'],
     [{ type: 'manageProfiles' }, '/settings/profiles'],
     [{ type: 'myProfile' }, '/profile'],
+    [{ type: 'myStorage' }, '/profile/storage'],
     [{ type: 'qrApproval', approvalToken: 'approval token' }, '/auth/qr/approval%20token'],
     [{ type: 'invitation', token: null }, '/invite'],
     [{ type: 'passwordReset', token: null }, '/reset-password'],

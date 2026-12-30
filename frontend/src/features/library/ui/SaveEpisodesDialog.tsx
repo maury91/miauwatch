@@ -29,7 +29,7 @@ export function SaveEpisodesDialog({
   preferences: SavePreferences;
   /** Saved, with what to announce. */
   onDone: (notice: string) => void;
-  onOpenStorage?: () => void;
+  onOpenStorage: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -89,7 +89,7 @@ export function SaveEpisodesDialog({
                 {t(all ? 'library.saveCount' : 'library.saveFitting', { count })}
               </Button>
             )}
-            {answer.missingBytes > 0 && onOpenStorage && (
+            {answer.missingBytes > 0 && (
               <Button
                 navId="save-episodes-storage"
                 fullWidth

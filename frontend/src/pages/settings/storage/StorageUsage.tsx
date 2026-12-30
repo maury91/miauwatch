@@ -1,4 +1,4 @@
-import type { StorageDatabaseView } from '@miauwatch/backend';
+import type { StorageDatabaseView, StorageInventoryResponse } from '@miauwatch/backend';
 import { Heading, IconButton, Surface, Text } from '@shared/design-system';
 import { useT } from '@shared/i18n';
 import type { ReactNode } from 'react';
@@ -26,11 +26,14 @@ const percent = (share: number) => `${Math.min(100, Math.max(0, share * 100))}%`
  */
 export function StorageUsage({
   usage,
+  profiles,
   databases = [],
   onDeleteBackups,
   deletingBackups = false,
 }: {
   usage: Usage;
+  /** What profiles keep, and may keep; older servers leave it out. */
+  profiles?: Partial<StorageInventoryResponse['summary']>;
   /** The databases the server measured, listed under the bar (older servers send none). */
   databases?: readonly StorageDatabaseView[];
   /** Asks to delete the database backups; no button without it. */
@@ -131,6 +134,17 @@ export function StorageUsage({
           </Text>
         </div>
       )}
+      {profiles?.keptByProfilesBytes !== undefined && (
+        <Profiles
+          summary={profiles}
+          keptBytes={profiles.keptByProfilesBytes}
+          // The bar marks no saved limit of 0, but it still leaves profiles no room
+          budgetBytes={Math.min(
+            limitBytes ?? profiles.storageBudgetBytes ?? totalBytes,
+            usage.capacityBytes ?? Infinity
+          )}
+        />
+      )}
       {databases.length > 0 && (
         <Databases
           databases={databases}
@@ -139,6 +153,49 @@ export function StorageUsage({
         />
       )}
     </Surface>
+  );
+}
+
+/** What profiles keep of the downloads, and what they may keep in all. */
+function Profiles({
+  summary: { sharedBytes, reclaimableBytes, quotaBytes },
+  keptBytes,
+  budgetBytes,
+}: {
+  summary: Partial<StorageInventoryResponse['summary']>;
+  keptBytes: number;
+  /** What Miauwatch may use, and the disk has. */
+  budgetBytes: number;
+}) {
+  const t = useT();
+  const facts = [
+    ['storage.keptByProfiles', keptBytes],
+    ['storage.sharedSaved', sharedBytes],
+    ['storage.reclaimable', reclaimableBytes],
+    ['storage.quotaTotal', quotaBytes],
+  ] as const;
+  return (
+    <div className={styles.databases}>
+      <div className={styles.header}>
+        <Heading level={3} variant="label" id="storage-profiles-title">
+          {t('storage.profiles')}
+        </Heading>
+      </div>
+      <ul className={styles.databaseList} aria-labelledby="storage-profiles-title">
+        {facts.map(([label, bytes]) =>
+          bytes === null || bytes === undefined ? null : (
+            <LegendItem key={label} label={t(label)} bytes={bytes} />
+          )
+        )}
+      </ul>
+      {(quotaBytes ?? 0) > budgetBytes && (
+        <div className={styles.note}>
+          <Text variant="caption" tone="secondary">
+            {t('storage.quotaOverDisk')}
+          </Text>
+        </div>
+      )}
+    </div>
   );
 }
 

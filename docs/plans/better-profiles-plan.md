@@ -1,6 +1,6 @@
 # Better profiles plan
 
-Status: Phases 1 to 4 and 6 are built (unreleased); the other phases are a proposal.
+Status: Phases 1 to 4 and 6 are built, and Phase 5 without storage requests (unreleased); the rest is a proposal.
 
 Every profile manages its own account, storage, media and Trakt connection without affecting anyone else's. Administrators keep control of access, invitations and server resources.
 
@@ -192,7 +192,7 @@ Inside the same transaction, count `role = admin AND status = active`, excluding
 
 Built. See [accounts](../features/accounts.md#manage-profiles) and [authentication](../../backend/docs/authentication.md#deleting-a-profile) for the behavior. Differences from the design below:
 
-- **Not there yet:** the storage column, quota and download permission (Phase 5). Invitations and reset links came in Phase 3, and Trakt's state, without the account name, in Phase 6. The deletion preview counts devices, watchlist, progress and ratings, without storage.
+- **Came later:** the storage column, quota and download permission in Phase 5. Invitations and reset links came in Phase 3, and Trakt's state, without the account name, in Phase 6.
 - **Immediate deletion** is `POST /:id/erase`, because a body on `DELETE` is unreliable. It is offered only once a profile is deleted.
 - **Watched claims** are released from the profile's playback grants, so `listClaims` waits for Phase 5. There are no library claims to release yet.
 - **Your own profile** can only be edited on the page, not blocked, deleted or demoted.
@@ -333,7 +333,7 @@ Most of these settings exist on `/profile/preferences` and in the profile editor
 | Security      | Change password, devices, sign out everywhere                           | New                                        |
 | Playback      | Quality, bitrate, watch once, dual source, audio and subtitle languages | Exists                                     |
 | Autoplay      | Next episode countdown on or off                                        | New preference; the countdown exists       |
-| Storage       | Usage and library                                                       | Phase 5                                    |
+| Storage       | Usage and library                                                       | Built in Phase 5                           |
 | Trakt         | Connection and settings                                                 | Built in Phase 6                           |
 | Notifications | One switch per type                                                     | Phase 7                                    |
 
@@ -344,6 +344,17 @@ Each preference has its own `PUT /session/...` route today. Add new ones to a si
 New screens need English, Italian and Lithuanian messages, remote navigation, and CSS that survives the Tizen legacy pass.
 
 ## Phase 5: personal library and quotas
+
+Partly built. See [accounts](../features/accounts.md#my-storage) and [profile libraries](../../backend/docs/media-services.md#profile-libraries) for the behavior. Differences from the design below:
+
+- **Not there yet:** profiles can't ask for more storage. The `storage_request` table exists, but nothing uses it.
+- **An older media-load** makes saving unavailable instead of putting saved files at risk. Watchlist downloads keep working with it.
+- **Removing a copy** whose title is still on the watchlist, saved or automatic, keeps a `declined` row, so it isn't downloaded again.
+- **Watched episodes** that the watchlist downloaded are given up, and not downloaded again for whoever watched them.
+- **Saving a season or show** always asks first, with how many episodes fit.
+- **Replacing a saved copy** with a better source isn't built: remove it and save it again.
+- **The profile** turns `autoDownloadWatchlist` on and off.
+- **Titles in My storage** come from the local catalog, in English.
 
 Size: large. The riskiest phase: it spans two databases and changes what may be evicted. Needs Phase 1; deletion previews from Phase 2 become complete here.
 

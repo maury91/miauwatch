@@ -57,9 +57,10 @@ export function useHomeNavigation({
 
   /** Back to the rows; browse starts on the row and card it remembers. */
   const returnToBrowse = useCallback(() => {
-    // Details opened from search return there; everything else returns to Home.
-    if (getRouteParent()?.type === 'search') {
-      navigateBack({ type: 'search' });
+    // Details opened from search or My storage return there; everything else returns to Home.
+    const parent = getRouteParent();
+    if (parent?.type === 'search' || parent?.type === 'myStorage') {
+      navigateBack(parent);
       return;
     }
     navigateBack({ type: 'home' });

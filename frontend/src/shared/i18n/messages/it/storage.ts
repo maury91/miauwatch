@@ -148,4 +148,19 @@ export const storage: Translation<typeof english> = {
     'Quante delle fonti migliori conservano il file torrent per i film e gli episodi che nessuno ha iniziato ma che qualcuno potrebbe guardare: quelli nelle liste, gli episodi successivi di una serie in visione e i titoli lasciati a metà da più di 30 giorni.',
   'storage.sourceFilesDescription.SOURCE_FILES_UNLIKELY':
     'Quante delle fonti migliori conservano il file torrent per tutti gli altri film ed episodi, compresi quelli già finiti. Imposta 0 per non conservarne nessuno.',
+  'storage.profiles': 'Spazio dei profili',
+  'storage.keptByProfiles': 'Conservati dai profili',
+  'storage.sharedSaved': 'Risparmiati condividendo',
+  'storage.reclaimable': 'Si possono liberare',
+  'storage.quotaTotal': 'Somma dei limiti impostati',
+  'storage.quotaOverDisk':
+    'I limiti sommati superano lo spazio che Miauwatch può usare: il server può riempirsi prima che i profili li raggiungano.',
+  'storage.keptBy': {
+    one: 'Conservato da {count} profilo',
+    other: 'Conservato da {count} profili',
+  },
+  'storage.confirmKept': {
+    one: '{count} profilo lo conserva. Perderà la sua copia.',
+    other: '{count} profili lo conservano. Perderanno la loro copia.',
+  },
 };

@@ -168,7 +168,9 @@ describe('profile library', () => {
       now,
     });
     const movieOwners = jest.fn(async (): Promise<string[]> => []);
+    const retryLater = jest.fn();
     const reconciler = new LibraryReconciler({
+      retryLater,
       db: database,
       library,
       service,
@@ -214,6 +216,7 @@ describe('profile library', () => {
       onRoom,
       downloadMovie,
       movieOwners,
+      retryLater,
       save: async (user: User, target: LibraryTarget, confirmed?: number) => {
         const result = await service.save(user.id, target, PREFERENCES, {
           ...(confirmed !== undefined && { confirmed }),
@@ -505,6 +508,24 @@ describe('profile library', () => {
       expect(claimsOf(test, started)[0].kind).toBe('watchlist');
     });
 
+    it('start when a limit changes while the libraries are being checked', async () => {
+      const test = await setupTest();
+      await test.watchlist(test.bob, 'movie', 2);
+      await test.save(test.bob, movie(1));
+      await keep(test, test.bob, movie(2), 2);
+      const reserve = test.library.reserve.bind(test.library);
+      jest.spyOn(test.library, 'reserve').mockImplementationOnce(async (...args) => {
+        const refused = await reserve(...args);
+        // Too late for this run, which has just found no room
+        await test.setUser(test.bob, { storageQuotaBytes: 150 });
+        test.reconciler.reconcileSoon();
+        return refused;
+      });
+      await test.reconciler.reconcile();
+      expect((await test.item(test.bob, movie(2))).state).toBe('downloading');
+      expect(test.retryLater).not.toHaveBeenCalled();
+    });
+
     it('stay away once removed, and come back with the watchlist entry', async () => {
       const test = await setupTest();
       await test.watchlist(test.bob, 'movie', 1);
@@ -652,6 +673,36 @@ describe('profile library', () => {
       expect(await test.states(test.bob)).toEqual({ 'm:1': 'ready', 'm:2': 'awaiting_storage' });
       expect(test.mediaLoad.claims).toHaveLength(1);
     });
+
+    it('stop without permission to download, keep what is finished, and go on once allowed', async () => {
+      const test = await setupTest();
+      await test.setUser(test.bob, { storageQuotaBytes: null });
+      await test.save(test.bob, movie(3));
+      for (const id of [1, 2]) {
+        await test.watchlist(test.bob, 'movie', id);
+        await keep(test, test.bob, movie(id), id);
+      }
+      test.finish(movie(1));
+      test.finish(movie(3));
+      await test.reconciler.reconcile();
+
+      // As an administrator's change does
+      const change = async (changes: Partial<User>) => {
+        await test.setUser(test.bob, changes);
+        await test.service.automaticChanged(test.bob.id);
+        await test.reconciler.reconcile();
+      };
+      await change({ canDownload: false });
+      expect(await test.states(test.bob)).toMatchObject({ 'm:1': 'ready', 'm:3': 'ready' });
+      expect(await test.states(test.bob)).not.toHaveProperty('m:2', 'downloading');
+      expect(await test.service.automaticProfiles([test.bob.id])).toEqual([]);
+      expect(test.mediaLoad.claims).toHaveLength(2);
+
+      await change({ canDownload: true, storageQuotaBytes: 100 });
+      expect((await test.item(test.bob, movie(2))).state).toBe('awaiting_storage');
+      await change({ storageQuotaBytes: 150 });
+      expect((await test.item(test.bob, movie(2))).state).toBe('downloading');
+    });
   });
 
   describe('reconciling', () => {
@@ -691,6 +742,14 @@ describe('profile library', () => {
       await test.reconciler.reconcile();
       expect(test.mediaLoad.claims).toEqual([]);
       expect(await test.states(test.ann)).toEqual({});
+    });
+
+    it('leaves a run that failed to the job queue', async () => {
+      const test = await setupTest();
+      test.mediaLoad.unreachable = true;
+      test.reconciler.reconcileSoon();
+      await expect(test.reconciler.reconcile()).rejects.toThrow('unreachable');
+      expect(test.retryLater).toHaveBeenCalledTimes(1);
     });
 
     it('changes nothing while media-load does not answer', async () => {

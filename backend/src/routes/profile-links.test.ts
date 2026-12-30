@@ -244,6 +244,44 @@ describe('profile links', () => {
     expect((await users.findByEmail('joe@example.com'))?.canUseAiSubtitles).toBe(true);
   });
 
+  it('gives the new profile the storage of its invitation', async () => {
+    const { accept, actor, links } = await setupTest();
+    const users = database.getUserRepository();
+    const plain = await links.createInvitation({}, actor);
+    expect(plain.invitation).toMatchObject({ storageQuotaBytes: null, canDownload: true });
+    const { invitation, token } = await links.createInvitation({ storageQuotaBytes: 5_000 }, actor);
+    expect(
+      await links.updateInvitation(invitation.id, { canDownload: false }, actor)
+    ).toMatchObject({ storageQuotaBytes: 5_000, canDownload: false });
+
+    expect((await accept(token)).status).toBe(201);
+    expect((await accept(plain.token, { email: 'joe@example.com' })).status).toBe(201);
+    expect(await users.findByEmail('eve@example.com')).toMatchObject({
+      storageQuotaBytes: 5_000,
+      canDownload: false,
+    });
+    expect(await users.findByEmail('joe@example.com')).toMatchObject({
+      storageQuotaBytes: null,
+      canDownload: true,
+    });
+  });
+
+  it('tells no space at all from no limit in an invitation', async () => {
+    const { accept, actor, links } = await setupTest();
+    const users = database.getUserRepository();
+    const none = await links.createInvitation({ storageQuotaBytes: 0, canDownload: false }, actor);
+    const cleared = await links.createInvitation({ storageQuotaBytes: 0 }, actor);
+    await links.updateInvitation(cleared.invitation.id, { storageQuotaBytes: null }, actor);
+
+    expect((await accept(none.token)).status).toBe(201);
+    expect((await accept(cleared.token, { email: 'joe@example.com' })).status).toBe(201);
+    expect(await users.findByEmail('eve@example.com')).toMatchObject({
+      storageQuotaBytes: 0,
+      canDownload: false,
+    });
+    expect(await users.findByEmail('joe@example.com')).toMatchObject({ storageQuotaBytes: null });
+  });
+
   it('changes a pending invitation, keeping its link', async () => {
     const { links, actor } = await setupTest();
     const { invitation, token } = await links.createInvitation({ label: 'Eve' }, actor);
@@ -379,7 +417,13 @@ describe('profile links', () => {
 
   it('shows what was done with links in the activity', async () => {
     const { links, accept, actor, user } = await setupTest();
-    const managed = new ManagedProfilesService(database, {} as never, audit);
+    const managed = new ManagedProfilesService(
+      database,
+      {} as never,
+      audit,
+      {} as never,
+      {} as never
+    );
     const { token, invitation } = await links.createInvitation({}, actor);
     await links.updateInvitation(invitation.id, { label: 'Eve' }, actor);
     await accept(token);
@@ -445,7 +489,13 @@ describe('profile links', () => {
         expect((Date.parse(check.expiresAt) - Date.now()) / DAY_MS).toBeCloseTo(1, 2);
       await links.resetPassword(token, 'new password');
       expect(await authService.validateUser(user.email, 'new password')).not.toBeNull();
-      const managed = new ManagedProfilesService(database, {} as never, audit);
+      const managed = new ManagedProfilesService(
+        database,
+        {} as never,
+        audit,
+        {} as never,
+        {} as never
+      );
       // Nobody signed in made this one, unlike the earlier link
       expect((await managed.activity()).items).toContainEqual(
         expect.objectContaining({

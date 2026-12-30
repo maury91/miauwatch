@@ -8,6 +8,10 @@ const storageApi = vi.hoisted(() => ({
       storageBudgetBytes: number;
       reservedBytes: number;
       chargedBytes: number;
+      keptByProfilesBytes?: number;
+      sharedBytes?: number;
+      reclaimableBytes?: number | null;
+      quotaBytes?: number | null;
       filesystem: { totalBytes: number; freeBytes: number } | null;
       databases?: Array<{
         kind: 'server' | 'backups' | 'media-load';
@@ -31,6 +35,7 @@ const storageApi = vi.hoisted(() => ({
       videoComplete: boolean;
       activity: 'inactive' | 'active' | 'available_offline' | 'local_only';
       torrentLoaded: boolean;
+      keptBy?: number;
       activeStreams: number;
       seedEndsAt: string | null;
       transfer?: {
@@ -809,6 +814,53 @@ describe('Storage settings page', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Delete 2 database backups?' }));
     fireEvent.click(dialog.getByRole('button', { name: 'Delete backups' }));
     expect(await dialog.findByText("Couldn't delete the backups. Try again.")).toBeInTheDocument();
+  });
+
+  it('compares the limits of profiles with the disk when it is smaller than the storage limit', () => {
+    Object.assign(storageApi.data!.summary, {
+      storageBudgetBytes: 500 * 1024 ** 3,
+      filesystem: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
+      keptByProfilesBytes: 20 * 1024 ** 3,
+      quotaBytes: 200 * 1024 ** 3,
+    });
+    render(<StoragePage onDismiss={vi.fn()} />);
+    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
+  });
+
+  it('compares the limits of profiles with a saved storage limit of 0', () => {
+    Object.assign(storageApi.data!.summary, {
+      storageBudgetBytes: 0,
+      filesystem: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
+      keptByProfilesBytes: 0,
+      quotaBytes: 10 * 1024 ** 3,
+    });
+    render(<StoragePage onDismiss={vi.fn()} />);
+    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
+  });
+
+  it('says what profiles keep, and that their limits exceed the disk', () => {
+    const { rerender } = render(<StoragePage onDismiss={vi.fn()} />);
+    // An older server says nothing about it
+    expect(screen.queryByText('Storage of profiles')).toBeNull();
+    Object.assign(storageApi.data!.summary, {
+      keptByProfilesBytes: 20 * 1024 ** 3,
+      sharedBytes: 5 * 1024 ** 3,
+      reclaimableBytes: null,
+      quotaBytes: 200 * 1024 ** 3,
+    });
+    storageApi.data!.items[0]!.keptBy = 2;
+    storageApi.data = { ...storageApi.data! };
+    rerender(<StoragePage onDismiss={vi.fn()} />);
+    const facts = within(screen.getByRole('list', { name: 'Storage of profiles' }));
+    expect(facts.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Kept by profiles20 GiB',
+      'Saved by sharing5 GiB',
+      'Total of the limits set200 GiB',
+    ]);
+    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
+    expect(screen.getByText(/Kept by 2 profiles/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete download for Example Film' }));
+    expect(screen.getByText(/2 profiles keep this/)).toBeInTheDocument();
   });
 
   it('prevents removing a download while it is being watched', () => {

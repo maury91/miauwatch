@@ -175,4 +175,23 @@ export const storage: Translation<typeof english> = {
     'Kiek geriausių šaltinių laiko savo „torrent“ failą filmams ir serijoms, kurių niekas nepradėjo, bet kas nors gali pažiūrėti: esantiems sąrašuose, vėlesnėms žiūrimo serialo serijoms ir pavadinimams, nebaigtiems žiūrėti daugiau nei prieš 30 dienų.',
   'storage.sourceFilesDescription.SOURCE_FILES_UNLIKELY':
     'Kiek geriausių šaltinių laiko savo „torrent“ failą visiems kitiems filmams ir serijoms, įskaitant jau pažiūrėtus. Nustatykite 0, kad nebūtų laikomas nė vienas.',
+  'storage.profiles': 'Profilių saugykla',
+  'storage.keptByProfiles': 'Laiko profiliai',
+  'storage.sharedSaved': 'Sutaupyta dalijantis',
+  'storage.reclaimable': 'Galima atlaisvinti',
+  'storage.quotaTotal': 'Nustatytų ribų suma',
+  'storage.quotaOverDisk':
+    'Ribų suma didesnė už vietą, kurią gali naudoti „Miauwatch“, todėl serveris gali prisipildyti anksčiau, nei profiliai pasieks savo ribas.',
+  'storage.keptBy': {
+    one: 'Laiko {count} profilis',
+    few: 'Laiko {count} profiliai',
+    many: 'Laiko {count} profilio',
+    other: 'Laiko {count} profilių',
+  },
+  'storage.confirmKept': {
+    one: 'Tai laiko {count} profilis. Jis neteks savo kopijos.',
+    few: 'Tai laiko {count} profiliai. Jie neteks savo kopijos.',
+    many: 'Tai laiko {count} profilio. Jie neteks savo kopijos.',
+    other: 'Tai laiko {count} profilių. Jie neteks savo kopijos.',
+  },
 };

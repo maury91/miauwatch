@@ -73,7 +73,7 @@ What a profile keeps on the server is in `profile_library`, one row for each mov
 
 A save that can't be done is not an error: it answers `{ status: "refused", reason, missingBytes }`.
 
-- **Quota.** `users.storageQuotaBytes` and `canDownload` are enforced, but nothing sets them yet: every profile is unlimited.
+- **Quota.** Administrators set `users.storageQuotaBytes` (`null` is unlimited) and `canDownload`, for a [profile or an invitation](authentication.md#blocked-profiles-and-roles). Lowering them deletes nothing.
 - **Two databases.** The row is written first, in one transaction with the quota check, then the file is claimed in media-load under `library:<row id>`: `saved` for what the profile chose, `watchlist` for automatic downloads. See [claims](../../docs/architecture/source-identity-and-file-claims.md#claims-and-selection).
 - **Usage** is the sum of the charged bytes of rows that are reserved, downloading or ready, with a file holding two episodes counted once. Every profile is charged in full for a shared file.
 - **`library.reconcile`** runs at startup and every 15 minutes. It claims again what lost its claim, records finished and evicted copies, releases claims without a row after an hour, gives up watchlist copies whose title is no longer on the watchlist, starts waiting copies that fit by now, and starts again those claimed while the network was cut off. When media-load can't be reached it changes nothing.

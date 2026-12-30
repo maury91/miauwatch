@@ -12,9 +12,9 @@ The first administrator account can be created in the browser during initial set
 
 ## Manage profiles
 
-Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state, whether Trakt is connected and when it was last active, but not what anyone watches. Choose a profile to:
+Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state, how much storage it uses, whether Trakt is connected and when it was last active, but not what anyone watches or keeps. Choose a profile to:
 
-- **Edit** its name, email address, whether it is an administrator and whether it can use [AI subtitles](audio-subtitles.md#ai-translation).
+- **Edit** its name, email address, whether it is an administrator, how much [storage](#my-storage) it may use, and whether it can save titles or use [AI subtitles](audio-subtitles.md#ai-translation). Lowering a limit never deletes anything.
 - **Sign out everywhere**, for example after a lost phone. It can sign in again.
 - **Create password reset link**, for someone who forgot their password. Send them the link: it works once, within 24 hours, and lets them choose a new password without you learning it. You can't make one for yourself.
 - **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in. The Trakt pause needs an up-to-date list service; if that service is unavailable, it starts once the service is back.
@@ -28,7 +28,7 @@ The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles
 
 ## Invite someone
 
-**Invite someone** in Manage profiles creates a link with which a person makes their own profile, with their own password. You can fill in their name and email address, or leave both to them, turn AI subtitles off for the new profile, and choose whether the link works for 1, 7 or 30 days. Miauwatch sends no email: copy the link, or let them scan its QR code.
+**Invite someone** in Manage profiles creates a link with which a person makes their own profile, with their own password. You can fill in their name and email address, or leave both to them, set how much storage the new profile gets and whether it can save titles or use AI subtitles, and choose whether the link works for 1, 7 or 30 days. Miauwatch sends no email: copy the link, or let them scan its QR code.
 
 - The link works once, always makes a regular user, and is shown only when you create it. If it got lost, open the invitation and create a new link; the old one stops working.
 - The link uses the address you have Miauwatch open at. If that is `localhost` or an address of your home network, the page warns you, as people elsewhere can't open it.
@@ -50,7 +50,7 @@ Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colou
 
 **My profile**, in the profile menu, holds everything a profile decides for itself. It applies on every device, and each choice is saved when you make it.
 
-- **General:** your name and Plushie, your email address and the interface language. Changing the email address needs your password; you stay signed in everywhere.
+- **General:** your name and Plushie, your email address, the interface language and [My storage](#my-storage). Changing the email address needs your password; you stay signed in everywhere.
 - **Playback:** whether [the next episode plays by itself](watching.md#next-episodes-and-credits), the highest picture quality and bitrate, the search for better video quality, watch-once downloads and live source details.
 - **Audio** and **Subtitles:** the languages titles start with, with a separate choice for anime, and whether subtitles turn on by themselves.
 - **Trakt:** [connect your Trakt account](#trakt-integration) and choose what is synced.
@@ -59,14 +59,15 @@ Avatars are [Plushies](https://github.com/prathje/plushies): pick a shape, colou
 
 Forgot your password? An administrator can [create a link to choose a new one](#manage-profiles).
 
-## Saving titles
+## My storage
 
 Press **Save** on a movie or an episode to keep it on the server for you. It downloads in the background, and isn't deleted when the server needs room. On a show's page, **Save episodes** saves a season or every season: Miauwatch first says how many episodes have a source and how much space they take, and saves nothing until you confirm.
 
-Press the button again to remove the title. Removing gives back the space at once; the title can still be watched, but may have to download again.
+**My storage**, in My profile, shows how much space you use and what is kept for you. You can filter the list, sort it by size or by what you watched longest ago, and remove one title or several at once. Removing gives back the space at once; the title can still be watched, but may have to download again.
 
 - **A title others keep too** counts in full for each of you, although the server stores it once. You aren't told that someone else keeps it.
-- **Your watchlist** can download its movies, and new episodes of its shows. This is off for new profiles, and on for those from before; the apps can't change it yet. Unlike saved titles, these copies can be deleted when the server needs room. Save one to keep it. Taking a title off the watchlist removes what was downloaded for it, and an episode's copy goes once you watched it.
+- **Download my watchlist** downloads the movies on your watchlist, and new episodes of its shows. It is off for new profiles, and on for those from before this setting. Unlike saved titles, these copies can be deleted when the server needs room. Save one to keep it. Taking a title off the watchlist removes what was downloaded for it, and an episode's copy goes once you watched it.
+- **Your limit**, when an administrator set one, counts saved titles and watchlist downloads. When it is full, remove something to save more.
 - **What you only watch** isn't kept, and doesn't count.
 
 ## Password and QR-code sign-in
@@ -121,6 +122,6 @@ The [UI task list](../../ToDo.md#ui) also proposes using the same form controls 
 - [Profile name and avatar routes](../../backend/src/routes/profile.routes.ts)
 - [Who's watching](../../frontend/src/pages/profiles/WhosWatchingPage.tsx) and [the profile editor](../../frontend/src/pages/profiles/ProfileEditorPage.tsx)
 - [Personal ratings and watchlist controls](../../frontend/src/features/details/ui/MediaDetails.tsx)
-- [Saving and watchlist downloads](../../backend/src/services/library/profile-library.service.ts)
+- [My storage](../../frontend/src/pages/my-storage/MyStoragePage.tsx) and [saving and watchlist downloads](../../backend/src/services/library/profile-library.service.ts)
 - [Trakt synchronization](../architecture/trakt-playback-sync.md)
 - [Notification behavior](../../backend/src/services/notifications/notification.service.ts)

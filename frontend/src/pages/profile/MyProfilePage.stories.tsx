@@ -47,7 +47,7 @@ const trakt = (): ProviderAssociation => ({
 const meta = {
   title: 'Settings/My profile',
   component: MyProfilePage,
-  args: { onDismiss: fn(), onEdit: fn() },
+  args: { onDismiss: fn(), onEdit: fn(), onOpenStorage: fn() },
   parameters: { layout: 'fullscreen' },
   decorators: [
     Story => (

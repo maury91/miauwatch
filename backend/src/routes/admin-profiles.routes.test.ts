@@ -107,6 +107,23 @@ describe('admin profile routes', () => {
     expect((await app.request(`/${ID}/unblock`, { method: 'POST' })).status).toBe(404);
   });
 
+  it("changes a profile's storage, and refuses a size that is none", async () => {
+    const { app, accountLifecycleService, actor } = setupTest();
+    const patch = (body: object) =>
+      app.request(`/${ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await patch({ storageQuotaBytes: null, canDownload: false })).status).toBe(200);
+    expect(accountLifecycleService.update).toHaveBeenCalledWith(
+      ID,
+      { storageQuotaBytes: null, canDownload: false },
+      actor
+    );
+    expect((await patch({ storageQuotaBytes: -1 })).status).toBe(400);
+  });
+
   it('changes whether a profile may use AI subtitles', async () => {
     const { app, accountLifecycleService, actor } = setupTest();
     const patch = (canUseAiSubtitles: unknown) =>

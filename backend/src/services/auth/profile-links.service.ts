@@ -36,6 +36,8 @@ export interface InvitationDetails {
   label?: string | null;
   email?: string | null;
   expiresInDays?: number;
+  storageQuotaBytes?: number | null;
+  canDownload?: boolean;
   canUseAiSubtitles?: boolean;
 }
 
@@ -94,6 +96,8 @@ export class ProfileLinksService {
       label = null,
       email = null,
       expiresInDays = DEFAULT_INVITATION_DAYS,
+      storageQuotaBytes = null,
+      canDownload = true,
       canUseAiSubtitles = true,
     }: InvitationDetails,
     actor: LifecycleActor
@@ -107,6 +111,8 @@ export class ProfileLinksService {
           tokenHash: hashToken(token),
           label,
           email,
+          storageQuotaBytes,
+          canDownload,
           canUseAiSubtitles,
           expiresAt: inDays(expiresInDays),
           createdBy: actor.id,
@@ -120,7 +126,14 @@ export class ProfileLinksService {
   /** Change a pending invitation; its link stays the same. Null when there is no such invitation. */
   async updateInvitation(
     id: string,
-    { label, email, expiresInDays, canUseAiSubtitles }: InvitationDetails,
+    {
+      label,
+      email,
+      expiresInDays,
+      storageQuotaBytes,
+      canDownload,
+      canUseAiSubtitles,
+    }: InvitationDetails,
     actor: LifecycleActor
   ): Promise<Invitation | null> {
     const invitation = await this.change(id, actor, ['pending'], async (em, current) => {
@@ -129,6 +142,8 @@ export class ProfileLinksService {
         ...(label !== undefined && { label }),
         ...(email !== undefined && { email }),
         ...(expiresInDays !== undefined && { expiresAt: inDays(expiresInDays) }),
+        ...(storageQuotaBytes !== undefined && { storageQuotaBytes }),
+        ...(canDownload !== undefined && { canDownload }),
         ...(canUseAiSubtitles !== undefined && { canUseAiSubtitles }),
       };
     });
@@ -198,6 +213,8 @@ export class ProfileLinksService {
           avatar: avatar ?? randomAvatar(),
           // Never from the request: a link can't make an administrator
           role: UserRole.USER,
+          storageQuotaBytes: invitation.storageQuotaBytes,
+          canDownload: invitation.canDownload,
           canUseAiSubtitles: invitation.canUseAiSubtitles,
         })
       );
@@ -404,6 +421,8 @@ const toInvitation = (invitation: ProfileInvitation): Invitation => ({
   id: invitation.id,
   label: invitation.label,
   email: invitation.email,
+  storageQuotaBytes: invitation.storageQuotaBytes ?? null,
+  canDownload: invitation.canDownload ?? true,
   canUseAiSubtitles: invitation.canUseAiSubtitles ?? true,
   state: invitationState(invitation),
   expiresAt: invitation.expiresAt.toISOString(),

@@ -1,5 +1,6 @@
 import { traktApi, traktDataChanged } from '@features/integrations/api/trakt-connection.api';
 import { TraktModal } from '@features/integrations/ui/TraktModal';
+import { useGetLibrarySummaryQuery } from '@features/library/api/library.api';
 import {
   useUpdateDualSourceOfferMutation,
   useUpdateLanguagePreferencesMutation,
@@ -13,6 +14,7 @@ import {
   supportsAutoSubtitles,
 } from '@features/profiles/lib/language-preferences';
 import type { LanguagePreferences, UserDto } from '@miauwatch/backend';
+import { skipToken } from '@reduxjs/toolkit/query';
 import { Button, List, Section, Select, SettingRow } from '@shared/design-system';
 import type { SelectItems } from '@shared/design-system/option-list/selectItems';
 import {
@@ -26,6 +28,7 @@ import {
   type Translate,
   useT,
 } from '@shared/i18n';
+import { formatBytes } from '@shared/lib/format-bytes';
 import { useAppDispatch, useAppSelector } from '@store/hooks';
 import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
 import { useState } from 'react';
@@ -44,6 +47,7 @@ const AUTOMATIC = 'auto';
 const NAV = {
   edit: 'my-profile-edit',
   email: 'my-profile-email',
+  storage: 'my-profile-storage',
   autoplay: 'preferences-autoplay',
   interface: 'preferences-interface',
   audio: 'preferences-audio',
@@ -104,10 +108,12 @@ type OpenDialog =
 export default function MyProfilePage({
   onDismiss,
   onEdit,
+  onOpenStorage,
 }: {
   onDismiss: () => void;
   /** Open the editor of the profile's name and Plushie. */
   onEdit: () => void;
+  onOpenStorage: () => void;
 }) {
   const t = useT();
   const dispatch = useAppDispatch();
@@ -130,6 +136,12 @@ export default function MyProfilePage({
   const autoSubtitlesSupported = supportsAutoSubtitles(user);
   // The changes of the address and password, and the devices, came with this setting
   const accountSupported = typeof user?.autoplayNext === 'boolean';
+
+  // Titles kept on the server came with this setting
+  const storageSupported = typeof user?.autoDownloadWatchlist === 'boolean';
+  const library = useGetLibrarySummaryQuery(storageSupported && session ? session : skipToken, {
+    refetchOnMountOrArgChange: true,
+  }).data;
 
   const queue = useSaveQueue();
   // Each save replaces every language, so later choices build on the unsaved ones
@@ -324,6 +336,26 @@ export default function MyProfilePage({
                 />
               )}
             />
+            {storageSupported && (
+              <SettingRow
+                title={t('library.profileRow')}
+                description={t('library.profileRowDescription')}
+                value={
+                  library &&
+                  (library.quotaBytes === null
+                    ? formatBytes(library.usedBytes)
+                    : t('library.usedOf', {
+                        used: formatBytes(library.usedBytes),
+                        quota: formatBytes(library.quotaBytes),
+                      }))
+                }
+                control={props => (
+                  <Button {...props} navId={NAV.storage} onClick={onOpenStorage}>
+                    {t('library.open')}
+                  </Button>
+                )}
+              />
+            )}
           </List>
           {result('general')}
         </Section>

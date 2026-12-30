@@ -35,6 +35,8 @@ export interface AccountLifecycleServiceOptions {
   auditLogService: Pick<AuditLogService, 'flush' | 'logSecurityEvent'>;
   /** Called after a profile's access ended or came back, to pause or resume what runs for it. */
   onStatusChanged: () => void;
+  /** Called after what a profile may keep changed: copies that wait may start. */
+  onStorageChanged?: (userId: string) => void;
 }
 
 interface Change {
@@ -46,6 +48,9 @@ export interface ProfileChanges {
   displayName?: string;
   email?: string;
   role?: UserRole;
+  /** How much it may keep on the server; null is unlimited. */
+  storageQuotaBytes?: number | null;
+  canDownload?: boolean;
   canUseAiSubtitles?: boolean;
 }
 
@@ -62,6 +67,7 @@ const ACTIONS = {
   role_changed: [AuditEventType.ROLE_CHANGE, 'Profile role changed'],
   deletion_requested: [AuditEventType.USER_DELETION, 'Profile deletion requested'],
   restored: [AuditEventType.USER_UPDATE, 'Profile restored'],
+  storage_changed: [AuditEventType.USER_UPDATE, 'Profile storage changed'],
   ai_subtitles_changed: [AuditEventType.USER_UPDATE, 'Profile AI subtitles changed'],
 } as const satisfies Partial<Record<ProfileAction, readonly [AuditEventType, string]>>;
 
@@ -187,12 +193,12 @@ export class AccountLifecycleService {
   }
 
   /**
-   * Change a profile's name, email address, role or AI subtitles together; its sessions follow at
+   * Change a profile's name, email address, role, storage or AI subtitles together; its sessions follow at
    * once. With `passwordHash`, only while that is still its password.
    */
   async update(
     userId: string,
-    { displayName, email, role, canUseAiSubtitles }: ProfileChanges,
+    { displayName, email, role, storageQuotaBytes, canDownload, canUseAiSubtitles }: ProfileChanges,
     actor: LifecycleActor,
     passwordHash?: string
   ): Promise<User | null> {
@@ -223,6 +229,10 @@ export class AccountLifecycleService {
         }
         changes.role = role;
       }
+      if (storageQuotaBytes !== undefined && storageQuotaBytes !== user.storageQuotaBytes)
+        changes.storageQuotaBytes = storageQuotaBytes;
+      if (canDownload !== undefined && canDownload !== user.canDownload)
+        changes.canDownload = canDownload;
       if (canUseAiSubtitles !== undefined && canUseAiSubtitles !== user.canUseAiSubtitles)
         changes.canUseAiSubtitles = canUseAiSubtitles;
       if (Object.keys(changes).length) await em.update(User, userId, changes);
@@ -236,6 +246,10 @@ export class AccountLifecycleService {
     // The address itself stays out of the log, which outlives the profile
     if (changes.email) await this.audit('email_changed', user, actor);
     if (changes.displayName !== undefined) await this.audit('renamed', user, actor);
+    if (changes.storageQuotaBytes !== undefined || changes.canDownload !== undefined) {
+      this.options.onStorageChanged?.(userId);
+      await this.audit('storage_changed', user, actor);
+    }
     if (changes.canUseAiSubtitles !== undefined)
       await this.audit('ai_subtitles_changed', user, actor);
     return user;

@@ -272,12 +272,9 @@ try {
   );
   const profileLibrary = new ProfileLibraryRepository(db);
   /** Space was freed or granted: the copies that wait for it are looked at. */
-  const reconcileSoon = () =>
-    backgroundJobs.enqueueBestEffort({
-      type: 'library.reconcile',
-      dedupeKey: 'library:reconcile',
-      payload: {},
-    });
+  const reconcileSoon = () => {
+    if (!disableBackgroundTasks) libraryReconciler.reconcileSoon();
+  };
   const downloadMovie = (movieMediaId: number) =>
     backgroundJobs.enqueueBestEffort({
       type: 'watchlist.movie.download',
@@ -295,6 +292,22 @@ try {
     canConvertHevc: () => audioPlaybackService.canConvertHevc(),
     onRoom: reconcileSoon,
     downloadMovie,
+  });
+  const libraryReconciler = new LibraryReconciler({
+    db,
+    library: profileLibrary,
+    service: profileLibraryService,
+    mediaLoad: mediaLoadClient,
+    watchlists: {
+      movieOwners: mediaId => listService.getLocalMovieWatchlistOwners(mediaId),
+      downloadMovie,
+    },
+    retryLater: () =>
+      backgroundJobs.enqueueBestEffort({
+        type: 'library.reconcile',
+        dedupeKey: 'library:reconcile',
+        payload: {},
+      }),
   });
   listService.onWatchlistRemoved((userId, mediaType, mediaId) => {
     profileLibraryService
@@ -455,6 +468,12 @@ try {
     playback: playbackSessionService,
     auditLogService,
     onStatusChanged: () => void suspendedProfiles.sync(),
+    onStorageChanged: userId => {
+      profileLibraryService
+        .automaticChanged(userId)
+        .catch(error => logger.warn('App', 'Could not apply a storage change yet', error));
+      reconcileSoon();
+    },
   });
   const profileLinksService = new ProfileLinksService({
     db,
@@ -572,17 +591,6 @@ try {
     logger.info('App', 'Background tasks disabled - running in on-demand mode only');
   } else {
     logger.info('App', 'Starting background tasks...');
-
-    const libraryReconciler = new LibraryReconciler({
-      db,
-      library: profileLibrary,
-      service: profileLibraryService,
-      mediaLoad: mediaLoadClient,
-      watchlists: {
-        movieOwners: mediaId => listService.getLocalMovieWatchlistOwners(mediaId),
-        downloadMovie,
-      },
-    });
     registerBackgroundJobHandlers({
       library: profileLibraryService,
       reconcileLibrary: () => libraryReconciler.reconcile(),
@@ -686,7 +694,13 @@ try {
     accountLifecycleService,
     profilePurgeService,
     profileLinksService,
-    managedProfilesService: new ManagedProfilesService(db, listClient, auditLogService),
+    managedProfilesService: new ManagedProfilesService(
+      db,
+      listClient,
+      auditLogService,
+      profileLibrary,
+      profileLibraryService
+    ),
     profileLibraryService,
     libraryViewService,
     auditLogService,

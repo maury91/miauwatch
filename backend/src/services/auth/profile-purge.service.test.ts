@@ -58,8 +58,9 @@ describe('ProfilePurgeService', () => {
     };
     const mediaLoad = { releaseClaims: jest.fn().mockResolvedValue(undefined) };
     const onPurged = jest.fn();
+    const libraryRepository = new ProfileLibraryRepository(database);
     const library = new ProfileLibraryService({
-      library: new ProfileLibraryRepository(database),
+      library: libraryRepository,
       mediaLoad,
     } as never);
     const purge = new ProfilePurgeService({
@@ -92,7 +93,13 @@ describe('ProfilePurgeService', () => {
     const gone = await users.create({ email: 'gone@example.com', passwordHash: 'x' });
     const kept = await users.create({ email: 'kept@example.com', passwordHash: 'x' });
     for (const user of [gone, kept]) await fill(user, profiles, auditLogService);
-    const managed = new ManagedProfilesService(database, lists as never, auditLogService);
+    const managed = new ManagedProfilesService(
+      database,
+      lists as never,
+      auditLogService,
+      libraryRepository,
+      library
+    );
     const actor = { id: admin.id, email: admin.email };
     return { purge, lifecycle, managed, lists, mediaLoad, onPurged, users, gone, kept, actor };
   };
@@ -348,6 +355,10 @@ describe('ProfilePurgeService', () => {
       watchlist: 1,
       progress: 1,
       ratings: 1,
+      library: 1,
+      libraryBytes: 1,
+      // The other profile keeps the same file
+      reclaimableBytes: 0,
       traktConnected: true,
     });
     lists.getTraktAssociation.mockRejectedValueOnce(new Error('away'));

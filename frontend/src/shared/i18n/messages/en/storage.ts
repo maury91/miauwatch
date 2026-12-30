@@ -145,4 +145,16 @@ export const storage = {
     'How many of the best sources keep their torrent file for movies and episodes nobody started but someone may: those in lists, later episodes of a show someone watches, and titles left unfinished more than 30 days ago.',
   'storage.sourceFilesDescription.SOURCE_FILES_UNLIKELY':
     'How many of the best sources keep their torrent file for every other movie and episode, finished ones included. Set it to 0 to keep none.',
+  'storage.profiles': 'Storage of profiles',
+  'storage.keptByProfiles': 'Kept by profiles',
+  'storage.sharedSaved': 'Saved by sharing',
+  'storage.reclaimable': 'Can be freed',
+  'storage.quotaTotal': 'Total of the limits set',
+  'storage.quotaOverDisk':
+    'The limits add up to more than Miauwatch can use, so the server can fill up before the profiles reach them.',
+  'storage.keptBy': { one: 'Kept by {count} profile', other: 'Kept by {count} profiles' },
+  'storage.confirmKept': {
+    one: '{count} profile keeps this. It loses its copy.',
+    other: '{count} profiles keep this. They lose their copy.',
+  },
 } satisfies MessageSection;

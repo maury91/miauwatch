@@ -45,6 +45,8 @@ export interface LibraryReconcilerOptions {
     movieOwners(mediaId: number): Promise<string[]>;
     downloadMovie(mediaId: number): void;
   };
+  /** Ask the job queue for a run, after one that failed. */
+  retryLater: () => void;
   now?: () => number;
 }
 
@@ -75,6 +77,17 @@ export class LibraryReconciler {
       } while (this.again);
     })().finally(() => (this.running = null));
     return this.running;
+  }
+
+  /**
+   * Without the job queue, which drops a request while the job runs or after it gave up: a run
+   * under way may have looked at the copies already. The queue only tries a failed one again.
+   */
+  reconcileSoon(): void {
+    this.reconcile().catch(error => {
+      logger.warn('LibraryReconciler', 'Could not settle the libraries; trying again later', error);
+      this.options.retryLater();
+    });
   }
 
   private async run(): Promise<void> {

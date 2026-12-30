@@ -32,6 +32,8 @@ import {
   profileName,
   profileState,
   sortProfiles,
+  storageUsage,
+  supportsStorage,
 } from './profiles/managedProfile';
 import { CreateAccountDialog, ProfileDialog, type ProfileView } from './profiles/ProfileDialogs';
 import * as styles from './manageProfilesPage.css';
@@ -268,6 +270,7 @@ function ProfileFacts({
           ? t('manageProfiles.lastActive', { when: formatRelativeTime(profile.lastActiveAt) })
           : t('manageProfiles.neverActive')}
       </span>
+      {supportsStorage(profile) && <span>{storageUsage(profile)}</span>}
       {profile.trakt && <span>{t(TRAKT_STATE[profile.trakt])}</span>}
       {children}
     </span>

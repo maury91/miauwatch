@@ -27,6 +27,16 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.lastActive': 'Paskutinį kartą aktyvus: {when}',
   'manageProfiles.neverActive': 'Niekada neprisijungė',
   'manageProfiles.since': 'Sukurtas: {date}',
+  'manageProfiles.quota': 'Saugyklos riba',
+  'manageProfiles.quotaHint': 'Kiek vietos gali užimti laikomi kūriniai.',
+  'manageProfiles.quotaBelowUse':
+    'Jau naudojama {used}. Niekas netrinama, bet daugiau išsaugoti nepavyks.',
+  'manageProfiles.downloads': 'Gali išsaugoti kūrinius',
+  'manageProfiles.downloadsHint':
+    'Laikyti filmus ir serijas serveryje bei atsisiųsti sąrašą „Žiūrėti vėliau“.',
+  'manageProfiles.usage': 'Saugykla: {used} iš {quota}',
+  'manageProfiles.usageUnlimited': 'Saugykla: {used}, be ribos',
+  'manageProfiles.noDownloads': 'Negali išsaugoti kūrinių',
   'manageProfiles.aiSubtitles': 'Gali naudoti DI subtitrus',
   'manageProfiles.aiSubtitlesHint':
     'DI sukurti vertimai, jei serveris juos siūlo. Jų kūrimas kainuoja.',
@@ -81,6 +91,13 @@ export const manageProfiles: Translation<typeof english> = {
     many: '{count} įvertinimo',
     other: '{count} įvertinimų',
   },
+  'manageProfiles.preview.library': {
+    one: '{count} išsaugotas kūrinys, {size}',
+    few: '{count} išsaugoti kūriniai, {size}',
+    many: '{count} išsaugoto kūrinio, {size}',
+    other: '{count} išsaugotų kūrinių, {size}',
+  },
+  'manageProfiles.preview.reclaimable': 'Tada serveryje bus galima atlaisvinti {size}',
   'manageProfiles.preview.trakt': '„Trakt“ susiejimas',
   'manageProfiles.deletedDone': '„{name}“ bus ištrintas po 7 dienų.',
   'manageProfiles.restore': 'Atkurti',
@@ -118,6 +135,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.email_changed': '{actor}: pakeistas profilio el. pašto adresas ({target})',
   'manageProfiles.action.own_email_changed': '{actor}: pakeistas savo el. pašto adresas',
   'manageProfiles.action.role_changed': '{actor}: pakeistas profilio vaidmuo ({target})',
+  'manageProfiles.action.storage_changed': '{actor}: pakeista saugykla ({target})',
   'manageProfiles.action.ai_subtitles_changed': '{actor}: pakeisti DI subtitrai ({target})',
   'manageProfiles.action.deletion_requested': '{actor}: profilis pažymėtas ištrinti ({target})',
   'manageProfiles.action.restored': '{actor}: profilis atkurtas ({target})',

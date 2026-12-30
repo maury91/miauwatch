@@ -55,7 +55,7 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - Choose who's watching from the profiles signed in on a device, switch from Home's sidebar, and give each profile a name and a Plushie avatar.
 - Sign in with a password or approve QR-code login from another device.
 - Keep a personal watchlist and rate titles with Like, Dislike, or Love.
-- Save movies and episodes on the server, and download your watchlist automatically.
+- Save movies and episodes on the server within your own storage limit, and download your watchlist automatically.
 - Connect Trakt to synchronize watchlists, playback progress and watch history, and choose which of them.
 - Get notifications about better movie sources and newly available episodes.
 - Ask to be notified when an unavailable title becomes playable.
@@ -81,7 +81,7 @@ Miauwatch is a streaming app you run on your own computer or server. It brings t
 - Control torrent connection, download, upload, and seeding limits.
 - Keep downloaded files after seeding ends so they can be played again.
 - Automatically free storage while protecting active playback.
-- View storage use and remove inactive downloads from an administrator dashboard.
+- View storage use, including what profiles keep, and remove inactive downloads from an administrator dashboard.
 - Check for a VPN and deploy through NordVPN with Gluetun.
 - **Planned:** check VPN speed and choose a VPN country or exit server from Settings.
 

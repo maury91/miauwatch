@@ -25,6 +25,16 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.lastActive': 'Ultima attività: {when}',
   'manageProfiles.neverActive': 'Mai entrato',
   'manageProfiles.since': 'Creato: {date}',
+  'manageProfiles.quota': 'Limite di spazio',
+  'manageProfiles.quotaHint': 'Quanto possono occupare i titoli che conserva.',
+  'manageProfiles.quotaBelowUse':
+    'Usa già {used}. Non viene eliminato niente, ma non potrà salvare altro.',
+  'manageProfiles.downloads': 'Può salvare titoli',
+  'manageProfiles.downloadsHint':
+    'Conservare film ed episodi sul server e scaricare la sua watchlist.',
+  'manageProfiles.usage': 'Spazio: {used} di {quota}',
+  'manageProfiles.usageUnlimited': 'Spazio: {used}, senza limite',
+  'manageProfiles.noDownloads': 'Non può salvare titoli',
   'manageProfiles.aiSubtitles': 'Può usare i sottotitoli AI',
   'manageProfiles.aiSubtitlesHint':
     'Traduzioni fatte dall’AI, se il server le offre. Crearle costa.',
@@ -68,6 +78,11 @@ export const manageProfiles: Translation<typeof english> = {
     other: 'I progressi di {count} film ed episodi',
   },
   'manageProfiles.preview.ratings': { one: '{count} valutazione', other: '{count} valutazioni' },
+  'manageProfiles.preview.library': {
+    one: '{count} titolo salvato, {size}',
+    other: '{count} titoli salvati, {size}',
+  },
+  'manageProfiles.preview.reclaimable': 'Sul server si potranno poi liberare {size}',
   'manageProfiles.preview.trakt': 'Il collegamento a Trakt',
   'manageProfiles.deletedDone': '{name} verrà eliminato tra 7 giorni.',
   'manageProfiles.restore': 'Ripristina',
@@ -103,6 +118,7 @@ export const manageProfiles: Translation<typeof english> = {
   'manageProfiles.action.email_changed': '{actor} ha cambiato l’indirizzo email di {target}',
   'manageProfiles.action.own_email_changed': '{actor} ha cambiato il proprio indirizzo email',
   'manageProfiles.action.role_changed': '{actor} ha cambiato il ruolo di {target}',
+  'manageProfiles.action.storage_changed': '{actor} ha modificato lo spazio di {target}',
   'manageProfiles.action.ai_subtitles_changed':
     '{actor} ha modificato i sottotitoli AI di {target}',
   'manageProfiles.action.deletion_requested': '{actor} ha eliminato {target}',

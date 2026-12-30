@@ -286,6 +286,9 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
               </>
             }
           >
+            {(confirmedItem?.keptBy ?? 0) > 0 && (
+              <Message>{t('storage.confirmKept', { count: confirmedItem!.keptBy })}</Message>
+            )}
             {dialogError && (
               <Message tone="danger" toneLabel={t('common.error')} live="assertive">
                 {dialogError}
@@ -298,6 +301,7 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
       {usage && (
         <StorageUsage
           usage={usage}
+          profiles={data?.summary}
           databases={data?.summary.databases}
           onDeleteBackups={openBackupsConfirmation}
           deletingBackups={backupsRemoval.isLoading}
@@ -414,6 +418,8 @@ function ItemDetails({ item }: { item: StorageItemView }) {
     item.videoComplete
       ? t('storage.videoComplete')
       : t('storage.percentDownloaded', { percent: Math.round(item.progressPercent) }),
+    // Older servers leave it out
+    item.keptBy ? t('storage.keptBy', { count: item.keptBy }) : null,
   ].filter(Boolean);
   return (
     <span className={styles.details}>

@@ -58,24 +58,24 @@ export interface CreateAccountRequest {
   password: string;
 }
 
-export interface InvitationDetails {
+/** What a profile may do on the server; servers from before a limit reject it. */
+export interface ProfileLimits {
+  /** Null is unlimited. */
+  storageQuotaBytes?: number | null;
+  canDownload?: boolean;
+  canUseAiSubtitles?: boolean;
+}
+
+export interface InvitationDetails extends ProfileLimits {
   label?: string | null;
   email?: string | null;
   /** From now; unchanged when missing. */
   expiresInDays?: number;
-  /** Servers from before this setting reject it. */
-  canUseAiSubtitles?: boolean;
 }
 
 export interface UpdateManagedProfileRequest {
   id: string;
-  changes: {
-    displayName?: string;
-    email?: string;
-    role?: UserRole;
-    /** Servers from before this setting reject it. */
-    canUseAiSubtitles?: boolean;
-  };
+  changes: { displayName?: string; email?: string; role?: UserRole } & ProfileLimits;
 }
 
 /** Administrators' management of every account on the server (Manage profiles). */

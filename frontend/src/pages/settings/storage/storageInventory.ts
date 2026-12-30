@@ -1,6 +1,8 @@
 import type { StorageInventoryResponse, StorageItemView } from '@miauwatch/backend';
 import { t, type Translate } from '@shared/i18n';
 
+export { formatBytes } from '@shared/lib/format-bytes';
+
 export type UsageCategory =
   | 'movie'
   | 'episode'
@@ -44,22 +46,6 @@ export interface StorageUsage {
 /** A usage category's name in the interface language. */
 export const categoryLabel = (category: UsageCategory, translate: Translate = t): string =>
   translate(`storage.category.${category}`);
-
-export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
-    return t('storage.unavailable');
-  }
-  if (bytes === 0) return '0 B';
-
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB', 'YiB'];
-  const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** unitIndex;
-  const formattedValue = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(
-    value
-  );
-
-  return `${formattedValue} ${units[unitIndex]}`;
-}
 
 /** What a download's TV copies take; older backends leave it out. */
 export const remuxBytesOf = (item: StorageItemView): number => item.remuxBytes ?? 0;

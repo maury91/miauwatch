@@ -17,6 +17,7 @@ const routes: Record<string, AppRoute> = {
   qr: { type: 'qrApproval', approvalToken: 'abc' },
   invitation: { type: 'invitation', token: 'abc' },
   passwordReset: { type: 'passwordReset', token: 'abc' },
+  myStorage: { type: 'myStorage' },
   missing: { type: 'notFound', pathname: '/nope' },
   profiles: { type: 'profiles' },
   newProfile: { type: 'newProfile' },
@@ -40,6 +41,10 @@ const resolve = (
   });
 
 describe('resolveScreen', () => {
+  it('opens My storage for anyone watching', () => {
+    expect(resolve('myStorage', 'home', { isAdmin: false })).toEqual({ kind: 'myStorage' });
+  });
+
   it('shows Who’s watching over any route until a profile is chosen', () => {
     expect(resolve('movie', 'profiles')).toEqual({ kind: 'whosWatching', startup: true });
     expect(resolve('profiles', 'profiles')).toEqual({ kind: 'whosWatching', startup: true });
