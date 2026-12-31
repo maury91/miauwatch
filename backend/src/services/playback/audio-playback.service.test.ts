@@ -1,5 +1,6 @@
 import {
   audioConversionArgs,
+  AudioConversionRequiredError,
   AudioPlaybackError,
   AudioPlaybackService,
   avcCodecBytes,
@@ -120,6 +121,15 @@ describe('audio playback delivery', () => {
         mimeType: 'video/mp4; codecs="avc1.640028, ec-3"',
       });
       expect(delivery.audioTracks?.[0].copyAudio).toBe(true);
+    });
+
+    it('leaves a Matroska file without audio to another source, as the stream needs a track', () => {
+      const silent = { ...matroska(), streams: matroska().streams.slice(0, 1) };
+      expect(() => deliveryFromProbe(silent, iphone, true)).toThrow(AudioConversionRequiredError);
+      // As it is, it plays
+      expect(deliveryFromProbe({ ...silent, format: mp4.format }, iphone, true).mode).toBe(
+        'direct'
+      );
     });
 
     it('plays an MP4 file as it is', () => {

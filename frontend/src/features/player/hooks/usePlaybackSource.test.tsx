@@ -603,9 +603,10 @@ describe('usePlaybackSource', () => {
     expect(createSession).toHaveBeenLastCalledWith(
       expect.objectContaining({ avoidSourceIds: [1] })
     );
-    // Only the unplayable format is left: trying again is not offered
-    await waitFor(() => expect(result.current.retryable).toBe(false));
-    expect(result.current.error).toContain('format');
+    // The server found nothing else, which may change: trying again stays on offer
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.retryable).toBe(true);
+    expect(result.current.error).toContain('Try again');
   });
 
   it('ignores a format failure of a playback already replaced', async () => {
@@ -645,6 +646,7 @@ describe('usePlaybackSource', () => {
     act(() => result.current.failUnsupported('playback-1'));
     await waitFor(() => expect(result.current.status).toBe('error'));
     expect(result.current.retryable).toBe(false);
+    expect(result.current.error).toContain('format');
     expect(createSession).toHaveBeenCalledTimes(2);
   });
 

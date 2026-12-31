@@ -564,11 +564,11 @@ export function usePlaybackSource({
     const avoidSourceIds = [...new Set([...unsupportedIds, ...failedIds])].slice(
       -MAX_AVOIDED_SOURCES
     );
-    /** Only sources that already failed here are left. */
-    const nothingLeft = () => {
-      // With a source that failed for another reason, a retry may still play it
-      const formatsOnly =
-        unsupportedIds.length > 0 && failedIds.every(id => unsupportedIds.includes(id));
+    /**
+     * Only sources that already failed here are left. `formatsOnly`: all the server has is one
+     * whose format this browser can't play, so trying again would end the same way.
+     */
+    const nothingLeft = (formatsOnly: boolean) => {
       setRetryable(!formatsOnly);
       setStatus('error');
       setError(
@@ -606,7 +606,11 @@ export function usePlaybackSource({
         previous.current = { key: playableKey, playbackId: result.playbackId };
         if (failedIds.includes(result.source.id) || unsupportedIds.includes(result.source.id)) {
           resetSessionRequest();
-          nothingLeft();
+          // With a source that failed for another reason, a retry may still play it
+          nothingLeft(
+            unsupportedIds.includes(result.source.id) &&
+              failedIds.every(id => unsupportedIds.includes(id))
+          );
           return;
         }
         const track = chosen?.sourceId === result.source.id ? chosen.track : undefined;
@@ -646,7 +650,8 @@ export function usePlaybackSource({
         // back to the one playing before, rather than stop on an error.
         if (backToPrevious(chosen)) return;
         if (isUnavailablePlaybackFailure(reason) && avoidSourceIds.length) {
-          nothingLeft();
+          // Nothing found now, whatever the reason: a source may turn up, or answer, later
+          nothingLeft(false);
           return;
         }
         if (isUnavailablePlaybackFailure(reason)) {

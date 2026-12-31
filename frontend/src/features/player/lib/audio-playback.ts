@@ -314,13 +314,33 @@ export async function appendWithinQuota(
   }
 }
 
-/** Native MSE keeps a sparse, full-movie timeline while FFmpeg restarts on each seek. */
+/**
+ * Elements whose remote playback (AirPlay) is off for a managed source: what it was before, and
+ * the playback that needs it off now.
+ */
+const remotePlaybackOff = new WeakMap<HTMLVideoElement, { before: boolean; owner: object }>();
+
+function turnRemotePlaybackOff(video: HTMLVideoElement, owner: object) {
+  const before = remotePlaybackOff.get(video)?.before ?? video.disableRemotePlayback;
+  remotePlaybackOff.set(video, { before, owner });
+  video.disableRemotePlayback = true;
+}
+
+/** Puts it back once the owner's source is off the element, unless another playback took over. */
+function restoreRemotePlayback(video: HTMLVideoElement, owner: object) {
+  const off = remotePlaybackOff.get(video);
+  if (off?.owner !== owner) return;
+  remotePlaybackOff.delete(video);
+  video.disableRemotePlayback = off.before;
+}
+
 /**
  * Stops converted audio. With `keepPicture` the element is paused on its last frame instead of
  * emptied, so it can stay on screen while another player takes over.
  */
 export type StopAudioPlayback = (options?: { keepPicture?: boolean }) => void;
 
+/** Native MSE keeps a sparse, full-movie timeline while FFmpeg restarts on each seek. */
 export function startAudioPlayback(options: AudioPlaybackOptions): StopAudioPlayback {
   const { video, mimeType, durationSeconds, startSeconds, autoplay, onReady, onError } = options;
   const controller = new AbortController();
@@ -335,7 +355,7 @@ export function startAudioPlayback(options: AudioPlaybackOptions): StopAudioPlay
       throw new UnsupportedFormatError(t('player.failure.unsupportedFormat'));
     video.pause();
     // Apple's managed source never opens while the element could be sent to another device
-    if (typeof MediaSource === 'undefined') video.disableRemotePlayback = true;
+    if (typeof MediaSource === 'undefined') turnRemotePlaybackOff(video, controller);
     const media = new MediaSourceClass();
     objectUrl = URL.createObjectURL(media);
     const opened = new Promise<void>((resolve, reject) => {
@@ -521,5 +541,11 @@ export function startAudioPlayback(options: AudioPlaybackOptions): StopAudioPlay
       }
       URL.revokeObjectURL(objectUrl);
     }
+    // A held picture keeps the managed source attached until another file is loaded
+    if (keepPicture)
+      video.addEventListener('emptied', () => restoreRemotePlayback(video, controller), {
+        once: true,
+      });
+    else restoreRemotePlayback(video, controller);
   };
 }

@@ -580,6 +580,11 @@ export function deliveryFromProbe(
       audioTracks,
       defaultAudioTrackIndex,
     };
+  // The converted stream always carries an audio track
+  if (!audio)
+    throw new AudioConversionRequiredError(
+      'This client cannot play this source as it is, and it has no audio to convert.'
+    );
   if (!playsConvertedAvc && !copyHevc)
     throw new AudioConversionRequiredError(
       'This client can only play this source converted, and cannot play converted video.'

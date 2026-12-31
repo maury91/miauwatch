@@ -3,14 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STARTUP_LIMIT_SECONDS, useStartupGuard } from './useStartupGuard';
 
-const setupTest = () => {
+const setupTest = ({ opensByNow = true } = {}) => {
   const video = document.createElement('video');
   const state = { readyState: 0, networkState: 2, paused: true };
   for (const key of Object.keys(state) as Array<keyof typeof state>)
     Object.defineProperty(video, key, { get: () => state[key] });
   const onStuck = vi.fn();
   // A new callback on every render, as the player passes it
-  const { rerender } = renderHook(() => useStartupGuard('playback', video, true, () => onStuck()));
+  const { rerender } = renderHook(() =>
+    useStartupGuard('playback', video, true, opensByNow, () => onStuck())
+  );
   const wait = (seconds: number, receiving: boolean) => {
     for (let second = 0; second < seconds; second++) {
       if (receiving) video.dispatchEvent(new Event('progress'));
@@ -42,6 +44,17 @@ describe('useStartupGuard', () => {
       rerender();
       wait(1, true);
     }
+    expect(onStuck).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a slow transfer that keeps arriving, its header maybe still to come', () => {
+    const { state, onStuck, wait } = setupTest({ opensByNow: false });
+    state.paused = false;
+    wait(STARTUP_LIMIT_SECONDS * 4, true);
+    expect(onStuck).not.toHaveBeenCalled();
+    // The browser stopped asking for data without opening the file: that is conclusive
+    state.networkState = 1;
+    wait(STARTUP_LIMIT_SECONDS, false);
     expect(onStuck).toHaveBeenCalledTimes(1);
   });
 

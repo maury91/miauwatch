@@ -2,24 +2,31 @@ import type { PlayerMedia } from '@features/player/lib/avplay-media';
 import { useEffect, useRef } from 'react';
 
 const CHECK_MS = 1000;
-/** Seconds of arriving data that don't open the file before it counts as one the browser can't play. */
+/** Seconds of evidence (see `useStartupGuard`) before the file counts as one the browser can't play. */
 export const STARTUP_LIMIT_SECONDS = 30;
 
 /**
  * Some browsers (Safari with Matroska) load a file they can't open without ever reporting an
  * error. This calls `onStuck`, once per playback, when a directly played file still has no
- * metadata after `STARTUP_LIMIT_SECONDS` in which data arrived, or in which the browser stopped
- * asking for it though playback was requested. Waiting for a slow download doesn't count, nor
- * does a browser that loads nothing until the viewer presses Play.
+ * metadata after `STARTUP_LIMIT_SECONDS` in which the browser stopped asking for data though
+ * playback was requested, or in which data arrived and `opensByNow` was true. Arriving data alone
+ * proves nothing: the header may be at the end of a slow download. Nor does a browser that loads
+ * nothing until the viewer presses Play.
+ *
+ * `opensByNow`: the server couldn't tell the file's format, and has the parts a browser needs to
+ * open it (`hasFileEnds`).
  */
 export function useStartupGuard(
   playbackId: string | undefined,
   media: PlayerMedia | null,
   enabled: boolean,
+  opensByNow: boolean,
   onStuck: () => void
 ): void {
   const stuck = useRef(onStuck);
   stuck.current = onStuck;
+  const conclusive = useRef(opensByNow);
+  conclusive.current = opensByNow;
   useEffect(() => {
     if (!enabled || !playbackId || !(media instanceof HTMLVideoElement)) return;
     let seconds = 0;
@@ -33,7 +40,7 @@ export function useStartupGuard(
         return;
       }
       const gaveUp = !media.paused && media.networkState === HTMLMediaElement.NETWORK_IDLE;
-      if (arrived || gaveUp) seconds += 1;
+      if ((arrived && conclusive.current) || gaveUp) seconds += 1;
       arrived = false;
       if (seconds < STARTUP_LIMIT_SECONDS) return;
       stop();

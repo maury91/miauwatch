@@ -512,6 +512,32 @@ describe('startAudioPlayback', () => {
     stop();
   });
 
+  it('gives remote playback back once the managed source is off the element', async () => {
+    const { video } = setupIphone();
+    video.disableRemotePlayback = false;
+    const first = start(video);
+    await vi.waitFor(() => expect(first.onReady).toHaveBeenCalled());
+    expect(video.disableRemotePlayback).toBe(true);
+
+    // Its picture held, it is still attached; the next conversion then takes the element over
+    first.stop({ keepPicture: true });
+    expect(video.disableRemotePlayback).toBe(true);
+    const second = start(video);
+    video.dispatchEvent(new Event('emptied'));
+    expect(video.disableRemotePlayback).toBe(true);
+    await vi.waitFor(() => expect(second.onReady).toHaveBeenCalled());
+
+    // A file played as it is replaces the held picture
+    second.stop({ keepPicture: true });
+    video.dispatchEvent(new Event('emptied'));
+    expect(video.disableRemotePlayback).toBe(false);
+
+    const third = start(video);
+    await vi.waitFor(() => expect(third.onReady).toHaveBeenCalled());
+    third.stop();
+    expect(video.disableRemotePlayback).toBe(false);
+  });
+
   it('reports nothing once stopped, though a read fails after', async () => {
     let failRead: (error: Error) => void = () => undefined;
     const read = vi.fn(() => new Promise<never>((_, reject) => (failRead = reject)));
