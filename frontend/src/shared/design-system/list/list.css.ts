@@ -218,6 +218,7 @@ export const settingToggle = style({
 
 // A control wrapped under its setting starts where the setting's text does
 globalStyle(`[data-mobile] ${settingText}`, { marginRight: space.md });
+globalStyle(`[dir="rtl"] [data-mobile] ${settingText}`, { marginRight: 0, marginLeft: space.md });
 globalStyle(`[data-mobile] ${setting}`, { rowGap: space.xs });
 globalStyle(`[data-mobile] ${settingControl}`, { maxWidth: '100%', margin: 0 });
 

@@ -163,6 +163,8 @@ export const paw = style({
 
 globalStyle(`[data-mobile] ${toolbar}`, { padding: `${space['2xl']} ${space.md} ${space.md}` });
 globalStyle(`[data-mobile] ${primary}`, { marginRight: space.sm });
+globalStyle(`[dir="rtl"] [data-mobile] ${primary}`, { marginRight: 0, marginLeft: space.sm });
 globalStyle(`[data-mobile] ${time}[data-edge]`, { minWidth: 0 });
 globalStyle(`[data-mobile] ${controls}`, { flexWrap: 'wrap', rowGap: space.sm });
 globalStyle(`[data-mobile] ${controlsEnd}`, { marginLeft: 'auto' });
+globalStyle(`[dir="rtl"] [data-mobile] ${controlsEnd}`, { marginLeft: 0, marginRight: 'auto' });

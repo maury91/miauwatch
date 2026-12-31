@@ -5,6 +5,8 @@ import {
   homeRowLoadState,
   mediaBoxSizes,
   mobileRows,
+  phonePlaceAt,
+  phonePlaceScroll,
   selectMediaBoxSizes,
 } from './home-layout';
 
@@ -162,4 +164,22 @@ it.each([
   expect((layout.resume.itemWidth * 9) / 16 + 56).toBeLessThanOrEqual(
     layout.rowHeight - layout.resumeSlack
   );
+});
+
+describe('a phone turned round', () => {
+  const portrait = { start: 500, rowHeight: 240, slack: 80 };
+  const landscape = { start: 300, rowHeight: 300, slack: 100 };
+
+  it.each([
+    // scroll upright → scroll sideways
+    ['part way into the first row', 500 + 60, 300 + 75],
+    ['the top of a later row', 500 + 3 * 240 - 80, 300 + 3 * 300 - 100],
+    ['half way into a later row', 500 + 3 * 240 - 80 + 120, 300 + 3 * 300 - 100 + 150],
+    ['the hero', 200, 200],
+    ['the end of the hero, now shorter', 450, 300],
+  ])('keeps %s in view', (_place, upright, sideways) => {
+    const place = phonePlaceAt(upright, portrait);
+    expect(phonePlaceScroll(place, portrait)).toBeCloseTo(upright);
+    expect(phonePlaceScroll(place, landscape)).toBeCloseTo(sideways);
+  });
 });

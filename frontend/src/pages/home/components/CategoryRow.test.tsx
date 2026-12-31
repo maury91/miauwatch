@@ -38,6 +38,7 @@ vi.mock('./MediaCard', () => ({
   ),
 }));
 
+import { mobileRows } from '../home-layout';
 import { CategoryRow, type CategoryRowHandle } from './CategoryRow';
 
 const response = (page: number, total = 40): ListResponse =>
@@ -140,6 +141,20 @@ describe('CategoryRow page window', () => {
       center: 5,
       visible: [5, 6, 7, 8, 9, 10],
     });
+  });
+
+  it('reports the cards scrolled to on a phone, wherever the focus stayed', () => {
+    const ref = createRef<CategoryRowHandle>();
+    const props = makeProps(0);
+    const phoneRows = mobileRows(390);
+    const { container } = render(layer(<CategoryRow {...props} phoneRows={phoneRows} ref={ref} />));
+    const { itemWidth, gap } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    const window = ref.current!.getInterestWindow();
+    expect(window.visible.map(offset => window.media[offset]?.id)).toEqual([12, 13, 14]);
   });
 
   it('loads and renders the next page when the window crosses index 19', async () => {

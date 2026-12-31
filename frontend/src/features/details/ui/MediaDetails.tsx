@@ -39,6 +39,7 @@ import {
   useWindowClass,
 } from '@shared/design-system';
 import { visuallyHidden } from '@shared/design-system/a11y.css';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useT } from '@shared/i18n';
 import { t as translate } from '@shared/i18n';
 import { presentError } from '@shared/lib/api-error';
@@ -206,6 +207,8 @@ function DetailsScreen({
   const [resolvedBackdropFocus, setResolvedBackdropFocus] = useState(media.backdropFocus);
   const [backdropContext, setBackdropContext] = useState<BackdropPositionContext>();
   const stacked = isSplitStacked(useWindowClass(), 'expanded');
+  /** The seasons are one line, scrolled sideways (mediaDetails.css.ts). */
+  const mobile = useMobileLayout();
   const focusWhenReady = useFocusWhenReady();
   const selectCurrentDetailsNavigation = useMemo(
     () =>
@@ -654,7 +657,7 @@ function DetailsScreen({
     const item = list?.querySelector('[aria-current]')?.parentElement;
     if (!list || !item || list.scrollWidth <= list.clientWidth) return;
     list.scrollLeft = item.offsetLeft - list.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
-  }, [activeSeasonNumber, seasons.length]);
+  }, [activeSeasonNumber, seasons.length, mobile]);
 
   const info = (
     <ScrollArea>
@@ -796,7 +799,7 @@ function DetailsScreen({
               <Heading level={2} id={`${NAV.seasons}-heading`}>
                 {t('details.seasons')}
               </Heading>
-              <FocusGroup id={NAV.seasons} layout="vertical">
+              <FocusGroup id={NAV.seasons} layout={mobile ? 'horizontal' : 'vertical'}>
                 <div ref={seasonListRef} className={styles.seasonList}>
                   {seasons.map(item => {
                     const selected = activeSeasonNumber === item.seasonNumber;

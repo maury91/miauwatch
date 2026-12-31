@@ -1,4 +1,4 @@
-import { navigate } from '@app/router';
+import { getRouteParent, navigate } from '@app/router';
 import { MobileFooter } from '@app/shell/MobileFooter';
 import * as mobileLayout from '@shared/hooks/useMobileLayout';
 import type { RootState } from '@store/store';
@@ -512,6 +512,15 @@ describe('HomePage focus transitions', () => {
     expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument();
     fireEvent.click(nav.getByText('Search'));
     expect(window.location.pathname).toBe('/search');
+    expect(getRouteParent()).toEqual({ type: 'home' });
+  });
+
+  it('records where the bottom bar opened Search from', () => {
+    navigate({ type: 'storage' });
+    render(<MobileFooter route={{ type: 'storage' }} />);
+    fireEvent.click(screen.getByText('Search'));
+    // Not Home: Back to Home must not go back to Storage
+    expect(getRouteParent()).toEqual({ type: 'storage' });
   });
 
   it('shows admin areas under the mobile profile and opens Storage', () => {

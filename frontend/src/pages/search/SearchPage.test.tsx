@@ -1,6 +1,7 @@
 import { navigate } from '@app/router';
 import { searchMiddleware } from '@features/search/search.middleware';
 import { configureStore } from '@reduxjs/toolkit';
+import * as mobileLayout from '@shared/hooks/useMobileLayout';
 import { authSlice } from '@store/slices/auth';
 import { searchActions, searchSlice, type SearchState } from '@store/slices/search';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -233,6 +234,21 @@ describe('SearchPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Anime' }));
     expect(store.getState().search).toMatchObject({ genre: 'anime', query: 'Anime' });
+  });
+
+  it('follows the two columns of genres with the arrows on a phone, recent searches first', () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    setupTest({ ...searchStateFixture, results: [], status: 'idle' });
+    const popular = screen.getByRole('region', { name: 'Popular searches' });
+    const recent = screen.getByRole('region', { name: 'Recent searches' });
+    expect(recent.compareDocumentPosition(popular)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    const chips = within(popular).getAllByRole('button');
+    act(() => chips[0]!.focus());
+    press('ArrowRight');
+    expect(chips[1]).toHaveFocus();
+    press('ArrowDown');
+    expect(chips[3]).toHaveFocus();
   });
 
   it('shows no genre chips until the backend sends them', () => {

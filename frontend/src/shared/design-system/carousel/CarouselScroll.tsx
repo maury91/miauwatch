@@ -24,7 +24,13 @@ export function CarouselScroll(props: CarouselProps) {
   const placed = useRef({ stride, ready: count > 0 });
   useLayoutEffect(() => {
     const element = viewport.current;
-    if (!element || !count) return;
+    if (!element) return;
+    if (!count) {
+      // An empty track scrolls back to its start: put it back once there are items again
+      placed.current = { stride, ready: false };
+      scrolled.current = null;
+      return;
+    }
     const same = placed.current.stride === stride && placed.current.ready;
     placed.current = { stride, ready: true };
     if (same && scrolled.current === leadingIndex) return;
@@ -33,7 +39,16 @@ export function CarouselScroll(props: CarouselProps) {
   }, [count, leadingIndex, stride]);
 
   const slots: ReactNode[] = [];
-  for (let index = carousel.first; index <= carousel.last; index++) {
+  const mounted = Array.from(
+    { length: Math.max(0, carousel.last - carousel.first + 1) },
+    (_, offset) => carousel.first + offset
+  );
+  // Scrolling leaves the focus where it was: its item stays mounted, so Confirm still opens it
+  if (focusedIndex !== null && focusedIndex < count) {
+    if (focusedIndex < carousel.first) mounted.unshift(focusedIndex);
+    else if (focusedIndex > carousel.last) mounted.push(focusedIndex);
+  }
+  for (const index of mounted) {
     slots.push(
       <DomSlot
         key={index}
@@ -60,6 +75,8 @@ export function CarouselScroll(props: CarouselProps) {
         ref={viewport}
         className={styles.scrollViewport}
         style={{ height }}
+        // While no item has the focus none is a Tab stop: the row itself is, so keys can scroll it
+        tabIndex={focusedIndex === null ? 0 : undefined}
         onScroll={event => {
           if (!navigation || !count) return;
           navigation.scrolledTo(Math.round(event.currentTarget.scrollLeft / stride));

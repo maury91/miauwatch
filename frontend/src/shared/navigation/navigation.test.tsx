@@ -711,6 +711,33 @@ describe('NavigationProvider', () => {
     expect(focusedText()).toBe('ok');
   });
 
+  it('leaves Tab to the browser in a region of plain buttons', () => {
+    render(
+      <>
+        <Page>
+          <FocusGroup layout="horizontal">
+            <Item id="one" />
+            <Item id="two" />
+          </FocusGroup>
+        </Page>
+        <nav data-native-tab>
+          <button>Home</button>
+        </nav>
+      </>
+    );
+    // Past the page's last control Tab is the browser's too, which goes on to the region
+    press('Tab');
+    press('Tab');
+    expect(focusedText()).toBe('two');
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab' })).toBe(true);
+
+    const home = screen.getByRole('button', { name: 'Home' });
+    act(() => home.focus());
+    // Not prevented: the browser moves the focus
+    expect(fireEvent.keyDown(home, { key: 'Tab' })).toBe(true);
+    expect(home).toHaveFocus();
+  });
+
   it('derives the grid column from the cell Tab lands on', () => {
     render(
       <NavigationProvider>

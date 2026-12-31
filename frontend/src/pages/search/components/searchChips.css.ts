@@ -36,8 +36,6 @@ globalStyle(`[data-mobile] ${cell} button`, { minHeight: 44 });
 
 globalStyle(`[data-mobile] ${section}`, { flexShrink: 0 });
 
-globalStyle(`[data-mobile] ${section}[aria-labelledby="search-popular-title"]`, { order: 1 });
-
 globalStyle(`[data-mobile] ${cell} button`, {
   height: 'auto',
   padding: '4px 12px',

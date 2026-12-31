@@ -2952,7 +2952,8 @@ describe('PlayablePreparationService', () => {
         sources: Array<ReturnType<typeof release>>,
         lengths: Record<number, number>,
         selection: 'immediate' | 'quality',
-        stored: number[] = []
+        stored: number[] = [],
+        cancel?: AbortController
       ) => {
         const path = (id: number) => `Show S01/Show.S01E02.${id}.mkv`;
         const storage = {
@@ -2973,11 +2974,14 @@ describe('PlayablePreparationService', () => {
           })),
           releaseClaims: jest.fn(async () => undefined),
         };
-        const forEpisode = jest.fn(async (match: { source: { id: number } }) => ({
-          source: match.source,
-          filePath: path(match.source.id),
-          matchKind: 'single',
-        }));
+        const forEpisode = jest.fn(async (match: { source: { id: number } }) => {
+          cancel?.abort();
+          return {
+            source: match.source,
+            filePath: path(match.source.id),
+            matchKind: 'single',
+          };
+        });
         const service = new PlayablePreparationService({
           mediaService: {
             getTVShowByMediaId: jest.fn().mockResolvedValue({
@@ -3011,6 +3015,7 @@ describe('PlayablePreparationService', () => {
               resolveOnly: true,
               preferences: { quality: 'auto', allowHevc: true, maxBitrateKbps: 8_000 },
               workClass: selection === 'quality' ? 'background' : 'interactive',
+              signal: cancel?.signal,
             }
           ),
         };
@@ -3037,6 +3042,42 @@ describe('PlayablePreparationService', () => {
         expect(storage.releaseClaims).toHaveBeenCalledWith(1, expect.any(String), 'warmup');
         // Each file is looked up once
         expect(forEpisode).toHaveBeenCalledTimes(2);
+      });
+
+      it('closes a measured file within the limit when another one looks better', async () => {
+        const { prepared, storage } = prepareWith(
+          [release(1, Quality['4K'], 2.4), release(2, Quality.FHD, 1.9)],
+          { 1: 0.9, 2: 1.9 },
+          'quality'
+        );
+        expect((await prepared).source?.id).toBe(2);
+        expect(storage.releaseClaims).toHaveBeenCalledTimes(1);
+        expect(storage.releaseClaims).toHaveBeenCalledWith(1, expect.any(String), 'warmup');
+      });
+
+      it('closes the measured file when the preparation is cancelled', async () => {
+        const { prepared, storage } = prepareWith(
+          [release(1, Quality['4K'], 2.4)],
+          { 1: 2.4 },
+          'quality',
+          [],
+          new AbortController()
+        );
+        await expect(prepared).rejects.toThrow();
+        await new Promise(resolve => setImmediate(resolve));
+        expect(storage.releaseClaims).toHaveBeenCalledWith(1, expect.any(String), 'warmup');
+      });
+
+      it('measures a few files at most', async () => {
+        const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+        const { prepared, forEpisode } = prepareWith(
+          ids.map(id => release(id, Quality['4K'], 2.4)),
+          Object.fromEntries(ids.map(id => [id, 6])),
+          'quality'
+        );
+        await prepared;
+        // Four measured, and the one chosen after them
+        expect(forEpisode.mock.calls.length).toBeLessThanOrEqual(5);
       });
 
       it('takes the leanest file when every one is over the limit', async () => {

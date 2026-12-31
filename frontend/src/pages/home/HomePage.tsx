@@ -93,6 +93,9 @@ import {
   homeRowLoadState,
   MOBILE_HEADER,
   mobileRows,
+  type PhonePlace,
+  phonePlaceAt,
+  phonePlaceScroll,
   type RowLoadState,
   WARM_ROWS,
 } from './home-layout';
@@ -336,8 +339,8 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
 
   /** The rows' list: on a phone the hero scrolls above it, in the same content. */
   const rowsList = useRef<HTMLDivElement>(null);
-  /** Where a phone's Home was scrolled to: it is still there after a title's page. */
-  const leftAt = useRef<number | null>(null);
+  /** Where a phone's Home was scrolled to: still there after a title's page or a turned phone. */
+  const leftAt = useRef<PhonePlace | null>(null);
   useSessionChange(sessionId, () => {
     leftAt.current = null;
   });
@@ -351,7 +354,12 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     (index: number) => (mobile && index === 0 ? 0 : rowsStart() + rowTop(index)),
     [mobile, rowTop, rowsStart]
   );
+  const phoneLayout = () => ({ start: rowsStart(), rowHeight, slack: rowSlack });
   const [scrolled, setScrolled] = useState(false);
+
+  const leftScroll = useStableCallback((place: PhonePlace) =>
+    phonePlaceScroll(place, phoneLayout())
+  );
 
   const contentRest = useRef(() => {});
   const content = useSmoothScroller('y', {
@@ -479,7 +487,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     publishInterestAfterScroll();
     const position = glScroller.current ? glScroller.current.position() : content.position();
     if (mobile) {
-      leftAt.current = position;
+      leftAt.current = phonePlaceAt(position, phoneLayout());
       setScrolled(position > 8);
     }
     setFirstShownRow(Math.max(0, Math.floor((position - rowsStart() + rowSlack) / rowHeight)));
@@ -489,13 +497,21 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     rowsRested();
   };
   // The rows' height changed (a resize): the focused row's offset with it, so the rows jump to it
-  // (the GL scroller keeps its target in px, and the focus outline stays where rows rest)
-  const scrolledRowHeight = useRef(rowHeight);
+  // (the GL scroller keeps its target in px, and the focus outline stays where rows rest). A phone
+  // turned round resizes the hero above the rows too, and stays where a finger scrolled it, which
+  // can be far from the focused row. Its browser's bars change only the height: nothing moves then
+  const rowsSize = mobile ? `phone:${windowWidth}` : rowHeight;
+  const scrolledRowsSize = useRef(rowsSize);
   useEffect(() => {
-    if (scrolledRowHeight.current === rowHeight) return;
-    scrolledRowHeight.current = rowHeight;
-    scrollRows(rowScroll(activeCategory), { instant: true });
-  }, [activeCategory, rowHeight, rowScroll, scrollRows]);
+    if (scrolledRowsSize.current === rowsSize) return;
+    scrolledRowsSize.current = rowsSize;
+    if (!mobile) leftAt.current = null;
+    // Away from the rows there is nothing to scroll: they come back to `leftAt`
+    if (mobile && !browsing) return;
+    scrollRows(leftAt.current ? leftScroll(leftAt.current) : rowScroll(activeCategory), {
+      instant: true,
+    });
+  }, [activeCategory, browsing, leftScroll, mobile, rowScroll, rowsSize, scrollRows]);
   // Back on the rows (from details or the player): the GL scroller is a new one, at the top until
   // told otherwise; it starts on the focused row
   useEffect(() => {
@@ -552,7 +568,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     if (index !== activeCategory) dispatch(homeNavigationActions.setActiveCategory(index));
     if (input === 'pointer') return;
     scrollRows(
-      mobile && input !== 'key' && leftAt.current !== null ? leftAt.current : rowScroll(index),
+      mobile && input !== 'key' && leftAt.current ? leftScroll(leftAt.current) : rowScroll(index),
       input === 'key' ? undefined : { instant: true }
     );
     // Web scroll events refine the visible row. On TV, wait until the slide stops.

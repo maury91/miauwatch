@@ -240,6 +240,9 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
     ? t('search.popularIn', { genre: search.query })
     : t('search.resultsFor', { query: search.query.trim() });
   const showResults = search.status !== 'idle' || search.results.length > 0;
+  const recentSearches = recents.length > 0 && (
+    <RecentSearches recents={recents} onSelect={selectRecent} onRemove={removeRecent} />
+  );
 
   return (
     <main
@@ -283,6 +286,8 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
                       />
                     </div>
                   )}
+                  {/* On a phone the recent searches come first */}
+                  {mobile && recentSearches}
                   {genreChips.length > 0 && (
                     <PopularSearches
                       genres={genreChips}
@@ -290,13 +295,7 @@ function SearchScreen({ onDismiss, tv = IS_TV }: SearchPageProps) {
                       onSelect={selectGenre}
                     />
                   )}
-                  {recents.length > 0 && (
-                    <RecentSearches
-                      recents={recents}
-                      onSelect={selectRecent}
-                      onRemove={removeRecent}
-                    />
-                  )}
+                  {!mobile && recentSearches}
                 </div>
               </FocusGroup>
               <FocusGroup id={SEARCH_NAV.main} layout="vertical">

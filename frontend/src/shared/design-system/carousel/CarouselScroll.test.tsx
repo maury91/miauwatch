@@ -41,6 +41,60 @@ describe('Carousel scrolled natively', () => {
     expect(scroller.scrollLeft).toBe(1125);
   });
 
+  it('keeps the focused item mounted once it is scrolled away', () => {
+    const { result } = renderHook(() =>
+      useCarouselNavigation({ count: 40, perPage: 3, paging: 'item' })
+    );
+    const { container } = render(
+      <Carousel
+        label="Movies"
+        count={40}
+        geometry={geometry}
+        overscan={2}
+        focusedIndex={0}
+        navigation={result.current}
+        nativeScroll
+        renderItem={index => <button>{`Item ${index}`}</button>}
+      />
+    );
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 1125;
+    fireEvent.scroll(scroller);
+
+    const mounted = [...container.querySelectorAll('li')].map(item => item.textContent);
+    expect(mounted.slice(0, 2)).toEqual(['Item 0', 'Item 8']);
+  });
+
+  it('goes back to where it was scrolled once an emptied row has items again', () => {
+    const { result, rerender: relayout } = renderHook(
+      ({ count }) => useCarouselNavigation({ count, perPage: 3, paging: 'item' }),
+      { initialProps: { count: 40 } }
+    );
+    const row = (count: number) => (
+      <Carousel
+        label="Movies"
+        count={count}
+        geometry={geometry}
+        navigation={result.current}
+        nativeScroll
+        renderItem={index => <button>{`Item ${index}`}</button>}
+      />
+    );
+    const { container, rerender } = render(row(40));
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * 110;
+    fireEvent.scroll(scroller);
+
+    relayout({ count: 0 });
+    rerender(row(0));
+    // The browser: nothing left to scroll
+    scroller.scrollLeft = 0;
+    relayout({ count: 40 });
+    rerender(row(40));
+
+    expect(scroller.scrollLeft).toBe(12 * 110);
+  });
+
   it('opens on the remembered item and scrolls to one a key reaches', () => {
     const { navigation, scroller } = setupTest(12);
     expect(scroller.scrollLeft).toBe(12 * 110);

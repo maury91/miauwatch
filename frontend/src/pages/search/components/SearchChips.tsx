@@ -1,4 +1,5 @@
 import { FilterChip, Heading, RemovableChip } from '@shared/design-system';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useT } from '@shared/i18n';
 import { FocusGroup } from '@shared/navigation';
 
@@ -26,6 +27,7 @@ export function PopularSearches({
   onSelect: (index: number) => void;
 }) {
   const t = useT();
+  const mobile = useMobileLayout();
   return (
     <section className={styles.section} aria-labelledby="search-popular-title">
       <div className={styles.title}>
@@ -33,8 +35,8 @@ export function PopularSearches({
           {t('search.popular')}
         </Heading>
       </div>
-      {/* One genre per line, as wide as the column */}
-      <FocusGroup id={SEARCH_NAV.popular} layout="vertical">
+      {/* One genre per line, as wide as the column; two on a phone (searchChips.css.ts) */}
+      <FocusGroup id={SEARCH_NAV.popular} layout={mobile ? 'grid' : 'vertical'} columns={2}>
         <div className={styles.list}>
           {genres.map((genre, index) => (
             <div key={genre.key} className={styles.cell}>

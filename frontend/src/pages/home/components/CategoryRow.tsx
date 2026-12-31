@@ -302,7 +302,10 @@ export const CategoryRow = memo(
       () => ({
         getInterestWindow: () => {
           if (!total) return { media: [], center: null, visible: [] };
-          const { focused: selectedIndex, leading } = navigation.position();
+          const { focused, leading } = navigation.position();
+          // A finger scrolls the row and leaves the focus behind: the cards in view count then
+          const selectedIndex =
+            mobile && (focused < leading || focused >= leading + perPage) ? leading : focused;
           const start = Math.max(0, Math.min(selectedIndex - 5, total - 11));
           const length = Math.min(11, total - start);
           return {
@@ -314,7 +317,7 @@ export const CategoryRow = memo(
           };
         },
       }),
-      [mediaByIndex, navigation, perPage, total]
+      [mediaByIndex, mobile, navigation, perPage, total]
     );
 
     useEffect(() => {

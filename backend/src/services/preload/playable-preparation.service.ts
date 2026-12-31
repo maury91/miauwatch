@@ -1136,6 +1136,26 @@ export class PlayablePreparationService {
       number,
       { target: Promise<PlaybackTarget | null>; length: number | null }
     >();
+    const released = new Set<number>();
+    /**
+     * Closes the sources opened only to be measured, except the one chosen: a release lets
+     * media-load close a source nobody else uses.
+     */
+    const releaseMeasured = (chosenId?: number) => {
+      for (const [id, { target }] of lookedUp) {
+        if (id === chosenId || released.has(id)) continue;
+        released.add(id);
+        // Once its lookup ends, which could otherwise open it again
+        void target
+          .catch(() => null)
+          .then(() =>
+            this.storage?.releaseClaims?.(id, `measure:${playableKey(playable)}`, 'warmup')
+          )
+          .catch(error =>
+            logger.debug('PlayablePreparationService', 'Closing a measured source failed', error)
+          );
+      }
+    };
     const sizeOf: PlayedSize = source =>
       lookedUp.get(source.id)?.length ??
       knownSize?.(source) ??
@@ -1249,6 +1269,7 @@ export class PlayablePreparationService {
         this.targets &&
         this.storage?.storedLayout &&
         !knownSize?.(selected) &&
+        lookedUp.size < MAX_UNLISTED_LOOKUPS &&
         !lookedUp.has(selected.id)
       ) {
         const lookup = {
@@ -1257,30 +1278,24 @@ export class PlayablePreparationService {
         };
         lookedUp.set(selected.id, lookup);
         const found = await lookup.target.catch(() => null);
+        const layout =
+          found &&
+          !options.signal?.aborted &&
+          (await this.storage.storedLayout(selected).catch(() => null));
+        if (options.signal?.aborted) releaseMeasured();
         this.throwIfAborted(options.signal);
-        const layout = found && (await this.storage.storedLayout(selected).catch(() => null));
-        this.throwIfAborted(options.signal);
-        lookup.length = layout?.files.find(file => file.path === found?.filePath)?.length ?? null;
+        lookup.length =
+          (layout || null)?.files.find(file => file.path === found?.filePath)?.length ?? null;
         if (lookup.length !== null) {
-          if (!withinCap(selected)) {
+          if (!withinCap(selected))
             logger.info(
               'PlayablePreparationService',
               `Source ${selected.id} is over the viewer's bitrate limit; looking for another`
             );
-            // Opened only to be measured: a release lets media-load close it, if nobody else uses it
-            void this.storage
-              .releaseClaims?.(selected.id, `measure:${playableKey(playable)}`, 'warmup')
-              .catch(error =>
-                logger.debug(
-                  'PlayablePreparationService',
-                  'Closing a measured source failed',
-                  error
-                )
-              );
-          }
           continue;
         }
       }
+      releaseMeasured(selected.id);
       tried.add(selected.id);
       const target: PlaybackTarget = {
         source: selected,

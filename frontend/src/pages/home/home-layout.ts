@@ -80,6 +80,37 @@ export function mobileRows(width: number) {
   };
 }
 
+/** Where a phone's rows sit in the page's scroll (px). */
+export interface PhoneRowsLayout {
+  /** The scroll position that shows the first row, past the hero. */
+  start: number;
+  rowHeight: number;
+  /** What the rows after the first one move up by (`resumeSlack`). */
+  slack: number;
+}
+
+/** A scroll position that survives a change of the rows' size: a row and how far into it, in row
+ * heights, or while the hero shows (`row` null) the position itself. */
+export interface PhonePlace {
+  row: number | null;
+  offset: number;
+}
+
+const phoneRowTop = (row: number, { rowHeight, slack }: PhoneRowsLayout) =>
+  Math.max(0, row * rowHeight - slack);
+
+export function phonePlaceAt(scroll: number, layout: PhoneRowsLayout): PhonePlace {
+  const within = scroll - layout.start;
+  if (within < 0) return { row: null, offset: scroll };
+  const row = Math.floor((within + layout.slack) / layout.rowHeight);
+  return { row, offset: (within - phoneRowTop(row, layout)) / layout.rowHeight };
+}
+
+export function phonePlaceScroll({ row, offset }: PhonePlace, layout: PhoneRowsLayout): number {
+  if (row === null) return Math.min(offset, layout.start);
+  return layout.start + phoneRowTop(row, layout) + offset * layout.rowHeight;
+}
+
 export const selectMediaBoxSizes = createSelector([selectWindowSize], mediaBoxSizes);
 
 /** Rows, beyond the visible ones, whose first page is fetched ahead of navigation. */

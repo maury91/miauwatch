@@ -12,7 +12,8 @@ interface Destination {
 
 export function BottomNav({ label, items }: { label: string; items: readonly Destination[] }) {
   return (
-    <nav className={styles.footer} aria-label={label}>
+    // Outside the page's navigation: Tab moves between its buttons natively
+    <nav className={styles.footer} aria-label={label} data-native-tab>
       {items.map(item => (
         <button
           type="button"

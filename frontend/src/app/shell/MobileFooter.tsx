@@ -55,10 +55,9 @@ export function MobileFooter({ route }: { route: AppRoute }) {
           );
           const destination = id === 'search' ? 'search' : 'home';
           if (route.type !== destination)
-            navigate(
-              { type: destination },
-              { parent: destination === 'search' ? { type: 'home' } : null }
-            );
+            // Search records the page it was really opened from, so its Back to Home knows whether
+            // Home is the previous entry
+            navigate({ type: destination }, { parent: destination === 'home' ? null : undefined });
         },
       }))}
     />
