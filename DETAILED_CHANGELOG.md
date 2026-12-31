@@ -2,7 +2,7 @@
 
 Implementation and upgrade notes. For a shorter overview, see the [release notes](CHANGELOG.md).
 
-## Unreleased
+## 2026-12-31 v0.7.0 Profiles
 
 ### Profiles
 

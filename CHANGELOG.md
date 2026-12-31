@@ -2,7 +2,7 @@
 
 Release notes for viewers and self-hosters. See the [detailed changelog](DETAILED_CHANGELOG.md) for implementation and upgrade notes.
 
-## Unreleased
+## 2026-12-31 v0.7.0 Profiles
 
 ### Profiles
 
