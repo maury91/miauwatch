@@ -200,7 +200,7 @@ export const CategoryRow = memo(
       setTotal(loadedTotal);
     const adjacent = useListPage(pageQuery(neighbourPage));
 
-    const mediaByIndex = useMemo(() => {
+    const pagesByIndex = useMemo(() => {
       if (mediaOverride) return new Map(mediaOverride.map((media, index) => [index, media]));
       const result = new Map<number, MediaDto>();
       for (const response of [adjacent.currentData, current.currentData]) {
@@ -211,6 +211,22 @@ export const CategoryRow = memo(
       }
       return result;
     }, [adjacent.currentData, current.currentData, mediaOverride]);
+    // A phone scrolls away from the focused card, past the pages kept here: the card itself is kept,
+    // so Confirm still opens it
+    const phoneFocus = useCarouselPosition(navigation, position =>
+      mobile ? position.focused : null
+    )!;
+    const [kept, setKept] = useState<{ index: number; media: MediaDto } | null>(null);
+    const focusedMedia = phoneFocus === null ? undefined : pagesByIndex.get(phoneFocus);
+    if (focusedMedia && (kept?.index !== phoneFocus || kept.media.mediaId !== focusedMedia.mediaId))
+      setKept({ index: phoneFocus, media: focusedMedia });
+    const mediaByIndex = useMemo(
+      () =>
+        kept && kept.index === phoneFocus && !pagesByIndex.has(kept.index)
+          ? new Map(pagesByIndex).set(kept.index, kept.media)
+          : pagesByIndex,
+      [kept, pagesByIndex, phoneFocus]
+    );
 
     const progressLookup = useMemo(() => progressByMedia(progress), [progress]);
     const [promoteListMedia] = usePromoteListMediaMutation(IGNORE_RESULT);
@@ -306,7 +322,11 @@ export const CategoryRow = memo(
           // A finger scrolls the row and leaves the focus behind: the cards in view count then
           const selectedIndex =
             mobile && (focused < leading || focused >= leading + perPage) ? leading : focused;
-          const start = Math.max(0, Math.min(selectedIndex - 5, total - 11));
+          const around = Math.max(0, Math.min(selectedIndex - 5, total - 11));
+          // A phone on its side fits more cards than follow the centre: all of them are in it
+          const start = mobile
+            ? Math.min(leading, Math.max(around, leading + perPage - 11))
+            : around;
           const length = Math.min(11, total - start);
           return {
             media: Array.from({ length }, (_, offset) => mediaByIndex.get(start + offset) ?? null),

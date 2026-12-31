@@ -340,7 +340,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   /** The rows' list: on a phone the hero scrolls above it, in the same content. */
   const rowsList = useRef<HTMLDivElement>(null);
   /** Where a phone's Home was scrolled to: still there after a title's page or a turned phone. */
-  const leftAt = useRef<PhonePlace | null>(null);
+  const leftAt = useRef<{ place: PhonePlace; slug?: string } | null>(null);
   useSessionChange(sessionId, () => {
     leftAt.current = null;
   });
@@ -357,9 +357,15 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   const phoneLayout = () => ({ start: rowsStart(), rowHeight, slack: rowSlack });
   const [scrolled, setScrolled] = useState(false);
 
-  const leftScroll = useStableCallback((place: PhonePlace) =>
-    phonePlaceScroll(place, phoneLayout())
-  );
+  /** The scroll position of `leftAt` now: its row can have moved, or left Home, meanwhile. */
+  const leftScroll = useStableCallback(() => {
+    if (!leftAt.current) return null;
+    const { place, slug } = leftAt.current;
+    if (place.row === null) return phonePlaceScroll(place, phoneLayout());
+    const index = displayCategories.findIndex(category => category.slug === slug);
+    const row = index >= 0 ? index : Math.min(place.row, Math.max(0, displayCategories.length - 1));
+    return phonePlaceScroll({ ...place, row }, phoneLayout());
+  });
 
   const contentRest = useRef(() => {});
   const content = useSmoothScroller('y', {
@@ -487,7 +493,8 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     publishInterestAfterScroll();
     const position = glScroller.current ? glScroller.current.position() : content.position();
     if (mobile) {
-      leftAt.current = phonePlaceAt(position, phoneLayout());
+      const place = phonePlaceAt(position, phoneLayout());
+      leftAt.current = { place, slug: displayCategories[place.row ?? -1]?.slug };
       setScrolled(position > 8);
     }
     setFirstShownRow(Math.max(0, Math.floor((position - rowsStart() + rowSlack) / rowHeight)));
@@ -508,9 +515,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     if (!mobile) leftAt.current = null;
     // Away from the rows there is nothing to scroll: they come back to `leftAt`
     if (mobile && !browsing) return;
-    scrollRows(leftAt.current ? leftScroll(leftAt.current) : rowScroll(activeCategory), {
-      instant: true,
-    });
+    scrollRows(leftScroll() ?? rowScroll(activeCategory), { instant: true });
   }, [activeCategory, browsing, leftScroll, mobile, rowScroll, rowsSize, scrollRows]);
   // Back on the rows (from details or the player): the GL scroller is a new one, at the top until
   // told otherwise; it starts on the focused row
@@ -568,7 +573,7 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
     if (index !== activeCategory) dispatch(homeNavigationActions.setActiveCategory(index));
     if (input === 'pointer') return;
     scrollRows(
-      mobile && input !== 'key' && leftAt.current ? leftScroll(leftAt.current) : rowScroll(index),
+      (mobile && input !== 'key' ? leftScroll() : null) ?? rowScroll(index),
       input === 'key' ? undefined : { instant: true }
     );
     // Web scroll events refine the visible row. On TV, wait until the slide stops.

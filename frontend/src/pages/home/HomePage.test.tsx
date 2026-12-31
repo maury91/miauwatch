@@ -196,6 +196,7 @@ vi.mock('./hooks/useMediaBoxSizes', () => ({
     gap: 12,
     margin: 24,
     rowHeight: 300,
+    windowWidth: 390,
     windowHeight: 1080,
   }),
 }));
@@ -324,7 +325,7 @@ import { progressApi } from '@features/progress/api/progress.api';
 import { homeNavigationSlice, initialHomeNavigationState } from '@store/slices/homeNavigation';
 
 import { CONTINUE_CATEGORY } from './home-feed';
-import { homeMountedRows } from './home-layout';
+import { homeMountedRows, mobileRows } from './home-layout';
 import HomePage from './HomePage';
 
 const categories = [
@@ -1434,6 +1435,28 @@ describe('HomePage focus transitions', () => {
     });
     expect(homeNavigationState.value.activeCategory).toBe(1);
     expect(card('third')).toHaveFocus();
+  });
+
+  it('returns a phone to the row it left when a row above it dropped out meanwhile', async () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    // jsdom lays nothing out: room to scroll
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(10_000);
+    const { rowHeight } = mobileRows(390);
+    const content = () => card('fourth').parentElement!.parentElement!.parentElement!;
+    render(<HomePage />);
+    // Part way into the fourth row
+    content().scrollTop = 3 * rowHeight + 10;
+    fireEvent.scroll(content());
+    fireEvent.click(card('fourth'));
+
+    act(() => {
+      emptyRows.value = new Set(['first']);
+      homeNavigationState.listeners.forEach(listener => listener());
+    });
+    fireEvent.keyDown(screen.getByTestId('details'), { key: 'Backspace' });
+
+    await waitFor(() => expect(card('fourth')).toHaveFocus());
+    expect(content().scrollTop).toBeCloseTo(2 * rowHeight + 10);
   });
 
   it('moves to the row above when the focused last row drops out', async () => {

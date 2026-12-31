@@ -112,6 +112,8 @@ const NAV = {
   seasons: 'details-seasons',
 } as const;
 
+/** Kept beside a season the arrows bring into view (px): the page margin. */
+const SEASON_EDGE = 16;
 /** Focusing an episode this close to the end of the loaded ones loads the next season. */
 const LOAD_NEXT_WITHIN_EPISODES = 3;
 
@@ -658,6 +660,17 @@ function DetailsScreen({
     if (!list || !item || list.scrollWidth <= list.clientWidth) return;
     list.scrollLeft = item.offsetLeft - list.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
   }, [activeSeasonNumber, seasons.length, mobile]);
+  // The navigation layer focuses without scrolling: the arrows bring the season they reach into view
+  useEffect(() => {
+    const list = seasonListRef.current;
+    const index = seasons.findIndex(item => seasonNavId(item.seasonNumber) === focusedSeason);
+    const item = list?.children[index];
+    if (!mobile || !list || !item) return;
+    const view = list.getBoundingClientRect();
+    const box = item.getBoundingClientRect();
+    if (box.left < view.left) list.scrollLeft -= view.left - box.left + SEASON_EDGE;
+    else if (box.right > view.right) list.scrollLeft += box.right - view.right + SEASON_EDGE;
+  }, [focusedSeason, mobile, seasons]);
 
   const info = (
     <ScrollArea>

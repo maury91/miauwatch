@@ -157,6 +157,39 @@ describe('CategoryRow page window', () => {
     expect(window.visible.map(offset => window.media[offset]?.id)).toEqual([12, 13, 14]);
   });
 
+  it('reports every card in view on a phone on its side', () => {
+    const ref = createRef<CategoryRowHandle>();
+    const phoneRows = mobileRows(960);
+    const { container } = render(
+      layer(<CategoryRow {...makeProps(0, true, { total: 60 })} phoneRows={phoneRows} ref={ref} />)
+    );
+    const { itemWidth, gap, perPage } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    const window = ref.current!.getInterestWindow();
+    expect(window.media).toHaveLength(11);
+    expect(window.visible.map(offset => window.media[offset]?.id)).toEqual(
+      Array.from({ length: perPage }, (_, index) => 12 + index)
+    );
+    expect(window.media[window.center!]?.id).toBe(12);
+  });
+
+  it('keeps the focused card on a phone once its page is scrolled away', () => {
+    const props = makeProps(0, true, { total: 60 });
+    const phoneRows = mobileRows(390);
+    const { container } = render(layer(<CategoryRow {...props} phoneRows={phoneRows} />));
+    const { itemWidth, gap } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 45 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    expect(screen.getByTestId('media-45')).toBeInTheDocument();
+    press('Enter');
+    expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 0 }));
+  });
+
   it('loads and renders the next page when the window crosses index 19', async () => {
     render(layer(<CategoryRow {...makeProps(19)} />));
 
