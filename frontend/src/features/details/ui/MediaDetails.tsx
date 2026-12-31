@@ -848,6 +848,8 @@ function DetailsScreen({
       data-scrolled={scrolled || undefined}
       onScrollCapture={event => {
         const area = event.target as HTMLElement;
+        // React also sends the scrolls of the library's dialogs, which are elsewhere in the DOM
+        if (!event.currentTarget.contains(area)) return;
         // Not the line of seasons, which only scrolls sideways
         if (area.scrollHeight <= area.clientHeight + 1) return;
         setScrolled(area.scrollTop > 60);

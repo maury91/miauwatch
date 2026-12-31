@@ -190,6 +190,47 @@ describe('CategoryRow page window', () => {
     expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 0 }));
   });
 
+  it('keeps the refreshed card when a show replaces a movie with the same ID', () => {
+    const props = makeProps(0, true, { total: 60 });
+    const { container, rerender } = render(
+      layer(<CategoryRow {...props} phoneRows={mobileRows(390)} />)
+    );
+    useGetListQuery.mockImplementation((query: unknown) => {
+      if (query === skipToken) return { data: undefined, isLoading: false, isError: false };
+      const page = response((query as { page: number }).page, 60);
+      const data = { ...page, results: page.results.map(item => ({ ...item, _type: 'tvshow' })) };
+      return { data, currentData: data, isLoading: false, isError: false };
+    });
+    const phoneRows = mobileRows(390);
+    rerender(layer(<CategoryRow {...props} phoneRows={phoneRows} />));
+    const { itemWidth, gap } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 45 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    press('Enter');
+    expect(props.onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 0, _type: 'tvshow' })
+    );
+  });
+
+  it('stays where it was scrolled when the phone is turned round', () => {
+    const ref = createRef<CategoryRowHandle>();
+    const props = makeProps(0, true, { total: 60 });
+    const row = (phoneRows: ReturnType<typeof mobileRows>) =>
+      layer(<CategoryRow {...props} phoneRows={phoneRows} ref={ref} />);
+    const portrait = mobileRows(390);
+    const landscape = mobileRows(960);
+    const { container, rerender } = render(row(portrait));
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * (portrait.posters.itemWidth + portrait.posters.gap);
+    fireEvent.scroll(scroller);
+
+    rerender(row(landscape));
+
+    expect(scroller.scrollLeft).toBe(12 * (landscape.posters.itemWidth + landscape.posters.gap));
+  });
+
   it('loads and renders the next page when the window crosses index 19', async () => {
     render(layer(<CategoryRow {...makeProps(19)} />));
 

@@ -171,7 +171,7 @@ export const CategoryRow = memo(
     const glRows = useRenderMode() === 'gl';
     const glParent = useGlParent();
     const navigation = useCarouselNavigation(
-      { count: total, perPage, paging: glRows ? 'anchor' : 'item' },
+      { count: total, perPage, paging: glRows ? 'anchor' : 'item', nativeScroll: mobile },
       initialIndex
     );
     // What the row loads and remembers follows the selection, or on a phone the scroll, which
@@ -218,7 +218,12 @@ export const CategoryRow = memo(
     )!;
     const [kept, setKept] = useState<{ index: number; media: MediaDto } | null>(null);
     const focusedMedia = phoneFocus === null ? undefined : pagesByIndex.get(phoneFocus);
-    if (focusedMedia && (kept?.index !== phoneFocus || kept.media.mediaId !== focusedMedia.mediaId))
+    if (
+      focusedMedia &&
+      (kept?.index !== phoneFocus ||
+        kept.media.mediaId !== focusedMedia.mediaId ||
+        kept.media._type !== focusedMedia._type)
+    )
       setKept({ index: phoneFocus, media: focusedMedia });
     const mediaByIndex = useMemo(
       () =>

@@ -16,6 +16,8 @@ export interface CarouselLayout {
    * empty space after), so focus always rests in the same place (a static outline, GL Home).
    */
   paging: 'item' | 'page' | 'anchor';
+  /** The browser scrolls the row (Carousel's `nativeScroll`): a new layout keeps where it is. */
+  nativeScroll?: boolean;
 }
 
 /** The furthest leading slot: the last page is full, never followed by empty space. */
@@ -82,6 +84,15 @@ function boundPosition(
       (position.focused >= layout.count || position.leading !== position.focused)
       ? revealItem(position, position.focused, layout)
       : position;
+  // Scrolling leaves the focus behind: the row stays where it was scrolled, not back at the focus
+  if (layout.nativeScroll) {
+    if (layout.count === 0) return position;
+    const focused = Math.min(position.focused, layout.count - 1);
+    const leading = Math.min(position.leading, maxLeading(layout));
+    return focused === position.focused && leading === position.leading
+      ? position
+      : { focused, leading };
+  }
   const outOfView =
     position.focused < position.leading || position.focused >= position.leading + layout.perPage;
   return layout.count > 0 &&
@@ -152,7 +163,8 @@ function createCarouselStore(initialLayout: CarouselLayout, initialIndex: number
       if (
         next.count === layout.count &&
         next.perPage === layout.perPage &&
-        next.paging === layout.paging
+        next.paging === layout.paging &&
+        next.nativeScroll === layout.nativeScroll
       )
         return;
       const resized = next.perPage !== layout.perPage;
