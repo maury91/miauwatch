@@ -1,4 +1,3 @@
-import { liveAvatarsSupported } from '@features/profiles/avatar/runtime';
 import { AddProfileDialog } from '@features/profiles/ui/AddProfileDialog';
 import { AddProfileCard, ProfileCard } from '@features/profiles/ui/ProfileCard';
 import { LogoBackdrop } from '@shared/brand/logo/LogoBackdrop';
@@ -112,7 +111,6 @@ function WhosWatchingScreen({
   const adminSession = useAppSelector(selectAdminSession);
   const currentUser = useAppSelector(selectCurrentUser);
   const active = useActiveIdWithin(NAV.profiles);
-  const live = liveAvatarsSupported({ onTv: true });
   const [choosing, setChoosing] = useState(false);
   const initialUserId =
     focusUserId === 'add' ? undefined : (focusUserId ?? currentUser?.id ?? profiles[0]?.user.id);
@@ -161,8 +159,6 @@ function WhosWatchingScreen({
                       <ProfileCard
                         navId={navId}
                         user={profile.user}
-                        session={profile.session}
-                        live={live}
                         focused={active === navId}
                         onActivate={() => onSelect(profile)}
                       />

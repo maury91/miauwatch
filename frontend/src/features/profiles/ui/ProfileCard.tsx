@@ -1,36 +1,30 @@
 import type { UserDto } from '@miauwatch/backend';
+import { lookFor } from '@miauwatch/plushies';
+import { PlushieLive } from '@miauwatch/plushies/react';
 import { ProfileTile } from '@shared/design-system';
 import { useT } from '@shared/i18n';
-import { useCallback, useEffect, useState } from 'react';
-
-import { PlushieLive } from '../avatar/PlushieLive';
-import { useProfilePicture } from '../avatar/useProfilePicture';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import PlusIcon from '~icons/mdi/plus';
 
 export interface ProfileCardProps {
   navId: string;
   user: UserDto;
-  session: string;
-  live: boolean;
   /** Virtual focus is on this card: its Plushie hops as it arrives. */
   focused: boolean;
   onActivate: () => void;
 }
 
 /**
- * One profile on Who's watching: a ProfileTile showing the live Plushie where the device can draw
- * it (hopping each time focus arrives), the pre-rendered picture elsewhere.
+ * One profile on Who's watching: a ProfileTile showing its Plushie, which hops each time focus
+ * arrives.
  */
-export function ProfileCard({ navId, user, session, live, focused, onActivate }: ProfileCardProps) {
-  const { look, showLive, picture, onLiveError } = useProfilePicture(user, session, live);
+export function ProfileCard({ navId, user, focused, onActivate }: ProfileCardProps) {
+  const look = useMemo(() => lookFor(user.avatar, user.id), [user.avatar, user.id]);
   const [hops, setHops] = useState(0);
-  // The colour and placeholder (or the picture) show until the live Plushie has drawn itself
-  const [liveReady, setLiveReady] = useState(false);
-  const onLiveReady = useCallback(() => setLiveReady(true), []);
-  useEffect(() => {
-    if (!showLive) setLiveReady(false);
-  }, [showLive]);
+  // The colour and placeholder show until the Plushie has drawn itself
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
   useEffect(() => {
     if (focused) setHops(count => count + 1);
   }, [focused]);
@@ -39,19 +33,8 @@ export function ProfileCard({ navId, user, session, live, focused, onActivate }:
       navId={navId}
       data-profile-id={user.id}
       name={user.displayName || user.email}
-      avatar={picture}
-      picture={
-        showLive ? (
-          <PlushieLive
-            look={look}
-            animated
-            hopSignal={hops}
-            onReady={onLiveReady}
-            onError={onLiveError}
-          />
-        ) : undefined
-      }
-      pictureLoaded={liveReady}
+      picture={<PlushieLive look={look} animated keep hopSignal={hops} onReady={onReady} />}
+      pictureLoaded={ready}
       fit="contain"
       color={look.color}
       onClick={onActivate}

@@ -25,6 +25,19 @@ describe('profile looks', () => {
     expect(lookFor(toAvatar(look), 'other')).toEqual(look);
   });
 
+  it('round-trips the 2D options using server-safe IDs', () => {
+    const look = { ...randomLook(), style: 'kitten', feet: false, back: 'batWings' } as const;
+    const avatar = toAvatar(look);
+    expect(avatar.back).toMatch(/^[a-zA-Z]+$/);
+    expect(lookFor(avatar, 'user')).toEqual(look);
+  });
+
+  it('ignores malformed toy options', () => {
+    const look = lookFor({ style: 'unknown', feet: 'false', back: 'invalid' }, 'user');
+    expect(look).toMatchObject({ style: 'classic', back: 'none' });
+    expect(look.feet).toBeUndefined();
+  });
+
   it('only suggests known shapes and colours', () => {
     const random = seededRandom('suggestions');
     for (let index = 0; index < 50; index += 1) {

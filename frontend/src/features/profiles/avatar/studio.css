@@ -117,3 +117,30 @@ nav button[aria-pressed='true'] {
   width: 100% !important;
   height: 100% !important;
 }
+.toyStyles {
+  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0 auto 16px;
+  font-size: 14px;
+}
+.toyStyles span {
+  margin-right: 8px;
+  color: #cdc4db;
+}
+.toyStyles button {
+  border-radius: 24px;
+  padding: 7px 12px;
+}
+.toyStyles button[aria-pressed='true'] {
+  background: #ffd9bc;
+  color: #362030;
+}
+.toyStyles label {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+  cursor: pointer;
+}

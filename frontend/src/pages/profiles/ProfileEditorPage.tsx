@@ -2,9 +2,6 @@ import {
   useCreateProfileMutation,
   useUpdateProfileMutation,
 } from '@features/profiles/api/profiles.api';
-import { lookFor, type PlushieLook, randomLook, toAvatar } from '@features/profiles/avatar/look';
-import { PlushieLive } from '@features/profiles/avatar/PlushieLive';
-import { renderPlushieSnapshot } from '@features/profiles/avatar/snapshot';
 import {
   AccessoryControls,
   ColorPicker,
@@ -12,8 +9,11 @@ import {
   FaceControls,
   FineTuneControls,
   ShapePicker,
+  StyleControls,
 } from '@features/profiles/ui/LookControls';
 import * as lookStyles from '@features/profiles/ui/lookControls.css';
+import { lookFor, type PlushieLook, randomLook, toAvatar } from '@miauwatch/plushies';
+import { PlushieLive } from '@miauwatch/plushies/react';
 import { LogoBackdrop } from '@shared/brand/logo/LogoBackdrop';
 import {
   Button,
@@ -108,11 +108,10 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [createProfile, createState] = useCreateProfileMutation();
   const [updateProfile, updateState] = useUpdateProfileMutation();
-  // Saving starts by drawing the picture, before either request: a second submit meanwhile
-  // would save twice (and create the profile twice).
-  const [rendering, setRendering] = useState(false);
+  // A second submit before the first one's request renders as loading would save twice (and create
+  // the profile twice).
   const submitting = useRef(false);
-  const busy = rendering || createState.isLoading || updateState.isLoading;
+  const busy = createState.isLoading || updateState.isLoading;
 
   const change = useCallback((changes: Partial<PlushieLook>) => {
     setLook(current => ({ ...current, ...changes }));
@@ -146,19 +145,16 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
     }
     setError(null);
     submitting.current = true;
-    setRendering(true);
     try {
       await save(displayName);
     } catch {
       setError(t('profiles.saveFailed'));
     } finally {
       submitting.current = false;
-      setRendering(false);
     }
   };
 
   const save = async (displayName: string) => {
-    const image = await renderPlushieSnapshot(look);
     const avatar = toAvatar(look);
     const result = creating
       ? await createProfile({
@@ -167,9 +163,8 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
           password,
           displayName,
           avatar,
-          image,
         })
-      : await updateProfile({ session: profile.session, displayName, avatar, image });
+      : await updateProfile({ session: profile.session, displayName, avatar });
     if ('error' in result) {
       const message = (result.error as { data?: unknown }).data;
       setError(typeof message === 'string' ? message : t('profiles.saveFailed'));
@@ -287,13 +282,16 @@ function ProfileEditor({ profile, onDone, onCancel }: ProfileEditorPageProps) {
                     <TabPanel key={id} tabsId={TABS_ID} tab={id} selected={tab === id}>
                       {/* Only the shown panel registers its controls */}
                       {tab === id && id === 'shape' && (
-                        <ShapePicker
-                          navId={NAV.look}
-                          value={look.kind}
-                          color={look.color}
-                          fabric={look.fabric}
-                          onChange={kind => change({ kind })}
-                        />
+                        <div className={lookStyles.controls}>
+                          <StyleControls navId={NAV.look} look={look} onChange={change} />
+                          <ShapePicker
+                            navId={NAV.look}
+                            value={look.kind}
+                            color={look.color}
+                            fabric={look.fabric}
+                            onChange={kind => change({ kind })}
+                          />
+                        </div>
                       )}
                       {tab === id && id === 'color' && (
                         <div className={lookStyles.controls}>

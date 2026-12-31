@@ -113,6 +113,13 @@ export const optionLabel = style({
   lineHeight: typeScale.caption.lineHeight,
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+  selectors: {
+    [`${options}[data-wrap-labels] &`]: {
+      whiteSpace: 'normal',
+      minHeight: `calc(2 * ${typeScale.caption.lineHeight})`,
+      overflowWrap: 'break-word',
+    },
+  },
 });
 
 globalStyle(`${visual} > svg`, { display: 'block', margin: '0 auto' });

@@ -7,7 +7,7 @@ import { MAX_VIDEO_QUALITIES } from '@services/playback/source-filters';
 const MAX_AVATAR_OPTIONS = 40;
 
 /**
- * A Plushie look. Only the shape is checked (short option names and values), so new `plushies`
+ * A Plushie look. Only the shape is checked (short option names and values), so new `@miauwatch/plushies`
  * options keep working without a backend change.
  */
 export const avatarLookSchema = z

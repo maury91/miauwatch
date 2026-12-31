@@ -53,11 +53,11 @@ describe('profile option sprites', () => {
 
   it('offers each sheet at 1x, 2x and 3x', () => {
     const { hat } = SPRITE_SHEETS;
-    expect(hat.url).toBe('/assets/profile/hat@1.png');
-    expect(hat.srcSet).toBe(
-      '/assets/profile/hat@1.png 1x, /assets/profile/hat@2.png 2x, /assets/profile/hat@3.png 3x'
-    );
-    expect(spriteUrl(hat, 3)).toBe('/assets/profile/hat@3.png');
+    const [one, two, three] = [1, 2, 3].map(density => spriteUrl(hat, density));
+    expect(hat.url).toBe(one);
+    expect(one).toMatch(/hat@1\.png/);
+    expect(three).toMatch(/hat@3\.png/);
+    expect(hat.srcSet).toBe(`${one} 1x, ${two} 2x, ${three} 3x`);
   });
 
   it('picks the smallest density that is sharp on the screen', () => {

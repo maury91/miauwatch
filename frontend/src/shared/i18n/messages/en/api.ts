@@ -37,7 +37,6 @@ export const api = {
   'api.failedToStartPlayback': 'Failed to start playback',
   'api.failedToUpdatePlaybackPreparationIntent': 'Could not update the request to prepare playback',
   'api.failedToClearPlaybackPreparationIntent': 'Could not cancel the request to prepare playback',
-  'api.failedToSaveTheProfilePicture': 'Failed to save the profile picture',
   'api.failedToCreateTheProfile': 'Failed to create the profile',
   'api.failedToSaveTheProfile': 'Failed to save the profile',
   'api.failedToSaveThePreferences': 'Failed to save the preferences',

@@ -18,9 +18,8 @@ async function waitForPictures(page: Page) {
 }
 
 /**
- * Live Plushies are WebGL: their shading differs between GPUs and drivers, so the screenshots
- * cover the pages around them and mask the drawings. The stage is masked rather than its canvas,
- * which only appears once three.js has loaded.
+ * Plushies appear once drawn, a moment after the page, so the screenshots cover the pages around
+ * them and mask the drawings.
  */
 const plushies = (page: Page): Locator[] => [page.locator('[data-plushie]')];
 
@@ -52,7 +51,6 @@ async function waitForStableLayout(page: Page) {
 
 async function screenshot(page: Page, name: string) {
   await waitForStableLayout(page);
-  // Live Plushies are drawn in software here, which slows each capture down.
   await expect(page).toHaveScreenshot(name, {
     animations: 'disabled',
     mask: plushies(page),
@@ -136,6 +134,9 @@ test.describe('Profiles stories - visual regression', () => {
     await expect(panel.getByRole('button', { name: 'Switch profile' })).toBeFocused();
     await page.evaluate(() => document.fonts.ready);
     await waitForStableLayout(page);
-    await expect(panel).toHaveScreenshot('profile-panel.png', { animations: 'disabled' });
+    await expect(panel).toHaveScreenshot('profile-panel.png', {
+      animations: 'disabled',
+      mask: plushies(page),
+    });
   });
 });

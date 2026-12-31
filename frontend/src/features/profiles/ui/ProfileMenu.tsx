@@ -130,7 +130,7 @@ export const ProfileMenu: FC<ProfileMenuProps> = ({
       <section className={inline ? undefined : styles.panel} aria-label={t('profileMenu.label')}>
         <header className={styles.header}>
           <span className={styles.avatar} aria-hidden="true">
-            <ProfileAvatar user={profile.user} session={profile.session} />
+            <ProfileAvatar user={profile.user} />
           </span>
           <div className={styles.headerText}>
             <Heading level={2} variant="heading" maxLines={1}>

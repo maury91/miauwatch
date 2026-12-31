@@ -9,15 +9,9 @@ import ProfileEditorPage from './ProfileEditorPage';
 const mocks = vi.hoisted(() => ({
   createProfile: vi.fn(),
   updateProfile: vi.fn(),
-  snapshot: vi.fn(),
 }));
 
-vi.mock('@features/profiles/avatar/PlushieLive', () => ({ PlushieLive: () => null }));
-vi.mock('@features/profiles/avatar/snapshot', () => ({ renderPlushieSnapshot: mocks.snapshot }));
-vi.mock('@features/profiles/avatar/runtime', () => ({
-  liveAvatarsSupported: () => false,
-  loadPlushies: () => new Promise(() => undefined),
-}));
+vi.mock('@miauwatch/plushies/react', () => ({ PlushieLive: () => null }));
 vi.mock('@features/profiles/api/profiles.api', async importOriginal => ({
   ...(await importOriginal<object>()),
   useCreateProfileMutation: () => [mocks.createProfile, { isLoading: false }],
@@ -52,11 +46,8 @@ const setupTest = (profile: typeof admin | null) => {
   return handlers;
 };
 
-const image = new Blob(['png'], { type: 'image/png' });
-
 beforeEach(() => {
   Object.values(mocks).forEach(mock => mock.mockReset());
-  mocks.snapshot.mockResolvedValue(image);
 });
 
 afterEach(() => {
@@ -134,7 +125,7 @@ describe('ProfileEditorPage', () => {
     expect(chosen).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('edits the name and look, then saves them with a fresh picture', async () => {
+  it('edits the name and look, then saves them', async () => {
     mocks.updateProfile.mockResolvedValue({ data: { ...admin.user, displayName: 'Mau' } });
     const { onDone } = setupTest(admin);
 
@@ -154,24 +145,90 @@ describe('ProfileEditorPage', () => {
         fabric: 'shaggy',
         hat: 'cowboy',
       }),
-      image,
     });
   });
 
-  it('saves once while the picture is still being drawn', async () => {
-    let drawn: (picture: Blob) => void = () => undefined;
-    mocks.snapshot.mockImplementation(() => new Promise<Blob>(resolve => (drawn = resolve)));
+  it('previews every style before selecting one with the remote', () => {
+    setupTest(admin);
+    fireEvent.click(screen.getByRole('tab', { name: 'Shape' }));
+    const group = within(screen.getByRole('radiogroup', { name: 'Style' }));
+    const tiles = ['Classic', 'Teddy', 'Kitten'].map(name => group.getByRole('radio', { name }));
+    expect(new Set(tiles.map(tile => tile.querySelector('img')?.src)).size).toBe(3);
+    fireEvent.mouseMove(tiles[0]);
+    press('ArrowRight');
+    expect(focused()).toBe(tiles[1]);
+    expect(tiles[0]).toBeChecked();
+    press('Enter');
+    expect(tiles[1]).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Feet' })).toBeChecked();
+  });
+
+  it('shows back accessories as picture tiles and selects with the remote', () => {
+    setupTest(admin);
+    fireEvent.click(screen.getByRole('tab', { name: 'Accessories' }));
+    const group = screen.getByRole('radiogroup', { name: 'Back accessories' });
+    const tiles = within(group).getAllByRole('radio');
+    expect(group.querySelectorAll('canvas')).toHaveLength(4);
+    fireEvent.mouseMove(tiles[0]);
+    press('ArrowRight');
+    expect(focused()).toBe(tiles[1]);
+    expect(tiles[0]).toBeChecked();
+    press('Enter');
+    expect(tiles[1]).toBeChecked();
+  });
+
+  it('saves a kitten with hidden feet and wings', async () => {
     mocks.updateProfile.mockResolvedValue({ data: admin.user });
+    const { onDone } = setupTest(admin);
+    fireEvent.click(screen.getByRole('tab', { name: 'Shape' }));
+    expect(screen.getByRole('radio', { name: 'Classic' })).toBeChecked();
+    expect(screen.queryByRole('switch', { name: 'Feet' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Kitten' }));
+    const feet = screen.getByRole('switch', { name: 'Feet' });
+    expect(feet).toBeChecked();
+    fireEvent.click(feet);
+    fireEvent.click(screen.getByRole('tab', { name: 'Accessories' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Butterfly wings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(mocks.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        avatar: expect.objectContaining({ style: 'kitten', feet: false, back: 'butterflyWings' }),
+      })
+    );
+  });
+
+  it('restores saved toy details and can clear the back accessory', async () => {
+    const avatar = { ...admin.user.avatar, style: 'teddy', feet: false, back: 'cape' };
+    mocks.updateProfile.mockResolvedValue({ data: admin.user });
+    const { onDone } = setupTest({ ...admin, user: { ...admin.user, avatar } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Shape' }));
+    expect(screen.getByRole('radio', { name: 'Teddy' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Feet' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('tab', { name: 'Accessories' }));
+    expect(screen.getByRole('radio', { name: 'Cape' })).toBeChecked();
+    const back = screen.getByRole('radiogroup', { name: 'Back accessories' });
+    fireEvent.click(within(back).getByRole('radio', { name: 'None' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(mocks.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        avatar: expect.objectContaining({ style: 'teddy', feet: false, back: 'none' }),
+      })
+    );
+  });
+
+  it('saves once when submitted again meanwhile', async () => {
+    let answer: (result: unknown) => void = () => undefined;
+    mocks.updateProfile.mockImplementation(() => new Promise(resolve => (answer = resolve)));
     const { onDone } = setupTest(admin);
 
     const save = screen.getByRole('button', { name: 'Save changes' });
     fireEvent.click(save);
     fireEvent.submit(save.closest('form')!);
-    await waitFor(() => expect(save).toBeDisabled());
-    drawn(image);
+    answer({ data: admin.user });
 
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
-    expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     expect(mocks.updateProfile).toHaveBeenCalledTimes(1);
   });
 
@@ -189,6 +246,10 @@ describe('ProfileEditorPage', () => {
 
     expect(screen.getByRole('heading', { name: 'Add profile' })).toBeInTheDocument();
     expect(screen.getByLabelText('Profile name')).toHaveValue('');
+    fireEvent.click(screen.getByRole('tab', { name: 'Shape' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Teddy' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Accessories' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Angel wings' }));
     fireEvent.change(screen.getByLabelText('Profile name'), { target: { value: 'Sam' } });
     fireEvent.change(screen.getByLabelText('Email address'), {
       target: { value: 'sam@example.com' },
@@ -203,11 +264,11 @@ describe('ProfileEditorPage', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('user-9', 'new-session'));
     expect(mocks.createProfile).toHaveBeenCalledWith(
       expect.objectContaining({
+        avatar: expect.objectContaining({ style: 'teddy', back: 'angelWings' }),
         adminSession: 'admin-session',
         email: 'sam@example.com',
         password: 'long-enough',
         displayName: 'Sam',
-        image,
       })
     );
   });

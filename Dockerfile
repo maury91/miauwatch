@@ -19,6 +19,7 @@ COPY frontend/package.json frontend/package.json
 COPY backend-e2e/package.json backend-e2e/package.json
 COPY packages/anime-mapping/package.json packages/anime-mapping/package.json
 COPY packages/contract/package.json packages/contract/package.json
+COPY packages/plushies/package.json packages/plushies/package.json
 COPY packages/service-configuration/package.json packages/service-configuration/package.json
 COPY packages/service-contracts/package.json packages/service-contracts/package.json
 COPY packages/source-metadata-extractor/package.json packages/source-metadata-extractor/package.json
@@ -70,9 +71,6 @@ COPY backend/ ./backend/
 
 # Copy frontend sources before running the complete build graph so the same
 # Turbo cache is available to the backend client and frontend tasks.
-# The profile editor's sprite sheets are generated from these originals (prebuild/predev).
-COPY assets/profile/ ./assets/profile/
-COPY scripts/generate-profile-sprites.mjs ./scripts/
 COPY frontend/ ./frontend/
 # The frontend TypeScript build includes Storybook fixtures under src/. Those
 # fixtures intentionally reuse the repository-level provider recordings.

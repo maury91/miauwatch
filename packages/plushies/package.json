@@ -1,0 +1,41 @@
+{
+  "name": "@miauwatch/plushies",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plushies, the profile avatars: their options, and 2D drawings that move without being painted again.",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./draw": "./src/draw.ts",
+    "./react": "./src/react.ts",
+    "./vite": {
+      "types": "./vite.d.mts",
+      "default": "./vite.mjs"
+    }
+  },
+  "scripts": {
+    "sprites": "node scripts/generate-sprites.mjs --if-stale",
+    "check:ts": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src/",
+    "pretest": "npm run sprites",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@miauwatch/service-contracts": "*"
+  },
+  "peerDependencies": {
+    "react": "19.2.0"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.0",
+    "@types/react": "19.2.6",
+    "jsdom": "27.2.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "typescript": "^5.9.3",
+    "vite": "7.2.2",
+    "vitest": "4.0.10"
+  }
+}

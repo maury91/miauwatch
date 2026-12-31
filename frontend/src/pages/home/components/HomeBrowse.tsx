@@ -340,7 +340,7 @@ export function HomeBrowse({
                     description={t('home.activeProfile')}
                     leading={
                       <span className={styles.avatar}>
-                        <ProfileAvatar user={profile.user} session={profile.session} live />
+                        <ProfileAvatar user={profile.user} />
                       </span>
                     }
                     metadata="›"

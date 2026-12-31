@@ -25,6 +25,8 @@ export const pictureArea = style({
   isolation: 'isolate',
 });
 
+export const tilePicture = style({ display: 'block', width: '100%', height: 'auto' });
+
 /** The "none" sign in place of a picture. */
 globalStyle(`${pictureArea} > svg`, {
   position: 'absolute',

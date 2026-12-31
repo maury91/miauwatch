@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
-// Generate the profile editor's option pictures from the original sprite sheets.
+// Generate the options' pictures from the original sprite sheets.
 //
-// Usage: node scripts/generate-profile-sprites.mjs (always regenerates)
-//        node scripts/generate-profile-sprites.mjs --if-stale (skips when the pictures are newer
+// Usage: node scripts/generate-sprites.mjs (always regenerates)
+//        node scripts/generate-sprites.mjs --if-stale (skips when the pictures are newer
 //        than the originals, the config and this script; the frontend's build, dev and Storybook
 //        scripts run it this way, since the pictures are not committed)
 //
-// Reads assets/profile/<file>.png (the full-size originals, not shipped): each lays out a
+// Reads artwork/<file>.png (the full-size originals, not shipped): each lays out a
 // category's options on a grid, left to right then top to bottom. For each sheet and screen
-// density in sprite-sheets.json it writes frontend/public/assets/profile/<file>@<d>.png: the same
+// density in sprite-sheets.json it writes sprites/<file>@<d>.png: the same
 // grid, but with cells of exactly one tile picture (`areaWidth` × `areaWidth / areaRatio` CSS
 // pixels at @1, i.e. 100 × 75; two and three times that at @2 and @3), each option centred in its
 // cell.
@@ -25,9 +25,9 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sourceDir = path.join(root, 'assets/profile');
-const outputDir = path.join(root, 'frontend/public/assets/profile');
-const configPath = path.join(root, 'frontend/src/features/profiles/avatar/sprite-sheets.json');
+const sourceDir = path.join(root, 'artwork');
+const outputDir = path.join(root, 'sprites');
+const configPath = path.join(root, 'src/sprite-sheets.json');
 const config = JSON.parse(await readFile(configPath, 'utf8'));
 
 const modified = async file => (await stat(file).catch(() => null))?.mtimeMs ?? null;

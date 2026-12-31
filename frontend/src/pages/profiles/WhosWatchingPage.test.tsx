@@ -6,10 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WhosWatchingPage, { type WhosWatchingPageProps } from './WhosWatchingPage';
 
-vi.mock('@features/profiles/avatar/runtime', () => ({
-  liveAvatarsSupported: () => false,
-  loadPlushies: () => new Promise(() => undefined),
-}));
+vi.mock('@miauwatch/plushies/react', () => ({ PlushieLive: () => null }));
 
 beforeEach(() => {
   // jsdom lays nothing out; the navigation layer only focuses elements on screen

@@ -38,7 +38,6 @@ export const api: Translation<typeof english> = {
   'api.failedToStartPlayback': 'Nepavyko pradėti atkūrimo',
   'api.failedToUpdatePlaybackPreparationIntent': 'Nepavyko atnaujinti atkūrimo paruošimo užklausos',
   'api.failedToClearPlaybackPreparationIntent': 'Nepavyko atšaukti atkūrimo paruošimo užklausos',
-  'api.failedToSaveTheProfilePicture': 'Nepavyko išsaugoti profilio nuotraukos',
   'api.failedToCreateTheProfile': 'Nepavyko sukurti profilio',
   'api.failedToSaveTheProfile': 'Nepavyko išsaugoti profilio',
   'api.failedToSaveThePreferences': 'Nepavyko išsaugoti nuostatų',
