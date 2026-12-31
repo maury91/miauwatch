@@ -147,7 +147,9 @@ export function plushieStage(
       canvas = atDetail(await layer.canvas(), wanted);
       if (keep) keepDrawing(key, canvas);
     }
-    drawings.set(layer, { canvas, detail: wanted });
+    // A finer one may have been asked for later and be done sooner
+    if ((drawings.get(layer)?.detail ?? 0) < wanted)
+      drawings.set(layer, { canvas, detail: wanted });
   };
   /** Draws again what the Plushie has outgrown. */
   const sharpen = () => {
@@ -157,6 +159,7 @@ export function plushieStage(
       draw(layer).then(
         () => {
           const { canvas } = drawings.get(layer)!;
+          if (canvas === actor.canvas) return;
           place(layer, canvas);
           if (actor.canvas.parentNode) actor.canvas.parentNode.replaceChild(canvas, actor.canvas);
           actor.canvas = canvas;
@@ -280,11 +283,9 @@ export function plushieStage(
           holder = mover.box;
         });
         const same = before.find(actor => actor.layer.picture === layer.picture);
-        // Drawn already, or just now by `prepare`
-        const actor = {
-          layer: same?.layer ?? layer,
-          canvas: same?.canvas ?? drawings.get(layer)!.canvas,
-        };
+        // Drawn already (and maybe being sharpened: that updates this very actor), or just now by
+        // `prepare`
+        const actor = same ?? { layer, canvas: drawings.get(layer)!.canvas };
         place(layer, actor.canvas);
         holds.get(holder)!.push(actor.canvas);
         return actor;

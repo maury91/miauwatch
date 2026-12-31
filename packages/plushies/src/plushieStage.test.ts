@@ -202,4 +202,67 @@ describe('plushieStage', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  /** A layer shown small in a host that grows, whose later drawings the test finishes. */
+  const setupGrowing = async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as never);
+    let resize = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const host = document.createElement('div');
+    let width = 64;
+    Object.defineProperty(host, 'clientWidth', { get: () => width });
+    const stage = plushieStage(host);
+    const picture = () =>
+      Object.assign(document.createElement('canvas'), { width: 400, height: 200 });
+    const drawn: ((canvas: HTMLCanvasElement) => void)[] = [];
+    const canvas = vi
+      .fn(() => new Promise<HTMLCanvasElement>(resolve => drawn.push(resolve)))
+      .mockResolvedValueOnce(picture());
+    const layers = [{ ...layer('coat'), canvas }];
+    await show(stage, layers);
+    const grow = (to: number) => {
+      width = to;
+      resize();
+    };
+    return { stage, layers, drawn, picture, grow, shown: () => host.querySelector('canvas') };
+  };
+
+  it('keeps the finest drawing when a coarser one is done later', async () => {
+    const { drawn, picture, grow, shown } = await setupGrowing();
+    grow(128);
+    grow(512);
+    const full = picture();
+    drawn[1](full);
+    await vi.waitFor(() => expect(shown()).toBe(full));
+    drawn[0](picture());
+    await new Promise(resolve => setTimeout(resolve));
+    expect(shown()).toBe(full);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a finer drawing finished after its layer was shown again', async () => {
+    const { stage, layers, drawn, picture, grow, shown } = await setupGrowing();
+    grow(512);
+    // Asks for another while the first is still being drawn
+    stage.show(layers);
+    const full = picture();
+    drawn[0](full);
+    await vi.waitFor(() => expect(shown()).toBe(full));
+    stage.show(layers);
+    expect(shown()).toBe(full);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 });

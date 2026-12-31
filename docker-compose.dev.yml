@@ -183,6 +183,7 @@ services:
       # The profile avatars; their option pictures are generated from the artwork (predev).
       - ./packages/plushies/src:/usr/src/app/packages/plushies/src:ro
       - ./packages/plushies/artwork:/usr/src/app/packages/plushies/artwork:ro
+      - ./packages/plushies/sprites:/usr/src/app/packages/plushies/sprites
       - ./packages/plushies/scripts:/usr/src/app/packages/plushies/scripts:ro
       - ./packages/plushies/vite.mjs:/usr/src/app/packages/plushies/vite.mjs:ro
 

@@ -19,6 +19,7 @@ export interface PlushieLiveProps {
   className?: string;
   /** The Plushie has drawn its first frame. */
   onReady?: () => void;
+  /** The look could not be drawn: nothing shows until another one is. */
   onError?: () => void;
 }
 
@@ -77,13 +78,17 @@ export const PlushieLive = memo(function PlushieLive({
         if (!host.current) return;
         stage.current ??= plushieStage(host.current, { keep: latest.current.keep });
         await stage.current.prepare(layers);
-        if (!stage.current) return;
+        // Replaced, or gone, while it was drawn
+        if (!current || !stage.current) return;
         stage.current.show(layers);
+        host.current.style.visibility = '';
         latest.current.onReady?.();
       })
       .catch((error: unknown) => {
         if (!current) return;
         console.warn('The Plushie could not be drawn', error);
+        // Not the previous look in its place
+        if (host.current) host.current.style.visibility = 'hidden';
         latest.current.onError?.();
       })
       .finally(() => {

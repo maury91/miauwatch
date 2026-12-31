@@ -116,7 +116,7 @@ export const optionLabel = style({
   selectors: {
     [`${options}[data-wrap-labels] &`]: {
       whiteSpace: 'normal',
-      minHeight: `calc(2 * ${typeScale.caption.lineHeight})`,
+      minHeight: `calc(2em * ${typeScale.caption.lineHeight})`,
       overflowWrap: 'break-word',
     },
   },

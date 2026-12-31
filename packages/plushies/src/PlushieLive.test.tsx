@@ -86,6 +86,42 @@ describe('PlushieLive', () => {
     await waitFor(() => expect(plays()).toEqual([Infinity, 1]));
   });
 
+  it('does not show a look replaced while it was drawn', async () => {
+    let finish!: (canvas: HTMLCanvasElement) => void;
+    const drawn = new Promise<HTMLCanvasElement>(resolve => (finish = resolve));
+    const onReady = vi.fn();
+    mocks.plushieLayers.mockReturnValueOnce([layer('first', drawn)]);
+    mocks.plushieLayers.mockReturnValueOnce([layer('second', new Promise(() => undefined))]);
+    const { container, rerender } = render(
+      <PlushieLive look={inColor('#111111')} onReady={onReady} />
+    );
+    await waitFor(() => expect(mocks.plushieLayers).toHaveBeenCalledTimes(1));
+    rerender(<PlushieLive look={inColor('#222222')} onReady={onReady} />);
+    await act(async () => finish(document.createElement('canvas')));
+    await waitFor(() => expect(mocks.plushieLayers).toHaveBeenCalledTimes(2));
+    expect(container.querySelector('canvas')).toBeNull();
+    expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it('hides the previous look when the next one cannot be drawn', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onError = vi.fn();
+    mocks.plushieLayers.mockReturnValueOnce([layer('first')]);
+    const { container, rerender } = render(<PlushieLive look={inColor('#111111')} />);
+    await waitFor(() => expect(container.querySelector('canvas')).not.toBeNull());
+    const host = container.querySelector<HTMLElement>('[data-plushie]')!;
+    mocks.plushieLayers.mockReturnValueOnce([
+      { ...layer('second'), canvas: () => Promise.reject(new Error('no')) },
+    ]);
+    rerender(<PlushieLive look={inColor('#222222')} onError={onError} />);
+    await waitFor(() => expect(onError).toHaveBeenCalled());
+    expect(host.style.visibility).toBe('hidden');
+    mocks.plushieLayers.mockReturnValueOnce([layer('third')]);
+    rerender(<PlushieLive look={inColor('#333333')} />);
+    await waitFor(() => expect(host.style.visibility).toBe(''));
+    vi.restoreAllMocks();
+  });
+
   it('keeps still when not animated', async () => {
     mocks.plushieLayers.mockReturnValueOnce([layer()]);
     const { container } = render(<PlushieLive look={classic} />);

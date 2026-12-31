@@ -25,6 +25,7 @@ export function ProfileCard({ navId, user, focused, onActivate }: ProfileCardPro
   // The colour and placeholder show until the Plushie has drawn itself
   const [ready, setReady] = useState(false);
   const onReady = useCallback(() => setReady(true), []);
+  const onError = useCallback(() => setReady(false), []);
   useEffect(() => {
     if (focused) setHops(count => count + 1);
   }, [focused]);
@@ -33,7 +34,16 @@ export function ProfileCard({ navId, user, focused, onActivate }: ProfileCardPro
       navId={navId}
       data-profile-id={user.id}
       name={user.displayName || user.email}
-      picture={<PlushieLive look={look} animated keep hopSignal={hops} onReady={onReady} />}
+      picture={
+        <PlushieLive
+          look={look}
+          animated
+          keep
+          hopSignal={hops}
+          onReady={onReady}
+          onError={onError}
+        />
+      }
       pictureLoaded={ready}
       fit="contain"
       color={look.color}

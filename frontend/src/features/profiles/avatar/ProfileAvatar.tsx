@@ -13,8 +13,9 @@ export interface ProfileAvatarProps {
 /** A still picture of a profile's Plushie, its colour until that shows. */
 export const ProfileAvatar = memo(function ProfileAvatar({ user, className }: ProfileAvatarProps) {
   const look = useMemo(() => lookFor(user.avatar, user.id), [user.avatar, user.id]);
-  const [drawn, setDrawn] = useState(false);
-  const onDrawn = useCallback(() => setDrawn(true), []);
+  const [drawnLook, setDrawnLook] = useState<typeof look | null>(null);
+  const drawn = drawnLook === look;
+  const onDrawn = useCallback(() => setDrawnLook(look), [look]);
 
   return (
     <div
