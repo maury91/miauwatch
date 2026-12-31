@@ -78,3 +78,8 @@ export const optionalMeta = style({
 });
 
 globalStyle(`${optionalMeta} > * + *`, { marginTop: space['2xs'] });
+
+/** A phone keeps the steps on one line; a long name takes two. */
+globalStyle(`[data-mobile] ${timeline}`, { flexWrap: 'nowrap' });
+globalStyle(`[data-mobile] ${timelineItem}`, { flexBasis: 0, margin: `0 ${space['2xs']}` });
+globalStyle(`[data-mobile] ${timelineName}`, { whiteSpace: 'normal', textAlign: 'center' });

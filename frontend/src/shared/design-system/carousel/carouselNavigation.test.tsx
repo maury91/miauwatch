@@ -72,6 +72,26 @@ describe('useCarouselNavigation', () => {
     expect(result.current.position()).toEqual({ focused: 4, leading: 1 });
   });
 
+  it('keeps a natively scrolled row where it is when its page changes', () => {
+    const { result, rerender } = renderHook(
+      ({ perPage, nativeScroll }) =>
+        useCarouselNavigation({ count: 20, paging: 'item', perPage, nativeScroll }),
+      { initialProps: { perPage: 3, nativeScroll: true } }
+    );
+    const navigation = result.current;
+    act(() => navigation.scrolledTo(12));
+    rerender({ perPage: 6, nativeScroll: true });
+    expect(navigation.position()).toEqual({ focused: 0, leading: 12 });
+
+    // Only as far as the longer page allows
+    rerender({ perPage: 10, nativeScroll: true });
+    expect(navigation.position()).toEqual({ focused: 0, leading: 10 });
+
+    // Elsewhere a resize brings the focused item back into view
+    rerender({ perPage: 4, nativeScroll: false });
+    expect(navigation.position()).toEqual({ focused: 0, leading: 0 });
+  });
+
   it('tells readers that did not render when a new layout bounds the position', () => {
     let navigation: CarouselNavigation | undefined;
     let readerRenders = 0;

@@ -39,6 +39,7 @@ export const sourceConfigurationDefinition = serviceConfiguration({
       description: 'Base64 AES-256 encryption key for source metadata identifiers',
       example: 'dGhpc19pc19hX3NhbXBsZV8yNTZfYml0X2tleQ==',
       defaultValue: () => randomBytes(32).toString('base64'),
+      password: true,
       skipUserInteraction: true,
       required: true,
     }),

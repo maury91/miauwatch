@@ -2,16 +2,12 @@ import type { SavePreferences } from '@features/library/api/library.api';
 import { stateLabel } from '@features/library/lib/library-copy';
 import { isSaved, useTitleLibrary } from '@features/library/ui/useTitleLibrary';
 import {
-  useAddToWatchlistMutation,
-  useGetWatchlistMembershipQuery,
-  useRemoveFromWatchlistMutation,
-} from '@features/media/api/lists.api';
-import {
   useEnsureBackdropFocusMutation,
   useGetMovieQuery,
   useGetShowQuery,
 } from '@features/media/api/media.api';
 import { useGetMediaRatingQuery, useSetMediaRatingMutation } from '@features/media/api/ratings.api';
+import { useWatchlist } from '@features/media/useWatchlist';
 import { useRequestAvailabilityMutation } from '@features/notifications/api/notifications.api';
 import { SourcePreparationStatus } from '@features/preload/ui/SourcePreparationStatus';
 import { progressForPlayable, useGetProgressQuery } from '@features/progress/api/progress.api';
@@ -43,6 +39,7 @@ import {
   useWindowClass,
 } from '@shared/design-system';
 import { visuallyHidden } from '@shared/design-system/a11y.css';
+import { useMobileLayout } from '@shared/hooks/useMobileLayout';
 import { useT } from '@shared/i18n';
 import { t as translate } from '@shared/i18n';
 import { presentError } from '@shared/lib/api-error';
@@ -115,6 +112,8 @@ const NAV = {
   seasons: 'details-seasons',
 } as const;
 
+/** Kept beside a season the arrows bring into view (px): the page margin. */
+const SEASON_EDGE = 16;
 /** Focusing an episode this close to the end of the loaded ones loads the next season. */
 const LOAD_NEXT_WITHIN_EPISODES = 3;
 
@@ -196,20 +195,22 @@ function DetailsScreen({
   const t = useT();
   const dispatch = useDispatch();
   const [ensureBackdropFocus] = useEnsureBackdropFocusMutation();
-  const watchlistType: 'movie' | 'tv' = media._type === 'movie' ? 'movie' : 'tv';
-  const watchlist = useGetWatchlistMembershipQuery({
+  const {
     mediaType: watchlistType,
-    mediaId: media.mediaId,
-  });
-  const [addToWatchlist, addState] = useAddToWatchlistMutation();
-  const [removeFromWatchlist, removeState] = useRemoveFromWatchlistMutation();
-  const watchlistPending = addState.isLoading || removeState.isLoading;
-  const inWatchlist = watchlist.data?.inWatchlist ?? false;
+    included: inWatchlist,
+    pending: watchlistPending,
+    toggle,
+  } = useWatchlist(media);
   const progress = useGetProgressQuery(undefined);
   const pageRef = useRef<HTMLElement>(null);
+  const seasonListRef = useRef<HTMLDivElement>(null);
+  /** Text is over the backdrop: a phone dims it (mediaDetails.css.ts). */
+  const [scrolled, setScrolled] = useState(false);
   const [resolvedBackdropFocus, setResolvedBackdropFocus] = useState(media.backdropFocus);
   const [backdropContext, setBackdropContext] = useState<BackdropPositionContext>();
   const stacked = isSplitStacked(useWindowClass(), 'expanded');
+  /** The seasons are one line, scrolled sideways (mediaDetails.css.ts). */
+  const mobile = useMobileLayout();
   const focusWhenReady = useFocusWhenReady();
   const selectCurrentDetailsNavigation = useMemo(
     () =>
@@ -593,10 +594,7 @@ function DetailsScreen({
       pressed: inWatchlist,
       // Busy, not disabled: disabling the focused button would drop focus
       loading: watchlistPending,
-      onClick: () => {
-        const item = { mediaType: watchlistType, mediaId: media.mediaId } as const;
-        void (inWatchlist ? removeFromWatchlist(item) : addToWatchlist(item));
-      },
+      onClick: toggle,
     },
     ...saveItems,
     ...(
@@ -654,6 +652,25 @@ function DetailsScreen({
   const loading = media._type === 'movie' ? movie.isLoading : show.isLoading;
   const loadError = media._type === 'movie' ? movie.error : show.error;
   const hasEpisodes = media._type === 'tvshow' && !!showDetails;
+
+  // A phone lists the seasons in one line, scrolled sideways: keep the selected one in sight
+  useEffect(() => {
+    const list = seasonListRef.current;
+    const item = list?.querySelector('[aria-current]')?.parentElement;
+    if (!list || !item || list.scrollWidth <= list.clientWidth) return;
+    list.scrollLeft = item.offsetLeft - list.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
+  }, [activeSeasonNumber, seasons.length, mobile]);
+  // The navigation layer focuses without scrolling: the arrows bring the season they reach into view
+  useEffect(() => {
+    const list = seasonListRef.current;
+    const index = seasons.findIndex(item => seasonNavId(item.seasonNumber) === focusedSeason);
+    const item = list?.children[index];
+    if (!mobile || !list || !item) return;
+    const view = list.getBoundingClientRect();
+    const box = item.getBoundingClientRect();
+    if (box.left < view.left) list.scrollLeft -= view.left - box.left + SEASON_EDGE;
+    else if (box.right > view.right) list.scrollLeft += box.right - view.right + SEASON_EDGE;
+  }, [focusedSeason, mobile, seasons]);
 
   const info = (
     <ScrollArea>
@@ -721,7 +738,7 @@ function DetailsScreen({
               <Text maxLines={4}>{current.overview || t('details.noOverview')}</Text>
             </div>
           )}
-          <div className={styles.block}>
+          <div className={styles.block} data-actions="">
             <IconButtonGroup
               label={t('details.rate')}
               size="lg"
@@ -795,8 +812,8 @@ function DetailsScreen({
               <Heading level={2} id={`${NAV.seasons}-heading`}>
                 {t('details.seasons')}
               </Heading>
-              <FocusGroup id={NAV.seasons} layout="vertical">
-                <div className={styles.seasonList}>
+              <FocusGroup id={NAV.seasons} layout={mobile ? 'horizontal' : 'vertical'}>
+                <div ref={seasonListRef} className={styles.seasonList}>
                   {seasons.map(item => {
                     const selected = activeSeasonNumber === item.seasonNumber;
                     return (
@@ -824,7 +841,23 @@ function DetailsScreen({
   );
 
   return (
-    <main ref={pageRef} className={styles.page} aria-label={t('details.label', { title })}>
+    <main
+      ref={pageRef}
+      className={styles.page}
+      aria-label={t('details.label', { title })}
+      data-scrolled={scrolled || undefined}
+      onScrollCapture={event => {
+        const area = event.target as HTMLElement;
+        // React also sends the scrolls of the library's dialogs, which are elsewhere in the DOM
+        if (!event.currentTarget.contains(area)) return;
+        // Not the line of seasons, which only scrolls sideways
+        if (area.scrollHeight <= area.clientHeight + 1) return;
+        setScrolled(area.scrollTop > 60);
+        // Stacked, the page scrolls as one column instead of the episodes' own pane
+        if (stacked && area.scrollTop + area.clientHeight * 2 >= area.scrollHeight)
+          loadNextSeason();
+      }}
+    >
       <div
         className={styles.backdrop}
         style={{

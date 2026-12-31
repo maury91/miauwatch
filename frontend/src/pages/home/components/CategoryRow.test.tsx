@@ -38,6 +38,7 @@ vi.mock('./MediaCard', () => ({
   ),
 }));
 
+import { mobileRows } from '../home-layout';
 import { CategoryRow, type CategoryRowHandle } from './CategoryRow';
 
 const response = (page: number, total = 40): ListResponse =>
@@ -140,6 +141,124 @@ describe('CategoryRow page window', () => {
       center: 5,
       visible: [5, 6, 7, 8, 9, 10],
     });
+  });
+
+  it('reports the cards scrolled to on a phone, wherever the focus stayed', () => {
+    const ref = createRef<CategoryRowHandle>();
+    const props = makeProps(0);
+    const phoneRows = mobileRows(390);
+    const { container } = render(layer(<CategoryRow {...props} phoneRows={phoneRows} ref={ref} />));
+    const { itemWidth, gap } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    const window = ref.current!.getInterestWindow();
+    expect(window.visible.map(offset => window.media[offset]?.id)).toEqual([12, 13, 14]);
+  });
+
+  it('reports every card in view on a phone on its side', () => {
+    const ref = createRef<CategoryRowHandle>();
+    const phoneRows = mobileRows(960);
+    const { container } = render(
+      layer(<CategoryRow {...makeProps(0, true, { total: 60 })} phoneRows={phoneRows} ref={ref} />)
+    );
+    const { itemWidth, gap, perPage } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    const window = ref.current!.getInterestWindow();
+    expect(window.media).toHaveLength(11);
+    expect(window.visible.map(offset => window.media[offset]?.id)).toEqual(
+      Array.from({ length: perPage }, (_, index) => 12 + index)
+    );
+    expect(window.media[window.center!]?.id).toBe(12);
+  });
+
+  it('keeps the focused card on a phone once its page is scrolled away', () => {
+    const props = makeProps(0, true, { total: 60 });
+    const phoneRows = mobileRows(390);
+    const { container } = render(layer(<CategoryRow {...props} phoneRows={phoneRows} />));
+    const { itemWidth, gap } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 45 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    expect(screen.getByTestId('media-45')).toBeInTheDocument();
+    press('Enter');
+    expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 0 }));
+  });
+
+  it('keeps the refreshed card when a show replaces a movie with the same ID', () => {
+    const props = makeProps(0, true, { total: 60 });
+    const { container, rerender } = render(
+      layer(<CategoryRow {...props} phoneRows={mobileRows(390)} />)
+    );
+    useGetListQuery.mockImplementation((query: unknown) => {
+      if (query === skipToken) return { data: undefined, isLoading: false, isError: false };
+      const page = response((query as { page: number }).page, 60);
+      const data = { ...page, results: page.results.map(item => ({ ...item, _type: 'tvshow' })) };
+      return { data, currentData: data, isLoading: false, isError: false };
+    });
+    const phoneRows = mobileRows(390);
+    rerender(layer(<CategoryRow {...props} phoneRows={phoneRows} />));
+    const { itemWidth, gap } = phoneRows.posters;
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 45 * (itemWidth + gap);
+    fireEvent.scroll(scroller);
+
+    press('Enter');
+    expect(props.onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 0, _type: 'tvshow' })
+    );
+  });
+
+  it('stays where it was scrolled when the phone is turned round', () => {
+    const ref = createRef<CategoryRowHandle>();
+    const props = makeProps(0, true, { total: 60 });
+    const row = (phoneRows: ReturnType<typeof mobileRows>) =>
+      layer(<CategoryRow {...props} phoneRows={phoneRows} ref={ref} />);
+    const portrait = mobileRows(390);
+    const landscape = mobileRows(960);
+    const { container, rerender } = render(row(portrait));
+    const scroller = container.querySelector<HTMLElement>('section > div')!;
+    scroller.scrollLeft = 12 * (portrait.posters.itemWidth + portrait.posters.gap);
+    fireEvent.scroll(scroller);
+
+    rerender(row(landscape));
+
+    expect(scroller.scrollLeft).toBe(12 * (landscape.posters.itemWidth + landscape.posters.gap));
+  });
+
+  it('reports the cards in view again when the phone is turned round', () => {
+    vi.useFakeTimers();
+    try {
+      const onInterest = vi.fn();
+      const props = { ...makeProps(0, true, { total: 60 }), onInterest };
+      // The same objects for both layouts: only the page size changes
+      const pages = [0, 1, 2].map(page => response(page, 60));
+      useGetListQuery.mockImplementation((query: unknown) => {
+        const data = query === skipToken ? undefined : pages[(query as { page: number }).page];
+        return { data, currentData: data, isLoading: false, isError: false };
+      });
+      const ref = createRef<CategoryRowHandle>();
+      const row = (width: number) =>
+        layer(<CategoryRow {...props} phoneRows={mobileRows(width)} ref={ref} />);
+      const { rerender } = render(row(390));
+      act(() => void vi.advanceTimersByTime(1000));
+      onInterest.mockClear();
+
+      rerender(row(960));
+      act(() => void vi.advanceTimersByTime(1000));
+
+      expect(onInterest).toHaveBeenCalledTimes(1);
+      expect(ref.current!.getInterestWindow().visible).toHaveLength(
+        mobileRows(960).posters.perPage
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('loads and renders the next page when the window crosses index 19', async () => {

@@ -1,6 +1,6 @@
 import { LOGO_BACKDROP_HEIGHT } from '@shared/brand/logo/logoBackdrop.css';
 import { color, controlSize, fontFamily, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * Who's watching (docs/plans/style-guide.md, section 8.6): the back rail when there is somewhere to
@@ -76,3 +76,28 @@ export const editSlot = style({
   height: controlSize.md.height,
   marginTop: space.sm,
 });
+
+globalStyle(`[data-mobile] ${rail}`, {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  zIndex: 5,
+  height: '4rem',
+});
+
+globalStyle(`[data-mobile] ${title} h1`, { fontSize: '1.75rem' });
+
+globalStyle(`[data-mobile] ${body}`, { padding: '6rem 16px 3rem' });
+
+globalStyle(`[data-mobile] ${profiles}`, {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2,minmax(0,1fr))',
+  gap: 18,
+  width: '100%',
+  maxWidth: 420,
+  margin: 0,
+});
+
+globalStyle(`[data-mobile] ${profile}`, { width: '100%', margin: 0 });
+
+globalStyle(`[data-mobile] ${title}`, { marginBottom: 24 });

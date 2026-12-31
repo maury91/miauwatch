@@ -2,13 +2,14 @@ import type { MediaDto, ProgressEntry } from '@miauwatch/backend';
 import { cardTitleRenderable } from '@miauwatch/service-contracts/card-image/v1';
 import { MediaTile } from '@shared/design-system';
 import { useInterfaceLanguage } from '@shared/i18n';
-import { artworkUrl, cardImageUrl, getMediaTitle } from '@shared/lib/media.utils';
+import { artworkUrl, cardImageUrl, getImageUrl, getMediaTitle } from '@shared/lib/media.utils';
 import type { RootState } from '@store/store';
 import { useSelector } from 'react-redux';
 
 interface MediaCardProps {
   media: MediaDto;
   /** The card width (px), for the artwork size requested. */
+  portrait?: boolean;
   width: number;
   /** Virtual focus, from the carousel. */
   focused: boolean;
@@ -30,7 +31,14 @@ function watchedShare(playback: ProgressEntry | undefined): number | undefined {
  * playback progress, the episode in progress). The carousel owns movement and passes its focus;
  * the tile fills the carousel's slot.
  */
-export function MediaCard({ media, onSelect, progress: playback, focused, width }: MediaCardProps) {
+export function MediaCard({
+  media,
+  onSelect,
+  progress: playback,
+  focused,
+  width,
+  portrait,
+}: MediaCardProps) {
   const title = getMediaTitle(media);
   const language = useInterfaceLanguage();
   const mediaType = media._type === 'movie' ? 'movie' : 'tv';
@@ -48,14 +56,24 @@ export function MediaCard({ media, onSelect, progress: playback, focused, width 
     <MediaTile
       title={title}
       supportingText={episode}
+      ratio={portrait ? 'portrait' : 'landscape'}
       artwork={
-        selectedArtwork.backdrop ? artworkUrl(selectedArtwork.backdrop, 'card', width) : null
+        portrait
+          ? getImageUrl(media.poster, 'w342')
+          : selectedArtwork.backdrop
+            ? artworkUrl(selectedArtwork.backdrop, 'card', width)
+            : null
       }
-      logo={selectedArtwork.logo ? artworkUrl(selectedArtwork.logo, 'logo', width * 0.7) : null}
+      logo={
+        !portrait && selectedArtwork.logo
+          ? artworkUrl(selectedArtwork.logo, 'logo', width * 0.7)
+          : null
+      }
       // One image with the title in it; the two layers above if it fails, as when the catalog has
       // no way to show the title. A card with an episode over it never gets a backdrop that comes
       // with its title, so it needs a logo or a name the catalog can draw.
       titledArtwork={
+        !portrait &&
         selectedArtwork.backdrop &&
         (episode === undefined || selectedArtwork.logo || cardTitleRenderable(title))
           ? cardImageUrl(

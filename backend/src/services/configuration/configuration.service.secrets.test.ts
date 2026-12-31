@@ -77,6 +77,30 @@ describe('ConfigurationService generated secrets', () => {
     expect(second.get('OPENSUBTITLES_API_KEY')).toBe('opensubtitles-key');
   });
 
+  it('never lists the generated secrets in full', async () => {
+    const configuration = await setupTest();
+    const secrets = readSecrets(configuration);
+    const entries = await configuration.getAllConfigs();
+
+    for (const name of GENERATED_SECRETS) {
+      const entry = entries.find(({ key }) => key === name);
+      expect(entry).toMatchObject({ isSecret: true, hasValue: true });
+      expect(entry!.value).toBe(`${secrets[name]!.slice(0, 4)}****`);
+    }
+  });
+
+  it('keeps both generated secrets after a restart when they are changed', async () => {
+    const changed = {
+      JWT_SECRET: 'changed-jwt-secret',
+      SOURCE_SECURITY_KEY: Buffer.alloc(32, 7).toString('base64'),
+    };
+    const first = await setupTest();
+    for (const name of GENERATED_SECRETS) await first.setValue(name, changed[name]);
+
+    expect(readConfigFile()).toMatchObject(changed);
+    expect(readSecrets(await setupTest())).toEqual(changed);
+  });
+
   it('lets an explicit environment variable win over a persisted secret', async () => {
     const persisted = readSecrets(await setupTest());
     process.env.JWT_SECRET = 'jwt-from-environment';

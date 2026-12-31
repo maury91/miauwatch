@@ -30,6 +30,7 @@ import {
   preferWithinQuality,
   qualityRank,
   type SourceLimits,
+  sourcePictureStep,
   withinLimits,
 } from '@services/playback/source-filters';
 import type { MovieFileService } from '@services/source/movie-file.service';
@@ -239,6 +240,12 @@ const DEFAULT_RUNTIME_SECONDS = { movie: 2 * 60 * 60, episode: 45 * 60 };
  */
 const UNKNOWN_EPISODE_LIMIT_SECONDS = 20 * 60;
 
+/**
+ * Files looked up for their real size in one choice while the listed one is ignored (a pack's may
+ * be the whole season's); past these, the listed size rules out the sources over the viewer's limit.
+ */
+const MAX_UNLISTED_LOOKUPS = 4;
+
 /** Sources tried for one preparation before reporting the last result. */
 const MAX_SOURCE_ATTEMPTS = 8;
 
@@ -271,6 +278,7 @@ type PreparationStorage = Partial<
     | 'isRangeVerified'
     | 'playbackFits'
     | 'releaseClaims'
+    | 'storedLayout'
     | 'warmSource'
   >
 > &
@@ -1115,17 +1123,47 @@ export class PlayablePreparationService {
       );
     // Each source is measured by the file it would play: its stored one, else its first single
     // match (as the pick below takes it), else its first.
-    const bitrate: BitrateBudget | undefined =
+    const knownSize =
       options.preferences.maxBitrateKbps || options.selection === 'quality'
-        ? {
-            runtimeSeconds: limitSeconds,
-            sizeOf: await this.episodeFileSizes([
-              ...storedMatches.values(),
-              ...eligible.filter(match => match.matchKind === 'single'),
-              ...eligible,
-            ]),
-          }
+        ? await this.episodeFileSizes([
+            ...storedMatches.values(),
+            ...eligible.filter(match => match.matchKind === 'single'),
+            ...eligible,
+          ])
         : undefined;
+    /** Files looked up below: the target each resolves to, and its length once known. */
+    const lookedUp = new Map<
+      number,
+      { target: Promise<PlaybackTarget | null>; length: number | null }
+    >();
+    const released = new Set<number>();
+    /**
+     * Closes the sources opened only to be measured, except the one chosen: a release lets
+     * media-load close a source nobody else uses.
+     */
+    const releaseMeasured = (chosenId?: number) => {
+      for (const [id, { target }] of lookedUp) {
+        if (id === chosenId || released.has(id)) continue;
+        released.add(id);
+        // Once its lookup ends, which could otherwise open it again
+        void target
+          .catch(() => null)
+          .then(() =>
+            this.storage?.releaseClaims?.(id, `measure:${playableKey(playable)}`, 'warmup')
+          )
+          .catch(error =>
+            logger.debug('PlayablePreparationService', 'Closing a measured source failed', error)
+          );
+      }
+    };
+    const sizeOf: PlayedSize = source =>
+      lookedUp.get(source.id)?.length ??
+      knownSize?.(source) ??
+      (lookedUp.size >= MAX_UNLISTED_LOOKUPS ? source.size || null : null);
+    const bitrate: BitrateBudget | undefined = knownSize && {
+      runtimeSeconds: limitSeconds,
+      sizeOf,
+    };
     this.throwIfAborted(options.signal);
     const tried = new Set<number>();
     // The stored and prefetched tiers go first only within the viewer's limits: an over-cap file
@@ -1221,6 +1259,43 @@ export class PlayablePreparationService {
           }
         );
       }
+      // What is fetched ahead is chosen by its real size, looked up here while unknown: playback
+      // will know it, and refuses a file over the viewer's limit. Then the choice is made again.
+      if (
+        options.selection === 'quality' &&
+        !options.sourceId &&
+        options.through === 'warm' &&
+        options.preferences.maxBitrateKbps &&
+        this.targets &&
+        this.storage?.storedLayout &&
+        !knownSize?.(selected) &&
+        lookedUp.size < MAX_UNLISTED_LOOKUPS &&
+        !lookedUp.has(selected.id)
+      ) {
+        const lookup = {
+          target: this.targets.forEpisode(match),
+          length: null as number | null,
+        };
+        lookedUp.set(selected.id, lookup);
+        const found = await lookup.target.catch(() => null);
+        const layout =
+          found &&
+          !options.signal?.aborted &&
+          (await this.storage.storedLayout(selected).catch(() => null));
+        if (options.signal?.aborted) releaseMeasured();
+        this.throwIfAborted(options.signal);
+        lookup.length =
+          (layout || null)?.files.find(file => file.path === found?.filePath)?.length ?? null;
+        if (lookup.length !== null) {
+          if (!withinCap(selected))
+            logger.info(
+              'PlayablePreparationService',
+              `Source ${selected.id} is over the viewer's bitrate limit; looking for another`
+            );
+          continue;
+        }
+      }
+      releaseMeasured(selected.id);
       tried.add(selected.id);
       const target: PlaybackTarget = {
         source: selected,
@@ -1261,7 +1336,9 @@ export class PlayablePreparationService {
       if (options.through === 'local')
         return { playable, source: null, target: null, state: 'cold', warmup: emptyWarmup() };
       const result = await this.finish(playable, selected, options, async () =>
-        this.targets ? this.targets.forEpisode(match) : target
+        this.targets
+          ? (lookedUp.get(selected.id)?.target ?? this.targets.forEpisode(match))
+          : target
       );
       lastResult = result;
       const rejected = selected.hasVideo === false || this.hasFailed(selected.id, stored);
@@ -1302,14 +1379,14 @@ export class PlayablePreparationService {
         (isHttpSource(source) || source.broadcasters !== 0 || stored?.has(source.id)) &&
         withinLimits(source, options.preferences, bitrate?.runtimeSeconds, bitrate?.sizeOf)
     );
+    const lengthOf = (source: ContentSource) =>
+      (bitrate?.fileLengthOf ?? bitrate?.sizeOf)?.(source);
     const starved = (source: ContentSource) =>
-      isStarved(
-        source,
-        bitrate?.runtimeSeconds,
-        (bitrate?.fileLengthOf ?? bitrate?.sizeOf)?.(source)
-      );
+      isStarved(source, bitrate?.runtimeSeconds, lengthOf(source));
     const language = byLanguage(options.preferences);
-    const picture = byPicture(options.preferences);
+    const picture = byPicture(options.preferences, source =>
+      sourcePictureStep(source, bitrate?.runtimeSeconds, lengthOf(source))
+    );
     return viable.sort(
       (a, b) => language(a, b) || Number(starved(a)) - Number(starved(b)) || picture(a, b)
     )[0];
@@ -1365,7 +1442,10 @@ export class PlayablePreparationService {
       if (readiness < 3) ready.push({ source, file, readiness });
     }
     const language = byLanguage(preferences);
-    const picture = byPicture(preferences);
+    const files = new Map(ready.map(({ source, file }) => [source.id, file]));
+    const picture = byPicture(preferences, source =>
+      sourcePictureStep(source, runtimeSeconds, files.get(source.id)?.length)
+    );
     const starved = ({ source, file }: (typeof ready)[number]) =>
       isStarved(source, runtimeSeconds, file?.length);
     ready.sort(
@@ -1740,7 +1820,7 @@ export class PlayablePreparationService {
         matches
           .filter(match => stateOf.has(match.source.id))
           .map(async match => {
-            const file = (await this.episodeFiles([match]))(match.source);
+            const file = (await this.episodeFiles([match], states))(match.source);
             return file ? [{ match, file }] : [];
           })
       )
@@ -2281,20 +2361,42 @@ export class PlayablePreparationService {
 
   /**
    * Each candidate's episode file in its torrent (a source's first match), null while the torrent
-   * is unknown.
+   * is unknown. The torrent file is often not kept here: media-load knows the files of what it
+   * stores, a finished download's included. `states` are its records, when already read.
    */
   private async episodeFiles(
-    matches: EpisodeSource[]
+    matches: EpisodeSource[],
+    states?: Awaited<ReturnType<PreparationStorage['getStorageStates']>>
   ): Promise<(source: ContentSource) => PlayedFile | null> {
     const played = new Map<number, PlayedFile | null>();
+    const keyOf = (match: EpisodeSource) => `${match.source.id}:${match.videoFilePath ?? ''}`;
+    const unknown = this.storage?.storedLayout
+      ? matches.filter(match => !match.source.file && !this.episodeFileSizeCache.has(keyOf(match)))
+      : [];
+    if (unknown.length)
+      states ??= await this.storage!.getStorageStates([
+        ...new Set(unknown.map(match => match.source.id)),
+      ]).catch(() => []);
+    // With bytes stored its files are on record: asking doesn't open the torrent
+    const recorded = new Set(
+      unknown.length
+        ? states!
+            .filter(state => state.verifiedBytes > 0 || state.videoComplete || state.localOnly)
+            .map(state => state.sourceId)
+        : []
+    );
     for (const match of matches) {
       // A source linked by two files: its first match stands for it.
       if (played.has(match.source.id)) continue;
-      const key = `${match.source.id}:${match.videoFilePath ?? ''}`;
+      const key = keyOf(match);
       let entry = this.episodeFileSizeCache.get(key);
-      if (entry === undefined && match.source.file) {
+      const layout =
+        entry === undefined && !match.source.file && recorded.has(match.source.id)
+          ? await this.storage?.storedLayout?.(match.source).catch(() => null)
+          : null;
+      if (entry === undefined && (match.source.file || layout?.files.length)) {
         try {
-          const torrent = await parseTorrent(match.source.file);
+          const torrent = layout ?? (await parseTorrent(match.source.file!));
           const files = torrent.files ?? [];
           const videos = files.filter(file => isVideoFile(file.path));
           const exact = match.videoFilePath
@@ -2352,10 +2454,11 @@ interface PlayedFile {
 const asksFor = ({ quality }: PlaybackPreferences, source: ContentSource): boolean =>
   quality !== 'auto' && source.quality?.toLowerCase() === quality.toLowerCase();
 
-/** Orders sources by picture: the quality the viewer asked for first, then the best. */
-const byPicture = (preferences: PlaybackPreferences) => (a: ContentSource, b: ContentSource) =>
-  Number(asksFor(preferences, b)) - Number(asksFor(preferences, a)) ||
-  qualityRank(b) - qualityRank(a);
+/** Orders sources by picture: the quality the viewer asked for first, then the best-looking. */
+const byPicture =
+  (preferences: PlaybackPreferences, stepOf: (source: ContentSource) => number) =>
+  (a: ContentSource, b: ContentSource) =>
+    Number(asksFor(preferences, b)) - Number(asksFor(preferences, a)) || stepOf(b) - stepOf(a);
 
 /** Orders sources by language: those made for another one's market than the viewer's last. */
 const byLanguage = (preferences: PlaybackPreferences) => {

@@ -1,5 +1,5 @@
 import { space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 export const section = style({ marginBottom: space.lg });
 
@@ -25,3 +25,23 @@ export const rowItem = style({
   maxWidth: '100%',
   padding: `${space['2xs']} ${space.xs} ${space['2xs']} 0`,
 });
+
+globalStyle(`[data-mobile] ${list}`, {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2,minmax(0,1fr))',
+  columnGap: 8,
+});
+
+globalStyle(`[data-mobile] ${cell} button`, { minHeight: 44 });
+
+globalStyle(`[data-mobile] ${section}`, { flexShrink: 0 });
+
+globalStyle(`[data-mobile] ${cell} button`, {
+  height: 'auto',
+  padding: '4px 12px',
+  lineHeight: 1.2,
+  textAlign: 'start',
+  whiteSpace: 'normal',
+});
+
+globalStyle(`[data-mobile] ${rowItem} button:not([hidden])`, { height: 36, minWidth: 36 });

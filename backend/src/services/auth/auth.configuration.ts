@@ -11,6 +11,7 @@ export const jwtConfigurationDefinition = serviceConfiguration({
       example: 'a-random-secret-key',
       defaultValue: () => randomBytes(32).toString('hex'),
       required: true,
+      password: true,
       skipUserInteraction: true,
     }),
     STREAM_TOKEN_EXPIRATION: variable({

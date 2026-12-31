@@ -1,4 +1,6 @@
-import { navigate } from '@app/router';
+import { getRouteParent, navigate } from '@app/router';
+import { MobileFooter } from '@app/shell/MobileFooter';
+import * as mobileLayout from '@shared/hooks/useMobileLayout';
 import type { RootState } from '@store/store';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,6 +97,9 @@ vi.mock('@features/integrations/api/trakt.api', () => ({
 }));
 
 vi.mock('@features/media/api/lists.api', () => ({
+  useGetWatchlistMembershipQuery: () => ({ data: { inWatchlist: false } }),
+  useAddToWatchlistMutation: () => [vi.fn(), {}],
+  useRemoveFromWatchlistMutation: () => [vi.fn(), {}],
   useGetListsInfiniteQuery,
 }));
 vi.mock('@features/home-feed/listPages', () => ({ selectEmptyListSlugs: () => emptyRows.value }));
@@ -191,6 +196,7 @@ vi.mock('./hooks/useMediaBoxSizes', () => ({
     gap: 12,
     margin: 24,
     rowHeight: 300,
+    windowWidth: 390,
     windowHeight: 1080,
   }),
 }));
@@ -319,7 +325,7 @@ import { progressApi } from '@features/progress/api/progress.api';
 import { homeNavigationSlice, initialHomeNavigationState } from '@store/slices/homeNavigation';
 
 import { CONTINUE_CATEGORY } from './home-feed';
-import { homeMountedRows } from './home-layout';
+import { homeMountedRows, mobileRows } from './home-layout';
 import HomePage from './HomePage';
 
 const categories = [
@@ -478,6 +484,59 @@ describe('HomePage focus transitions', () => {
     expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument();
   });
 
+  it('keeps the profile under Settings and exposes exactly four mobile destinations', () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    currentSession.mockReturnValue('session');
+    currentUser.mockReturnValue({ id: 'miau', displayName: 'Miau', email: 'miau@example.com' });
+    render(
+      <>
+        <HomePage />
+        <MobileFooter route={{ type: 'home' }} />
+      </>
+    );
+    const nav = within(screen.getByRole('navigation', { name: 'Home navigation' }));
+    expect(nav.getAllByRole('button').map(b => b.textContent)).toEqual([
+      'Home',
+      'Search',
+      'Notifications',
+      'Settings',
+    ]);
+    fireEvent.click(nav.getByText('Settings'));
+    expect(screen.queryByText('Configuration')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Miau'));
+    expect(screen.getByText('Switch profile')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('Active profile')).toBeInTheDocument();
+    fireEvent.click(nav.getByText('Notifications'));
+    expect(screen.getByRole('region', { name: 'Notifications' })).toBeInTheDocument();
+    fireEvent.click(nav.getByText('Home'));
+    expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument();
+    fireEvent.click(nav.getByText('Search'));
+    expect(window.location.pathname).toBe('/search');
+    expect(getRouteParent()).toEqual({ type: 'home' });
+  });
+
+  it('records where the bottom bar opened Search from', () => {
+    navigate({ type: 'storage' });
+    render(<MobileFooter route={{ type: 'storage' }} />);
+    fireEvent.click(screen.getByText('Search'));
+    // Not Home: Back to Home must not go back to Storage
+    expect(getRouteParent()).toEqual({ type: 'storage' });
+  });
+
+  it('shows admin areas under the mobile profile and opens Storage', () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    currentUserIsAdmin.mockReturnValue(true);
+    render(
+      <>
+        <HomePage />
+        <MobileFooter route={{ type: 'home' }} />
+      </>
+    );
+    fireEvent.click(screen.getByText('Settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Storage' }));
+    expect(window.location.pathname).toBe('/settings/storage');
+  });
   it('opens the settings panel from the rail and an area from the panel', () => {
     currentUserIsAdmin.mockReturnValue(true);
     render(<HomePage />);
@@ -1376,6 +1435,28 @@ describe('HomePage focus transitions', () => {
     });
     expect(homeNavigationState.value.activeCategory).toBe(1);
     expect(card('third')).toHaveFocus();
+  });
+
+  it('returns a phone to the row it left when a row above it dropped out meanwhile', async () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    // jsdom lays nothing out: room to scroll
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(10_000);
+    const { rowHeight } = mobileRows(390);
+    const content = () => card('fourth').parentElement!.parentElement!.parentElement!;
+    render(<HomePage />);
+    // Part way into the fourth row
+    content().scrollTop = 3 * rowHeight + 10;
+    fireEvent.scroll(content());
+    fireEvent.click(card('fourth'));
+
+    act(() => {
+      emptyRows.value = new Set(['first']);
+      homeNavigationState.listeners.forEach(listener => listener());
+    });
+    fireEvent.keyDown(screen.getByTestId('details'), { key: 'Backspace' });
+
+    await waitFor(() => expect(card('fourth')).toHaveFocus());
+    expect(content().scrollTop).toBeCloseTo(2 * rowHeight + 10);
   });
 
   it('moves to the row above when the focused last row drops out', async () => {

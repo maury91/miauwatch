@@ -12,6 +12,7 @@ import {
   fitsQuality,
   isStarved,
   isStarvedPicture,
+  pictureStep,
   preferWithinBitrate,
   preferWithinQuality,
   withinLimits,
@@ -318,6 +319,24 @@ describe('source-filters', () => {
       expect(isStarvedPicture(4, 3_000, 'h264')).toBe(true);
       expect(isStarvedPicture(4, 3_000, 'hevc')).toBe(false);
       expect(isStarvedPicture(-1, 10, 'h264')).toBe(false);
+    });
+
+    it('compares pictures by their data as well as their class', () => {
+      const step = pictureStep;
+      // A 1.4 GB "4K" episode against 1080p ones, then a real 4K
+      expect(step(4, 3_400, 'hevc')).toBeLessThan(step(2, 5_900, 'hevc'));
+      expect(step(4, 3_400, 'hevc')).toBeGreaterThan(step(2, 1_900, 'hevc'));
+      expect(step(4, 7_800, 'hevc')).toBeGreaterThan(step(2, 20_000, 'hevc'));
+      // An older codec needs twice the data
+      expect(step(2, 4_000, 'h264')).toBe(step(2, 2_000, 'hevc'));
+      // Too close to see, or more than the class can use
+      expect(step(4, 7_000, 'hevc')).toBe(step(4, 7_300, 'hevc'));
+      expect(step(4, 60_000, 'hevc')).toBe(step(4, 20_000, 'hevc'));
+      // Unknown data leaves the order of the classes
+      const unknown = [0, 1, 2, 3, 4, 5].map(rank => step(rank, null, null));
+      expect(unknown).toEqual([...unknown].sort((a, b) => a - b));
+      expect(new Set(unknown).size).toBe(6);
+      expect(step(-1, 5_000, 'hevc')).toBe(-1);
     });
 
     it("replaces the device's limits with the viewer's, keeping the ones they did not set", () => {

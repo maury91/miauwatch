@@ -93,7 +93,7 @@ function SettingsScreen({
   return (
     <FocusScope id={SETTINGS_NAV.scope} layout="horizontal" initialId={initialNavId}>
       <LogoBackdrop />
-      {staticLogo && <StaticLogo placement="corner" />}
+      {staticLogo && <StaticLogo placement="corner" besideBack={!!onBack} />}
       {onBack && (
         <div className={styles.rail}>
           <NavRail label={title} navId={SETTINGS_NAV.rail} expandOnFocus={false}>

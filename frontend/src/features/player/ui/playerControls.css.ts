@@ -9,7 +9,7 @@ import {
   tvSafeArea,
   typeScale,
 } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The player's chrome over the video, on the design system: layout wrappers only (where the
@@ -138,3 +138,17 @@ export const volume = style({
   flex: 'none',
   width: '8rem',
 });
+
+/** A phone: the title keeps the header's width, and its own buttons set the volume. */
+globalStyle(`[data-mobile] ${header}`, { top: 12, left: 12, right: 12 });
+globalStyle(`[data-mobile] ${headerTitle}`, {
+  margin: `0 0 0 ${space.sm}`,
+  fontSize: typeScale.label.fontSize,
+});
+globalStyle(`[dir="rtl"] [data-mobile] ${headerTitle}`, { margin: `0 ${space.sm} 0 0` });
+globalStyle(`[data-mobile] ${logoSlot}`, { display: 'none' });
+globalStyle(`[data-mobile] ${volume}`, { display: 'none' });
+globalStyle(`[data-mobile] ${notice}`, { padding: `0 ${space.md} ${space.sm}` });
+globalStyle(`[data-mobile] ${skipIntro}`, { left: space.md, bottom: '9rem' });
+globalStyle(`[dir="rtl"] [data-mobile] ${skipIntro}`, { left: 'auto', right: space.md });
+globalStyle(`[data-mobile] ${promptGroup}`, { bottom: '9rem' });

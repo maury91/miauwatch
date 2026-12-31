@@ -855,6 +855,23 @@ describe('BetterVideoService', () => {
     expect(prepare.mock.calls.map(([, options]) => options.sourceId)).toEqual([3, 4]);
   });
 
+  it('leaves a good 1080p file for a 4K one only when it has the data to look better', async () => {
+    const found = async (length: number) => {
+      const { service, request } = setup({
+        candidates: [source(2, '4K')],
+        probes: { 1: probe(1080, RUNTIME, 'ita'), 2: probe(2160, RUNTIME, 'eng', 'ita') },
+        speeds: { 2: FAST },
+        // About 5.9 Mbit/s playing
+        fileLengths: { 1: 5_900_000_000, 2: length },
+      });
+      const playing = target(source(1, 'FHD', 5_900_000_000));
+      return (await service.search(request({ b: playing })))?.target.source.id;
+    };
+    // About 3.4 and 12 Mbit/s
+    expect(await found(3_400_000_000)).toBeUndefined();
+    expect(await found(12_000_000_000)).toBe(2);
+  });
+
   it('leaves out a copy whose file has too little data for its picture, whatever its listed size', async () => {
     const setupWith = (fileLengths: Record<number, number>) =>
       setup({

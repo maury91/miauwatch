@@ -23,3 +23,29 @@ export const panelScrim = style({
   backgroundColor: 'rgba(0, 0, 0, 0.45)',
   pointerEvents: 'none',
 });
+
+export const content = style({ display: 'contents' });
+export const mobilePanel = style({
+  position: 'fixed',
+  inset: 0,
+  bottom: 'var(--mobile-footer,0px)',
+  zIndex: 1003,
+  overflowY: 'auto',
+  background: '#0a0b0e',
+  padding: '0 1rem 2rem',
+  color: 'white',
+});
+export const header = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  height: '4rem',
+});
+export const profile = style({ background: '#191b20', borderRadius: 14, marginBottom: 24 });
+export const avatar = style({
+  display: 'block',
+  width: '4rem',
+  height: '4rem',
+  borderRadius: '50%',
+  overflow: 'hidden',
+});

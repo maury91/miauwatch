@@ -9,6 +9,7 @@ import { builtForTizen, IS_TV } from '@shared/config/constants';
 import {
   Carousel,
   type CarouselItemState,
+  type CarouselPosition,
   type CollectionGeometry,
   Heading,
   Message,
@@ -37,6 +38,7 @@ import {
 } from 'react';
 
 import { homeRowName } from '../home-feed';
+import type { mobileRows } from '../home-layout';
 import { homeRowLayout } from '../homeLayout';
 import { HOME_NAV } from '../homeNav';
 import { createCoalescer } from '../hooks/coalescer';
@@ -87,6 +89,7 @@ interface CategoryRowProps {
   visible?: boolean;
   /** Home's row geometry (collectionGeometry). */
   geometry: CollectionGeometry;
+  phoneRows?: ReturnType<typeof mobileRows>;
   /** The row whose selected media supplies the hero. */
   isCurrentRow: boolean;
   onActive: (categoryIndex: number, mediaIndex: number, media: MediaDto) => void;
@@ -133,7 +136,8 @@ export const CategoryRow = memo(
       onSelectionChange,
       loadIntent = 'dormant',
       visible = false,
-      geometry,
+      geometry: defaultGeometry,
+      phoneRows,
       isCurrentRow,
       onActive,
       onDataReady,
@@ -149,6 +153,14 @@ export const CategoryRow = memo(
     const name = homeRowName(category, t);
     const navId = HOME_NAV.row(category.slug);
     const layer = useOptionalNavigation();
+    const mobile = !!phoneRows;
+    const portrait = mobile && !mediaOverride;
+    const windowHeight = defaultGeometry.itemWidth / ITEM_WIDTH_OF_HEIGHT;
+    const geometry = phoneRows
+      ? portrait
+        ? phoneRows.posters
+        : phoneRows.resume
+      : defaultGeometry;
     const { itemWidth, perPage } = geometry;
 
     // The selection lives in the carousel; the pages around it are read from the cache, which
@@ -159,16 +171,19 @@ export const CategoryRow = memo(
     const glRows = useRenderMode() === 'gl';
     const glParent = useGlParent();
     const navigation = useCarouselNavigation(
-      { count: total, perPage, paging: glRows ? 'anchor' : 'item' },
+      { count: total, perPage, paging: glRows ? 'anchor' : 'item', nativeScroll: mobile },
       initialIndex
     );
+    // What the row loads and remembers follows the selection, or on a phone the scroll, which
+    // leaves the selection (and the hero) alone
+    const placeOf = (position: CarouselPosition) => (mobile ? position.leading : position.focused);
     // The pages the row needs change only every few cards: the row renders then, not per move
     const currentPage = useCarouselPosition(navigation, position =>
-      Math.floor(position.focused / ROW_PAGE_SIZE)
+      Math.floor(placeOf(position) / ROW_PAGE_SIZE)
     )!;
     const neighbourPage = useCarouselPosition(
       navigation,
-      position => rowPagesFor(position.focused, total).neighbour
+      position => rowPagesFor(placeOf(position), total).neighbour
     )!;
     // Read from the cache whatever the row's intent: a dormant row (mounted above the loaded
     // ones) shows the pages it loaded before, instead of nothing until Home wants it again.
@@ -185,7 +200,7 @@ export const CategoryRow = memo(
       setTotal(loadedTotal);
     const adjacent = useListPage(pageQuery(neighbourPage));
 
-    const mediaByIndex = useMemo(() => {
+    const pagesByIndex = useMemo(() => {
       if (mediaOverride) return new Map(mediaOverride.map((media, index) => [index, media]));
       const result = new Map<number, MediaDto>();
       for (const response of [adjacent.currentData, current.currentData]) {
@@ -196,6 +211,27 @@ export const CategoryRow = memo(
       }
       return result;
     }, [adjacent.currentData, current.currentData, mediaOverride]);
+    // A phone scrolls away from the focused card, past the pages kept here: the card itself is kept,
+    // so Confirm still opens it
+    const phoneFocus = useCarouselPosition(navigation, position =>
+      mobile ? position.focused : null
+    )!;
+    const [kept, setKept] = useState<{ index: number; media: MediaDto } | null>(null);
+    const focusedMedia = phoneFocus === null ? undefined : pagesByIndex.get(phoneFocus);
+    if (
+      focusedMedia &&
+      (kept?.index !== phoneFocus ||
+        kept.media.mediaId !== focusedMedia.mediaId ||
+        kept.media._type !== focusedMedia._type)
+    )
+      setKept({ index: phoneFocus, media: focusedMedia });
+    const mediaByIndex = useMemo(
+      () =>
+        kept && kept.index === phoneFocus && !pagesByIndex.has(kept.index)
+          ? new Map(pagesByIndex).set(kept.index, kept.media)
+          : pagesByIndex,
+      [kept, pagesByIndex, phoneFocus]
+    );
 
     const progressLookup = useMemo(() => progressByMedia(progress), [progress]);
     const [promoteListMedia] = usePromoteListMediaMutation(IGNORE_RESULT);
@@ -234,7 +270,7 @@ export const CategoryRow = memo(
     useFocusWithinChange(navId, within => {
       if (within) rowRef.current?.setAttribute('data-nav-within', '');
       else rowRef.current?.removeAttribute('data-nav-within');
-      if (!within && total) reportSelection(navigation.position().focused);
+      if (!within && total) reportSelection(placeOf(navigation.position()));
     });
     // A row mounting (or loading its first page) on a card other than the remembered one (fewer
     // cards now) reports it, and the hero shows the bounded card
@@ -254,7 +290,7 @@ export const CategoryRow = memo(
     // entering a new page reports at once (once per page), so the pages ahead are requested
     // before the selection runs past the loaded ones (the row went black)
     useEffect(() => {
-      if (total) reportSelection(navigation.position().focused);
+      if (total) reportSelection(placeOf(navigation.position()));
       // On the page changing only
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentPage]);
@@ -271,7 +307,8 @@ export const CategoryRow = memo(
     );
 
     // The track settles: the cards in view changed (realtime interest). So do they when a page of
-    // cards arrives under a track that has already settled (a viewport only partly loaded).
+    // cards arrives under a track that has already settled (a viewport only partly loaded), or when
+    // more or fewer cards fit (a phone turned round).
     const interestTimer = useRef<number | undefined>(undefined);
     const scheduleInterest = useStableCallback(() => {
       window.clearTimeout(interestTimer.current);
@@ -280,15 +317,22 @@ export const CategoryRow = memo(
     useEffect(() => {
       scheduleInterest();
       return () => window.clearTimeout(interestTimer.current);
-    }, [onInterest, scheduleInterest, mediaByIndex]);
+    }, [onInterest, scheduleInterest, mediaByIndex, perPage]);
 
     useImperativeHandle(
       forwardedRef,
       () => ({
         getInterestWindow: () => {
           if (!total) return { media: [], center: null, visible: [] };
-          const { focused: selectedIndex, leading } = navigation.position();
-          const start = Math.max(0, Math.min(selectedIndex - 5, total - 11));
+          const { focused, leading } = navigation.position();
+          // A finger scrolls the row and leaves the focus behind: the cards in view count then
+          const selectedIndex =
+            mobile && (focused < leading || focused >= leading + perPage) ? leading : focused;
+          const around = Math.max(0, Math.min(selectedIndex - 5, total - 11));
+          // A phone on its side fits more cards than follow the centre: all of them are in it
+          const start = mobile
+            ? Math.min(leading, Math.max(around, leading + perPage - 11))
+            : around;
           const length = Math.min(11, total - start);
           return {
             media: Array.from({ length }, (_, offset) => mediaByIndex.get(start + offset) ?? null),
@@ -299,7 +343,7 @@ export const CategoryRow = memo(
           };
         },
       }),
-      [mediaByIndex, navigation, perPage, total]
+      [mediaByIndex, mobile, navigation, perPage, total]
     );
 
     useEffect(() => {
@@ -450,12 +494,21 @@ export const CategoryRow = memo(
           preloadAroundSelection();
         }
         if (position.leading !== previous.leading) {
+          if (mobile) reportSelection(position.leading);
           scheduleInterest();
           scheduleViewportPromotion();
         }
         previous = position;
       });
-    }, [navigation, preloadAroundSelection, reports, scheduleInterest, scheduleViewportPromotion]);
+    }, [
+      mobile,
+      navigation,
+      preloadAroundSelection,
+      reportSelection,
+      reports,
+      scheduleInterest,
+      scheduleViewportPromotion,
+    ]);
 
     // Stable while the cards and their progress are, so a move re-renders only two slots
     const renderItem = useCallback(
@@ -465,6 +518,7 @@ export const CategoryRow = memo(
         return (
           <MediaCard
             media={media}
+            portrait={portrait}
             width={itemWidth}
             focused={focused}
             progress={progressLookup.get(progressKey(media))}
@@ -472,7 +526,7 @@ export const CategoryRow = memo(
           />
         );
       },
-      [itemWidth, mediaByIndex, openCard, progressLookup]
+      [itemWidth, mediaByIndex, openCard, progressLookup, portrait]
     );
 
     // Stable, so the memoized Carousel skips the row's own renders
@@ -482,18 +536,16 @@ export const CategoryRow = memo(
     });
     const pageButtons = useMemo(
       () =>
-        IS_TV
+        IS_TV || mobile
           ? undefined
           : {
               previousLabel: t('home.previousItems', { category: name }),
               nextLabel: t('home.nextItems', { category: name }),
               onPage,
             },
-      [name, onPage, t]
+      [mobile, name, onPage, t]
     );
 
-    // From the geometry, not the store: the row's sizes all come from collectionGeometry
-    const windowHeight = geometry.itemWidth / ITEM_WIDTH_OF_HEIGHT;
     const titleId = `category-${category.slug}`;
     // Loading until the row's size is known; a later page loading shows its cards as they come
     const loading = !mediaOverride && !total && (loadIntent === 'dormant' || !current.currentData);
@@ -546,11 +598,13 @@ export const CategoryRow = memo(
               labelledBy={titleId}
               count={loading ? 0 : total}
               renderItem={renderItem}
+              itemHeight={portrait ? itemWidth * 1.5 : undefined}
               geometry={geometry}
               navId={navId}
               navigation={navigation}
               overscan={OVERSCAN}
               pageButtons={pageButtons}
+              nativeScroll={mobile}
               surface="black"
             />
           </GlGroup>

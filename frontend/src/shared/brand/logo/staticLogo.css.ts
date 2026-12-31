@@ -1,7 +1,7 @@
 import { space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
-import { INNER_LOGO_LEFT } from './logo.css';
+import { INNER_LOGO_LEFT, MOBILE_LOGO_RIGHT } from './logo.css';
 import {
   CORNER_LOGO_HEIGHT,
   CORNER_LOGO_TOP,
@@ -41,3 +41,6 @@ export const corner = style({
   width: 'auto',
   pointerEvents: 'none',
 });
+
+globalStyle(`[data-mobile] ${corner}`, { left: 20, top: 21, height: 22 });
+globalStyle(`[data-mobile] ${corner}[data-beside-back]`, { left: MOBILE_LOGO_RIGHT });

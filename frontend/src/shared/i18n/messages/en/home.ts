@@ -35,6 +35,8 @@ export const home = {
   'home.navigation': 'Home navigation',
   'home.profile': 'Profile',
   'home.profileWatching': 'Profile for {name}',
+  'home.activeProfile': 'Active profile',
+  'home.server': 'Server',
   'home.settings': 'Settings',
   'home.notifications': 'Notifications',
   'home.unread': '{count} unread',

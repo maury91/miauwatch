@@ -309,18 +309,20 @@ function JourneyPage({
   if (first && !data.journeys.length) return <Text tone="secondary">{t('diagnostics.empty')}</Text>;
   return (
     <>
-      <List label={t('diagnostics.journeys')} divided>
-        {data.journeys.map(journey => (
-          <ListItem
-            key={journey.id}
-            navId={DIAGNOSTICS_NAV.journey(journey.id)}
-            title={journey.label ?? t('diagnostics.unknownTitle')}
-            metadata={<JourneyBadges journey={journey} />}
-            description={<JourneyFacts journey={journey} />}
-            onClick={() => onOpen(journey.id)}
-          />
-        ))}
-      </List>
+      <div data-stack-metadata="">
+        <List label={t('diagnostics.journeys')} divided>
+          {data.journeys.map(journey => (
+            <ListItem
+              key={journey.id}
+              navId={DIAGNOSTICS_NAV.journey(journey.id)}
+              title={journey.label ?? t('diagnostics.unknownTitle')}
+              metadata={<JourneyBadges journey={journey} />}
+              description={<JourneyFacts journey={journey} />}
+              onClick={() => onOpen(journey.id)}
+            />
+          ))}
+        </List>
+      </div>
       {last && data.nextBefore && (
         <div className={styles.actions}>
           <ActionGroup>

@@ -1,4 +1,4 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 
 import { color, duration, easing, fontFamily, space, typeScale } from '../tokens';
 
@@ -76,3 +76,15 @@ export const slotText = style({
     '(prefers-reduced-motion: reduce)': { animation: 'none' },
   },
 });
+
+globalStyle(`[data-mobile] [data-actions] ${group}`, { width: '100%' });
+
+globalStyle(`[data-mobile] [data-actions] ${buttons}`, {
+  width: '100%',
+  justifyContent: 'space-between',
+});
+
+globalStyle(
+  `[data-mobile] [data-actions] ${buttons}[data-orientation="horizontal"] ${item}:not(:last-child)`,
+  { margin: 0 }
+);

@@ -1,5 +1,5 @@
 import { color } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 import { HOME_VH } from '../homeLayout';
 
@@ -45,3 +45,8 @@ export const state = style({
   padding: `0 var(--home-content-left, 5vw)`,
   color: color.textSecondary,
 });
+
+globalStyle(`[data-mobile] ${title}`, { padding: '0 16px', height: 28, margin: 0 });
+
+globalStyle(`[data-mobile] ${title} h2`, { fontSize: '1.1rem' });
+globalStyle(`[data-mobile] ${row}`, { height: 'auto', marginBottom: 0 });

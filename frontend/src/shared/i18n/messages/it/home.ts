@@ -35,6 +35,8 @@ export const home: Translation<typeof english> = {
   'home.navigation': 'Navigazione della Home',
   'home.profile': 'Profilo',
   'home.profileWatching': 'Profilo di {name}',
+  'home.activeProfile': 'Profilo attivo',
+  'home.server': 'Server',
   'home.settings': 'Impostazioni',
   'home.notifications': 'Notifiche',
   'home.unread': '{count} da leggere',

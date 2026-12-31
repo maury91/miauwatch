@@ -1,6 +1,7 @@
 import { color } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
+import { MOBILE_HEADER } from './home-layout';
 import { HOME_VH } from './homeLayout';
 
 const rowsMask = `linear-gradient(180deg, transparent ${HOME_VH.rowsFadeFrom}vh, #000 ${HOME_VH.rowsFadeTo}vh)`;
@@ -99,3 +100,43 @@ export const fullPageState = style({
   justifyContent: 'center',
   color: color.textSecondary,
 });
+
+globalStyle(`[data-mobile] ${page}`, { bottom: 'var(--mobile-footer, 0px)' });
+
+/** A phone scrolls the hero and the rows together: the rows start under the hero (42vh). */
+globalStyle(`[data-mobile] ${contentWeb}`, {
+  top: 0,
+  paddingTop: '42vh',
+  paddingBottom: 8,
+  maskImage: 'none',
+  WebkitMaskImage: 'none',
+});
+
+/** Under a phone's logo, once the hero has scrolled up beneath it. */
+export const header = style({
+  position: 'absolute',
+  top: 0,
+  right: 0,
+  left: 0,
+  zIndex: 4,
+  height: MOBILE_HEADER,
+  background: 'linear-gradient(180deg, #000 75%, rgba(0, 0, 0, 0))',
+  opacity: 0,
+  transition: 'opacity 200ms',
+  pointerEvents: 'none',
+  selectors: { '&[data-scrolled]': { opacity: 1 } },
+});
+
+export const heroActions = style({
+  position: 'absolute',
+  top: 'calc(37vh - 44px)',
+  left: 12,
+  right: 12,
+  display: 'flex',
+  gap: 10,
+  justifyContent: 'center',
+  zIndex: 3,
+  '@media': { '(max-height:30em)': { display: 'none' } },
+});
+globalStyle(`${heroActions} button`, { fontSize: 14, minWidth: 0, padding: '0 10px' });
+globalStyle(`${heroActions} button:first-child`, { background: 'white', color: 'black' });

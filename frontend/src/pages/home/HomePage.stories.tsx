@@ -1,9 +1,15 @@
+import { layout } from '@app/appShell.css';
+import { MobileFooter } from '@app/shell/MobileFooter';
 import { selectEmptyListSlugs, useListPage } from '@features/home-feed/listPages';
 import {
+  useAddToWatchlistMutation,
   useGetListsInfiniteQuery,
+  useGetWatchlistMembershipQuery,
   usePromoteListMediaMutation,
+  useRemoveFromWatchlistMutation,
 } from '@features/media/api/lists.api';
 import {
+  mediaApi,
   useGetMovieQuery,
   useGetSeasonQuery,
   useGetShowQuery,
@@ -18,7 +24,9 @@ import {
   notificationReadItems,
   notificationUnreadItems,
 } from '@features/notifications/notifications.fixtures';
+import { progressApi } from '@features/progress/api/progress.api';
 import { configureStore } from '@reduxjs/toolkit';
+import { Logo } from '@shared/brand/logo/Logo';
 import { artworkSlice } from '@store/slices/artwork';
 import { authSlice } from '@store/slices/auth';
 import { homeNavigationSlice } from '@store/slices/homeNavigation';
@@ -36,6 +44,7 @@ import {
   mediaForCategoryBySlug,
   popularCategories,
 } from '@/__test-utils__/fixtures/home.fixtures';
+import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
 const meta = {
   title: 'Home/Home Page',
@@ -43,8 +52,19 @@ const meta = {
   args: { route: { type: 'home' } },
   parameters: { layout: 'fullscreen' },
   decorators: [
-    Story => {
+    (Story, context) => {
+      const profile = profilesFixture[0];
       const store = configureStore({
+        preloadedState:
+          context.name === 'Mobile'
+            ? {
+                auth: {
+                  currentSessionId: profile.session,
+                  currentUser: profile.user,
+                  availableSessions: profilesFixture,
+                },
+              }
+            : undefined,
         reducer: {
           auth: authSlice.reducer,
           artwork: artworkSlice.reducer,
@@ -134,6 +154,9 @@ function setupHomeMocks() {
   });
   // The story store has no list cache: no list is empty.
   emptyLists.mockReturnValue(NO_EMPTY_LISTS);
+  mocked(useGetWatchlistMembershipQuery).mockReturnValue({ data: { inWatchlist: false } } as never);
+  mocked(useAddToWatchlistMutation).mockReturnValue([fn(), {}] as never);
+  mocked(useRemoveFromWatchlistMutation).mockReturnValue([fn(), {}] as never);
   promote.mockReturnValue([fn()] as never);
   getMovie.mockReturnValue(emptyQuery);
   getSeason.mockReturnValue(emptyQuery);
@@ -215,4 +238,22 @@ export const NotificationsVisual: Story = {
       refetch: fn(),
     })) as never);
   },
+};
+
+export const Mobile: Story = {
+  beforeEach: () => {
+    setupHomeMocks();
+    mocked(mediaApi.util.prefetch).mockReturnValue({ type: 'story/prefetch' } as never);
+    mocked(progressApi.endpoints.getProgress.initiate).mockReturnValue({
+      type: 'story/progress',
+    } as never);
+  },
+  globals: { viewport: { value: 'mobile2' } },
+  render: args => (
+    <div className={layout} data-mobile data-footer>
+      <Logo position="home" />
+      <HomePage {...args} />
+      <MobileFooter route={{ type: 'home' }} />
+    </div>
+  ),
 };

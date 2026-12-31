@@ -1,5 +1,5 @@
 import { color, fontFamily, space, typeScale } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 /**
  * The details screen (docs/plans/style-guide.md, section 8): the back rail, then the title's
@@ -190,3 +190,79 @@ export const seasonHeading = style({
 export const listStatus = style({
   paddingBottom: space.lg,
 });
+
+globalStyle(`[data-mobile] ${rail}`, {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  zIndex: 5,
+  height: '4rem',
+});
+
+globalStyle(`[data-mobile] ${body}`, { padding: '4rem 12px 0' });
+
+globalStyle(`[data-mobile] ${info}`, {
+  display: 'flex',
+  flexDirection: 'column',
+  paddingTop: '22vh',
+  margin: '0 auto',
+});
+
+globalStyle(`[data-mobile] ${watch}`, { width: '100%' });
+
+globalStyle(`[data-mobile] ${watch} button`, { width: '100%' });
+
+globalStyle(`[data-mobile] ${overview}`, { order: 2 });
+
+globalStyle(`[data-mobile] ${seasons}`, { order: 3 });
+
+globalStyle(`[data-mobile] ${block}[data-actions]`, { order: 1 });
+
+globalStyle(`[data-mobile] ${backdrop}`, {
+  backgroundPosition: 'center top !important',
+  backgroundSize: 'cover !important',
+  height: '46vh',
+});
+
+globalStyle(`[data-mobile] ${scrim}`, {
+  background: 'linear-gradient(180deg,rgba(0,0,0,.68), transparent 16vh, #0a0d0f 44vh)',
+});
+
+globalStyle(`[data-mobile] ${scrim}[data-episodes]`, {
+  background: 'linear-gradient(180deg,rgba(0,0,0,.68), transparent 16vh, #0a0d0f 44vh)',
+});
+
+globalStyle(`[data-mobile] ${logo}`, { maxHeight: '9vh' });
+
+/** The actions' caption slot already separates them from the text. */
+globalStyle(`[data-mobile] ${overview}`, { marginTop: 0 });
+
+/** Seasons in one line, scrolled sideways past the page's own margins. */
+globalStyle(`[data-mobile] ${seasonList}`, {
+  flexDirection: 'row',
+  margin: '8px -16px 0',
+  padding: '4px 16px',
+  overflowX: 'auto',
+  scrollbarWidth: 'none',
+});
+globalStyle(`[data-mobile] ${seasonItem}`, { flex: 'none', margin: '0 8px 0 0' });
+
+/** The backdrop dims once text scrolls over it. */
+globalStyle(`[data-mobile] ${scrim}::after`, {
+  content: '""',
+  position: 'absolute',
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  background: canvasAt(0.9),
+  opacity: 0,
+  transition: 'opacity 200ms',
+});
+globalStyle(`[data-mobile] [data-scrolled] > ${scrim}::after`, { opacity: 1 });
+
+/** In line with the list under it, which leaves room for focus outlines. */
+globalStyle(`[data-mobile] ${episodes} > :first-child`, { paddingLeft: 4 });
+
+/** A phone on its side: the Watch button stays above the fold. */
+globalStyle(`[data-mobile] ${info}`, { '@media': { '(max-height: 30em)': { paddingTop: 0 } } });

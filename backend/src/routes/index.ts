@@ -2,7 +2,7 @@ import { httpInstrumentationMiddleware } from '@hono/otel';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { getConnInfo, serveStatic } from 'hono/bun';
+import { getConnInfo } from 'hono/bun';
 
 import { HttpError } from '@errors/http.error';
 import { createAuditLogMiddleware } from '@middleware/audit-log.middleware';
@@ -20,6 +20,7 @@ import { createAuthRoutes } from './auth.routes';
 import type { Deps, RouteDeps } from './common.types';
 import { createConfigRoutes } from './config.routes';
 import { createDiagnosticsRoutes } from './diagnostics.routes';
+import { createFrontendRoutes } from './frontend.routes';
 import { createIntegrationRoutes } from './integrations.routes';
 import { createLibraryRoutes } from './library.routes';
 import { createListRoutes } from './list.routes';
@@ -148,13 +149,8 @@ export function createRoutes(deps: Deps) {
   // Optionally serve the frontend as static files from FRONTEND_DIR
   // This allows running a single container that serves both API and SPA
   if (frontendEnabled && frontendDir) {
-    app.get('/assets/*', serveStatic({ root: frontendDir }));
-    app.get('/favicon.svg', serveStatic({ root: frontendDir }));
-    app.get('/favicon.png', serveStatic({ root: frontendDir }));
-    app.get('/favicon.ico', serveStatic({ root: frontendDir }));
-    app.get('/robots.txt', serveStatic({ root: frontendDir }));
-    // SPA fallback - after all API routes
-    app.get('*', serveStatic({ root: frontendDir, rewriteRequestPath: () => '/index.html' }));
+    // Last: it answers every path the API doesn't
+    app.route('/', createFrontendRoutes(frontendDir));
   }
 
   return app;

@@ -35,7 +35,10 @@ export function NavigationProvider({ children, mirrorDomFocus = true }: Navigati
     onConfirm: event => store.confirm(event),
     // Backspace edits text; any other Back leaves the edit layer before overlays see it
     onBack: event => event.key !== 'Backspace' && store.back(),
-    onTab: event => store.tab(event.shiftKey),
+    // A region of plain buttons outside the layer (the phone's bottom bar) keeps the native order
+    onTab: event =>
+      !(event.target instanceof Element && event.target.closest('[data-native-tab]')) &&
+      store.tab(event.shiftKey),
     onEditConfirm: event => {
       const field = event.target as HTMLInputElement;
       // After the native behavior (a form submits), editing ends

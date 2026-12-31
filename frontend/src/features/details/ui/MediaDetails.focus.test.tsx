@@ -1,7 +1,10 @@
+import * as titleLibrary from '@features/library/ui/useTitleLibrary';
 import type { MediaDto, SeasonResponse, ShowResponse } from '@miauwatch/backend';
 import { configureStore } from '@reduxjs/toolkit';
+import * as mobileLayout from '@shared/hooks/useMobileLayout';
 import { detailsNavigationActions, detailsNavigationSlice } from '@store/slices/detailsNavigation';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -152,6 +155,54 @@ describe('Details initial focus for a show', () => {
       view.rerender(tree());
     });
     expect(focusedLabel()).toContain('S2 episode 2');
+  });
+
+  it('brings a season the arrows reach into view on a phone', () => {
+    vi.spyOn(mobileLayout, 'useMobileLayout').mockReturnValue(true);
+    show.data = showData;
+    seasons.loaded = { 1: season(1) };
+    setup();
+    const second = screen.getByRole('button', { name: 'Season 2' });
+    const slot = second.parentElement!;
+    const list = slot.parentElement!;
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 40));
+    vi.spyOn(slot, 'getBoundingClientRect').mockReturnValue(new DOMRect(350, 0, 100, 40));
+
+    const first = screen.getByRole('button', { name: 'Season 1' });
+    fireEvent.mouseMove(first, { clientX: 1, clientY: 1 });
+    act(() => {
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    });
+
+    expect(second).toHaveFocus();
+    // Its end, 150 past the list's, and the margin
+    expect(list.scrollLeft).toBe(166);
+  });
+
+  it('follows its own scrolling, not that of a dialog', () => {
+    const useTitleLibrary = titleLibrary.useTitleLibrary;
+    vi.spyOn(titleLibrary, 'useTitleLibrary').mockImplementation(options => ({
+      ...useTitleLibrary(options),
+      dialogs: createPortal(<div data-testid="dialog" />, document.body),
+    }));
+    show.data = showData;
+    seasons.loaded = { 1: season(1) };
+    setup();
+    const page = screen.getByRole('main');
+    const scroll = (element: HTMLElement) => {
+      Object.defineProperties(element, {
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, value: 2000 },
+        scrollTop: { configurable: true, writable: true, value: 100 },
+      });
+      fireEvent.scroll(element);
+    };
+
+    scroll(screen.getByTestId('dialog'));
+    expect(page).not.toHaveAttribute('data-scrolled');
+
+    scroll(screen.getByText('Season 1', { selector: 'h3' }).closest('[data-mode]')!);
+    expect(page).toHaveAttribute('data-scrolled');
   });
 
   it('keeps focus where the user moved it while the show loads', () => {

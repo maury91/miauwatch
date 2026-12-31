@@ -376,6 +376,7 @@ export function PlayerControls({
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
+  const silent = muted || volume === 0;
   const [visible, setVisible] = useState(true);
   const [notice, setNotice] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -966,10 +967,15 @@ export function PlayerControls({
                   <IconButton
                     navId={PLAYER_NAV.mute}
                     size="lg"
-                    label={muted ? t('player.unmute') : t('player.mute')}
-                    icon={muted ? <MutedIcon /> : <VolumeIcon />}
+                    label={silent ? t('player.unmute') : t('player.mute')}
+                    icon={silent ? <MutedIcon /> : <VolumeIcon />}
                     onClick={() => {
-                      if (videoRef.current) videoRef.current.muted = !muted;
+                      const video = videoRef.current;
+                      if (!video) return;
+                      video.muted = !silent;
+                      // Turned down to nothing, unmuting alone would stay silent, and a small
+                      // window has no slider to turn it up
+                      if (silent && video.volume === 0) video.volume = 1;
                     }}
                   />
                   {/* Last in the row: while focused, a slider owns Left and Right */}

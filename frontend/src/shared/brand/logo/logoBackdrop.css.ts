@@ -1,5 +1,5 @@
 import { color, space } from '@shared/design-system/tokens';
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 
 import { CORNER_LOGO_HEIGHT, CORNER_LOGO_TOP } from './logoGeometry';
 
@@ -32,3 +32,5 @@ export const backdrop = style({
     },
   },
 });
+
+globalStyle(`[data-mobile] ${backdrop}`, { height: 56 });

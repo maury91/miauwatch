@@ -243,9 +243,9 @@ export const NotificationsMenu: FC<NotificationsMenuProps> = ({
             </Button>
           </div>
         ) : unread.loading && !unread.items.length ? (
-          <p className={styles.message}>
+          <div className={styles.message}>
             <Text tone="secondary">{t('notifications.loading')}</Text>
-          </p>
+          </div>
         ) : (
           <>
             {unread.items.length > 0 && (
@@ -262,14 +262,14 @@ export const NotificationsMenu: FC<NotificationsMenuProps> = ({
             )}
             {unread.hasMore && <div ref={unreadSentinel} className={styles.sentinel} />}
             {unread.loadingMore && (
-              <p className={styles.message}>
+              <div className={styles.message}>
                 <Text tone="secondary">{t('notifications.loadingMore')}</Text>
-              </p>
+              </div>
             )}
             {!unread.items.length && (
-              <p className={styles.message}>
+              <div className={styles.message}>
                 <Text tone="secondary">{t('notifications.caughtUp')}</Text>
-              </p>
+              </div>
             )}
             {unreadExhausted && hasRead && (
               <div className={styles.showRead}>
@@ -299,9 +299,9 @@ export const NotificationsMenu: FC<NotificationsMenuProps> = ({
               <div ref={readSentinel} className={styles.sentinel} />
             )}
             {unreadExhausted && showRead && (read.loading || read.loadingMore) && (
-              <p className={styles.message}>
+              <div className={styles.message}>
                 <Text tone="secondary">{t('notifications.loadingMore')}</Text>
-              </p>
+              </div>
             )}
           </>
         )}

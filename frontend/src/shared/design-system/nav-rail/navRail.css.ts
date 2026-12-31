@@ -158,3 +158,9 @@ export const flyout = style({
 });
 
 globalStyle(`${flyout} > *`, { pointerEvents: 'auto' });
+
+globalStyle(`[data-mobile] ${panel}`, {
+  background: 'transparent',
+  boxShadow: 'none',
+  padding: '12px 8px',
+});

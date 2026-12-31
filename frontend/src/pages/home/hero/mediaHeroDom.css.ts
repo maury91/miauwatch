@@ -1,3 +1,4 @@
+import { status as preparationStatus } from '@features/preload/ui/sourcePreparationStatus.css';
 import { color } from '@shared/design-system/tokens';
 import { globalStyle, style } from '@vanilla-extract/css';
 
@@ -144,3 +145,50 @@ export const overview = style({
   overflow: 'hidden',
   lineHeight: HERO_TYPE.overview.lineHeight,
 });
+
+globalStyle(`[data-mobile] ${hero}`, {
+  height: '42vh',
+  padding: '0 16px 5vh',
+  justifyContent: 'center',
+});
+
+globalStyle(`[data-mobile] ${shade}`, {
+  background: 'linear-gradient(180deg, rgba(0,0,0,.6), transparent 36%, black 97%) !important',
+});
+
+globalStyle(`[data-mobile] ${band}`, { display: 'none' });
+
+globalStyle(`[data-mobile] ${backdropLayer}`, {
+  left: '0 !important',
+  height: '42vh',
+  backgroundSize: 'cover !important',
+  backgroundPosition: 'center !important',
+});
+
+globalStyle(`[data-mobile] ${details}`, { width: '100% !important', textAlign: 'center' });
+
+globalStyle(`[data-mobile] ${overview}`, { display: 'none' });
+
+globalStyle(`[data-mobile] ${metadataRow}`, { justifyContent: 'center' });
+
+globalStyle(`[data-mobile] ${metadata}`, {
+  justifyContent: 'center',
+  fontSize: '14px !important',
+  flexWrap: 'wrap',
+});
+
+globalStyle(`[data-mobile] ${metadata} + ${metadata}`, { display: 'none' });
+
+globalStyle(`[data-mobile] ${logo}`, {
+  maxWidth: '70% !important',
+  maxHeight: '9vh',
+  objectPosition: 'center bottom',
+  margin: '0 auto 8px',
+});
+
+globalStyle(`[data-mobile] ${metadataBlock}`, { width: '100%', whiteSpace: 'nowrap' });
+globalStyle(`[data-mobile] ${hero}`, {
+  '@media': { '(min-height:30.01em)': { paddingBottom: 'calc(5vh + 52px)' } },
+});
+
+globalStyle(`[data-mobile] ${metadata} ${preparationStatus}`, { width: 'auto' });

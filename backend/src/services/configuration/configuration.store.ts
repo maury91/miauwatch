@@ -283,12 +283,16 @@ export class ConfigurationStore {
     return !!this.filePath && !!this.encryptionService;
   }
 
-  /** Stages `value` for config.json, encrypting it when the variable is a secret. Not saved yet. */
+  /**
+   * Stages `value` for config.json, encrypting it when the variable is a secret. Generated secrets
+   * stay in plain text, as persistGeneratedSecrets() writes them. Not saved yet.
+   */
   setFileValue(key: VariableName, value: string): void {
     const { isSecret } = resolveVariableInfo(key, this.variablesInfo);
-    this.fileData[key] = isSecret
-      ? ENC_PREFIX + this.encryptionService!.encryptString(value)
-      : value;
+    this.fileData[key] =
+      isSecret && !this.isGeneratedSecret(key)
+        ? ENC_PREFIX + this.encryptionService!.encryptString(value)
+        : value;
   }
 
   /** Stages the removal of `key` from config.json. Not saved yet. */

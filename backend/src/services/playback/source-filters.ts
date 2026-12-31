@@ -207,6 +207,51 @@ export function isStarved(
   );
 }
 
+/**
+ * The bitrate (kbit/s, H.265 or newer) past which more data hardly shows, per picture class
+ * (SD 0 … 8K 5). Close to what streaming services send for each.
+ */
+const ENOUGH_KBPS = [1_000, 2_500, 6_000, 9_000, 16_000, 32_000];
+/** The share of `ENOUGH_KBPS` a file of unknown bitrate is taken to have. */
+const UNKNOWN_SHARE = 0.4;
+/** Pictures whose data differs by less than this look alike: something else decides. */
+const VISIBLE_RATIO = 1.25;
+
+/**
+ * How good a picture looks, by its class and its data: a class only sets how much data it can put
+ * to use, so a 1.4 GB "4K" episode (3.4 Mbit/s) ranks below a 1080p one of 5.9 Mbit/s. In steps
+ * wide enough to be seen, so equal means alike; -1 when the class is unknown.
+ */
+export function pictureStep(
+  rank: number,
+  kbps: number | null,
+  codec: string | null | undefined
+): number {
+  const enough = ENOUGH_KBPS[rank];
+  if (enough === undefined) return -1;
+  const data =
+    kbps === null ? enough * UNKNOWN_SHARE : kbps * (codec && OLDER_CODECS.has(codec) ? 0.5 : 1);
+  return Math.max(0, Math.round(Math.log(Math.min(data, enough)) / Math.log(VISIBLE_RATIO)));
+}
+
+/**
+ * `pictureStep` by a source's label and codec, and the length of the file it plays. While that is
+ * unknown its listed size stands in, unless it is too small to be true.
+ */
+export function sourcePictureStep(
+  source: ContentSource,
+  runtimeSeconds: number | undefined,
+  fileLength: number | null | undefined
+): number {
+  const listed =
+    fileLength ?? (isStarved(source, runtimeSeconds, source.size) ? null : source.size);
+  return pictureStep(
+    qualityRank(source),
+    estimatedBitrateKbps(source, runtimeSeconds ?? 0, () => listed ?? null),
+    source.videoCodec && PROBE_VIDEO_CODEC[source.videoCodec]
+  );
+}
+
 /** The playback limits a source is held to: the picture class and the bitrate. */
 export interface SourceLimits {
   maxVideoQuality?: MaxVideoQuality;

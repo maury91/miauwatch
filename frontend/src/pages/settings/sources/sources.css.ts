@@ -185,3 +185,6 @@ export const entryText = style({
 
 export const setupFields = style({});
 globalStyle(`${setupFields} > * + *`, { marginTop: space.md });
+
+globalStyle(`[data-mobile] ${sectionBar}`, { rowGap: space.sm });
+globalStyle(`[data-mobile] ${sectionBar} > :last-child`, { marginLeft: 0 });

@@ -191,3 +191,11 @@ export const glTile = style({
   textAlign: 'inherit',
   outline: 'none',
 });
+
+globalStyle(`[data-mobile] ${tile}[data-ratio="portrait"] ${label}`, {
+  fontSize: 13,
+  whiteSpace: 'normal',
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+});

@@ -35,14 +35,18 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Torrents are ready to play sooner and more often. Miauwatch looks for their files on more websites, starts with the one that is answering best and leaves alone any that is slow or asks it to slow down.
 - A watchlist download tries another source when the first one doesn't work.
 - Episodes stay within your bitrate limit, or the TV app's, for every show. Many shows ignored it, so a TV could get a file too heavy to play without pauses.
+- The next episode now starts from the copy downloaded in advance. An episode from a season download could be ignored even when it was complete, and one too heavy for the TV could be downloaded for nothing.
+- Picture quality is judged by how much data a video has, not only by its resolution. A good 1080p copy is preferred over a 4K one of 1 GB, and the player no longer switches to a higher-resolution copy that would look worse.
 
 ### Home
 
+- Miauwatch now fits phones. Home, Search, Notifications and Settings sit in a bar at the bottom of the screen, and every page, the player included, is laid out for a small screen. On Home the banner scrolls away with the rows, and each row follows your finger and shows part of the next title.
 - Cards on Home now show each title's own artwork with its title in it, in your language when there is one, or in English. Titles without one keep the picture with the logo on top, and so do cards that show an episode number.
 - Rows fill in faster: the server took up to 3 seconds to answer for a row once its catalog had grown to a few thousand titles.
 - Trakt's community lists and "titles like this one" rows show up sooner: several load at once, and ones seen before appear right away while the server checks for changes.
 - Scrolling quickly through Home no longer leaves rows saying "Failed to load content": rows load at a pace the server accepts, and a row that fails is tried again.
 - After updating, cards change over the following hours, as the server fetches the new artwork.
+- The web app opens sooner on servers without a proxy that compresses: the server now compresses it, to about a third of the size.
 
 ### Player
 
@@ -51,6 +55,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 ### Security
 
 - The server's audit log now records how each request was answered, so you can tell whether a suspicious one was refused.
+- The Configuration page no longer shows the JWT secret and the source security key. You can still replace them there.
 - If you turned tracing on (it's off by default), traces no longer record passwords or sign-in tokens. Delete traces from before this update, as they can contain them.
 
 ### Audio and subtitles

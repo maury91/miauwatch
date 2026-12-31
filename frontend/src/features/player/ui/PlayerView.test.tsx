@@ -626,6 +626,14 @@ describe('PlayerView', () => {
     expect(video.muted).toBe(true);
     fireEvent.volumeChange(video);
     expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument();
+
+    // Turned down to nothing, Unmute brings the sound back without the slider
+    video.muted = false;
+    video.volume = 0;
+    fireEvent.volumeChange(video);
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute' }));
+    expect(video.muted).toBe(false);
+    expect(video.volume).toBe(1);
   });
 
   it('moves through the controls with the remote, one level at a time', async () => {
