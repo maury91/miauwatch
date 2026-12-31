@@ -231,6 +231,36 @@ describe('CategoryRow page window', () => {
     expect(scroller.scrollLeft).toBe(12 * (landscape.posters.itemWidth + landscape.posters.gap));
   });
 
+  it('reports the cards in view again when the phone is turned round', () => {
+    vi.useFakeTimers();
+    try {
+      const onInterest = vi.fn();
+      const props = { ...makeProps(0, true, { total: 60 }), onInterest };
+      // The same objects for both layouts: only the page size changes
+      const pages = [0, 1, 2].map(page => response(page, 60));
+      useGetListQuery.mockImplementation((query: unknown) => {
+        const data = query === skipToken ? undefined : pages[(query as { page: number }).page];
+        return { data, currentData: data, isLoading: false, isError: false };
+      });
+      const ref = createRef<CategoryRowHandle>();
+      const row = (width: number) =>
+        layer(<CategoryRow {...props} phoneRows={mobileRows(width)} ref={ref} />);
+      const { rerender } = render(row(390));
+      act(() => void vi.advanceTimersByTime(1000));
+      onInterest.mockClear();
+
+      rerender(row(960));
+      act(() => void vi.advanceTimersByTime(1000));
+
+      expect(onInterest).toHaveBeenCalledTimes(1);
+      expect(ref.current!.getInterestWindow().visible).toHaveLength(
+        mobileRows(960).posters.perPage
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('loads and renders the next page when the window crosses index 19', async () => {
     render(layer(<CategoryRow {...makeProps(19)} />));
 

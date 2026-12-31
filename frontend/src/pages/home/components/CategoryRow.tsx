@@ -307,7 +307,8 @@ export const CategoryRow = memo(
     );
 
     // The track settles: the cards in view changed (realtime interest). So do they when a page of
-    // cards arrives under a track that has already settled (a viewport only partly loaded).
+    // cards arrives under a track that has already settled (a viewport only partly loaded), or when
+    // more or fewer cards fit (a phone turned round).
     const interestTimer = useRef<number | undefined>(undefined);
     const scheduleInterest = useStableCallback(() => {
       window.clearTimeout(interestTimer.current);
@@ -316,7 +317,7 @@ export const CategoryRow = memo(
     useEffect(() => {
       scheduleInterest();
       return () => window.clearTimeout(interestTimer.current);
-    }, [onInterest, scheduleInterest, mediaByIndex]);
+    }, [onInterest, scheduleInterest, mediaByIndex, perPage]);
 
     useImperativeHandle(
       forwardedRef,
