@@ -46,6 +46,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Trakt's community lists and "titles like this one" rows show up sooner: several load at once, and ones seen before appear right away while the server checks for changes.
 - Scrolling quickly through Home no longer leaves rows saying "Failed to load content": rows load at a pace the server accepts, and a row that fails is tried again.
 - After updating, cards change over the following hours, as the server fetches the new artwork.
+- The web app opens sooner on servers without a proxy that compresses: the server now compresses it, to about a third of the size.
 
 ### Player
 

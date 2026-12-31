@@ -89,8 +89,8 @@ export interface PhoneRowsLayout {
   slack: number;
 }
 
-/** A scroll position that survives a change of the rows' size: a row and how far into it, in row
- * heights, or while the hero shows (`row` null) the position itself. */
+/** A scroll position that survives a change of the rows' size: a row and how far into it, as a share
+ * of its height, or while the hero shows (`row` null) the position itself. */
 export interface PhonePlace {
   row: number | null;
   offset: number;
@@ -99,16 +99,20 @@ export interface PhonePlace {
 const phoneRowTop = (row: number, { rowHeight, slack }: PhoneRowsLayout) =>
   Math.max(0, row * rowHeight - slack);
 
+/** The first row is shorter: the next one moved up over what it leaves empty. */
+const phoneRowHeight = (row: number, { rowHeight, slack }: PhoneRowsLayout) =>
+  row === 0 ? rowHeight - slack : rowHeight;
+
 export function phonePlaceAt(scroll: number, layout: PhoneRowsLayout): PhonePlace {
   const within = scroll - layout.start;
   if (within < 0) return { row: null, offset: scroll };
   const row = Math.floor((within + layout.slack) / layout.rowHeight);
-  return { row, offset: (within - phoneRowTop(row, layout)) / layout.rowHeight };
+  return { row, offset: (within - phoneRowTop(row, layout)) / phoneRowHeight(row, layout) };
 }
 
 export function phonePlaceScroll({ row, offset }: PhonePlace, layout: PhoneRowsLayout): number {
   if (row === null) return Math.min(offset, layout.start);
-  return layout.start + phoneRowTop(row, layout) + offset * layout.rowHeight;
+  return layout.start + phoneRowTop(row, layout) + offset * phoneRowHeight(row, layout);
 }
 
 export const selectMediaBoxSizes = createSelector([selectWindowSize], mediaBoxSizes);

@@ -172,7 +172,8 @@ describe('a phone turned round', () => {
 
   it.each([
     // scroll upright → scroll sideways
-    ['part way into the first row', 500 + 60, 300 + 75],
+    ['part way into the first row', 500 + 80, 300 + 100],
+    ['the end of the first row', 500 + 158, 300 + 197.5],
     ['the top of a later row', 500 + 3 * 240 - 80, 300 + 3 * 300 - 100],
     ['half way into a later row', 500 + 3 * 240 - 80 + 120, 300 + 3 * 300 - 100 + 150],
     ['the hero', 200, 200],
