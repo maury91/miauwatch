@@ -64,7 +64,10 @@ export interface PlaybackDelivery {
 
 export interface AudioPlaybackPreferences {
   allowHevc?: boolean;
+  /** Video codecs the client plays converted (Media Source Extensions); unset assumes H.264. */
   supportedMseVideoCodecs?: Array<'h264' | 'hevc'>;
+  /** Containers the client opens as files; unset allows any. */
+  nativeContainers?: Array<'matroska' | 'mp4'>;
   nativeHevcContainers?: Array<'matroska' | 'mp4'>;
   audioLanguages?: string[];
   supportedAudioCodecs?: string[];
@@ -361,7 +364,7 @@ export function avcCodecBytes(extradata: string | undefined): string | undefined
   return undefined;
 }
 
-function nativeHevcContainer(formatName: string | undefined): 'matroska' | 'mp4' | undefined {
+function containerOf(formatName: string | undefined): 'matroska' | 'mp4' | undefined {
   const formats = new Set((formatName ?? '').split(',').map(format => format.trim().toLowerCase()));
   if (['mov', 'mp4', 'm4a', '3gp', '3g2', 'mj2'].some(format => formats.has(format))) {
     return 'mp4';
@@ -423,7 +426,9 @@ export function deliveryFromProbe(
   preferences: AudioPlaybackPreferences = {},
   conversion: VideoConversionPolicy = false
 ): PlaybackDelivery {
-  const convertHevc = conversion !== false;
+  // A client without Media Source Extensions (iPhones before iOS 17.1) plays files only as they are
+  const playsConvertedAvc = preferences.supportedMseVideoCodecs?.includes('h264') ?? true;
+  const convertHevc = conversion !== false && playsConvertedAvc;
   const video = probe.streams?.find(stream => stream.codec_type === 'video');
   const audioTracks: PlaybackAudioTrack[] = (probe.streams ?? [])
     .filter(stream => stream.codec_type === 'audio')
@@ -492,10 +497,14 @@ export function deliveryFromProbe(
   const usableAvc = video.codec_name === 'h264' && !highBitDepthAvc && !!avc;
   const hevc = video.codec_name === 'hevc' ? hevcCodec(video.extradata) : undefined;
   const copyHevc = !!hevc && preferences.supportedMseVideoCodecs?.includes('hevc');
-  const nativeContainer = nativeHevcContainer(probe.format?.format_name);
+  const nativeContainer = containerOf(probe.format?.format_name);
   // MPEG-TS (an HLS source's segments): only clients saying so play it as a file; browsers get
   // the video copied into fragmented MP4.
-  const playableContainer = !isMpegTs(probe.format?.format_name) || !!preferences.nativeMpegTs;
+  // A container the client can't open (Matroska on an iPhone) is repackaged the same way.
+  const playableContainer =
+    (!isMpegTs(probe.format?.format_name) || !!preferences.nativeMpegTs) &&
+    (preferences.nativeContainers === undefined ||
+      (nativeContainer !== undefined && preferences.nativeContainers.includes(nativeContainer)));
   const nativeVideo =
     !highBitDepthAvc &&
     (preferences.supportedVideoCodecs === undefined ||
@@ -505,7 +514,7 @@ export function deliveryFromProbe(
         ? preferences.allowHevc !== false
         : nativeContainer !== undefined &&
           preferences.nativeHevcContainers.includes(nativeContainer)));
-  let videoCodec = usableAvc ? `avc1.${avc}` : copyHevc ? hevc : undefined;
+  let videoCodec = usableAvc && playsConvertedAvc ? `avc1.${avc}` : copyHevc ? hevc : undefined;
   const wantsTranscode =
     (highBitDepthAvc && convertHevc) ||
     (video.codec_name === 'hevc' &&
@@ -571,6 +580,10 @@ export function deliveryFromProbe(
       audioTracks,
       defaultAudioTrackIndex,
     };
+  if (!playsConvertedAvc && !copyHevc)
+    throw new AudioConversionRequiredError(
+      'This client can only play this source converted, and cannot play converted video.'
+    );
   if ((!nativeVideo || (!playableContainer && !videoCodec)) && !copyHevc && !transcodeVideo)
     throw new AudioConversionRequiredError(
       video.codec_name === 'hevc'

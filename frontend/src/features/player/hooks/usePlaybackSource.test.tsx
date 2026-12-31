@@ -279,6 +279,19 @@ describe('usePlaybackSource', () => {
     expect(createSession.mock.lastCall?.[0]).not.toHaveProperty('avoidSourceIds');
   });
 
+  it('keeps a source that failed before its probe said it needs converting', async () => {
+    createSession.mockReturnValue({
+      unwrap: () => Promise.resolve({ ...sessionFor(1), deliveryPending: true }),
+    });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    // The browser's error, or the startup guard giving up on the direct file
+    act(() => result.current.handleMediaError());
+    act(() => result.current.settlePendingFailure('audio-transcode'));
+    expect(result.current.session?.source.id).toBe(1);
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
   it('rules out a source whose deferred failure happened while connected', async () => {
     createSession
       .mockReturnValueOnce({
@@ -560,6 +573,79 @@ describe('usePlaybackSource', () => {
     expect(createSession).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ avoidSourceIds: expect.anything() })
     );
+  });
+
+  it('moves on from a format this browser cannot play, and never asks for it again', async () => {
+    const unavailable = { unwrap: () => Promise.reject({ status: 404 }) };
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(2)) })
+      .mockReturnValue(unavailable);
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+
+    act(() => {
+      result.current.failUnsupported('playback-1');
+      // The same failure heard twice moves on once
+      result.current.failUnsupported('playback-1');
+    });
+    await waitFor(() => expect(result.current.session?.source.id).toBe(2));
+    expect(createSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ avoidSourceIds: [1] })
+    );
+
+    // Another kind of failure: a retry may play this one, but still not the first
+    act(() => result.current.failSource());
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.retryable).toBe(true);
+    act(() => result.current.retry());
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(4));
+    expect(createSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ avoidSourceIds: [1] })
+    );
+    // Only the unplayable format is left: trying again is not offered
+    await waitFor(() => expect(result.current.retryable).toBe(false));
+    expect(result.current.error).toContain('format');
+  });
+
+  it('ignores a format failure of a playback already replaced', async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(2)) });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    act(() => result.current.failSource());
+    await waitFor(() => expect(result.current.session?.source.id).toBe(2));
+
+    act(() => result.current.failUnsupported('playback-1'));
+    expect(result.current.session?.source.id).toBe(2);
+    expect(createSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('reaches a playable source ranked after more than fifty it cannot play', async () => {
+    // Like the server: the first source not ruled out, else the first one again
+    createSession.mockImplementation(({ avoidSourceIds = [] }: { avoidSourceIds?: number[] }) => {
+      const ids = Array.from({ length: 52 }, (_, index) => index + 1);
+      const id = ids.find(candidate => !avoidSourceIds.includes(candidate)) ?? 1;
+      return { unwrap: () => Promise.resolve(sessionFor(id)) };
+    });
+    const { result } = renderSource(handlers);
+    for (let id = 1; id < 52; id++) {
+      await waitFor(() => expect(result.current.session?.source.id).toBe(id));
+      act(() => result.current.failUnsupported(`playback-${id}`));
+    }
+    await waitFor(() => expect(result.current.session?.source.id).toBe(52));
+    expect(result.current.status).toBe('ready');
+  }, 15_000);
+
+  it('stops when the server only has the source this browser cannot play', async () => {
+    createSession.mockReturnValue({ unwrap: () => Promise.resolve(sessionFor(1)) });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    act(() => result.current.failUnsupported('playback-1'));
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.retryable).toBe(false);
+    expect(createSession).toHaveBeenCalledTimes(2);
   });
 
   it('runs the leave handler for the target when unmounted', async () => {

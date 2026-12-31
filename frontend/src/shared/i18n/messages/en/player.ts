@@ -24,6 +24,9 @@ export const player = {
   'player.failure.selectedSource': "Couldn't load the selected source for “{title}”. Try again.",
   'player.failure.serverOffline':
     "The server's VPN connection is down, so “{title}” can only play what's already downloaded. Playback starts again once it's back.",
+  'player.failure.unsupported':
+    "“{title}” isn't available in a format this browser can play. Try another browser or device.",
+  'player.failure.unsupportedFormat': "This browser can't play this video format.",
   'player.failure.allSources': 'None of the sources for “{title}” could be played. Try again.',
   'player.status.checking': 'Checking sources for “{title}”…',
   'player.status.preparing': 'Preparing “{title}” for playback…',

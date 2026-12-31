@@ -2,6 +2,13 @@
 
 Release notes for viewers and self-hosters. See the [detailed changelog](DETAILED_CHANGELOG.md) for implementation and upgrade notes.
 
+## Unreleased
+
+### Player
+
+- Videos now play on iPhones in many cases where they stopped with an error or never started: Miauwatch repackages files Safari can't open. This needs iOS 17.1 or later; older versions play MP4 files only.
+- When your browser can't play a video's format, the player tries another source by itself. **Try again** no longer goes back to the one that can't play, and isn't offered when no source is in a format your browser plays.
+
 ## 2026-12-31 v0.7.0 Profiles
 
 ### Profiles

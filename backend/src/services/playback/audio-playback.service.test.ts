@@ -94,6 +94,54 @@ describe('audio playback delivery', () => {
     expect(deliveryFromProbe(probe, { nativeMpegTs: true }).mode).toBe('direct');
   });
 
+  describe('on a client that opens MP4 files only (an iPhone)', () => {
+    const iphone = {
+      nativeContainers: ['mp4' as const],
+      nativeHevcContainers: ['mp4' as const],
+      allowHevc: true,
+      supportedAudioCodecs: ['aac', 'eac3'],
+      supportedMseAudioCodecs: ['aac', 'eac3'],
+      supportedMseVideoCodecs: ['h264' as const, 'hevc' as const],
+    };
+    const matroska = (audioCodec = 'eac3') => ({
+      ...setupTest(audioCodec),
+      format: { duration: '120.5', format_name: 'matroska,webm' },
+    });
+    const mp4 = {
+      ...setupTest('aac'),
+      format: { duration: '120.5', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
+    };
+
+    it('repackages a Matroska file, copying video and audio it decodes', () => {
+      const delivery = deliveryFromProbe(matroska(), iphone, true);
+      expect(delivery).toMatchObject({
+        mode: 'audio-transcode',
+        transcodeVideo: false,
+        mimeType: 'video/mp4; codecs="avc1.640028, ec-3"',
+      });
+      expect(delivery.audioTracks?.[0].copyAudio).toBe(true);
+    });
+
+    it('plays an MP4 file as it is', () => {
+      expect(deliveryFromProbe(mp4, iphone, true).mode).toBe('direct');
+    });
+
+    it('leaves Matroska alone for clients that do not limit containers', () => {
+      expect(
+        deliveryFromProbe(matroska(), { ...iphone, nativeContainers: undefined }, true).mode
+      ).toBe('direct');
+    });
+
+    it('never offers a conversion to a client that cannot play one', () => {
+      const old = { ...iphone, supportedMseVideoCodecs: [], supportedMseAudioCodecs: [] };
+      expect(() => deliveryFromProbe(matroska(), old, true)).toThrow('converted');
+      expect(() => deliveryFromProbe(hevcProbe('eac3', 'matroska,webm'), old, true)).toThrow(
+        'converted'
+      );
+      expect(deliveryFromProbe(mp4, old, true).mode).toBe('direct');
+    });
+  });
+
   it('starts converting MPEG-TS early, as its seek can land on the keyframe after the time', () => {
     const probe = {
       format: { duration: '1440', format_name: 'mpegts' },

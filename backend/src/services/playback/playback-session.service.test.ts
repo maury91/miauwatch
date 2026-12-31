@@ -2183,6 +2183,82 @@ describe('PlaybackSessionService', () => {
     });
   });
 
+  it.each([
+    ['already probed', true],
+    ['probed while it plays', false],
+  ])(
+    'moves past a file needing conversion for a client that plays none: %s',
+    async (_name, probed) => {
+      const probe = (codec: string): ProbeResult => ({
+        format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '100' },
+        streams: [
+          { codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p' },
+          { codec_type: 'audio', codec_name: codec },
+        ],
+      });
+      const probes = new Map([
+        [1, probe('ac3')],
+        [2, probe('aac')],
+      ]);
+      const known = new Set(probed ? [1, 2] : []);
+      const sources = [1, 2].map(id => ({ id, videoCodec: VideoCodec.X264, broadcasters: 9 }));
+      type Target = { source: { id: number } };
+      const delivery = ({ source }: Target, preferences: object) =>
+        deliveryFromProbe(probes.get(source.id)!, preferences, false);
+      const service = new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+        preparation: {
+          prepare: async (
+            _playable: unknown,
+            options: { sourceId?: number; avoidSourceIds?: number[] }
+          ) => {
+            const source =
+              sources.find(({ id }) => id === options.sourceId) ??
+              sources.find(({ id }) => !options.avoidSourceIds?.includes(id)) ??
+              null;
+            return { source, target: source && movie(source), state: 'cold' };
+          },
+        } as never,
+        config: { getOrThrow: () => 60000 } as never,
+        audioPlaybackService: {
+          canConvertHevc: () => false,
+          knownProbe: async () => null,
+          knownDelivery: async (target: Target, preferences: object) =>
+            known.has(target.source.id) ? delivery(target, preferences) : null,
+          inspect: async (target: Target, preferences: object) => {
+            known.add(target.source.id);
+            return delivery(target, preferences);
+          },
+        } as never,
+      });
+      const listener = jest.fn();
+      service.onDeliveryUpdate(listener);
+      const create = () =>
+        service.create(
+          'user',
+          { kind: 'movie', mediaId: 42 },
+          {
+            quality: 'auto',
+            allowHevc: false,
+            supportedAudioCodecs: ['aac'],
+            supportedMseVideoCodecs: [],
+          }
+        );
+
+      let session = await create();
+      if (!probed) {
+        expect(session?.source.id).toBe(1);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(listener).toHaveBeenCalledWith(
+          expect.objectContaining({ update: expect.objectContaining({ type: 'recreate' }) })
+        );
+        // The client asks again, ruling nothing out itself
+        session = await create();
+      }
+      expect(session?.source.id).toBe(2);
+    }
+  );
+
   describe('a chosen source that cannot play here', () => {
     // Source 1 is the viewer's pick for Italian: AV1 with audio that needs converting, which
     // nothing can do. Source 2 is English only, source 3 has Italian.

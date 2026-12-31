@@ -25,6 +25,9 @@ export const player: Translation<typeof english> = {
     'Nepavyko įkelti pasirinkto „{title}“ šaltinio. Bandykite dar kartą.',
   'player.failure.serverOffline':
     'Serverio VPN ryšys nutrūko, todėl galima paleisti tik jau atsisiųstą „{title}“ dalį. Atkūrus ryšį, atkūrimas prasidės iš naujo.',
+  'player.failure.unsupported':
+    '„{title}“ nėra formatu, kurį galėtų paleisti ši naršyklė. Išbandykite kitą naršyklę ar įrenginį.',
+  'player.failure.unsupportedFormat': 'Ši naršyklė negali paleisti šio vaizdo įrašo formato.',
   'player.failure.allSources':
     'Nepavyko paleisti „{title}“ iš nė vieno šaltinio. Bandykite dar kartą.',
   'player.status.checking': 'Tikrinami „{title}“ šaltiniai…',

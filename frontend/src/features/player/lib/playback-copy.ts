@@ -52,6 +52,11 @@ export function isUnavailablePlaybackFailure(reason: unknown): boolean {
   return getFailureDetails(reason).status === 404;
 }
 
+/** The server found sources, but this client can't play any as they are or converted. */
+export function isUnplayableFormat(reason: unknown): boolean {
+  return getFailureDetails(reason).status === 422;
+}
+
 /** Shown while the player works through the candidates. */
 export function getSourceAttemptMessage(
   attempt: { position: number; total: number },

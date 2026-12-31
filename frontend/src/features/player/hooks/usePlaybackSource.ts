@@ -1,8 +1,10 @@
 import { useCreateSessionMutation } from '@features/player/api/playback.api';
 import { type ChosenTrack, chosenTrackIndex } from '@features/player/lib/chosen-track';
+import { canPlayConverted } from '@features/player/lib/media-source';
 import {
   describePlaybackFailure,
   isUnavailablePlaybackFailure,
+  isUnplayableFormat,
   type PlaybackStatus,
 } from '@features/player/lib/playback-copy';
 import { backendUrl, playbackPreferences } from '@features/player/lib/playback-request';
@@ -74,6 +76,10 @@ interface PlaybackSourceOptions {
  * moving on, since a stall that outlasts the player's patience is not a source that cannot play.
  */
 export const PROVEN_SOURCE_SECONDS = 30;
+/** What converted video is sent as at the least. */
+const H264_MP4 = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
+/** The most sources a session request can avoid, as the server's schema says. */
+const MAX_AVOIDED_SOURCES = 500;
 /** Playhead steps longer than this are seeks, not playback. */
 const MAX_PLAY_STEP_SECONDS = 2;
 
@@ -132,6 +138,11 @@ export function usePlaybackSource({
    */
   const failedSources = useRef<{ key: string; ids: Set<number> }>({ key: '', ids: new Set() });
   /**
+   * Sources in a format this browser can't play. Unlike the ones that failed, they stay ruled out
+   * when the viewer retries: the same file would fail the same way.
+   */
+  const unsupportedSources = useRef<{ key: string; ids: Set<number> }>({ key: '', ids: new Set() });
+  /**
    * The source the viewer chose for this playable (one in another language) and the audio it is
    * chosen for: the sessions that follow play it, until it fails or the viewer retries.
    */
@@ -171,6 +182,8 @@ export function usePlaybackSource({
   const [rejectedChoice, setRejectedChoice] = useState<{ key: string; language: string } | null>(
     null
   );
+  /** Whether trying again could end differently: not when no source is in a playable format. */
+  const [retryable, setRetryable] = useState(true);
   const [status, setStatus] = useState<PlaybackStatus>('checking');
   const [attempt, setAttempt] = useState(0);
   const previous = useRef<{ key: string; playbackId: string } | null>(null);
@@ -261,6 +274,8 @@ export function usePlaybackSource({
     (sourceId: number, audioLanguage: string, track?: ChosenTrack) => {
       // Picked on purpose: one that failed here before is tried again, not avoided
       if (failedSources.current.key === playableKey) failedSources.current.ids.delete(sourceId);
+      if (unsupportedSources.current.key === playableKey)
+        unsupportedSources.current.ids.delete(sourceId);
       chosenSource.current = {
         key: playableKey,
         sourceId,
@@ -336,6 +351,41 @@ export function usePlaybackSource({
     setAttempt(value => value + 1);
   }, []);
 
+  /** A chosen source that fails isn't asked for again. */
+  const dropChosen = useCallback((key: string, sourceId: number) => {
+    if (chosenSource.current?.sourceId !== sourceId) return;
+    const chosen = chosenSource.current;
+    const { track, previousSourceId } = chosen;
+    // A better picture that can't play here: back to the source that did
+    if (track && previousSourceId !== undefined && !failedSources.current.ids.has(previousSourceId))
+      reloadSource.current = { key, sourceId: previousSourceId };
+    // One chosen for its language alone gives way to another in that language
+    chosenSource.current = track ? null : { ...chosen, sourceId: undefined };
+  }, []);
+
+  /**
+   * This browser can't play the format of that playback's source: move on, and never come back to
+   * it. A playback already replaced says nothing about the source playing now.
+   */
+  const failUnsupported = useCallback(
+    (playbackId: string) => {
+      if (heldSessionRef.current && !sessionRef.current) {
+        releasePicture();
+        return;
+      }
+      if (sessionRef.current?.playbackId !== playbackId) return;
+      const sourceId = sessionRef.current.source.id;
+      if (unsupportedSources.current.key !== playableKey)
+        unsupportedSources.current = { key: playableKey, ids: new Set() };
+      // Already being replaced: the element and the stream can both report the same failure
+      if (unsupportedSources.current.ids.has(sourceId)) return;
+      unsupportedSources.current.ids.add(sourceId);
+      dropChosen(playableKey, sourceId);
+      setAttempt(value => value + 1);
+    },
+    [dropChosen, playableKey, releasePicture]
+  );
+
   /**
    * The current source's stream failed. `networkDown` says whether the connection was down when
    * it did (a deferred failure); otherwise it is read now.
@@ -376,20 +426,7 @@ export function usePlaybackSource({
         restartSession(true);
         return;
       }
-      // A chosen source that fails isn't asked for again
-      if (sourceId !== undefined && chosenSource.current?.sourceId === sourceId) {
-        const chosen = chosenSource.current;
-        const { track, previousSourceId } = chosen;
-        // A better picture that can't play here: back to the source that did
-        if (
-          track &&
-          previousSourceId !== undefined &&
-          !failedSources.current.ids.has(previousSourceId)
-        )
-          reloadSource.current = { key, sourceId: previousSourceId };
-        // One chosen for its language alone gives way to another in that language
-        chosenSource.current = track ? null : { ...chosen, sourceId: undefined };
-      }
+      if (sourceId !== undefined) dropChosen(key, sourceId);
       if (sourceId !== undefined && !failedSources.current.ids.has(sourceId)) {
         // The backend records a source that cannot play, so a new session picks the next one.
         failedSources.current.ids.add(sourceId);
@@ -400,7 +437,15 @@ export function usePlaybackSource({
       setStatus('error');
       setError(t('player.failure.selectedSource', { title }));
     },
-    [playable, recoverFromNetwork, resetSessionRequest, restartSession, sessionRequest.data, title]
+    [
+      dropChosen,
+      playable,
+      recoverFromNetwork,
+      resetSessionRequest,
+      restartSession,
+      sessionRequest.data,
+      title,
+    ]
   );
 
   /** Drop a chosen source that can't play for the one before it; false when there is none. */
@@ -467,7 +512,7 @@ export function usePlaybackSource({
 
   const dismissRejectedChoice = useCallback(() => setRejectedChoice(null), []);
 
-  /** Start over from the first source, after a failure. */
+  /** Start over from the first source this browser can play, after a failure. */
   const retry = useCallback(() => {
     waitingForNetwork.current = false;
     setRejectedChoice(null);
@@ -504,6 +549,7 @@ export function usePlaybackSource({
       dispatch(realtimeActions.sourceAttemptCleared(playable));
     }
     setError(null);
+    setRetryable(true);
     setStatus('preparing');
     performance.mark?.('playback-request');
     if (performance.getEntriesByName?.('playback-click')?.length)
@@ -511,8 +557,26 @@ export function usePlaybackSource({
     onRequestStart();
 
     // Sources this player already failed to play: the backend cannot see a browser rejection.
-    const avoidSourceIds =
-      failedSources.current.key === JSON.stringify(playable) ? [...failedSources.current.ids] : [];
+    const failedIds =
+      failedSources.current.key === playableKey ? [...failedSources.current.ids] : [];
+    const unsupportedIds =
+      unsupportedSources.current.key === playableKey ? [...unsupportedSources.current.ids] : [];
+    const avoidSourceIds = [...new Set([...unsupportedIds, ...failedIds])].slice(
+      -MAX_AVOIDED_SOURCES
+    );
+    /** Only sources that already failed here are left. */
+    const nothingLeft = () => {
+      // With a source that failed for another reason, a retry may still play it
+      const formatsOnly =
+        unsupportedIds.length > 0 && failedIds.every(id => unsupportedIds.includes(id));
+      setRetryable(!formatsOnly);
+      setStatus('error');
+      setError(
+        t(formatsOnly ? 'player.failure.unsupported' : 'player.failure.allSources', {
+          title: titleRef.current,
+        })
+      );
+    };
     const chosen =
       chosenSource.current?.key === JSON.stringify(playable) ? chosenSource.current : null;
     const reload =
@@ -540,12 +604,9 @@ export function usePlaybackSource({
       .then(result => {
         if (currentRequest !== requestId.current) return;
         previous.current = { key: playableKey, playbackId: result.playbackId };
-        const failed = failedSources.current;
-        if (failed.key === JSON.stringify(playable) && failed.ids.has(result.source.id)) {
-          // Nothing new to try: the only sources left already failed here.
+        if (failedIds.includes(result.source.id) || unsupportedIds.includes(result.source.id)) {
           resetSessionRequest();
-          setStatus('error');
-          setError(t('player.failure.allSources', { title: titleRef.current }));
+          nothingLeft();
           return;
         }
         const track = chosen?.sourceId === result.source.id ? chosen.track : undefined;
@@ -585,14 +646,19 @@ export function usePlaybackSource({
         // back to the one playing before, rather than stop on an error.
         if (backToPrevious(chosen)) return;
         if (isUnavailablePlaybackFailure(reason) && avoidSourceIds.length) {
-          // Only sources that already failed here are left.
-          setStatus('error');
-          setError(t('player.failure.allSources', { title: titleRef.current }));
+          nothingLeft();
           return;
         }
         if (isUnavailablePlaybackFailure(reason)) {
           // No source exists, or every one proved fake: offer to notify once one is out.
           setStatus('exhausted');
+          return;
+        }
+        if (!avplay && isUnplayableFormat(reason) && !canPlayConverted(H264_MP4)) {
+          // Every source needs converting, and this browser can't play converted video at all
+          setRetryable(false);
+          setStatus('error');
+          setError(t('player.failure.unsupported', { title: titleRef.current }));
           return;
         }
         setStatus('error');
@@ -658,7 +724,9 @@ export function usePlaybackSource({
     status,
     setStatus,
     error,
+    retryable,
     failPlayback,
+    failUnsupported,
     failSource,
     notePlayhead,
     restartSession,

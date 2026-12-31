@@ -1,6 +1,8 @@
 import { API_CREDENTIALS } from '@shared/config/constants';
 import { t } from '@shared/i18n';
 
+import { mediaSourceClass, usesAppleMedia, wantsNoMedia } from './media-source';
+
 interface AudioPlaybackOptions {
   video: HTMLVideoElement;
   url: string;
@@ -12,7 +14,8 @@ interface AudioPlaybackOptions {
   copyAudio?: boolean;
   transcodeVideo?: boolean;
   onReady: () => void;
-  onError: (message: string) => void;
+  /** `unsupported`: this browser can't play the stream's format, so asking again won't help. */
+  onError: (message: string, unsupported: boolean) => void;
   /** Each time the stall watchdog moves the playhead, for diagnostics. */
   onRecovery?: (event: StallRecoveryEvent) => void;
 }
@@ -28,6 +31,9 @@ export interface StallRecoveryEvent {
   /** The element's decoded-frame count, when it reports one (frozen-picture detection uses it). */
   decodedFrames?: number;
 }
+
+/** The browser can't play the stream's format: the same stream would fail again. */
+class UnsupportedFormatError extends Error {}
 
 function aborted() {
   return new DOMException('Playback cancelled', 'AbortError');
@@ -46,7 +52,7 @@ function updateBuffer(buffer: SourceBuffer, signal: AbortSignal, operation: () =
     };
     const failed = () => {
       clean();
-      reject(new Error('Converted audio could not be decoded.'));
+      reject(new UnsupportedFormatError('Converted audio could not be decoded.'));
     };
     const cancel = () => {
       clean();
@@ -89,6 +95,18 @@ const KEEP_BEHIND_SECONDS = 30;
 export const MAX_AHEAD_SECONDS = 60;
 /** The ahead limit never shrinks below this, even on high-bitrate files. */
 export const MIN_AHEAD_SECONDS = 10;
+
+/**
+ * Where the browser downloads a response whether or not it is read (Safari): seconds ahead at
+ * which the request is ended. A new one continues from there once half of it has played.
+ */
+export const REQUEST_AHEAD_SECONDS = 40;
+/** The same, while Safari asks for no more media. */
+const REQUEST_AHEAD_UNWANTED_SECONDS = 20;
+/** How far before the end of the buffer a new request starts, so no gap is left between them. */
+const REQUEST_OVERLAP_SECONDS = 0.5;
+/** Requests that may fail in a row, or find the buffer full with no playback, before giving up. */
+const MAX_REQUEST_FAILURES = 5;
 
 function isQuotaExceeded(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'QuotaExceededError';
@@ -310,12 +328,15 @@ export function startAudioPlayback(options: AudioPlaybackOptions): StopAudioPlay
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let objectUrl: string | undefined;
 
+  let positioned = false;
   const run = async () => {
-    if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(mimeType)) {
-      throw new Error('This browser cannot play the converted audio and selected video.');
-    }
+    const MediaSourceClass = mediaSourceClass();
+    if (!MediaSourceClass?.isTypeSupported(mimeType))
+      throw new UnsupportedFormatError(t('player.failure.unsupportedFormat'));
     video.pause();
-    const media = new MediaSource();
+    // Apple's managed source never opens while the element could be sent to another device
+    if (typeof MediaSource === 'undefined') video.disableRemotePlayback = true;
+    const media = new MediaSourceClass();
     objectUrl = URL.createObjectURL(media);
     const opened = new Promise<void>((resolve, reject) => {
       const clean = () => {
@@ -338,62 +359,139 @@ export function startAudioPlayback(options: AudioPlaybackOptions): StopAudioPlay
     if (signal.aborted) throw aborted();
     media.duration = durationSeconds;
     const buffer = media.addSourceBuffer(mimeType);
-    const url = new URL(options.url, window.location.href);
-    url.searchParams.set('start', String(startSeconds));
-    if (options.audioTrackIndex !== undefined)
-      url.searchParams.set('audioTrack', String(options.audioTrackIndex));
-    url.searchParams.set('audioCopy', String(options.copyAudio === true));
-    if (options.transcodeVideo) url.searchParams.set('transcodeVideo', 'true');
-    const response = await fetch(url, { signal, credentials: API_CREDENTIALS });
-    if (!response.ok || !response.body) {
-      const failure = (await response.json().catch(() => null)) as { error?: unknown } | null;
-      throw new Error(
-        typeof failure?.error === 'string' ? failure.error : t('player.audioConversionFailed')
-      );
-    }
-    const offsetHeader = response.headers.get('X-Playback-Timestamp-Offset');
-    const offset = offsetHeader === null ? NaN : Number(offsetHeader);
-    if (!Number.isFinite(offset))
-      throw new Error('Converted audio has no usable playback timeline.');
-    buffer.timestampOffset = offset;
-    reader = response.body.getReader();
-    let positioned = false;
-    const budget: BufferBudget = { maxAheadSeconds: MAX_AHEAD_SECONDS };
-    while (!signal.aborted) {
-      // Limit media-buffer memory and stop pulling the network when paused with a full buffer.
-      while (positioned && secondsAhead(buffer, video) > budget.maxAheadSeconds) {
-        await waitForConsumption(signal);
-      }
-      const next = await reader.read();
-      if (next.done) break;
-      if (
-        positioned &&
-        video.currentTime > KEEP_BEHIND_SECONDS &&
-        buffer.buffered.length &&
-        buffer.buffered.start(0) < video.currentTime - KEEP_BEHIND_SECONDS
-      ) {
-        await updateBuffer(buffer, signal, () =>
-          buffer.remove(0, video.currentTime - KEEP_BEHIND_SECONDS)
-        );
-      }
-      const bytes = new Uint8Array(next.value).buffer;
-      await appendWithinQuota(buffer, video, bytes, signal, budget, positioned);
-      if (!positioned) {
-        for (let range = 0; range < buffer.buffered.length; range++) {
-          const beginning = buffer.buffered.start(range);
-          const end = buffer.buffered.end(range);
-          // Initial codec delay can put the first frame a few milliseconds after zero.
-          const position = Math.max(startSeconds, beginning);
-          if (beginning <= startSeconds + 0.15 && end > position) {
-            video.currentTime = position;
-            positioned = true;
-            watchForStalls(video, signal, options.onRecovery);
-            onReady();
-            if (autoplay) void video.play().catch(() => undefined);
-            break;
+    // Safari downloads all of a response it isn't asked to read, a whole film into memory, and
+    // stops responding: there, each request is ended once enough is buffered.
+    const endsRequests = usesAppleMedia(video);
+    const budget: BufferBudget = {
+      maxAheadSeconds: endsRequests ? REQUEST_AHEAD_SECONDS : MAX_AHEAD_SECONDS,
+    };
+    const aheadLimit = () =>
+      wantsNoMedia(media)
+        ? Math.min(REQUEST_AHEAD_UNWANTED_SECONDS, budget.maxAheadSeconds)
+        : budget.maxAheadSeconds;
+
+    /** Buffer the stream from a time: true at the film's end, false once the request was ended. */
+    const readFrom = async (from: number): Promise<boolean> => {
+      const request = new AbortController();
+      const cancelRequest = () => request.abort();
+      signal.addEventListener('abort', cancelRequest, { once: true });
+      try {
+        const url = new URL(options.url, window.location.href);
+        url.searchParams.set('start', String(from));
+        if (options.audioTrackIndex !== undefined)
+          url.searchParams.set('audioTrack', String(options.audioTrackIndex));
+        url.searchParams.set('audioCopy', String(options.copyAudio === true));
+        if (options.transcodeVideo) url.searchParams.set('transcodeVideo', 'true');
+        const response = await fetch(url, {
+          signal: request.signal,
+          credentials: API_CREDENTIALS,
+        });
+        if (!response.ok || !response.body) {
+          const failure = (await response.json().catch(() => null)) as { error?: unknown } | null;
+          throw new Error(
+            typeof failure?.error === 'string' ? failure.error : t('player.audioConversionFailed')
+          );
+        }
+        const offsetHeader = response.headers.get('X-Playback-Timestamp-Offset');
+        const offset = offsetHeader === null ? NaN : Number(offsetHeader);
+        if (!Number.isFinite(offset))
+          throw new Error('Converted audio has no usable playback timeline.');
+        // The request before may have ended in the middle of a segment
+        if (positioned) buffer.abort();
+        buffer.timestampOffset = offset;
+        reader = response.body.getReader();
+        while (!signal.aborted) {
+          if (endsRequests && positioned && secondsAhead(buffer, video) > aheadLimit())
+            return false;
+          // Limit media-buffer memory and stop pulling the network when paused with a full buffer.
+          while (
+            !endsRequests &&
+            positioned &&
+            secondsAhead(buffer, video) > budget.maxAheadSeconds
+          ) {
+            await waitForConsumption(signal);
+          }
+          const next = await reader.read();
+          if (next.done) return true;
+          if (
+            positioned &&
+            video.currentTime > KEEP_BEHIND_SECONDS &&
+            buffer.buffered.length &&
+            buffer.buffered.start(0) < video.currentTime - KEEP_BEHIND_SECONDS
+          ) {
+            await updateBuffer(buffer, signal, () =>
+              buffer.remove(0, video.currentTime - KEEP_BEHIND_SECONDS)
+            );
+          }
+          const bytes = new Uint8Array(next.value).buffer;
+          if (endsRequests) {
+            try {
+              await updateBuffer(buffer, signal, () => buffer.appendBuffer(bytes));
+            } catch (error) {
+              if (!positioned || !isQuotaExceeded(error)) throw error;
+              budget.maxAheadSeconds = Math.max(
+                MIN_AHEAD_SECONDS,
+                Math.min(budget.maxAheadSeconds, secondsAhead(buffer, video)) * 0.75
+              );
+              return false;
+            }
+          } else await appendWithinQuota(buffer, video, bytes, signal, budget, positioned);
+          if (!positioned) {
+            for (let range = 0; range < buffer.buffered.length; range++) {
+              const beginning = buffer.buffered.start(range);
+              const end = buffer.buffered.end(range);
+              // Initial codec delay can put the first frame a few milliseconds after zero.
+              const position = Math.max(startSeconds, beginning);
+              if (beginning <= startSeconds + 0.15 && end > position) {
+                video.currentTime = position;
+                positioned = true;
+                watchForStalls(video, signal, options.onRecovery);
+                onReady();
+                if (autoplay) void video.play().catch(() => undefined);
+                break;
+              }
+            }
           }
         }
+        throw aborted();
+      } finally {
+        signal.removeEventListener('abort', cancelRequest);
+        // Also drops what was downloaded and not read
+        request.abort();
       }
+    };
+
+    let from = startSeconds;
+    let failures = 0;
+    let requestedUpTo = 0;
+    for (;;) {
+      try {
+        if (await readFrom(from)) break;
+      } catch (error) {
+        // What is buffered plays on while the next request is tried again
+        if (
+          signal.aborted ||
+          !endsRequests ||
+          !positioned ||
+          error instanceof UnsupportedFormatError ||
+          failures >= MAX_REQUEST_FAILURES
+        )
+          throw error;
+        for (let wait = 0; wait < 4; wait++) await waitForConsumption(signal);
+      }
+      const resumeAt = aheadLimit() / 2;
+      do await waitForConsumption(signal);
+      while (video.paused || secondsAhead(buffer, video) > resumeAt);
+      const end = video.currentTime + Math.max(0, secondsAhead(buffer, video));
+      // A request that added nothing: it failed, or the buffer is full and isn't being played
+      failures = end > requestedUpTo + 0.1 ? 0 : failures + 1;
+      if (failures > MAX_REQUEST_FAILURES)
+        throw new Error('The media buffer is full and playback is not advancing. Retry playback.');
+      requestedUpTo = end;
+      from = Math.min(
+        Math.max(video.currentTime, end - REQUEST_OVERLAP_SECONDS),
+        Math.max(0, durationSeconds - 1)
+      );
     }
     if (signal.aborted) throw aborted();
     if (!positioned)
@@ -403,7 +501,12 @@ export function startAudioPlayback(options: AudioPlaybackOptions): StopAudioPlay
     }
   };
   void run().catch(error => {
-    if (!signal.aborted) onError(error instanceof Error ? error.message : t('player.audioFailed'));
+    if (!signal.aborted)
+      onError(
+        error instanceof Error ? error.message : t('player.audioFailed'),
+        // A stream that already played is one the browser can play
+        !positioned && error instanceof UnsupportedFormatError
+      );
     controller.abort();
     void reader?.cancel().catch(() => undefined);
   });

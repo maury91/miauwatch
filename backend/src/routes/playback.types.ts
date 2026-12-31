@@ -28,6 +28,11 @@ export const playbackPreferencesSchema = z
       .array(z.enum(['h264', 'hevc']))
       .max(2)
       .optional(),
+    /** The containers the client opens as files; any when left out. Others are repackaged. */
+    nativeContainers: z
+      .array(z.enum(['mp4', 'matroska']))
+      .max(2)
+      .optional(),
     nativeHevcContainers: z
       .array(z.enum(['mp4', 'matroska']))
       .max(2)
@@ -63,7 +68,7 @@ export const createPlaybackSessionRequestSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{43}$/)
       .optional(),
-    avoidSourceIds: z.array(z.number().int().positive()).max(50).optional(),
+    avoidSourceIds: z.array(z.number().int().positive()).max(500).optional(),
     sourceId: z.number().int().positive().optional(),
   })
   .strict();
