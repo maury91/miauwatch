@@ -31,6 +31,7 @@ miauwatch/
 │   ├── vpn-guard/                  # VPN detection shared by sources and media-load
 │   ├── anime-mapping/              # AniList, ani.zip and TMDB episode mapping
 │   ├── source-metadata-extractor/  # Release-name and torrent metadata parsing
+│   ├── plushies/                   # Profile avatars: options, 2D drawing, artwork
 │   └── react-native-tizen/         # React Native API for the native TV runtime (experimental)
 ├── backend-e2e/                    # E2E stack: mock providers, Compose files, API tests
 ├── tizen/                          # Native .NET Samsung TV runtime (experimental)
@@ -102,5 +103,4 @@ One-off tools in `scripts/` run directly:
 | `node scripts/validate-provider-fixtures.mjs`                                               | Check the recorded provider fixtures ([Provider fixtures](provider-fixtures.md))        |
 | `node scripts/extract-provider-fictionalization.mjs`, `apply-provider-fictionalization.mjs` | Rename real titles in fixtures                                                          |
 | `node scripts/generate-icons.mjs [image]`                                                   | Regenerate the favicons from a square image                                             |
-| `node scripts/generate-profile-sprites.mjs`                                                 | Rebuild the profile avatar sprite sheet                                                 |
 | `node scripts/tv-debug.mjs <tv-ip>`, `node scripts/tv-bench.mjs`                            | Open the TV app's DevTools and measure frame timing ([TV benchmarks](tv-benchmarks.md)) |

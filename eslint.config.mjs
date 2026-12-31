@@ -182,7 +182,7 @@ export default [
     },
   },
   {
-    files: ['frontend/**/*.{ts,tsx}'],
+    files: ['frontend/**/*.{ts,tsx}', 'packages/plushies/**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2021,
       sourceType: 'module',

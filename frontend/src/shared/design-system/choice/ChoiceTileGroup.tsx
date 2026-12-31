@@ -21,6 +21,8 @@ export interface ChoiceTileGroupProps<Value extends string = string> {
   label: string;
   /** Keep the label for assistive technology only (a tab already names the group). */
   labelHidden?: boolean;
+  /** Reserve two lines for longer tile names. */
+  wrapLabels?: boolean;
   options: readonly ChoiceTileOption<Value>[];
   /** The chosen value. */
   value: Value;
@@ -41,6 +43,7 @@ export interface ChoiceTileGroupProps<Value extends string = string> {
 export function ChoiceTileGroup<Value extends string = string>({
   label,
   labelHidden = false,
+  wrapLabels = false,
   options,
   value,
   onChange,
@@ -54,7 +57,7 @@ export function ChoiceTileGroup<Value extends string = string>({
         <span id={labelId} className={labelHidden ? visuallyHidden : styles.label}>
           {label}
         </span>
-        <div className={styles.options}>
+        <div className={styles.options} data-wrap-labels={wrapLabels || undefined}>
           {options.map(option => (
             <ChoiceTile
               key={option.value}

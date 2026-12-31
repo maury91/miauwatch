@@ -3,7 +3,7 @@
  * The frontend editor and the backend (which gives new and existing profiles a look) share
  * them, so a look generated on either side is one the editor can show and change.
  *
- * Option names are the `plushies` package's options.
+ * `@miauwatch/plushies` draws them.
  */
 
 export const PLUSHIE_KINDS = [

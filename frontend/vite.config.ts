@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 /// <reference types='vitest' />
 // import { AssetGlob } from '@nx/js/src/utils/assets/assets';
+import { plushies } from '@miauwatch/plushies/vite';
 import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
@@ -192,6 +193,7 @@ export default defineConfig({
       defaultClass: '',
     }),
     react(),
+    plushies(),
     // Zero-runtime styles: `*.css.ts` files compile to a static stylesheet at build time
     // (docs/development/css-architecture.md)
     vanillaExtractPlugin(),
@@ -259,7 +261,8 @@ export default defineConfig({
   ],
   // JASSUB (the ASS subtitle renderer) runs a module worker that imports its WebAssembly glue
   // at runtime, so its worker is emitted as an ES module.
-  worker: { format: 'es' },
+  // Chromium 69 (2020 TVs) only runs classic ones.
+  worker: { format: tizenBuild ? 'iife' : 'es' },
 
   build: {
     outDir: tizenBuild ? '../dist/frontend-tizen' : '../dist/frontend',

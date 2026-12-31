@@ -43,7 +43,6 @@ export const api: Translation<typeof english> = {
     'Impossibile aggiornare la richiesta di preparazione',
   'api.failedToClearPlaybackPreparationIntent':
     'Impossibile annullare la richiesta di preparazione',
-  'api.failedToSaveTheProfilePicture': 'Impossibile salvare l’immagine del profilo',
   'api.failedToCreateTheProfile': 'Impossibile creare il profilo',
   'api.failedToSaveTheProfile': 'Impossibile salvare il profilo',
   'api.failedToSaveThePreferences': 'Impossibile salvare le preferenze',

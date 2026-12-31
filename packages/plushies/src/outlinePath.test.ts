@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { outlinePath } from './outline';
+import { outlinePath } from './outlinePath';
 
 const coordinates = (path: string) =>
   [...path.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)]);

@@ -79,7 +79,7 @@ export const HomeSidebar = memo(function HomeSidebar({
                 icon={
                   <span className={styles.avatarSlot}>
                     <span className={styles.avatar}>
-                      <ProfileAvatar user={profile.user} session={profile.session} live />
+                      <ProfileAvatar user={profile.user} />
                     </span>
                   </span>
                 }

@@ -8,6 +8,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 
 - **Add profile** is now always shown on Who's watching, so anyone can sign in with their own account on a device that already has profiles. Administrators can choose between signing in and creating a new account.
 - After you add a profile, Miauwatch opens it straight away.
+- Plushies are now drawn in 2D and look the same on every device, with or without a graphics chip; the 3D version is gone. They breathe, blink, look around and hop on Who's watching and in the editor, and are still pictures elsewhere. A new or changed Plushie shows up on every updated device without another one having to draw it first. Your device keeps the finished drawings, so they show sooner the next time you open Miauwatch.
 - **Manage profiles**, in an administrator's settings, lists everyone with an account on the server. You can create accounts, change names, email addresses and roles, and sign a profile out everywhere.
 - Administrators can invite someone with a link that works once. Whoever opens it chooses their own name, email address and password, then their Plushie and preferences. Miauwatch sends no email: you share the link, or its QR code, yourself.
 - Forgot a password? An administrator can create a link to choose a new one, which works once within 24 hours. If no administrator can sign in, run [`reset-password`](docs/setup/docker-setup.md#nobody-can-sign-in-as-administrator) on the server.

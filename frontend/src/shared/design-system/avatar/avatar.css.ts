@@ -39,6 +39,8 @@ export const avatar = style({
       bottom: 0,
       left: 0,
     },
+    // A shape of its own that fills a tile: the circle would cut its corners off as it hops
+    '&[data-size="fill"][data-fit="contain"][data-status="loaded"]': { borderRadius: 0 },
   },
 });
 

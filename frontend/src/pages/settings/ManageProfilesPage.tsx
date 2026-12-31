@@ -20,7 +20,7 @@ import {
 import { useT } from '@shared/i18n';
 import { formatRelativeTime } from '@shared/lib/relative-time';
 import { useAppSelector } from '@store/hooks';
-import { selectCurrentSessionId, selectCurrentUser } from '@store/slices/auth';
+import { selectCurrentUser } from '@store/slices/auth';
 import { type ReactNode, useMemo, useState } from 'react';
 
 import { InvitationDialog, type InvitationView, InviteDialog } from './profiles/InvitationDialogs';
@@ -51,7 +51,6 @@ type OpenDialog =
 /** Administrators' page for every account on the server: who has one, and what it may do. */
 export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => void }) {
   const t = useT();
-  const session = useAppSelector(selectCurrentSessionId) ?? '';
   const ownId = useAppSelector(selectCurrentUser)?.id;
   const { data, error, isLoading, refetch } = useGetManagedProfilesQuery(undefined, {
     refetchOnMountOrArgChange: true,
@@ -160,7 +159,7 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
                 navId={`managed-profile:${profile.id}`}
                 leading={
                   <span className={styles.avatar}>
-                    <ProfileAvatar user={profile} session={session} />
+                    <ProfileAvatar user={profile} />
                   </span>
                 }
                 title={profileName(profile)}

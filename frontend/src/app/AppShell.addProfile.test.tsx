@@ -45,9 +45,6 @@ vi.mock('@app/hooks/useAppState', async () => {
   };
 });
 vi.mock('@app/shell/IntroAnimation', () => ({ IntroAnimation: () => null }));
-vi.mock('@features/profiles/avatar/useMissingProfilePictures', () => ({
-  useMissingProfilePictures: () => undefined,
-}));
 vi.mock('@shared/brand/logo/Logo', () => ({ Logo: () => null }));
 vi.mock('framer-motion', () => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => children,

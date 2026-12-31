@@ -55,8 +55,8 @@ function limitsOf(user: Pick<User, 'maxBitrateKbps' | 'maxVideoQuality'>): Sourc
 /**
  * Owns a profile's name, Plushie look and pre-rendered avatar image.
  *
- * The image is rendered by the client that saved the look (from the same live Plushie the editor
- * shows) so devices that cannot render Plushies live, such as TVs, can show a picture instead.
+ * Devices draw the look themselves. The image is for TV apps from before that: they show the one
+ * uploaded by the app of the same age that saved the look.
  */
 export class ProfileService {
   private readonly userRepository: UserRepository;

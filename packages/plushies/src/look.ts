@@ -1,4 +1,3 @@
-import type { AvatarLook } from '@miauwatch/backend';
 import {
   PLUSHIE_COLORS,
   PLUSHIE_EYES,
@@ -13,24 +12,27 @@ import {
   randomPlushieLook,
   seededRandom,
 } from '@miauwatch/service-contracts/profiles/v1';
-import { type MessageKey, t } from '@shared/i18n';
-import type {
-  PlushieEyes,
-  PlushieFabric,
-  PlushieGlasses,
-  PlushieHat,
-  PlushieKind,
-  PlushieMoustache,
-  PlushieMouth,
-  PlushieNeck,
-  PlushiePin,
-} from 'plushies';
 
-/**
- * A profile's Plushie, as the editor builds it and the server stores it. Option names are the
- * `plushies` options, so a look passes straight to the viewer.
- */
+export type PlushieKind = (typeof PLUSHIE_KINDS)[number];
+export type PlushieFabric = (typeof PLUSHIE_FABRICS)[number];
+export type PlushieEyes = (typeof PLUSHIE_EYES)[number] | 'none';
+export type PlushieMouth = (typeof PLUSHIE_MOUTHS)[number];
+export type PlushieMoustache = (typeof PLUSHIE_MOUSTACHES)[number];
+export type PlushieGlasses = (typeof PLUSHIE_GLASSES)[number];
+export type PlushieHat = (typeof PLUSHIE_HATS)[number];
+export type PlushieNeck = (typeof PLUSHIE_NECKS)[number];
+export type PlushiePin = (typeof PLUSHIE_PINS)[number];
+
+export const toyStyles = ['classic', 'teddy', 'kitten'] as const;
+export type ToyStyle = (typeof toyStyles)[number];
+export const backOptions = ['none', 'angelWings', 'butterflyWings', 'batWings', 'cape'] as const;
+export type BackAccessory = (typeof backOptions)[number];
+
+/** Stable option IDs are shared by the editor, saved avatar and Canvas renderer. */
 export interface PlushieLook {
+  style?: ToyStyle;
+  feet?: boolean;
+  back?: BackAccessory;
   kind: PlushieKind;
   color: string;
   fabric: PlushieFabric;
@@ -42,7 +44,7 @@ export interface PlushieLook {
   hat: PlushieHat;
   neck: PlushieNeck;
   pin: PlushiePin;
-  /** Fine-tune values; left out they follow the library defaults. */
+  /** Fine-tune values; left out they follow `FINE_TUNES`' defaults. */
   roundness?: number;
   thickness?: number;
   eyeSize?: number;
@@ -50,6 +52,9 @@ export interface PlushieLook {
   faceY?: number;
   hatSize?: number;
 }
+
+/** A look as the server keeps it: checked again on the way out, as options come and go. */
+export type StoredLook = Record<string, boolean | number | string>;
 
 // The option lists and the generator are shared with the backend, which gives profiles a look.
 export const KINDS: readonly PlushieKind[] = PLUSHIE_KINDS;
@@ -70,21 +75,20 @@ export interface FineTune {
     PlushieLook,
     'eyeSize' | 'eyeSpacing' | 'faceY' | 'hatSize' | 'roundness' | 'thickness'
   >;
-  label: string;
   min: number;
   max: number;
   step: number;
-  /** The library default, shown when the look leaves the value out. */
+  /** Used when the look leaves the value out. */
   defaultValue: number;
 }
 
 export const FINE_TUNES: readonly FineTune[] = [
-  { key: 'roundness', label: 'Roundness', min: 0, max: 1, step: 0.05, defaultValue: 0.6 },
-  { key: 'thickness', label: 'Stuffing', min: 0.25, max: 0.6, step: 0.01, defaultValue: 0.42 },
-  { key: 'eyeSize', label: 'Eye size', min: 0.6, max: 1.6, step: 0.05, defaultValue: 1 },
-  { key: 'eyeSpacing', label: 'Eye spacing', min: 0.6, max: 1.5, step: 0.05, defaultValue: 1 },
-  { key: 'faceY', label: 'Face height', min: -0.3, max: 0.3, step: 0.02, defaultValue: 0 },
-  { key: 'hatSize', label: 'Hat size', min: 0.6, max: 1.4, step: 0.05, defaultValue: 1 },
+  { key: 'roundness', min: 0, max: 1, step: 0.05, defaultValue: 0.6 },
+  { key: 'thickness', min: 0.25, max: 0.6, step: 0.01, defaultValue: 0.42 },
+  { key: 'eyeSize', min: 0.6, max: 1.6, step: 0.05, defaultValue: 1 },
+  { key: 'eyeSpacing', min: 0.6, max: 1.5, step: 0.05, defaultValue: 1 },
+  { key: 'faceY', min: -0.3, max: 0.3, step: 0.02, defaultValue: 0 },
+  { key: 'hatSize', min: 0.6, max: 1.4, step: 0.05, defaultValue: 1 },
 ];
 
 /** A cheerful random Plushie ("Surprise me"): always a face, and an accessory only sometimes. */
@@ -105,7 +109,7 @@ const HEX_COLOR = /^#[0-9a-f]{6}$/i;
  * The look to draw for a profile. Stored values outside the known options are replaced, and
  * a profile that never chose one gets a Plushie picked from its id.
  */
-export function lookFor(avatar: AvatarLook | null | undefined, userId: string): PlushieLook {
+export function lookFor(avatar: StoredLook | null | undefined, userId: string): PlushieLook {
   const fallback = randomLook(seededRandom(userId));
   if (!avatar) return fallback;
   const { kind, color, fabric, eyes, mouth, cheeks, moustache, glasses, hat, neck, pin } = avatar;
@@ -122,6 +126,10 @@ export function lookFor(avatar: AvatarLook | null | undefined, userId: string): 
     neck: oneOf(NECKS, neck, 'none'),
     pin: oneOf(PINS, pin, 'none'),
   };
+  const { style, back, feet } = avatar;
+  if (style !== undefined) look.style = oneOf(toyStyles, style, 'classic');
+  if (back !== undefined) look.back = oneOf(backOptions, back, 'none');
+  if (typeof feet === 'boolean') look.feet = feet;
   FINE_TUNES.forEach(({ key, min, max }) => {
     const value = avatar[key];
     if (typeof value === 'number' && Number.isFinite(value))
@@ -131,27 +139,8 @@ export function lookFor(avatar: AvatarLook | null | undefined, userId: string): 
 }
 
 /** The look as stored by the server. */
-export function toAvatar(look: PlushieLook): AvatarLook {
+export function toAvatar(look: PlushieLook): StoredLook {
   return Object.fromEntries(
     Object.entries(look).filter(([, value]) => value !== undefined)
-  ) as AvatarLook;
-}
-
-/** An option value's name, e.g. `hardhat` → "Hard hat"; unknown values are capitalized. */
-export function optionLabel(value: string): string {
-  const key = `look.option.${value}` as MessageKey;
-  const label = t(key);
-  return label === key ? value.charAt(0).toUpperCase() + value.slice(1) : label;
-}
-
-/** A fur colour's name. */
-export function colorLabel(name: string): string {
-  const key = `look.color.${name.toLowerCase()}` as MessageKey;
-  const label = t(key);
-  return label === key ? name : label;
-}
-
-/** A fine-tune slider's name. */
-export function fineTuneLabel(key: FineTune['key']): string {
-  return t(`look.tune.${key}`);
+  ) as StoredLook;
 }

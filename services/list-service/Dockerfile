@@ -11,6 +11,7 @@ COPY frontend/package.json frontend/package.json
 COPY backend-e2e/package.json backend-e2e/package.json
 COPY packages/anime-mapping/package.json packages/anime-mapping/package.json
 COPY packages/contract/package.json packages/contract/package.json
+COPY packages/plushies/package.json packages/plushies/package.json
 COPY packages/service-configuration/package.json packages/service-configuration/package.json
 COPY packages/service-contracts/package.json packages/service-contracts/package.json
 COPY packages/source-metadata-extractor/package.json packages/source-metadata-extractor/package.json

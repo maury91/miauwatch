@@ -40,7 +40,10 @@ export interface UserDto {
   displayName: string | null;
   role: UserRole;
   avatar: AvatarLook | null;
-  /** Changes whenever a new avatar image is saved; null when the profile has no image. */
+  /**
+   * Changes whenever a new avatar image is saved; null when the profile has no image. For TV apps
+   * from before devices drew the pictures themselves.
+   */
   avatarVersion: number | null;
   languagePreferences: LanguagePreferences;
   watchOnce: boolean;

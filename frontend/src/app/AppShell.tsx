@@ -12,7 +12,6 @@ import {
 import { type AppScreen, resolveScreen } from '@app/screens';
 import { IntroAnimation } from '@app/shell/IntroAnimation';
 import { VersionBadge } from '@app/shell/VersionBadge';
-import { useMissingProfilePictures } from '@features/profiles/avatar/useMissingProfilePictures';
 import type { PlayableRef } from '@miauwatch/backend';
 import ConfigurationWizardPage from '@pages/config/ConfigurationWizardPage';
 import ConfigWizardPage from '@pages/config/ConfigWizardPage';
@@ -99,8 +98,6 @@ export function AppShell() {
   const appState = useKeyboardClosedAppState(useAppState());
   const profiles = useAppSelector(selectProfiles);
   const adminSession = useAppSelector(selectAdminSession);
-  // Pictures for looks the server generated, once Home is up (not competing with the intro)
-  useMissingProfilePictures(profiles, appState === 'home');
   const [configurationWizardActive, setConfigurationWizardActive] = useState(false);
   const [sourcesSetupActive, setSourcesSetupActive] = useState(false);
   /** What Who's watching focuses next: a profile (one just edited) or its `add` tile. */

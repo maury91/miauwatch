@@ -11,7 +11,7 @@ plan
 node_modules
 
 # Generated images
-frontend/public/assets/profile/*@*.png
+packages/plushies/sprites/
 
 # Builds
 dist

@@ -3,11 +3,13 @@ import geometry from './sprite-sheets.json';
 
 /**
  * A sheet of option pictures, in the library's option order without `none`, left to right then
- * top to bottom. `node scripts/generate-profile-sprites.mjs` builds it from the originals in
- * `assets/profile/` as `public/assets/profile/<file>@<density>.png`: a grid of equal cells, each
+ * top to bottom. `scripts/generate-sprites.mjs` builds it from the originals in
+ * `artwork/` as `sprites/<file>@<density>.png`: a grid of equal cells, each
  * one tile picture (`SPRITE_AREA_RATIO`) with its option centred.
  */
 export interface SpriteSheet {
+  /** The picture's address in each density. */
+  urls: Readonly<Record<number, string>>;
   /** The @1 picture; `srcSet` adds the high-density ones. */
   url: string;
   srcSet: string;
@@ -18,8 +20,14 @@ export interface SpriteSheet {
 
 export const SPRITE_DENSITIES: readonly number[] = geometry.densities;
 
+/** Empty until the sheets are generated: the options then have no pictures. */
+const files = import.meta.glob<string>('../sprites/*.png', {
+  eager: true,
+  query: '?url&no-inline',
+  import: 'default',
+});
 const sheetUrl = (file: string, density: number) =>
-  `${import.meta.env.BASE_URL}assets/profile/${file}@${density}.png`;
+  files[`../sprites/${file}@${density}.png`] ?? '';
 
 /** The density to use for something a `srcset` cannot pick (CSS masks). */
 export function spriteDensity(
@@ -32,8 +40,7 @@ export function spriteDensity(
 }
 
 /** The sheet's picture for `density`. */
-export const spriteUrl = (sheet: SpriteSheet, density: number) =>
-  sheet.url.replace(/@1\.png$/, `@${density}.png`);
+export const spriteUrl = (sheet: SpriteSheet, density: number) => sheet.urls[density] ?? sheet.url;
 
 /** Where one option sits on its sheet. */
 export interface SpriteCell {
@@ -64,6 +71,7 @@ export const SPRITE_SHEETS = Object.fromEntries(
     const sheet: SpriteSheet = {
       columns,
       rows,
+      urls: Object.fromEntries(SPRITE_DENSITIES.map(density => [density, sheetUrl(file, density)])),
       url: sheetUrl(file, 1),
       srcSet: SPRITE_DENSITIES.map(density => `${sheetUrl(file, density)} ${density}x`).join(', '),
       options: SPRITE_OPTIONS[category],

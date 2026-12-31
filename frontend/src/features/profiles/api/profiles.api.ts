@@ -12,11 +12,9 @@ import { createApi } from '@reduxjs/toolkit/query/react';
 import {
   type ApiRequestResult,
   authenticatedRequest,
-  refreshSession,
   request,
 } from '@shared/api/authenticated-request';
 import { backendClient } from '@shared/api/backend-client';
-import { API_CREDENTIALS } from '@shared/config/constants';
 import { t } from '@shared/i18n';
 import { addSession, profileUpdated, type SessionInfo, sessionRemoved } from '@store/slices/auth';
 
@@ -27,8 +25,6 @@ export interface CreateProfileRequest {
   password: string;
   displayName: string;
   avatar: AvatarLook;
-  /** The pre-rendered avatar, for devices that cannot draw Plushies live. */
-  image?: Blob | null;
 }
 
 export interface UpdateProfileRequest {
@@ -36,7 +32,6 @@ export interface UpdateProfileRequest {
   session: string;
   displayName: string;
   avatar: AvatarLook;
-  image?: Blob | null;
 }
 
 type Dispatch = (action: unknown) => unknown;
@@ -86,27 +81,6 @@ async function changeProfile(
   return updated;
 }
 
-/** Upload the pre-rendered avatar of the session's profile. */
-function uploadAvatarImage(
-  session: string,
-  image: Blob,
-  dispatch: Dispatch
-): Promise<ApiRequestResult<UserDto>> {
-  return authenticatedRequest<UserDto>({
-    requestFn: () =>
-      backendClient.api.auth.session.avatar.$put(
-        {},
-        {
-          headers: { ...sessionHeaders(session), 'Content-Type': 'image/png' },
-          init: { body: image, credentials: API_CREDENTIALS },
-        }
-      ),
-    session,
-    errorContext: t('api.failedToSaveTheProfilePicture'),
-    onInvalidSession: onInvalidSession(dispatch, session),
-  });
-}
-
 export const profilesApi = createApi({
   reducerPath: 'profilesApi',
   tagTypes: ['Device'],
@@ -117,7 +91,7 @@ export const profilesApi = createApi({
      * it: the selector then shows it next to the others.
      */
     createProfile: builder.mutation<SessionInfo, CreateProfileRequest>({
-      async queryFn({ adminSession, email, password, displayName, avatar, image }, { dispatch }) {
+      async queryFn({ adminSession, email, password, displayName, avatar }, { dispatch }) {
         const created = await authenticatedRequest<UserDto>({
           requestFn: () =>
             backendClient.api.auth.users.$post(
@@ -139,19 +113,14 @@ export const profilesApi = createApi({
         );
         if ('error' in signedIn) return taken ? created : signedIn;
 
-        let profile: SessionInfo = { session: signedIn.data.session, user: signedIn.data.user };
-        if (image) {
-          const uploaded = await uploadAvatarImage(profile.session, image, dispatch);
-          // The profile exists and is signed in; without the picture it shows its colour.
-          if ('data' in uploaded) profile = { ...profile, user: uploaded.data };
-        }
+        const profile: SessionInfo = { session: signedIn.data.session, user: signedIn.data.user };
         dispatch(addSession(profile));
         return { data: profile };
       },
     }),
 
     updateProfile: builder.mutation<UserDto, UpdateProfileRequest>({
-      async queryFn({ session, displayName, avatar, image }, { dispatch }) {
+      async queryFn({ session, displayName, avatar }, { dispatch }) {
         const updated = await authenticatedRequest<UserDto>({
           requestFn: () =>
             backendClient.api.auth.session.profile.$patch(
@@ -164,23 +133,8 @@ export const profilesApi = createApi({
         });
         if ('error' in updated) return updated;
 
-        let user = updated.data;
-        if (image) {
-          const uploaded = await uploadAvatarImage(session, image, dispatch);
-          if ('data' in uploaded) user = uploaded.data;
-        }
-        takeChanges(dispatch, user, ['displayName', 'avatar', 'avatarVersion']);
-        return { data: user };
-      },
-    }),
-
-    /** Save the pre-rendered picture of a profile's current look, keeping the look itself. */
-    uploadProfilePicture: builder.mutation<UserDto, { session: string; image: Blob }>({
-      async queryFn({ session, image }, { dispatch }) {
-        const uploaded = await uploadAvatarImage(session, image, dispatch);
-        if ('error' in uploaded) return uploaded;
-        takeChanges(dispatch, uploaded.data, ['avatarVersion']);
-        return { data: uploaded.data };
+        takeChanges(dispatch, updated.data, ['displayName', 'avatar', 'avatarVersion']);
+        return updated;
       },
     }),
 
@@ -356,43 +310,3 @@ export const {
   useGetDevicesQuery,
   useSignOutDevicesMutation,
 } = profilesApi;
-
-const avatarImages = new Map<string, Promise<string | null>>();
-
-/**
- * An object URL for a profile's pre-rendered avatar, cached per image version. Fetched with a
- * session header because session cookies are only sent with one (and the TV has none).
- */
-export function loadAvatarImage(
-  session: string,
-  userId: string,
-  version: number
-): Promise<string | null> {
-  const key = `${userId}:${version}`;
-  const cached = avatarImages.get(key);
-  if (cached) return cached;
-
-  const loading = (async () => {
-    try {
-      const fetchImage = () =>
-        backendClient.api.auth.avatars[':userId'].$get(
-          // The version in the URL: the response is cached for good, so each picture needs its own
-          { param: { userId }, query: { v: String(version) } },
-          { headers: sessionHeaders(session) }
-        );
-      let response = await fetchImage();
-      if ((response.status as number) === 401) {
-        if ('data' in (await refreshSession(session))) response = await fetchImage();
-      }
-      if (!response.ok) return null;
-      return URL.createObjectURL(await response.blob());
-    } catch {
-      return null;
-    }
-  })();
-  avatarImages.set(key, loading);
-  void loading.then(url => {
-    if (!url) avatarImages.delete(key);
-  });
-  return loading;
-}
