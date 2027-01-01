@@ -37,6 +37,10 @@ describe('describeError', () => {
     });
     expect(expected).toBe(false);
     expect(describe_(new HttpError(409, 'Busy', { code: 'busy' })).body.code).toBe('busy');
+    const unplayableSources = { ids: [1], all: true };
+    expect(describe_(new HttpError(422, 'No', { unplayableSources })).body).toMatchObject({
+      unplayableSources,
+    });
   });
 
   it('tells how to fix an unconfigured catalog', () => {

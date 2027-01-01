@@ -73,6 +73,7 @@ import {
   type PlaybackDelivery,
   type ProbeResult,
   type SkipTimes,
+  UnplayableSourcesError,
 } from './audio-playback.service';
 import { ClamAvUnavailableError } from './clamav.service';
 import {
@@ -872,8 +873,9 @@ export class PlaybackSessionService {
   }
 
   /**
-   * A full list of avoided sources had no room for the client's oldest ones: what the playback
-   * before it avoided still counts.
+   * A full list of avoided sources had no room for the client's oldest ones: they come from what
+   * the playback before it avoided. Only those: the client leaves out the oldest first, so one
+   * missing further on was taken back (a retry tries again what failed for a passing reason).
    */
   private withEarlierAvoided(
     userId: string,
@@ -889,10 +891,15 @@ export class PlaybackSessionService {
       JSON.stringify(before.playable) !== JSON.stringify(playable)
     )
       return options;
-    return {
-      ...options,
-      avoidSourceIds: [...new Set([...before.avoided, ...avoidSourceIds!])],
-    };
+    const listed = new Set(avoidSourceIds);
+    const cut = before.avoided.slice(
+      0,
+      Math.max(
+        0,
+        before.avoided.findIndex(id => listed.has(id))
+      )
+    );
+    return cut.length ? { ...options, avoidSourceIds: [...cut, ...listed] } : options;
   }
 
   /**
@@ -1003,6 +1010,8 @@ export class PlaybackSessionService {
     const watchOwner = this.watchOwnerKey(userId, playable);
     let lastAttempt: SourceAttempt | undefined;
     const avoidSourceIds = [...(options.avoidSourceIds ?? [])];
+    /** Tried here, in a format this client can't play. */
+    const unplayable = new Set<number>();
     // With the antivirus scan on, a file over its ceiling can never be admitted. Sources are not
     // sorted by size, so filter the oversized ones out up front: otherwise the three source
     // attempts a session gets can all land on files the scan will reject. A movie's torrent size
@@ -1281,6 +1290,8 @@ export class PlaybackSessionService {
         } catch (error) {
           if (error instanceof AudioConversionRequiredError) {
             logger.warn('PlaybackSessionService', `Source ${source.id}: ${error.message}`);
+            if (!error.temporary) unplayable.add(source.id);
+            let all = false;
             // A source chosen for its audio language is only replaced by one likely to have it
             // (the search below): falling back to H.264 might pick any language.
             const chosenForLanguage = !!options.sourceId && !!preferences.audioLanguage;
@@ -1363,8 +1374,16 @@ export class PlaybackSessionService {
                   await this.keepWatched(prepared.target, ownerKey, admission);
                 continue;
               }
+              all =
+                !other.source &&
+                !other.exhausted &&
+                !other.noRoom &&
+                !acceptSource &&
+                avoidSourceIds.every(
+                  id => unplayable.has(id) || !!options.avoidSourceIds?.includes(id)
+                );
             }
-            throw new AudioPlaybackError(error.message, 422);
+            throw new UnplayableSourcesError(error.message, { ids: [...unplayable], all });
           }
           logger.warn(
             'PlaybackSessionService',

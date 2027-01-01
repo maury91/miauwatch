@@ -1,10 +1,9 @@
 import { useCreateSessionMutation } from '@features/player/api/playback.api';
 import { type ChosenTrack, chosenTrackIndex } from '@features/player/lib/chosen-track';
-import { canPlayConverted } from '@features/player/lib/media-source';
 import {
   describePlaybackFailure,
+  getUnplayableSources,
   isUnavailablePlaybackFailure,
-  isUnplayableFormat,
   type PlaybackStatus,
 } from '@features/player/lib/playback-copy';
 import { backendUrl, playbackPreferences } from '@features/player/lib/playback-request';
@@ -77,8 +76,6 @@ interface PlaybackSourceOptions {
  * moving on, since a stall that outlasts the player's patience is not a source that cannot play.
  */
 export const PROVEN_SOURCE_SECONDS = 30;
-/** What converted video is sent as at the least. */
-const H264_MP4 = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
 /**
  * The most sources a session request can avoid, as the server's schema says. With a full list the
  * server also avoids what the previous playback's request did, so the ones cut stay avoided.
@@ -670,12 +667,17 @@ export function usePlaybackSource({
           setStatus('exhausted');
           return;
         }
-        if (!avplay && isUnplayableFormat(reason) && !canPlayConverted(H264_MP4)) {
-          // Every source needs converting, and this browser can't play converted video at all
-          setRetryable(false);
-          setStatus('error');
-          setError(t('player.failure.unsupported', { title: titleRef.current }));
-          return;
+        const unplayable = getUnplayableSources(reason);
+        if (unplayable) {
+          // The server tries a few sources per request: the next one goes on from there
+          if (unsupportedSources.current.key !== playableKey)
+            unsupportedSources.current = { key: playableKey, ids: new Set() };
+          const unsupported = unsupportedSources.current.ids;
+          unplayable.ids.forEach(id => unsupported.add(id));
+          if (!avplay && unplayable.all && failedIds.every(id => unsupported.has(id))) {
+            nothingLeft(true);
+            return;
+          }
         }
         setStatus('error');
         setError(describePlaybackFailure(reason, titleRef.current, playable.kind));

@@ -1,3 +1,4 @@
+import type { ApiErrorBody, UnplayableSources } from '@miauwatch/backend';
 import { t } from '@shared/i18n';
 
 interface EpisodeNumber {
@@ -41,6 +42,7 @@ export type PlaybackStatus =
 interface PlaybackFailure {
   status?: number;
   data?: unknown;
+  details?: Partial<ApiErrorBody>;
 }
 
 function getFailureDetails(reason: unknown): PlaybackFailure {
@@ -52,9 +54,9 @@ export function isUnavailablePlaybackFailure(reason: unknown): boolean {
   return getFailureDetails(reason).status === 404;
 }
 
-/** The server found sources, but this client can't play any as they are or converted. */
-export function isUnplayableFormat(reason: unknown): boolean {
-  return getFailureDetails(reason).status === 422;
+/** The sources the server found in formats this client can't play, as they are or converted. */
+export function getUnplayableSources(reason: unknown): UnplayableSources | undefined {
+  return getFailureDetails(reason).details?.unplayableSources;
 }
 
 /** Shown while the player works through the candidates. */

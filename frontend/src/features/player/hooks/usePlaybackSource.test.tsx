@@ -671,6 +671,46 @@ describe('usePlaybackSource', () => {
     expect(createSession).toHaveBeenCalledTimes(2);
   });
 
+  it('goes on from the sources the server tried when none of them can play', async () => {
+    const refusal = (ids: number[], all: boolean) => ({
+      unwrap: () =>
+        Promise.reject({
+          status: 422,
+          data: 'This client cannot decode av1 video.',
+          details: { unplayableSources: { ids, all } },
+        }),
+    });
+    createSession
+      .mockReturnValueOnce(refusal([1, 2, 3, 4], false))
+      .mockReturnValueOnce(refusal([5], true));
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.retryable).toBe(true);
+
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.retryable).toBe(false));
+    expect(createSession.mock.lastCall?.[0].avoidSourceIds).toEqual([1, 2, 3, 4]);
+    expect(result.current.error).toContain('format');
+  });
+
+  it('keeps retry when the server confirms nothing else plays but a source failed otherwise', async () => {
+    createSession
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve(sessionFor(1)) })
+      .mockReturnValueOnce({
+        unwrap: () =>
+          Promise.reject({
+            status: 422,
+            data: 'No',
+            details: { unplayableSources: { ids: [2], all: true } },
+          }),
+      });
+    const { result } = renderSource(handlers);
+    await waitFor(() => expect(result.current.session?.source.id).toBe(1));
+    act(() => result.current.failSource());
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.retryable).toBe(true);
+  });
+
   it('runs the leave handler for the target when unmounted', async () => {
     const leave = vi.fn();
     handlers.onTargetLeave.mockImplementation(() => leave);

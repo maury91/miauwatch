@@ -6,6 +6,7 @@ import { syncedFilter, syncedReadStart } from '@miauwatch/service-contracts';
 
 import type { ContentSource } from '@entities/content-source.entity';
 import type { ConfigService } from '@mytypes/configuration';
+import type { UnplayableSources } from '@mytypes/error.types';
 import type { MediaProbeRepository } from '@repositories/media-probe.repository';
 import type { SyncedTracksService } from '@services/av-sync/synced-tracks.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -143,7 +144,21 @@ export class AudioPlaybackError extends Error {
 }
 
 export class AudioConversionRequiredError extends AudioPlaybackError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The server is too busy to convert it now: the file may play later. */
+    readonly temporary = false
+  ) {
+    super(message, 422);
+  }
+}
+
+/** No source tried for a session plays on this client, even converted. */
+export class UnplayableSourcesError extends AudioPlaybackError {
+  constructor(
+    message: string,
+    readonly sources: UnplayableSources
+  ) {
     super(message, 422);
   }
 }
@@ -533,7 +548,8 @@ export function deliveryFromProbe(
   const transcodeVideo = !!videoConversion;
   if (wantsTranscode && !videoConversion)
     throw new AudioConversionRequiredError(
-      'The server has no CPU to spare to convert this video right now.'
+      'The server has no CPU to spare to convert this video right now.',
+      true
     );
   if (transcodeVideo) videoCodec = 'avc1.640029';
   const containerDefault = audioTracks.find(track => track.isDefault)?.index ?? 0;
@@ -1298,7 +1314,8 @@ export class AudioPlaybackService {
         const plan = video ? this.budget.plan(video, owner) : null;
         if (!plan)
           throw new AudioConversionRequiredError(
-            'The server has no CPU to spare to convert this video right now.'
+            'The server has no CPU to spare to convert this video right now.',
+            true
           );
         conversion = plan;
       }
