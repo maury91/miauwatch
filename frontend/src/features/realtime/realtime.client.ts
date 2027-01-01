@@ -299,6 +299,8 @@ export interface RealtimePlaybackPieces {
   type: 'playback-pieces';
   playbackId: string;
   ranges: Array<[number, number]>;
+  /** The server has the whole start and end of the file; an older server doesn't say. */
+  fileEnds?: boolean;
   /** How fast the playback's source moves data (bytes per second, 5-second averages). */
   transfer?: RealtimePlaybackTransfer;
 }

@@ -659,6 +659,7 @@ export class RealtimeGateway {
       type: 'playback-pieces',
       playbackId: update.playbackId,
       ranges: update.ranges,
+      fileEnds: update.fileEnds,
       ...(update.transfer ? { transfer: update.transfer } : {}),
     });
   }

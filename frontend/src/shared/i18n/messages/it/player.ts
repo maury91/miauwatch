@@ -25,6 +25,9 @@ export const player: Translation<typeof english> = {
     'Impossibile caricare la fonte selezionata per “{title}”. Riprova.',
   'player.failure.serverOffline':
     'La connessione VPN del server è interrotta: di “{title}” si può riprodurre solo la parte già scaricata. La riproduzione riprende appena torna.',
+  'player.failure.unsupported':
+    '“{title}” non è disponibile in un formato riproducibile da questo browser. Prova un altro browser o dispositivo.',
+  'player.failure.unsupportedFormat': 'Questo browser non può riprodurre questo formato video.',
   'player.failure.allSources': 'Nessuna fonte per “{title}” ha funzionato. Riprova.',
   'player.status.checking': 'Verifica delle fonti per “{title}”…',
   'player.status.preparing': 'Preparazione di “{title}”…',

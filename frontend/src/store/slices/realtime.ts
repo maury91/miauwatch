@@ -47,6 +47,8 @@ interface RealtimeState {
   playbackBetterVideo: Record<string, PlaybackBetterVideo>;
   /** Downloaded stretches of each playback's file (thousandths), for the seek bar. */
   playbackPieces: Record<string, RealtimePlaybackPieces['ranges']>;
+  /** Whether the server has the whole start and end of each playback's file. */
+  playbackFileEnds: Record<string, boolean>;
   /** How fast each playback's source downloads and uploads, while it does. */
   playbackTransfers: Record<string, RealtimePlaybackTransfer>;
   /** Where each playback's converted stream is while its player waits for it. */
@@ -81,6 +83,7 @@ const initialState: RealtimeState = {
   playbackSkipTimes: {},
   playbackBetterVideo: {},
   playbackPieces: {},
+  playbackFileEnds: {},
   playbackTransfers: {},
   playbackStages: {},
   availabilityByPlayable: {},
@@ -203,6 +206,7 @@ export const realtimeSlice = createSlice({
     },
     playbackPiecesReceived(state, action: PayloadAction<RealtimePlaybackPieces>) {
       state.playbackPieces[action.payload.playbackId] = action.payload.ranges;
+      state.playbackFileEnds[action.payload.playbackId] = action.payload.fileEnds === true;
       const { transfer } = action.payload;
       if (transfer && isTransfer(transfer))
         state.playbackTransfers[action.payload.playbackId] = transfer;
@@ -263,6 +267,10 @@ export const selectPlaybackBetterVideo =
 export const selectPlaybackPieces =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
     playbackId === undefined ? null : (state.realtime.playbackPieces[playbackId] ?? null);
+
+export const selectPlaybackFileEnds =
+  (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>
+    playbackId !== undefined && state.realtime.playbackFileEnds?.[playbackId] === true;
 
 export const selectPlaybackTransfer =
   (playbackId: string | undefined) => (state: { realtime: RealtimeState }) =>

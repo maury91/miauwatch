@@ -2,6 +2,18 @@
 
 Implementation and upgrade notes. For a shorter overview, see the [release notes](CHANGELOG.md).
 
+## Unreleased
+
+### Player
+
+- iPhone playback. iPhone Safari has no `MediaSource`, so every converted delivery failed, and H.264 in Matroska was sent as a file Safari can't open.
+  - `lib/media-source.ts` picks `MediaSource`, else `ManagedMediaSource` (iOS 17.1+), for playback and for the reported `supportedMse*` codecs. A managed source needs `disableRemotePlayback`, so converted video can't be sent over AirPlay there; it is put back when the element plays something else.
+  - Safari downloads a response whether or not it is read: with a fast connection, a whole film piled up in memory and the page froze within a minute. On Apple's media framework `startAudioPlayback` ends each request once `REQUEST_AHEAD_SECONDS` (40 s; 20 s while Safari reports `streaming` false) are buffered, and asks for the rest once half of that has played. A continuation that fails is tried again while the buffer plays.
+  - New playback preference `nativeContainers` (`mp4`, `matroska`; any when left out). Browsers on Apple's media framework send `['mp4']`; others leave it out, since Chrome's `canPlayType` denies Matroska files it plays. `deliveryFromProbe` repackages other containers into fragmented MP4, copying video and audio the client decodes.
+  - `deliveryFromProbe` no longer offers a conversion to a client whose `supportedMseVideoCodecs` lacks H.264: session creation looks for another source instead. The same goes for a file without audio that can't be played as it is, as the converted stream always carries an audio track.
+- Unplayable formats. `startAudioPlayback` tells format failures from others, and `usePlaybackSource.failUnsupported` rules the failed playback's source out and requests the next one. A session request can avoid up to 500 sources (it was 50, after which the first ones came back and ended the search); with a full list, the server also avoids the oldest ones, which the client had to leave out, as the previous playback's request did. When none of the sources tried for a session can play (422), the error body's `unplayableSources` lists them, and the next request avoids them too. `retry` clears the sources that failed for other reasons but keeps these out. The button is hidden when the server offers one of them again, or says that no source is left besides unplayable ones (`unplayableSources.all`; a search that stopped after `MAX_DELIVERY_ATTEMPTS` doesn't). It stays when another source failed for a different reason, even if the server offers an unsupported one, and after a 404, which says nothing about formats.
+- `useStartupGuard` moves on from a directly played file with no metadata after 30 s in which the browser stopped loading although playback was requested. Arriving data counts only when the server couldn't read the file's format and has its whole start and end (`fileEnds` in `playback-pieces`, from verified pieces), so a slow transfer isn't taken for an unplayable file.
+
 ## 2026-12-31 v0.7.0 Profiles
 
 ### Profiles

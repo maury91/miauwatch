@@ -3,7 +3,10 @@ import { Hono } from 'hono';
 
 import { HttpError } from '@errors/http.error';
 import { authGuard } from '@middleware/auth.middleware';
-import { AudioPlaybackError } from '@services/playback/audio-playback.service';
+import {
+  AudioPlaybackError,
+  UnplayableSourcesError,
+} from '@services/playback/audio-playback.service';
 import { PlaybackUnavailableError } from '@services/playback/playback-session.service';
 
 import type { RouteDeps } from './common.types';
@@ -97,7 +100,12 @@ export const createPlaybackRoutes = ({
             }
           );
         } catch (error) {
-          if (error instanceof AudioPlaybackError) throw new HttpError(error.status, error.message);
+          if (error instanceof AudioPlaybackError)
+            throw new HttpError(
+              error.status,
+              error.message,
+              error instanceof UnplayableSourcesError ? { unplayableSources: error.sources } : {}
+            );
           if (error instanceof PlaybackUnavailableError)
             return c.json(
               { error: error.message, reason: error.reason } satisfies PlaybackUnavailableResponse,

@@ -45,6 +45,7 @@ const TV_MAX_BITRATE_KBPS = 8_000;
  */
 export const AVPLAY_CAPABILITIES = {
   allowHevc: true,
+  nativeContainers: undefined,
   nativeHevcContainers: ['mp4', 'matroska'],
   supportedAudioCodecs: ['aac', 'mp3', 'ac3', 'eac3', 'flac'],
   nativeAudioTracks: true,

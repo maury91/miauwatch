@@ -6,6 +6,7 @@ import { syncedFilter, syncedReadStart } from '@miauwatch/service-contracts';
 
 import type { ContentSource } from '@entities/content-source.entity';
 import type { ConfigService } from '@mytypes/configuration';
+import type { UnplayableSources } from '@mytypes/error.types';
 import type { MediaProbeRepository } from '@repositories/media-probe.repository';
 import type { SyncedTracksService } from '@services/av-sync/synced-tracks.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
@@ -64,7 +65,10 @@ export interface PlaybackDelivery {
 
 export interface AudioPlaybackPreferences {
   allowHevc?: boolean;
+  /** Video codecs the client plays converted (Media Source Extensions); unset assumes H.264. */
   supportedMseVideoCodecs?: Array<'h264' | 'hevc'>;
+  /** Containers the client opens as files; unset allows any. */
+  nativeContainers?: Array<'matroska' | 'mp4'>;
   nativeHevcContainers?: Array<'matroska' | 'mp4'>;
   audioLanguages?: string[];
   supportedAudioCodecs?: string[];
@@ -140,7 +144,21 @@ export class AudioPlaybackError extends Error {
 }
 
 export class AudioConversionRequiredError extends AudioPlaybackError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The server is too busy to convert it now: the file may play later. */
+    readonly temporary = false
+  ) {
+    super(message, 422);
+  }
+}
+
+/** No source tried for a session plays on this client, even converted. */
+export class UnplayableSourcesError extends AudioPlaybackError {
+  constructor(
+    message: string,
+    readonly sources: UnplayableSources
+  ) {
     super(message, 422);
   }
 }
@@ -361,7 +379,7 @@ export function avcCodecBytes(extradata: string | undefined): string | undefined
   return undefined;
 }
 
-function nativeHevcContainer(formatName: string | undefined): 'matroska' | 'mp4' | undefined {
+function containerOf(formatName: string | undefined): 'matroska' | 'mp4' | undefined {
   const formats = new Set((formatName ?? '').split(',').map(format => format.trim().toLowerCase()));
   if (['mov', 'mp4', 'm4a', '3gp', '3g2', 'mj2'].some(format => formats.has(format))) {
     return 'mp4';
@@ -423,7 +441,9 @@ export function deliveryFromProbe(
   preferences: AudioPlaybackPreferences = {},
   conversion: VideoConversionPolicy = false
 ): PlaybackDelivery {
-  const convertHevc = conversion !== false;
+  // A client without Media Source Extensions (iPhones before iOS 17.1) plays files only as they are
+  const playsConvertedAvc = preferences.supportedMseVideoCodecs?.includes('h264') ?? true;
+  const convertHevc = conversion !== false && playsConvertedAvc;
   const video = probe.streams?.find(stream => stream.codec_type === 'video');
   const audioTracks: PlaybackAudioTrack[] = (probe.streams ?? [])
     .filter(stream => stream.codec_type === 'audio')
@@ -492,10 +512,14 @@ export function deliveryFromProbe(
   const usableAvc = video.codec_name === 'h264' && !highBitDepthAvc && !!avc;
   const hevc = video.codec_name === 'hevc' ? hevcCodec(video.extradata) : undefined;
   const copyHevc = !!hevc && preferences.supportedMseVideoCodecs?.includes('hevc');
-  const nativeContainer = nativeHevcContainer(probe.format?.format_name);
+  const nativeContainer = containerOf(probe.format?.format_name);
   // MPEG-TS (an HLS source's segments): only clients saying so play it as a file; browsers get
   // the video copied into fragmented MP4.
-  const playableContainer = !isMpegTs(probe.format?.format_name) || !!preferences.nativeMpegTs;
+  // A container the client can't open (Matroska on an iPhone) is repackaged the same way.
+  const playableContainer =
+    (!isMpegTs(probe.format?.format_name) || !!preferences.nativeMpegTs) &&
+    (preferences.nativeContainers === undefined ||
+      (nativeContainer !== undefined && preferences.nativeContainers.includes(nativeContainer)));
   const nativeVideo =
     !highBitDepthAvc &&
     (preferences.supportedVideoCodecs === undefined ||
@@ -505,7 +529,7 @@ export function deliveryFromProbe(
         ? preferences.allowHevc !== false
         : nativeContainer !== undefined &&
           preferences.nativeHevcContainers.includes(nativeContainer)));
-  let videoCodec = usableAvc ? `avc1.${avc}` : copyHevc ? hevc : undefined;
+  let videoCodec = usableAvc && playsConvertedAvc ? `avc1.${avc}` : copyHevc ? hevc : undefined;
   const wantsTranscode =
     (highBitDepthAvc && convertHevc) ||
     (video.codec_name === 'hevc' &&
@@ -524,7 +548,8 @@ export function deliveryFromProbe(
   const transcodeVideo = !!videoConversion;
   if (wantsTranscode && !videoConversion)
     throw new AudioConversionRequiredError(
-      'The server has no CPU to spare to convert this video right now.'
+      'The server has no CPU to spare to convert this video right now.',
+      true
     );
   if (transcodeVideo) videoCodec = 'avc1.640029';
   const containerDefault = audioTracks.find(track => track.isDefault)?.index ?? 0;
@@ -571,6 +596,15 @@ export function deliveryFromProbe(
       audioTracks,
       defaultAudioTrackIndex,
     };
+  // The converted stream always carries an audio track
+  if (!audio)
+    throw new AudioConversionRequiredError(
+      'This client cannot play this source as it is, and it has no audio to convert.'
+    );
+  if (!playsConvertedAvc && !copyHevc)
+    throw new AudioConversionRequiredError(
+      'This client can only play this source converted, and cannot play converted video.'
+    );
   if ((!nativeVideo || (!playableContainer && !videoCodec)) && !copyHevc && !transcodeVideo)
     throw new AudioConversionRequiredError(
       video.codec_name === 'hevc'
@@ -1280,7 +1314,8 @@ export class AudioPlaybackService {
         const plan = video ? this.budget.plan(video, owner) : null;
         if (!plan)
           throw new AudioConversionRequiredError(
-            'The server has no CPU to spare to convert this video right now.'
+            'The server has no CPU to spare to convert this video right now.',
+            true
           );
         conversion = plan;
       }

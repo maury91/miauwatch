@@ -26,6 +26,7 @@ interface AudioDeliveryOptions {
   resume: ResumePoint;
   setStatus: (status: PlaybackStatus) => void;
   failPlayback: (message: string) => void;
+  failUnsupported: (playbackId: string) => void;
   /**
    * `keepPicture` holds the current picture on screen until the new session plays; `sourceFailed`
    * says the current source stopped delivering data, so the new session avoids it.
@@ -94,6 +95,7 @@ export function useAudioDelivery({
   resume: { resumeRef, resumeApplied, hasProgress, savedPosition },
   setStatus,
   failPlayback,
+  failUnsupported,
   restartSession,
   pictureHeld,
   settlePendingFailure,
@@ -315,7 +317,10 @@ export function useAudioDelivery({
         setPendingPosition(undefined);
         setStatus('ready');
       },
-      onError: failPlayback,
+      onError: (message, unsupported) => {
+        if (unsupported) failUnsupported(session.playbackId);
+        else failPlayback(message);
+      },
       onRecovery: event => reportPlayerEvent({ playbackId: session.playbackId, ...event }),
     });
     return () => stop({ keepPicture: pictureHeldRef.current });
@@ -326,6 +331,7 @@ export function useAudioDelivery({
     hasProgress,
     audioTrackIndex,
     failPlayback,
+    failUnsupported,
     resumeApplied,
     resumeRef,
     savedPosition,

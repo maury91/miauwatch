@@ -48,6 +48,27 @@ describe('browser audio language', () => {
     } as unknown as HTMLVideoElement);
     expect(capabilities).toMatchObject({ allowHevc: true, nativeHevcContainers: ['mp4'] });
   });
+  it('reports what an iPhone plays: MP4 files, and conversions through ManagedMediaSource', () => {
+    vi.stubGlobal('MediaSource', undefined);
+    vi.stubGlobal('ManagedMediaSource', { isTypeSupported: () => true });
+    try {
+      expect(
+        playbackAudioCapabilities({ canPlayType: () => 'maybe' } as unknown as HTMLVideoElement)
+      ).toMatchObject({
+        nativeContainers: ['mp4'],
+        nativeHevcContainers: ['mp4'],
+        supportedMseVideoCodecs: ['h264', 'hevc'],
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('does not limit containers on other browsers, which play Matroska they deny', () => {
+    expect(
+      playbackAudioCapabilities({ canPlayType: () => '' } as unknown as HTMLVideoElement)
+        .nativeContainers
+    ).toBeUndefined();
+  });
   it('matches ISO audio tags to regional browser languages', () => {
     expect(preferredAudioTrack(delivery, ['en-GB'])).toBe(1);
     expect(preferredAudioTrack(delivery, ['fr-CA'])).toBe(0);

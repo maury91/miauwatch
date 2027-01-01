@@ -8,6 +8,7 @@ import {
   applyPiecesUpdate,
   type DownloadedRanges,
   downloadedRanges,
+  hasFileEnds,
   mergeSnapshot,
   type SourcePieces,
 } from './downloaded-ranges';
@@ -25,6 +26,8 @@ export interface PlaybackPiecesUpdate {
   sessionId?: string;
   playbackId: string;
   ranges: DownloadedRanges;
+  /** The file's start and end are downloaded (see `hasFileEnds`). */
+  fileEnds: boolean;
   transfer?: PlaybackTransfer;
 }
 
@@ -116,8 +119,11 @@ export class PlaybackPiecesService {
         ? downloadedRanges(pieces, layout.pieceLength, file)
         : (previous?.ranges ?? (transfer ? [] : undefined));
     if (!ranges) return;
+    const fileEnds =
+      !!pieces && !!layout && !!file && hasFileEnds(pieces, layout.pieceLength, file);
     if (
       previous &&
+      previous.fileEnds === fileEnds &&
       sameRanges(previous.ranges, ranges) &&
       sameTransfer(previous.transfer, transfer)
     )
@@ -127,6 +133,7 @@ export class PlaybackPiecesService {
       sessionId: playback.sessionId,
       playbackId: playback.playbackId,
       ranges,
+      fileEnds,
       ...(transfer ? { transfer } : {}),
     };
     this.sent.set(playback.playbackId, update);

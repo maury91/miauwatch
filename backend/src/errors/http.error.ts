@@ -1,5 +1,7 @@
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
+import type { ApiErrorBody } from '@mytypes/error.types';
+
 import { AppError } from './base.error';
 
 const DEFAULT_CODES: Partial<Record<ContentfulStatusCode, string>> = {
@@ -23,16 +25,28 @@ const DEFAULT_CODES: Partial<Record<ContentfulStatusCode, string>> = {
  */
 export class HttpError extends AppError {
   readonly hint?: string;
+  readonly unplayableSources?: ApiErrorBody['unplayableSources'];
 
   constructor(
     readonly status: ContentfulStatusCode,
     message: string,
-    { code, hint, cause }: { code?: string; hint?: string; cause?: unknown } = {}
+    {
+      code,
+      hint,
+      cause,
+      unplayableSources,
+    }: {
+      code?: string;
+      hint?: string;
+      cause?: unknown;
+      unplayableSources?: ApiErrorBody['unplayableSources'];
+    } = {}
   ) {
     super(message, 'http', code ?? DEFAULT_CODES[status] ?? `http_${status}`);
     // The underlying failure, logged by the error handler; never sent to the client.
     if (cause !== undefined) this.cause = cause;
     this.name = 'HttpError';
     this.hint = hint;
+    this.unplayableSources = unplayableSources;
   }
 }

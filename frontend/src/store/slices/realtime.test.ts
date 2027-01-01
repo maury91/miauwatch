@@ -7,6 +7,7 @@ import {
   selectPlaybackBetterVideo,
   selectPlaybackDelivered,
   selectPlaybackDelivery,
+  selectPlaybackFileEnds,
   selectServerNetworkProtected,
   selectServerNetworkStatus,
   selectSourceAttempt,
@@ -29,6 +30,24 @@ describe('realtime state', () => {
       realtimeSlice.reducer(state, receive({ ...transfer, seeders: -1 })).playbackTransfers.p
     ).toBeUndefined();
     expect(realtimeSlice.reducer(state, receive()).playbackTransfers.p).toBeUndefined();
+  });
+
+  it('takes the ends of a file as downloaded only when the server says so', () => {
+    const receive = (fileEnds?: boolean) => ({
+      realtime: realtimeSlice.reducer(
+        undefined,
+        realtimeActions.playbackPiecesReceived({
+          type: 'playback-pieces',
+          playbackId: 'p',
+          ranges: [[0, 1000]],
+          fileEnds,
+        })
+      ),
+    });
+    expect(selectPlaybackFileEnds('p')(receive(true))).toBe(true);
+    expect(selectPlaybackFileEnds('p')(receive(false))).toBe(false);
+    expect(selectPlaybackFileEnds('p')(receive())).toBe(false);
+    expect(selectPlaybackFileEnds('other')(receive(true))).toBe(false);
   });
 
   it('stores socket preparation updates for subscribed views', () => {
@@ -80,6 +99,7 @@ describe('realtime state', () => {
       playbackDelivered: {},
       playbackAudioFound: {},
       playbackPieces: {},
+      playbackFileEnds: {},
       playbackTransfers: {},
       playbackStages: {},
       availabilityByPlayable: {},

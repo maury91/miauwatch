@@ -24,7 +24,7 @@ Preloading uses `/api/preload/intents/:clientId` and `/api/list/priorities`, wit
 
 ## Audio and video delivery
 
-Clients report native and MediaSource codec support, preferred audio languages, native audio-track selection, HEVC containers, and optional bitrate preferences. FFprobe inspection is shared, but delivery decisions are made for each client's capabilities. Sessions consult completed probes without waiting for an unknown file to finish inspection: they can return direct delivery with `deliveryPending` while a background probe produces session-scoped delivery updates.
+Clients report native and MediaSource codec support, preferred audio languages, native audio-track selection, the containers they open (`nativeContainers`), HEVC containers, and optional bitrate preferences. FFprobe inspection is shared, but delivery decisions are made for each client's capabilities. Sessions consult completed probes without waiting for an unknown file to finish inspection: they can return direct delivery with `deliveryPending` while a background probe produces session-scoped delivery updates.
 
 - Compatible media can play directly.
 - FFmpeg can remux to fragmented MP4 while copying supported audio and video.

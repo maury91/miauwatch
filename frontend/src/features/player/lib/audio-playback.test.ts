@@ -7,9 +7,11 @@ import {
   MAX_AHEAD_SECONDS,
   MAX_STALLED_RETRIES,
   MIN_AHEAD_SECONDS,
+  REQUEST_AHEAD_SECONDS,
   STALL_CHECK_MS,
   STALL_CHECKS,
   stallRecoveryTime,
+  startAudioPlayback,
   upcomingGap,
   watchForStalls,
 } from './audio-playback';
@@ -394,4 +396,191 @@ describe('watchForStalls', () => {
       hidden.mockRestore();
     }
   });
+});
+
+describe('startAudioPlayback', () => {
+  const start = (video: HTMLVideoElement, onError = vi.fn(), onReady = vi.fn()) => ({
+    onError,
+    onReady,
+    stop: startAudioPlayback({
+      video,
+      url: '/api/stream/key/audio',
+      mimeType: 'video/mp4; codecs="avc1.640028, mp4a.40.2"',
+      durationSeconds: 100,
+      startSeconds: 0,
+      autoplay: false,
+      onReady,
+      onError,
+    }),
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reports an unsupported format when the browser has no way to play converted video', async () => {
+    vi.stubGlobal('MediaSource', undefined);
+    const { onError } = start(document.createElement('video'));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.any(String), true));
+  });
+
+  /** An iPhone: every chunk read adds 10 s of media, and responses never end by themselves. */
+  const setupIphone = (respond?: (request: number) => Partial<Response> | undefined) => {
+    const buffer = Object.assign(new FakeSourceBuffer(), { abort: vi.fn(), timestampOffset: 0 });
+    buffer.range = null;
+    const append = buffer.appendBuffer.bind(buffer);
+    buffer.appendBuffer = () => {
+      append();
+      buffer.range = [0, (buffer.range?.[1] ?? 0) + 10];
+    };
+    class FakeManagedMediaSource extends EventTarget {
+      static isTypeSupported = () => true;
+      streaming = true;
+      readyState = 'open';
+      duration = 0;
+      addSourceBuffer = () => buffer;
+      endOfStream = vi.fn();
+      constructor() {
+        super();
+        setTimeout(() => this.dispatchEvent(new Event('sourceopen')));
+      }
+    }
+    vi.stubGlobal('MediaSource', undefined);
+    vi.stubGlobal('ManagedMediaSource', FakeManagedMediaSource);
+    vi.stubGlobal(
+      'URL',
+      Object.assign(class extends URL {}, {
+        createObjectURL: () => 'blob:managed',
+        revokeObjectURL: vi.fn(),
+      })
+    );
+    const signals: AbortSignal[] = [];
+    const starts: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: URL, init: RequestInit) => {
+        starts.push(Number(url.searchParams.get('start')));
+        signals.push(init.signal!);
+        return Promise.resolve(
+          respond?.(starts.length) ?? {
+            ok: true,
+            headers: new Headers({ 'X-Playback-Timestamp-Offset': '0' }),
+            body: {
+              getReader: () => ({
+                read: () => Promise.resolve({ done: false, value: new Uint8Array([1]) }),
+                cancel: () => Promise.resolve(),
+              }),
+            },
+          }
+        );
+      })
+    );
+    const video = document.createElement('video');
+    const state = { currentTime: 0, paused: false };
+    for (const key of Object.keys(state) as Array<keyof typeof state>)
+      Object.defineProperty(video, key, {
+        get: () => state[key],
+        set: value => Object.assign(state, { [key]: value }),
+      });
+    vi.spyOn(video, 'pause').mockImplementation(() => undefined);
+    vi.spyOn(video, 'load').mockImplementation(() => undefined);
+    return { buffer, video, state, signals, starts };
+  };
+
+  it('plays through ManagedMediaSource, ending a request once enough is buffered', async () => {
+    const { buffer, video, state, signals, starts } = setupIphone();
+    const { onError, onReady, stop } = start(video);
+    // Safari downloads what isn't read too: the request must end, not wait
+    await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
+    expect(onReady).toHaveBeenCalledTimes(1);
+    // Safari never opens a managed source otherwise
+    expect(video.disableRemotePlayback).toBe(true);
+    const end = buffer.range![1];
+    expect(end).toBe(REQUEST_AHEAD_SECONDS + 10);
+
+    // Paused, nothing more is asked for; played past half, the next request continues there
+    state.paused = true;
+    state.currentTime = 35;
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(starts).toEqual([0]);
+    state.paused = false;
+    await vi.waitFor(() => expect(starts).toEqual([0, end - 0.5]));
+    // The request before may have ended in the middle of a segment
+    expect(buffer.abort).toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('gives remote playback back once the managed source is off the element', async () => {
+    const { video } = setupIphone();
+    video.disableRemotePlayback = false;
+    const first = start(video);
+    await vi.waitFor(() => expect(first.onReady).toHaveBeenCalled());
+    expect(video.disableRemotePlayback).toBe(true);
+
+    // Its picture held, it is still attached; the next conversion then takes the element over
+    first.stop({ keepPicture: true });
+    expect(video.disableRemotePlayback).toBe(true);
+    const second = start(video);
+    video.dispatchEvent(new Event('emptied'));
+    expect(video.disableRemotePlayback).toBe(true);
+    await vi.waitFor(() => expect(second.onReady).toHaveBeenCalled());
+
+    // A file played as it is replaces the held picture
+    second.stop({ keepPicture: true });
+    video.dispatchEvent(new Event('emptied'));
+    expect(video.disableRemotePlayback).toBe(false);
+
+    const third = start(video);
+    await vi.waitFor(() => expect(third.onReady).toHaveBeenCalled());
+    third.stop();
+    expect(video.disableRemotePlayback).toBe(false);
+  });
+
+  it('reports nothing once stopped, though a read fails after', async () => {
+    let failRead: (error: Error) => void = () => undefined;
+    const read = vi.fn(() => new Promise<never>((_, reject) => (failRead = reject)));
+    const { video } = setupIphone(() => ({
+      ok: true,
+      headers: new Headers({ 'X-Playback-Timestamp-Offset': '0' }),
+      body: {
+        getReader: () => ({ read, cancel: () => Promise.resolve() }),
+      } as unknown as ReadableStream<Uint8Array<ArrayBuffer>>,
+    }));
+    const { onError, stop } = start(video);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    // Failed, then stopped before the failure is heard: the closest the two can come
+    failRead(new Error('late'));
+    stop();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('tries a failed continuation again while the buffer plays on', async () => {
+    const { video, state, starts } = setupIphone(request =>
+      request === 2 ? { ok: false, json: () => Promise.resolve({ error: 'busy' }) } : undefined
+    );
+    const { onError, stop } = start(video);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    state.currentTime = 35;
+    await vi.waitFor(() => expect(starts).toHaveLength(3), { timeout: 4000 });
+    expect(starts[2]).toBe(starts[1]);
+    expect(onError).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('gives up when the continuation keeps failing', async () => {
+    const { video, state, starts } = setupIphone(request =>
+      request > 1 ? { ok: false, json: () => Promise.resolve({ error: 'busy' }) } : undefined
+    );
+    const { onError, stop } = start(video);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    state.currentTime = 35;
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('busy', false), {
+      timeout: 12_000,
+    });
+    expect(starts.length).toBeLessThan(10);
+    stop();
+  }, 15_000);
 });

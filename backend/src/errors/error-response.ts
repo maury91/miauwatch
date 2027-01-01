@@ -130,7 +130,10 @@ export const describeError = (
       error.status,
       error.code,
       error.message,
-      error.hint ? { hint: error.hint } : {},
+      {
+        ...(error.hint ? { hint: error.hint } : {}),
+        ...(error.unplayableSources ? { unplayableSources: error.unplayableSources } : {}),
+      },
       error.status < 500
     );
 

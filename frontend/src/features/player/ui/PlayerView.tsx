@@ -6,6 +6,7 @@ import { useBetterVideoSwitch } from '@features/player/hooks/useBetterVideoSwitc
 import { usePlaybackProgress, useResumePoint } from '@features/player/hooks/usePlaybackProgress';
 import { type NextEpisode, usePlaybackPrompts } from '@features/player/hooks/usePlaybackPrompts';
 import { usePlaybackSource } from '@features/player/hooks/usePlaybackSource';
+import { useStartupGuard } from '@features/player/hooks/useStartupGuard';
 import { useSubtitleLanguage } from '@features/player/hooks/useSubtitleLanguage';
 import { useSubtitles } from '@features/player/hooks/useSubtitles';
 import { getAvplay, type PlayerMedia } from '@features/player/lib/avplay-media';
@@ -243,6 +244,7 @@ function PlayerScreen({
     resume,
     setStatus: source.setStatus,
     failPlayback: source.failPlayback,
+    failUnsupported: source.failUnsupported,
     restartSession: source.restartSession,
     pictureHeld: source.pictureHeld,
     settlePendingFailure: source.settlePendingFailure,
@@ -250,6 +252,16 @@ function PlayerScreen({
     backToPrevious: source.backToPrevious,
   });
   const { audioDelivery, audioPreparing, playsInAvplay } = audio;
+  useStartupGuard(
+    session?.playbackId,
+    mediaElement,
+    !avplay && !audioDelivery && !source.pictureHeld,
+    source.deliveryUpdate?.type === 'unprobed' && source.fileEndsDownloaded,
+    () => {
+      reportMediaError(session?.playbackId, videoRef.current, 'no metadata');
+      source.handleMediaError();
+    }
+  );
   const progress = usePlaybackProgress({
     playable,
     videoRef,
@@ -633,11 +645,11 @@ function PlayerScreen({
   // A failure's action takes the focus, in the commit that shows it
   const notifyShown = status === 'exhausted' && !availabilityRequest.isSuccess;
   useLayoutEffect(() => {
-    if (error) navigation.focus(NAV.retry);
+    if (error && source.retryable) navigation.focus(NAV.retry);
     else if (notifyShown) navigation.focus(NAV.notify);
     // The store's focus is stable
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [error, notifyShown]);
+  }, [error, notifyShown, source.retryable]);
 
   const { sourceAttempt, streamStage } = source;
   // Sources are tried only while a session is being created: once one plays, a wait (a seek, a
@@ -927,7 +939,7 @@ function PlayerScreen({
             ) : (
               <span>{error ?? statusMessage}</span>
             )}
-            {error && (
+            {error && source.retryable && (
               <Button navId={NAV.retry} onClick={source.retry}>
                 {t('common.retry')}
               </Button>
@@ -940,13 +952,19 @@ function PlayerScreen({
 }
 
 /** Log what the player said about a stream it rejected, on the backend, to tell why it switched. */
-function reportMediaError(playbackId: string | undefined, media: PlayerMedia): void {
+function reportMediaError(
+  playbackId: string | undefined,
+  media: PlayerMedia | null,
+  reason?: string
+): void {
+  if (!media) return;
   const detail =
-    'errorDetail' in media
+    reason ??
+    ('errorDetail' in media
       ? (media.errorDetail as string | null)
       : media instanceof HTMLMediaElement && media.error
         ? `${media.error.code}: ${media.error.message}`
-        : null;
+        : null);
   const at = Number.isFinite(media.currentTime) ? Math.max(0, media.currentTime) : 0;
   reportPlayerEvent({
     ...(playbackId ? { playbackId } : {}),

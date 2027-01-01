@@ -565,6 +565,58 @@ describe('PlaybackSessionService', () => {
     );
   });
 
+  it('still avoids what the previous playback did when the list of avoided sources is full', async () => {
+    const prepare = jest.fn(async () => ({
+      source: { id: 1000, broadcasters: 5 },
+      target: movie({ id: 1000 }),
+      state: 'cold',
+    }));
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+      preparation: { prepare } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      audioPlaybackService: {
+        knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct' }),
+      } as never,
+    });
+    const ids = (first: number, count: number) =>
+      Array.from({ length: count }, (_, index) => first + index);
+    const create = (
+      avoidSourceIds: number[],
+      previousPlaybackId?: string,
+      { user = 'user', mediaId = 1 } = {}
+    ) =>
+      service.create(
+        user,
+        { kind: 'movie', mediaId },
+        { quality: 'auto', allowHevc: false },
+        { avoidSourceIds, previousPlaybackId }
+      );
+    const avoided = () =>
+      (prepare.mock.lastCall as unknown as [unknown, { avoidSourceIds: number[] }])[1]
+        .avoidSourceIds;
+
+    const first = await create(ids(1, 500));
+    const second = await create(ids(2, 500), first!.playbackId);
+    expect([...avoided()].sort((a, b) => a - b)).toEqual(ids(1, 501));
+    // It builds up from one playback to the next
+    await create(ids(3, 500), second!.playbackId);
+    expect([...avoided()].sort((a, b) => a - b)).toEqual(ids(1, 502));
+
+    // A retry takes back what failed for a passing reason, listed last (502)
+    await create([...ids(2, 499), 503], second!.playbackId);
+    expect(avoided()).toEqual([...ids(1, 500), 503]);
+
+    // With room to spare the client's list is complete: it may have taken some back
+    await create([2], second!.playbackId);
+    expect(avoided()).toEqual([2]);
+    // Another viewer's playback, or another title's, doesn't count
+    await create(ids(2, 500), first!.playbackId, { user: 'other' });
+    expect(avoided()).toEqual(ids(2, 500));
+    await create(ids(2, 500), first!.playbackId, { mediaId: 2 });
+    expect(avoided()).toEqual(ids(2, 500));
+  });
+
   it('warms the file where the viewer will resume', async () => {
     const prepare = jest.fn(async () => ({
       source: { id: 1 },
@@ -2113,7 +2165,10 @@ describe('PlaybackSessionService', () => {
 
   describe('a picked source that cannot play here, even converted', () => {
     // Source 1 is AV1 with audio that needs converting, and stored: every start picks it.
-    const setup = (others: Array<{ id: number; videoCodec: VideoCodec; dead?: boolean }>) => {
+    const setup = (
+      others: Array<{ id: number; videoCodec: VideoCodec; dead?: boolean; unplayable?: boolean }>,
+      busy = false
+    ) => {
       const sources = [
         { id: 1, videoCodec: VideoCodec.AV1 },
         ...others.map(other => ({ broadcasters: 9, ...other })),
@@ -2146,20 +2201,23 @@ describe('PlaybackSessionService', () => {
           canConvertHevc: () => true,
           knownProbe: async () => null,
           knownDelivery: async (target: { source: { id: number } }) => {
-            if (target.source.id === 1)
+            const { id } = target.source;
+            if (id === 1 || others.some(other => other.id === id && other.unplayable))
               throw new AudioConversionRequiredError(
-                'Audio conversion requires an H.264 video source.'
+                'Audio conversion requires an H.264 video source.',
+                busy
               );
             return null;
           },
           inspect: () => new Promise(() => undefined),
         } as never,
       });
-      return () =>
+      return (avoidSourceIds?: number[]) =>
         service.create(
           'user',
           { kind: 'movie', mediaId: 42 },
-          { quality: 'auto', allowHevc: false }
+          { quality: 'auto', allowHevc: false },
+          { avoidSourceIds }
         );
     };
     const dead = (id: number) => ({ id, videoCodec: VideoCodec.X264, dead: true });
@@ -2179,9 +2237,107 @@ describe('PlaybackSessionService', () => {
     });
 
     it('says so when it is the only source', async () => {
-      await expect(setup([])()).rejects.toMatchObject({ status: 422 });
+      await expect(setup([])()).rejects.toMatchObject({
+        status: 422,
+        sources: { ids: [1], all: true },
+      });
+    });
+
+    it('does not say so when it stopped looking at its limit', async () => {
+      const av1 = (id: number) => ({ id, videoCodec: VideoCodec.AV1, unplayable: true });
+      const create = setup([2, 3, 4, 5, 6].map(av1));
+      await expect(create()).rejects.toMatchObject({
+        status: 422,
+        sources: { ids: [1, 2, 3, 4], all: false },
+      });
+      await expect(create([1, 2, 3, 4])).rejects.toMatchObject({
+        sources: { ids: [5, 6], all: true },
+      });
+    });
+
+    it('does not say so when the server is only too busy to convert it', async () => {
+      await expect(setup([], true)()).rejects.toMatchObject({
+        status: 422,
+        sources: { ids: [], all: false },
+      });
     });
   });
+
+  it.each([
+    ['already probed', true],
+    ['probed while it plays', false],
+  ])(
+    'moves past a file needing conversion for a client that plays none: %s',
+    async (_name, probed) => {
+      const probe = (codec: string): ProbeResult => ({
+        format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '100' },
+        streams: [
+          { codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p' },
+          { codec_type: 'audio', codec_name: codec },
+        ],
+      });
+      const probes = new Map([
+        [1, probe('ac3')],
+        [2, probe('aac')],
+      ]);
+      const known = new Set(probed ? [1, 2] : []);
+      const sources = [1, 2].map(id => ({ id, videoCodec: VideoCodec.X264, broadcasters: 9 }));
+      type Target = { source: { id: number } };
+      const delivery = ({ source }: Target, preferences: object) =>
+        deliveryFromProbe(probes.get(source.id)!, preferences, false);
+      const service = new PlaybackSessionService({
+        db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+        preparation: {
+          prepare: async (
+            _playable: unknown,
+            options: { sourceId?: number; avoidSourceIds?: number[] }
+          ) => {
+            const source =
+              sources.find(({ id }) => id === options.sourceId) ??
+              sources.find(({ id }) => !options.avoidSourceIds?.includes(id)) ??
+              null;
+            return { source, target: source && movie(source), state: 'cold' };
+          },
+        } as never,
+        config: { getOrThrow: () => 60000 } as never,
+        audioPlaybackService: {
+          canConvertHevc: () => false,
+          knownProbe: async () => null,
+          knownDelivery: async (target: Target, preferences: object) =>
+            known.has(target.source.id) ? delivery(target, preferences) : null,
+          inspect: async (target: Target, preferences: object) => {
+            known.add(target.source.id);
+            return delivery(target, preferences);
+          },
+        } as never,
+      });
+      const listener = jest.fn();
+      service.onDeliveryUpdate(listener);
+      const create = () =>
+        service.create(
+          'user',
+          { kind: 'movie', mediaId: 42 },
+          {
+            quality: 'auto',
+            allowHevc: false,
+            supportedAudioCodecs: ['aac'],
+            supportedMseVideoCodecs: [],
+          }
+        );
+
+      let session = await create();
+      if (!probed) {
+        expect(session?.source.id).toBe(1);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(listener).toHaveBeenCalledWith(
+          expect.objectContaining({ update: expect.objectContaining({ type: 'recreate' }) })
+        );
+        // The client asks again, ruling nothing out itself
+        session = await create();
+      }
+      expect(session?.source.id).toBe(2);
+    }
+  );
 
   describe('a chosen source that cannot play here', () => {
     // Source 1 is the viewer's pick for Italian: AV1 with audio that needs converting, which
