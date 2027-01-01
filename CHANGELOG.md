@@ -2,7 +2,7 @@
 
 Release notes for viewers and self-hosters. See the [detailed changelog](DETAILED_CHANGELOG.md) for implementation and upgrade notes.
 
-## Unreleased
+## 2027-01-01 v0.7.1 2D plushies and iPhone support
 
 ### Player
 
