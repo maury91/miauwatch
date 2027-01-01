@@ -19,7 +19,6 @@ import {
   withTrackLanguages,
 } from '@features/player/lib/language-options';
 import { mediaSubtitleKey } from '@features/player/lib/media-subtitles';
-import { hasFileEnds } from '@features/player/lib/seek-track';
 import { offerCovers } from '@features/player/lib/switch-timeline';
 import { languagePreferencesOf, titleLanguages } from '@features/profiles/lib/language-preferences';
 import { useGetProgressQuery } from '@features/progress/api/progress.api';
@@ -257,7 +256,7 @@ function PlayerScreen({
     session?.playbackId,
     mediaElement,
     !avplay && !audioDelivery && !source.pictureHeld,
-    source.deliveryUpdate?.type === 'unprobed' && hasFileEnds(source.downloadedRanges),
+    source.deliveryUpdate?.type === 'unprobed' && source.fileEndsDownloaded,
     () => {
       reportMediaError(session?.playbackId, videoRef.current, 'no metadata');
       source.handleMediaError();

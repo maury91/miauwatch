@@ -13,7 +13,7 @@ import type { ContentSource } from '@entities/content-source.entity';
 import type { PlaybackGrant } from '@entities/playback-grant.entity';
 import { AuthError } from '@errors/auth.errors';
 import type { ConfigService } from '@mytypes/configuration';
-import type { PlayableRef } from '@mytypes/playable.types';
+import { MAX_AVOIDED_SOURCES, type PlayableRef } from '@mytypes/playable.types';
 import type { ProgressUpdateRequest } from '@mytypes/progress.types';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
 import type { PlaybackGrantRepository } from '@repositories/playback-grant.repository';
@@ -393,6 +393,8 @@ interface LiveSession {
   playable: PlayableRef;
   /** The preferences the session's source was selected with, reused for its backup. */
   preferences: AudioPlaybackPreferences & PlaybackPreferences;
+  /** The sources its request avoided, when there were any. */
+  avoided?: readonly number[];
   filePath?: string;
   durationSeconds?: number;
   samples: SwarmSample[];
@@ -870,6 +872,30 @@ export class PlaybackSessionService {
   }
 
   /**
+   * A full list of avoided sources had no room for the client's oldest ones: what the playback
+   * before it avoided still counts.
+   */
+  private withEarlierAvoided(
+    userId: string,
+    playable: PlayableRef,
+    options: CreateSessionOptions
+  ): CreateSessionOptions {
+    const { avoidSourceIds, previousPlaybackId } = options;
+    if (!previousPlaybackId || (avoidSourceIds?.length ?? 0) < MAX_AVOIDED_SOURCES) return options;
+    const before = this.liveSessions.get(previousPlaybackId);
+    if (
+      !before?.avoided ||
+      before.userId !== userId ||
+      JSON.stringify(before.playable) !== JSON.stringify(playable)
+    )
+      return options;
+    return {
+      ...options,
+      avoidSourceIds: [...new Set([...before.avoided, ...avoidSourceIds!])],
+    };
+  }
+
+  /**
    * Create a playback session on the best source for the viewer. Recorded as a step of the
    * viewer's source journey (see `SourceJourneyRecorder`), except a deferred next episode's,
    * whose journey starts once its stream is asked for.
@@ -880,6 +906,7 @@ export class PlaybackSessionService {
     preferences: AudioPlaybackPreferences & PlaybackPreferences,
     options: CreateSessionOptions = {}
   ): Promise<PlaybackSession | null> {
+    options = this.withEarlierAvoided(userId, playable, options);
     const journey = options.deferDownload
       ? undefined
       : this.journeys?.beginPlay(userId, playable, options.previousPlaybackId, options.sessionId);
@@ -1558,6 +1585,7 @@ export class PlaybackSessionService {
       createdAt: Date.now(),
       playable,
       preferences: { ...preferences, allowHevc, decodesHevc },
+      ...(options.avoidSourceIds?.length ? { avoided: options.avoidSourceIds } : {}),
       filePath: prepared.target?.filePath,
       ...(options.sourceId ? { chosenSource: true } : {}),
       ...(options.deferDownload ? { deferred: true } : {}),

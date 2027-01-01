@@ -2,6 +2,7 @@ import { Quality, type VideoCodec } from '@miauwatch/source-metadata-extractor';
 import { z } from 'zod';
 
 import {
+  MAX_AVOIDED_SOURCES,
   type PlayableRef,
   playableRefSchema,
   preloadPreferencesSchema,
@@ -68,7 +69,7 @@ export const createPlaybackSessionRequestSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{43}$/)
       .optional(),
-    avoidSourceIds: z.array(z.number().int().positive()).max(500).optional(),
+    avoidSourceIds: z.array(z.number().int().positive()).max(MAX_AVOIDED_SOURCES).optional(),
     sourceId: z.number().int().positive().optional(),
   })
   .strict();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { downloadedBlocks, hasFileEnds } from './seek-track';
+import { downloadedBlocks } from './seek-track';
 
 describe('downloadedBlocks', () => {
   it('turns thousandths of the file into shares of the seek bar', () => {
@@ -31,33 +31,4 @@ describe('downloadedBlocks', () => {
   it('draws nothing when downloads are unknown', () => {
     expect(downloadedBlocks(null)).toEqual([]);
   });
-});
-
-describe('hasFileEnds', () => {
-  it.each([
-    ['nothing known', null, false],
-    ['only the start', [[0, 400]], false],
-    [
-      'too little of the end',
-      [
-        [0, 20],
-        [998, 1000],
-      ],
-      false,
-    ],
-    [
-      'both ends',
-      [
-        [0, 20],
-        [980, 1000],
-      ],
-      true,
-    ],
-    ['the whole file', [[0, 1000]], true],
-  ] as Array<[string, Array<[number, number]> | null, boolean]>)(
-    '%s',
-    (_name, ranges, expected) => {
-      expect(hasFileEnds(ranges)).toBe(expected);
-    }
-  );
 });

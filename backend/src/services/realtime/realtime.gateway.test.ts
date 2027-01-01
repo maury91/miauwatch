@@ -311,6 +311,7 @@ describe('RealtimeGateway playback pieces', () => {
       sessionId: 'session',
       playbackId: 'playback',
       ranges: [[0, 100]],
+      fileEnds: false,
     };
     const pieces = {
       onRanges: (listener: (update: PlaybackPiecesUpdate) => void) => {
@@ -349,13 +350,14 @@ describe('RealtimeGateway playback pieces', () => {
       const player = await connect('session');
       const otherDevice = await connect('other-session');
       expect(sent(player)).toEqual([
-        { type: 'playback-pieces', playbackId: 'playback', ranges: [[0, 100]] },
+        { type: 'playback-pieces', playbackId: 'playback', ranges: [[0, 100]], fileEnds: false },
       ]);
-      deliver?.({ ...latest, ranges: [[0, 250]] });
+      deliver?.({ ...latest, ranges: [[0, 250]], fileEnds: true });
       expect(sent(player).at(-1)).toEqual({
         type: 'playback-pieces',
         playbackId: 'playback',
         ranges: [[0, 250]],
+        fileEnds: true,
       });
       expect(sent(otherDevice)).toEqual([]);
     } finally {

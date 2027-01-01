@@ -19,6 +19,7 @@ import {
   selectPlaybackAudioFound,
   selectPlaybackDelivered,
   selectPlaybackDelivery,
+  selectPlaybackFileEnds,
   selectPlaybackPieces,
   selectPlaybackStage,
   selectPlaybackTransfer,
@@ -78,7 +79,10 @@ interface PlaybackSourceOptions {
 export const PROVEN_SOURCE_SECONDS = 30;
 /** What converted video is sent as at the least. */
 const H264_MP4 = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
-/** The most sources a session request can avoid, as the server's schema says. */
+/**
+ * The most sources a session request can avoid, as the server's schema says. With a full list the
+ * server also avoids what the previous playback's request did, so the ones cut stay avoided.
+ */
 const MAX_AVOIDED_SOURCES = 500;
 /** Playhead steps longer than this are seeks, not playback. */
 const MAX_PLAY_STEP_SECONDS = 2;
@@ -105,6 +109,7 @@ export function usePlaybackSource({
   // Streams start before the file is probed; the probe's delivery arrives over realtime.
   const deliveryUpdate = useSelector(selectPlaybackDelivery(createdSession?.playbackId));
   const downloadedRanges = useSelector(selectPlaybackPieces(createdSession?.playbackId));
+  const fileEndsDownloaded = useSelector(selectPlaybackFileEnds(createdSession?.playbackId));
   const transfer = useSelector(selectPlaybackTransfer(createdSession?.playbackId));
   const streamStage = useSelector(selectPlaybackStage(createdSession?.playbackId));
   const audioFound = useSelector(selectPlaybackAudioFound(createdSession?.playbackId));
@@ -606,9 +611,15 @@ export function usePlaybackSource({
         previous.current = { key: playableKey, playbackId: result.playbackId };
         if (failedIds.includes(result.source.id) || unsupportedIds.includes(result.source.id)) {
           resetSessionRequest();
-          // With a source that failed for another reason, a retry may still play it
+          const avoided = avoidSourceIds.includes(result.source.id);
+          // The request had no room to avoid it: the next one has (the latest are kept)
+          if (!avoided && unsupportedSources.current.ids.delete(result.source.id))
+            unsupportedSources.current.ids.add(result.source.id);
+          // With a source that failed for another reason, a retry may still play it. One that
+          // wasn't avoided says nothing about the others.
           nothingLeft(
-            unsupportedIds.includes(result.source.id) &&
+            avoided &&
+              unsupportedIds.includes(result.source.id) &&
               failedIds.every(id => unsupportedIds.includes(id))
           );
           return;
@@ -720,6 +731,8 @@ export function usePlaybackSource({
     rejectedChoice: rejectedChoice?.key === playableKey ? rejectedChoice.language : null,
     dismissRejectedChoice,
     downloadedRanges,
+    /** The server has the whole start and end of the file. */
+    fileEndsDownloaded,
     /** How fast the playing source downloads and uploads; null until the server says. */
     transfer,
     /** The realtime source attempt, else the one the session was created with. */

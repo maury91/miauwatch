@@ -639,6 +639,27 @@ describe('usePlaybackSource', () => {
     expect(result.current.status).toBe('ready');
   }, 15_000);
 
+  it('keeps retry when the source offered again had no room in the request', async () => {
+    const LIMIT = 500;
+    // A server that forgot the earlier requests: past the limit, the oldest source comes back
+    createSession.mockImplementation(({ avoidSourceIds = [] }: { avoidSourceIds?: number[] }) => {
+      let id = 1;
+      while (avoidSourceIds.includes(id)) id += 1;
+      return { unwrap: () => Promise.resolve(sessionFor(id)) };
+    });
+    const { result } = renderSource(handlers);
+    for (let id = 1; id <= LIMIT + 1; id++) {
+      await waitFor(() => expect(result.current.session?.source.id).toBe(id), { interval: 1 });
+      act(() => result.current.failUnsupported(`playback-${id}`));
+    }
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.retryable).toBe(true);
+    expect(createSession.mock.lastCall?.[0].avoidSourceIds).toHaveLength(LIMIT);
+    expect(createSession.mock.lastCall?.[0].avoidSourceIds).not.toContain(1);
+    act(() => result.current.retry());
+    await waitFor(() => expect(createSession.mock.lastCall?.[0].avoidSourceIds).toContain(1));
+  }, 30_000);
+
   it('stops when the server only has the source this browser cannot play', async () => {
     createSession.mockReturnValue({ unwrap: () => Promise.resolve(sessionFor(1)) });
     const { result } = renderSource(handlers);

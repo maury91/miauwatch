@@ -565,6 +565,54 @@ describe('PlaybackSessionService', () => {
     );
   });
 
+  it('still avoids what the previous playback did when the list of avoided sources is full', async () => {
+    const prepare = jest.fn(async () => ({
+      source: { id: 1000, broadcasters: 5 },
+      target: movie({ id: 1000 }),
+      state: 'cold',
+    }));
+    const service = new PlaybackSessionService({
+      db: { getPlaybackGrantRepository: () => ({ create: jest.fn() }) } as never,
+      preparation: { prepare } as never,
+      config: { getOrThrow: () => 60000 } as never,
+      audioPlaybackService: {
+        knownDelivery: jest.fn().mockResolvedValue({ mode: 'direct' }),
+      } as never,
+    });
+    const ids = (first: number, count: number) =>
+      Array.from({ length: count }, (_, index) => first + index);
+    const create = (
+      avoidSourceIds: number[],
+      previousPlaybackId?: string,
+      { user = 'user', mediaId = 1 } = {}
+    ) =>
+      service.create(
+        user,
+        { kind: 'movie', mediaId },
+        { quality: 'auto', allowHevc: false },
+        { avoidSourceIds, previousPlaybackId }
+      );
+    const avoided = () =>
+      (prepare.mock.lastCall as unknown as [unknown, { avoidSourceIds: number[] }])[1]
+        .avoidSourceIds;
+
+    const first = await create(ids(1, 500));
+    const second = await create(ids(2, 500), first!.playbackId);
+    expect([...avoided()].sort((a, b) => a - b)).toEqual(ids(1, 501));
+    // It builds up from one playback to the next
+    await create(ids(3, 500), second!.playbackId);
+    expect([...avoided()].sort((a, b) => a - b)).toEqual(ids(1, 502));
+
+    // With room to spare the client's list is complete: it may have taken some back
+    await create([2], second!.playbackId);
+    expect(avoided()).toEqual([2]);
+    // Another viewer's playback, or another title's, doesn't count
+    await create(ids(2, 500), first!.playbackId, { user: 'other' });
+    expect(avoided()).toEqual(ids(2, 500));
+    await create(ids(2, 500), first!.playbackId, { mediaId: 2 });
+    expect(avoided()).toEqual(ids(2, 500));
+  });
+
   it('warms the file where the viewer will resume', async () => {
     const prepare = jest.fn(async () => ({
       source: { id: 1 },

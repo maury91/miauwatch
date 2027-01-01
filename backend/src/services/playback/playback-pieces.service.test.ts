@@ -89,6 +89,7 @@ describe('PlaybackPiecesService', () => {
       sessionId: 's1',
       playbackId: 'p1',
       ranges: [[0, 334]],
+      fileEnds: false,
       transfer,
     });
     const count = sent.length;
@@ -110,7 +111,9 @@ describe('PlaybackPiecesService', () => {
     ]);
     playbacks.push(PLAYBACK);
     await settle();
-    expect(sent).toEqual([{ userId: 'u1', sessionId: 's1', playbackId: 'p1', ranges: [[0, 334]] }]);
+    expect(sent).toEqual([
+      { userId: 'u1', sessionId: 's1', playbackId: 'p1', ranges: [[0, 334]], fileEnds: false },
+    ]);
 
     service.tick();
     expect(sent).toHaveLength(1);
@@ -123,6 +126,31 @@ describe('PlaybackPiecesService', () => {
     ]);
     expect(service.latestFor('u1', 's1')).toEqual([sent[1]]);
     expect(service.latestFor('u1', 'other')).toEqual([]);
+    service.close();
+  });
+
+  it('says when the file’s start and end are downloaded, even if the ranges look the same', async () => {
+    const { service, playbacks, mediaLoad, sent, settle, pieces } = setupTest([
+      {
+        sourceId: 7,
+        totalPieces: 10_000,
+        // All but piece 50
+        bitfield: Buffer.from(
+          new Uint8Array(1250).fill(0xff).map((byte, index) => (index === 6 ? 0b11011111 : byte))
+        ).toString('base64'),
+      },
+    ]);
+    mediaLoad.resolveLayout.mockResolvedValue({
+      ...LAYOUT,
+      pieceLength: 1,
+      files: [{ path: 'movie.mkv', length: 10_000, offset: 0 }],
+    });
+    playbacks.push(PLAYBACK);
+    await settle();
+    expect(sent).toMatchObject([{ ranges: [[0, 1000]], fileEnds: false }]);
+    pieces({ sourceId: 7, totalPieces: 10_000, added: [50] });
+    service.tick();
+    expect(sent.slice(1)).toMatchObject([{ ranges: [[0, 1000]], fileEnds: true }]);
     service.close();
   });
 

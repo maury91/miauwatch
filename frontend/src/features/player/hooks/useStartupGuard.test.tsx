@@ -19,7 +19,7 @@ const setupTest = ({ opensByNow = true } = {}) => {
       vi.advanceTimersByTime(1000);
     }
   };
-  return { state, onStuck, wait, rerender };
+  return { video, state, onStuck, wait, rerender };
 };
 
 describe('useStartupGuard', () => {
@@ -70,6 +70,18 @@ describe('useStartupGuard', () => {
     wait(STARTUP_LIMIT_SECONDS * 2, false);
     expect(onStuck).not.toHaveBeenCalled();
     state.paused = false;
+    wait(STARTUP_LIMIT_SECONDS, false);
+    expect(onStuck).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts an idle browser on autoplay, still paused, once it has loaded something', () => {
+    const { video, state, onStuck, wait } = setupTest({ opensByNow: false });
+    video.autoplay = true;
+    state.networkState = 1;
+    // Nothing loaded: autoplay is blocked, and the browser waits for Play
+    wait(STARTUP_LIMIT_SECONDS * 2, false);
+    expect(onStuck).not.toHaveBeenCalled();
+    wait(1, true);
     wait(STARTUP_LIMIT_SECONDS, false);
     expect(onStuck).toHaveBeenCalledTimes(1);
   });

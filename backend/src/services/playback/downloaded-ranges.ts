@@ -54,6 +54,31 @@ export const mergeSnapshot = (
   return { totalPieces: snapshot.totalPieces, bitfield: decoded };
 };
 
+/** How much of each end `hasFileEnds` asks for: far more than a file's header or index. */
+const FILE_END_SHARE = 0.01;
+
+/**
+ * Whether every piece with the first and the last 1% of a file is verified: what a player needs
+ * to open it is at one of them. Exact, unlike the ranges, which are rounded and merged.
+ */
+export const hasFileEnds = (
+  pieces: SourcePieces,
+  pieceLength: number,
+  file: { offset: number; length: number }
+): boolean => {
+  if (!pieceLength || file.length <= 0) return false;
+  const share = Math.ceil(file.length * FILE_END_SHARE);
+  const verified = (from: number, to: number) => {
+    const last = Math.floor((to - 1) / pieceLength);
+    if (last >= pieces.totalPieces) return false;
+    for (let piece = Math.floor(from / pieceLength); piece <= last; piece++)
+      if (!(pieces.bitfield[piece >> 3] & (0x80 >> (piece & 7)))) return false;
+    return true;
+  };
+  const end = file.offset + file.length;
+  return verified(file.offset, file.offset + share) && verified(end - share, end);
+};
+
 /**
  * Which parts of one file are downloaded, from its source's pieces: each verified piece's bytes
  * inside the file, scaled to `RANGE_SCALE` (rounded outwards) and merged when they touch.

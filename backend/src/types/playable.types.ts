@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** The most sources one playback session request can avoid. */
+export const MAX_AVOIDED_SOURCES = 500;
+
 /** A catalog identity that can be handed to the playback pipeline. */
 export const moviePlayableRefSchema = z
   .object({

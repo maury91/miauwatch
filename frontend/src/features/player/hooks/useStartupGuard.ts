@@ -13,8 +13,13 @@ export const STARTUP_LIMIT_SECONDS = 30;
  * proves nothing: the header may be at the end of a slow download. Nor does a browser that loads
  * nothing until the viewer presses Play.
  *
+ * Measured on iOS 27.3 with a large Matroska file: Safari never goes idle, it keeps loading
+ * (`networkState` 2, steady `progress`) with no metadata and no error until the file ends. An
+ * element on autoplay stays `paused` until it can play, so `paused` doesn't tell whether playback
+ * was requested.
+ *
  * `opensByNow`: the server couldn't tell the file's format, and has the parts a browser needs to
- * open it (`hasFileEnds`).
+ * open it (its whole start and end).
  */
 export function useStartupGuard(
   playbackId: string | undefined,
@@ -31,15 +36,18 @@ export function useStartupGuard(
     if (!enabled || !playbackId || !(media instanceof HTMLVideoElement)) return;
     let seconds = 0;
     let arrived = false;
+    let received = false;
     const onProgress = () => {
       arrived = true;
+      received = true;
     };
     const timer = setInterval(() => {
       if (media.readyState >= HTMLMediaElement.HAVE_METADATA || media.error) {
         stop();
         return;
       }
-      const gaveUp = !media.paused && media.networkState === HTMLMediaElement.NETWORK_IDLE;
+      const requested = !media.paused || (media.autoplay && received);
+      const gaveUp = requested && media.networkState === HTMLMediaElement.NETWORK_IDLE;
       if ((arrived && conclusive.current) || gaveUp) seconds += 1;
       arrived = false;
       if (seconds < STARTUP_LIMIT_SECONDS) return;
