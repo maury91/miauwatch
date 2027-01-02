@@ -94,7 +94,7 @@ export function useStorageSettings({
     loading: config.isLoading,
     failed: Boolean(config.error) && !config.data,
     /**
-     * The limit and playback reserve (null while not a size, or to use media-load's own limit).
+     * The limit, target and playback reserve (null while not a size, or to use media-load's own limit).
      * `limitBytes` is the limit typed, else the one just saved until media-load reports it, else
      * null; `formLimitBytes` is the field's value either way, for its warnings. `limitEdited`
      * says whether the limit is an edit not saved yet.
@@ -106,6 +106,7 @@ export function useStorageSettings({
       formLimitBytes: parseSize(form.values['STORAGE_THRESHOLD']),
       limitEdited: dirtyFields.has('STORAGE_THRESHOLD'),
       reserveBytes: parseSize(form.values['STORAGE_PLAYBACK_RESERVE']),
+      targetBytes: parseSize(form.values['STORAGE_TARGET']),
     },
   };
 }

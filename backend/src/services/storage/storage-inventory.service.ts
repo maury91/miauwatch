@@ -200,7 +200,8 @@ export class StorageInventoryService {
       this.databases(inventory),
       this.userStorage.holdings(),
     ]);
-    const keptBy = holdings.countUsersBySource();
+    // Without what media-load holds for profiles, these would say too little
+    const keptBy = holdings.known ? holdings.countUsersBySource() : null;
     const { keptBytes, distinctBytes } = holdings.totals();
     const sources = new Map(
       (await this.contentSources.findWithMedia(inventory.items.map(item => item.sourceId))).map(
@@ -223,7 +224,7 @@ export class StorageInventoryService {
         torrentLoaded: storage.torrentLoaded,
         activeStreams: storage.activeStreams,
         seedEndsAt: storage.seedEndsAt,
-        keptBy: keptBy.get(storage.sourceId) ?? 0,
+        keptBy: keptBy && (keptBy.get(storage.sourceId) ?? 0),
         transfer:
           storage.torrentLoaded && storage.transfer
             ? {
@@ -243,8 +244,8 @@ export class StorageInventoryService {
         reservedBytes: inventory.reservedBytes,
         chargedBytes: inventory.chargedBytes,
         filesystem: inventory.filesystem,
-        keptByProfilesBytes: keptBytes,
-        sharedBytes: keptBytes - distinctBytes,
+        keptByProfilesBytes: holdings.known ? keptBytes : null,
+        sharedBytes: holdings.known ? keptBytes - distinctBytes : null,
         reclaimableBytes: reclaimableBytes(inventory),
         databases,
       },

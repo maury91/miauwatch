@@ -1,5 +1,5 @@
 import { logger } from '@logger';
-import { In } from 'typeorm';
+import { type EntityManager, In } from 'typeorm';
 
 import type { Database } from '@database/database';
 import type { ContentSource } from '@entities/content-source.entity';
@@ -310,24 +310,33 @@ export class ProfileLibraryService {
     };
   }
 
-  /** Let titles go; those still on the profile's watchlist are remembered as declined. */
-  async stopKeeping(userId: string, playableKeys: string[]): Promise<void> {
-    if (!playableKeys.length) return;
+  /**
+   * Let titles go; those still on the profile's watchlist are remembered as declined. `stillGoing`
+   * is asked last, as they go, for those that still should. Returns the titles let go.
+   */
+  async stopKeeping(
+    userId: string,
+    playableKeys: string[],
+    stillGoing?: (keys: string[], em: EntityManager) => Promise<string[]>
+  ): Promise<string[]> {
+    if (!playableKeys.length) return [];
     const { library, mediaLoad, storage, notices, onRoom } = this.options;
-    const chosen = new Set(playableKeys);
-    const [holdings, rows, watchlists] = await Promise.all([
+    const keys = [...new Set(playableKeys)];
+    const [holdings, watchlists] = await Promise.all([
       storage.holdings(),
-      library.findByUser(userId),
       library.findWatchlistKeys(),
     ]);
-    const items = rows.filter(row => chosen.has(row.playableKey));
-    const recorded = new Set(items.map(item => item.playableKey));
-    for (const key of chosen) {
-      const playable = playableFromKey(key);
-      if (playable && !recorded.has(key) && isListed({ userId, playableKey: key }, watchlists))
-        await library.decline(userId, playable);
-    }
-    await this.removeItems(items);
+    const listed = keys.filter(key => isListed({ userId, playableKey: key }, watchlists));
+    const gone = await library.letGo(
+      userId,
+      keys,
+      new Set(listed),
+      stillGoing,
+      new Date(this.now())
+    );
+    if (!gone.keys.length) return [];
+    const chosen = new Set(gone.keys);
+    await this.releaseItems(gone.items);
     try {
       const claims = new Map(
         holdings
@@ -342,6 +351,7 @@ export class ProfileLibraryService {
     }
     await notices.usageChanged(userId);
     onRoom();
+    return gone.keys;
   }
 
   /**
@@ -369,18 +379,23 @@ export class ProfileLibraryService {
         'removing'
       )),
     ];
-    for (const item of going) {
-      try {
-        await this.release(item);
-        await library.deleteRemoved(item.id);
-      } catch (error) {
-        logger.warn('Library', `Could not let ${item.id} go yet; trying again later`, error);
-      }
-    }
+    await this.releaseItems(going);
     storage.changed();
     for (const userId of new Set(going.map(item => item.userId)))
       await this.options.notices.usageChanged(userId);
     if (going.some(isCharged)) this.options.onRoom();
+  }
+
+  /** Let the files of copies go that are no longer charged; the reconciler finishes the others. */
+  private async releaseItems(items: ProfileLibraryItem[]): Promise<void> {
+    for (const item of items) {
+      try {
+        await this.release(item);
+        await this.options.library.deleteRemoved(item.id);
+      } catch (error) {
+        logger.warn('Library', `Could not let ${item.id} go yet; trying again later`, error);
+      }
+    }
   }
 
   async release(item: Pick<ProfileLibraryItem, 'id' | 'sourceId' | 'userId'>): Promise<void> {

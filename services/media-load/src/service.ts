@@ -292,7 +292,7 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
 
     storageStates: ({ sourceIds }) => runtime.storageStates(sourceIds),
     storageInventory: () => runtime.inventory(),
-    playbackFits: ({ items }) => engine().storage.playbackFits(items),
+    playbackFits: ({ items, userId }) => engine().storage.playbackFits(items, userId),
     removeStorage: ({ sourceId, allowClaims, unusedSince, unclaimedSince }) =>
       engine().storage.removeStorageWithResult(sourceId, {
         allowClaims,

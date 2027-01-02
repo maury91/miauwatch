@@ -8,7 +8,7 @@ import { User } from '@entities/user.entity';
 import { HttpError } from '@errors/http.error';
 import type { ProfileAction } from '@mytypes/managed-profile.types';
 import type { StoragePoolsResponse } from '@mytypes/storage-pool.types';
-import { findPools, type StoragePoolRepository } from '@repositories/storage-pool.repository';
+import { findPools } from '@repositories/storage-pool.repository';
 import type { LifecycleActor } from '@services/auth/account-lifecycle.service';
 import type { AuditLogService } from '@services/security/audit-log.service';
 
@@ -24,7 +24,6 @@ export interface StoragePoolDetails {
 
 export interface StoragePoolsServiceOptions {
   db: Pick<Database, 'transaction'>;
-  pools: Pick<StoragePoolRepository, 'layout'>;
   storage: Pick<UserStorageService, 'changed' | 'holdings' | 'space'>;
   auditLogService: Pick<AuditLogService, 'logSecurityEvent'>;
   /** Everyone's space may have changed. */
@@ -36,12 +35,10 @@ export class StoragePoolsService {
   constructor(private readonly options: StoragePoolsServiceOptions) {}
 
   async list(): Promise<StoragePoolsResponse> {
-    const { pools, storage } = this.options;
-    const [layout, holdings, space] = await Promise.all([
-      pools.layout(),
-      storage.holdings(),
-      storage.space(),
-    ]);
+    const { storage } = this.options;
+    const [holdings, space] = await Promise.all([storage.holdings(), storage.space()]);
+    // As they were when what they hold was counted
+    const { layout } = holdings;
     return {
       pools: layout.pools.map((pool, index) => ({
         id: pool.id,
@@ -50,7 +47,7 @@ export class StoragePoolsService {
         guaranteedBytes: pool.guaranteedBytes,
         isDefault: pool.isDefault,
         people: layout.membersOf(index).length,
-        usedBytes: holdings.poolUsage(index),
+        usedBytes: holdings.known ? holdings.poolUsage(index) : null,
       })),
       limitBytes: space?.limitBytes ?? null,
       targetBytes: space?.targetBytes ?? null,

@@ -1,4 +1,5 @@
 import { logger } from '@logger';
+import { In } from 'typeorm';
 
 import type { Database } from '@database/database';
 import type { ProfileLibraryItem } from '@entities/profile-library.entity';
@@ -42,8 +43,15 @@ export class StorageNoticesService {
         // Together, so one that could not be sent is tried again
         await em.update(User, userId, { storageNoticeSent: true });
         await notifications.aboutStorage([userId], { type: 'storage_almost_full' }, em);
-      } else if (sent && share < NOTICE_AGAIN_BELOW)
-        await em.update(User, userId, { storageNoticeSent: false });
+      } else if (share < NOTICE_AGAIN_BELOW) {
+        // For all who share the space: any of them may fill it again
+        const { layout } = holdings;
+        await em.update(
+          User,
+          { id: In(layout.membersOf(layout.indexOf(userId))), storageNoticeSent: true },
+          { storageNoticeSent: false }
+        );
+      }
     });
   }
 

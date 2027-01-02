@@ -10,7 +10,7 @@ export interface StoragePoolView {
   isDefault: boolean;
   people: number;
   /** What its profiles hold; a file several pools use counts for the highest. */
-  usedBytes: number;
+  usedBytes: number | null;
 }
 
 export interface StoragePoolsResponse {

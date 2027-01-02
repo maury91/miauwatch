@@ -64,6 +64,7 @@ export const storage: Translation<typeof english> = {
   'storage.duration.minute': { one: '{count} minuto', other: '{count} minuti' },
   'storage.duration.second': { one: '{count} secondo', other: '{count} secondi' },
   'storage.field.STORAGE_THRESHOLD': 'Limite di archiviazione',
+  'storage.field.STORAGE_TARGET': 'Dimensione obiettivo',
   'storage.field.STORAGE_PLAYBACK_RESERVE': 'Riservato alla riproduzione',
   'storage.field.CONTENT_SEED_DURATION_SECONDS': 'Condivisione dopo il download',
   'storage.field.DOWNLOAD_PATH': 'Cartella dei download',
@@ -71,6 +72,10 @@ export const storage: Translation<typeof english> = {
   'storage.field.STORAGE_PAD_FILE_SIZES': 'Prealloca spazio per i file',
   'storage.seedDescription':
     'Scegli per quanto tempo condividere un download dopo che è terminato. Imposta 0 per interrompere subito la condivisione.',
+  'storage.targetDescription':
+    "I download possono superarla, fino al limite. In quel caso, una volta all'ora, Miauwatch elimina quelli di cui nessuno sentirà la mancanza finché non si torna a questa dimensione. Non tocca ciò che è stato usato nell'ultimo giorno, né lo spazio garantito a un gruppo. 0 per disattivarla.",
+  'storage.targetOverLimit':
+    "L'obiettivo supera il limite di archiviazione, quindi non ha effetto.",
   'storage.zeroLimit': 'Con un limite di 0, Miauwatch non può salvare i download.',
   'storage.limitOverDisk':
     'Il limite supera lo spazio che Miauwatch può usare su questo disco ({capacity}). I download si fermeranno quando il disco sarà pieno.',
@@ -133,6 +138,12 @@ export const storage: Translation<typeof english> = {
   'storage.field.DUPLICATE_DOWNLOAD_GRACE': 'Elimina le copie in più dopo',
   'storage.duplicateGraceDescription':
     'Quando un film o un episodio è stato scaricato più volte e una copia è completa, Miauwatch tiene la copia completa riprodotta per ultima ed elimina le altre quando nessuno le usa da così tanto tempo.',
+  'storage.field.DOWNLOAD_WATCHED_AFTER': 'Elimina i download già visti dopo',
+  'storage.watchedDescription':
+    'Un download viene eliminato dopo questo tempo da quando tutti quelli che l’hanno iniziato l’hanno finito, o si sono fermati ai titoli di coda. Restano i titoli in una watchlist e gli episodi a cui qualcun altro sta per arrivare.',
+  'storage.field.DOWNLOAD_BARELY_WATCHED_AFTER': 'Elimina i download appena iniziati dopo',
+  'storage.barelyWatchedDescription':
+    'Un download viene eliminato se chi l’ha iniziato si è fermato nel primo 10% e non è tornato per questo tempo. Restano i titoli in una watchlist e il prossimo episodio di una serie che qualcuno sta seguendo.',
   'storage.field.DOWNLOAD_ABANDONED_AFTER': 'Elimina i download non guardati dopo',
   'storage.abandonedDescription':
     'Un download viene eliminato quando nessuno ha riprodotto nessuno dei suoi titoli, o nessun episodio della sua serie, da così tanto tempo. I download dei titoli in una watchlist restano.',
@@ -152,15 +163,50 @@ export const storage: Translation<typeof english> = {
   'storage.keptByProfiles': 'Conservati dai profili',
   'storage.sharedSaved': 'Risparmiati condividendo',
   'storage.reclaimable': 'Si possono liberare',
-  'storage.quotaTotal': 'Somma dei limiti impostati',
-  'storage.quotaOverDisk':
-    'I limiti sommati superano lo spazio che Miauwatch può usare: il server può riempirsi prima che i profili li raggiungano.',
+  'storage.pools': 'Gruppi di archiviazione',
+  'storage.poolsDescription':
+    'Le persone di un gruppo ne condividono lo spazio. Quando il server è pieno, l’ultimo gruppo fa posto per primo, fino allo spazio che gli è garantito.',
+  'storage.poolsFailed': 'Impossibile caricare i gruppi di archiviazione.',
+  'storage.newPool': 'Nuovo gruppo',
+  'storage.editPool': 'Modifica {name}',
+  'storage.poolDefault': 'I nuovi profili entrano qui',
+  'storage.poolPeople': { one: '{count} persona', other: '{count} persone' },
+  'storage.poolUsed': '{used} di {max}',
+  'storage.poolUnlimited': '{used}, nessun massimo',
+  'storage.poolGuaranteed': '{size} garantiti',
+  'storage.poolUp': 'Sposta {name} in su',
+  'storage.poolDown': 'Sposta {name} in giù',
+  'storage.poolDelete': 'Elimina {name}',
+  'storage.poolName': 'Nome',
+  'storage.poolNameHint': 'Lo vedono solo gli amministratori.',
+  'storage.poolLimited': 'Ha un massimo',
+  'storage.poolLimitedHint':
+    'Le sue persone possono sempre guardare. Oltre il massimo, i download non usati da più tempo vengono eliminati entro un’ora.',
+  'storage.poolMaximum': 'Massimo (GiB)',
+  'storage.poolGuarantee': 'Garantito (GiB)',
+  'storage.poolGuaranteeHint': 'Spazio che gli altri gruppi non possono togliergli.',
+  'storage.poolGuaranteeLeft': 'Si possono garantire fino a {size}.',
+  'storage.poolJoin': 'I nuovi profili entrano in questo gruppo',
+  'storage.poolJoinHint': 'Per cambiarlo, attiva questa opzione in un altro gruppo.',
+  'storage.poolSaved': '{name} è stato salvato.',
+  'storage.poolDeleted': '{name} è stato eliminato.',
+  'storage.deletePool': 'Elimina gruppo',
+  'storage.deletePoolTitle': 'Eliminare {name}?',
+  'storage.deletePoolDescription':
+    'Le sue persone e gli inviti aperti passano al gruppo che scegli. Nessun download viene eliminato subito.',
+  'storage.deletePoolTo': 'Spostali in',
+  'storage.poolError.nameTaken': 'Un altro gruppo ha già questo nome.',
+  'storage.poolError.overMaximum': 'Lo spazio garantito non può superare il massimo del gruppo.',
+  'storage.poolError.overLimit':
+    'Lo spazio garantito a tutti i gruppi non può superare il limite di archiviazione.',
+  'storage.poolError.changed': 'Nel frattempo i gruppi sono cambiati. Riprova.',
+  'storage.poolError.gone': 'Questo gruppo non esiste più.',
   'storage.keptBy': {
     one: 'Conservato da {count} profilo',
     other: 'Conservato da {count} profili',
   },
   'storage.confirmKept': {
-    one: '{count} profilo lo conserva. Verrà avvisato che la copia è stata eliminata.',
-    other: '{count} profili lo conservano. Verranno avvisati che la copia è stata eliminata.',
+    one: 'Serve a {count} profilo, che forse dovrà scaricarlo di nuovo.',
+    other: 'Serve a {count} profili, che forse dovranno scaricarlo di nuovo.',
   },
 };

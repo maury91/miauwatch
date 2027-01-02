@@ -1,4 +1,5 @@
 import { PeerCounts, TransferRates } from '@features/player/ui/SourceStats';
+import { useGetStoragePoolsQuery } from '@features/profiles/api/managed-profiles.api';
 import {
   useGetStorageInventoryQuery,
   useRemoveBackupsMutation,
@@ -32,6 +33,8 @@ import {
   sortOptions,
   type StorageSort,
 } from './storage/storageInventory';
+import { DeletePoolDialog, StoragePoolDialog } from './storage/StoragePoolDialogs';
+import { StoragePools } from './storage/StoragePools';
 import { StorageSettings } from './storage/StorageSettings';
 import { describeDuration } from './storage/storageSettingsFields';
 import { StorageUsage } from './storage/StorageUsage';
@@ -45,6 +48,7 @@ import ShowIcon from '~icons/mdi/television-classic';
 
 const STORAGE_NAV = {
   retry: 'storage-retry',
+  retryPools: 'storage-retry-pools',
   sort: 'storage-sort',
   free: (sourceId: number) => `storage-free:${sourceId}`,
   cancel: 'storage-cancel',
@@ -60,6 +64,9 @@ const KIND_LABELS: Record<StorageItemView['kind'], MessageKey | null> = {
   anime: 'storage.kind.anime',
   unknown: null,
 };
+
+/** The pool being made, changed or deleted. */
+type PoolDialog = { type: 'create' } | { type: 'delete' | 'edit'; id: string };
 
 interface StoragePageProps {
   onDismiss: () => void;
@@ -100,8 +107,17 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
   const [notice, setNotice] = useState('');
   const [dialogError, setDialogError] = useState('');
   const [sort, setSort] = useState<StorageSort>('size');
+  const pools = useGetStoragePoolsQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+    pollingInterval: 10_000,
+  });
+  const [poolDialog, setPoolDialog] = useState<PoolDialog | null>(null);
+  const [poolNotice, setPoolNotice] = useState('');
   const settings = useStorageSettings({
-    onSaved: () => void refetch(),
+    onSaved: () => {
+      void refetch();
+      void pools.refetch();
+    },
     budgetBytes: data?.summary.storageBudgetBytes,
   });
   const {
@@ -187,6 +203,21 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
     }
   };
 
+  const openPool = (next: PoolDialog) => {
+    setPoolNotice('');
+    setPoolDialog(next);
+  };
+  const poolDialogProps = {
+    onDone: (text: string) => {
+      setPoolDialog(null);
+      setPoolNotice(text);
+    },
+    onClose: () => setPoolDialog(null),
+  };
+  const openedPool =
+    poolDialog && poolDialog.type !== 'create'
+      ? pools.data?.pools.find(({ id }) => id === poolDialog.id)
+      : undefined;
   const confirmedItem = data?.items.find(item => item.sourceId === confirmingId);
   const chartsItem = data?.items.find(item => item.sourceId === chartsId);
   const retry = (
@@ -206,6 +237,15 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
       width="full"
       overlay={
         <>
+          {pools.data && poolDialog?.type === 'create' && (
+            <StoragePoolDialog storage={pools.data} {...poolDialogProps} />
+          )}
+          {pools.data && openedPool && poolDialog?.type === 'edit' && (
+            <StoragePoolDialog storage={pools.data} pool={openedPool} {...poolDialogProps} />
+          )}
+          {pools.data && openedPool && poolDialog?.type === 'delete' && (
+            <DeletePoolDialog storage={pools.data} pool={openedPool} {...poolDialogProps} />
+          )}
           <Dialog
             open={chartsItem !== undefined}
             title={chartsItem ? itemName(chartsItem) : ''}
@@ -287,7 +327,7 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
             }
           >
             {(confirmedItem?.keptBy ?? 0) > 0 && (
-              <Message>{t('storage.confirmKept', { count: confirmedItem!.keptBy })}</Message>
+              <Message>{t('storage.confirmKept', { count: confirmedItem!.keptBy! })}</Message>
             )}
             {dialogError && (
               <Message tone="danger" toneLabel={t('common.error')} live="assertive">
@@ -303,10 +343,39 @@ export default function StoragePage({ onDismiss }: StoragePageProps) {
           usage={usage}
           profiles={data?.summary}
           databases={data?.summary.databases}
+          targetBytes={pools.data?.targetBytes ?? null}
           onDeleteBackups={openBackupsConfirmation}
           deletingBackups={backupsRemoval.isLoading}
         />
       )}
+
+      <div className={styles.pools}>
+        {pools.data ? (
+          <StoragePools
+            storage={pools.data}
+            onCreate={() => openPool({ type: 'create' })}
+            onEdit={({ id }) => openPool({ type: 'edit', id })}
+            onDelete={({ id }) => openPool({ type: 'delete', id })}
+          />
+        ) : (
+          pools.error && (
+            <Message
+              tone="danger"
+              toneLabel={t('common.error')}
+              actions={
+                <Button navId={STORAGE_NAV.retryPools} onClick={() => void pools.refetch()}>
+                  {t('common.tryAgain')}
+                </Button>
+              }
+            >
+              {t('storage.poolsFailed')}
+            </Message>
+          )
+        )}
+        <div className={styles.status} role="status">
+          {poolNotice && <Message tone="success">{poolNotice}</Message>}
+        </div>
+      </div>
 
       <div className={styles.settings}>
         <StorageSettings form={settings} capacityBytes={usage?.capacityBytes ?? null} />

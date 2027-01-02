@@ -1,10 +1,8 @@
-import * as titleLibrary from '@features/library/ui/useTitleLibrary';
 import type { MediaDto, SeasonResponse, ShowResponse } from '@miauwatch/backend';
 import { configureStore } from '@reduxjs/toolkit';
 import * as mobileLayout from '@shared/hooks/useMobileLayout';
 import { detailsNavigationActions, detailsNavigationSlice } from '@store/slices/detailsNavigation';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { createPortal } from 'react-dom';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,7 +23,6 @@ const { show, seasons, ensureBackdropFocus, sectionsOf } = vi.hoisted(() => {
     },
   };
 });
-vi.mock('@features/library/api/library.api');
 vi.mock('@features/media/api/ratings.api', () => ({
   useGetMediaRatingQuery: () => ({ currentData: { rating: null }, isFetching: false }),
   useSetMediaRatingMutation: () => [vi.fn(), { isLoading: false, reset: vi.fn() }],
@@ -179,12 +176,7 @@ describe('Details initial focus for a show', () => {
     expect(list.scrollLeft).toBe(166);
   });
 
-  it('follows its own scrolling, not that of a dialog', () => {
-    const useTitleLibrary = titleLibrary.useTitleLibrary;
-    vi.spyOn(titleLibrary, 'useTitleLibrary').mockImplementation(options => ({
-      ...useTitleLibrary(options),
-      dialogs: createPortal(<div data-testid="dialog" />, document.body),
-    }));
+  it('follows its own scrolling', () => {
     show.data = showData;
     seasons.loaded = { 1: season(1) };
     setup();
@@ -198,9 +190,7 @@ describe('Details initial focus for a show', () => {
       fireEvent.scroll(element);
     };
 
-    scroll(screen.getByTestId('dialog'));
     expect(page).not.toHaveAttribute('data-scrolled');
-
     scroll(screen.getByText('Season 1', { selector: 'h3' }).closest('[data-mode]')!);
     expect(page).toHaveAttribute('data-scrolled');
   });

@@ -341,15 +341,7 @@ export default function MyProfilePage({
               <SettingRow
                 title={t('library.profileRow')}
                 description={t('library.profileRowDescription')}
-                value={
-                  library &&
-                  (library.quotaBytes === null
-                    ? formatBytes(library.usedBytes)
-                    : t('library.usedOf', {
-                        used: formatBytes(library.usedBytes),
-                        quota: formatBytes(library.quotaBytes),
-                      }))
-                }
+                value={library && formatBytes(library.usedBytes)}
                 control={props => (
                   <Button {...props} navId={NAV.storage} onClick={onOpenStorage}>
                     {t('library.open')}

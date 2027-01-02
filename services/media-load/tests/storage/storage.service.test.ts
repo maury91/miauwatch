@@ -740,6 +740,103 @@ describe('StorageService', () => {
         expect(await stored()).toEqual([true]);
       });
 
+      it('frees what may go only once its viewer holds less', async () => {
+        const { admit, stored, storageService, config, ids } = await shared(
+          [['ab']],
+          [
+            ['user:a:m:1', 'watched', 4],
+            ['user:b:m:2', 'watched', 3],
+            ['user:b:m:3', 'watched', 3],
+          ]
+        );
+        config.set('STORAGE_THRESHOLD', BigInt(4 * MB));
+        await storageService.reload();
+        // 1 more: a's 4 aren't enough by themselves, and then b holds more than a
+        await admit('next:a:m:4', 'prefetch', 1);
+        const left = await stored();
+        expect(left[0]).toBe(false);
+        expect(left.filter(Boolean)).toHaveLength(1);
+        expect(ids).toHaveLength(3);
+      });
+
+      it('keeps a file of a pack that another one makes unneeded', async () => {
+        const { admit, storageService } = await shared([['ab']], []);
+        const { id } = await testDataFactory.createTestContentSource(0);
+        storageService.registerReclaimHandler({
+          verifiedPieces: () => undefined,
+          reclaim: async () => undefined,
+          reselect: async () => undefined,
+        });
+        await storageService.createStorage({
+          sourceId: id,
+          location: '/tmp/test/between-pack',
+          size: 10 * MB,
+          pieceLength: MB,
+          totalPieces: 10,
+          downloadedPieces: createBitfield(10, 100),
+          reservedBytes: 10 * MB,
+          claim: {
+            path: 'small.mkv',
+            input: { kind: 'watchlist', ownerKey: 'library:b:1', expiresAt: null },
+          },
+        });
+        await storageService.updateEncryptedLayout(id, {
+          storeName: 'pack',
+          filenameSalt: 'salt',
+          pieceLength: MB,
+          files: [
+            { path: 'small.mkv', length: 2 * MB, offset: 0 },
+            { path: 'large.mkv', length: 8 * MB, offset: 2 * MB },
+          ],
+        });
+        await storageService.claimFile(
+          id,
+          'large.mkv',
+          {
+            kind: 'watched',
+            ownerKey: 'user:b:m:2',
+            expiresAt: null,
+          },
+          true
+        );
+        const pack = (await storageService.getStorageBySource(id))!;
+        await database.getStorageRepository().update(pack.id, {
+          allocatedBytes: 10 * MB,
+          reservedBytes: 0,
+        });
+        const gone: string[][] = [];
+        const reclaim = storageService['reclaimFilesDeferred'].bind(storageService);
+        storageService['reclaimFilesDeferred'] = async (sourceId, mayGo, ...rest) => {
+          gone.push(
+            (await storageService['storageFiles'].findClaimedFiles())
+              .filter(claim => mayGo(claim))
+              .map(({ path }) => path)
+          );
+          return reclaim(sourceId, mayGo, ...rest);
+        };
+        await admit('user:a:m:5', 'watched', 5);
+        expect(gone).toEqual([['large.mkv']]);
+      });
+
+      it('tells a viewer what does not fit beside what is guaranteed to others', async () => {
+        const { storageService, ids } = await shared(
+          [['a'], ['t', null, 5]],
+          [
+            ['user:t:m:1', 'watched', 5],
+            ['user:t:m:2', 'watched', 2],
+          ]
+        );
+        const { id } = await testDataFactory.createTestContentSource(0);
+        const fits = (bytes: number, user?: string, sourceId = id) =>
+          storageService.playbackFits([{ sourceId, bytes: bytes * MB }], user);
+        expect(await fits(6)).toEqual([true]);
+        expect(await fits(6, 'a')).toEqual([false]);
+        expect(await fits(5, 'a')).toEqual([true]);
+        expect(await fits(6, 't')).toEqual([true]);
+        // Guaranteed or not, a source that is there fits itself
+        expect(await fits(5, 'a', ids[0])).toEqual([true]);
+      });
+
       it('refuses a watchlist download that would take from who holds no more', async () => {
         const { admit, stored } = await shared(
           [['abc']],

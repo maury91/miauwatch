@@ -58,8 +58,9 @@ const fileKey = (storageId: number, path: string) => `${storageId}|${path}`;
 
 /**
  * How much each pool of users holds, and so how protected each file is from the request or trim
- * it is made for. It also tells how this changes as files go, to plan an eviction: protection only
- * grows then. Users in no pool (all of them, until pools are known) share one below the others.
+ * it is made for. It also tells how this changes as files go, to plan an eviction: a pool gets
+ * closer to its guarantee, and a next episode that replaces what its viewer watched leaves them
+ * with less than others. Users in no pool (all of them, until pools are known) share one below the others.
  */
 export class StorageStanding {
   private readonly files = new Map<string, HeldFile>();

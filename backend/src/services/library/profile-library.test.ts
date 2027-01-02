@@ -444,6 +444,25 @@ describe('profile library', () => {
       expect(await test.usage(test.ann)).toBe(60);
     });
 
+    it('counts what another profile reserved since the holdings were read', async () => {
+      const test = await setupTest();
+      await test.share(100, [test.ann, test.bob]);
+      const holdings = await test.storage.holdings();
+      const reserve = ({ id }: User, sourceId: number) =>
+        test.library.reserve({
+          userId: id,
+          playable: movie(sourceId),
+          file: { sourceId, filePath: `m:${sourceId}.mkv`, bytes: 60 },
+          holdings,
+          maxBytes: 100,
+          target: null,
+        });
+      expect((await reserve(test.ann, 1)).status).toBe('reserved');
+      expect((await reserve(test.bob, 2)).status).toBe('waiting');
+      // The same file takes no more room
+      expect((await reserve(test.bob, 1)).status).toBe('reserved');
+    });
+
     it('is for the profiles that turned it on and may download', async () => {
       const test = await setupTest();
       await test.setUser(test.ann, { autoDownloadWatchlist: false });
@@ -533,6 +552,26 @@ describe('profile library', () => {
       await test.service.remove(test.bob.id, ['m:1', 'm:2']);
       expect(await test.states(test.bob)).toEqual({ 'm:1': 'declined' });
       expect(await test.keep(test.bob, movie(1))).toBe('waiting');
+      expect(test.mediaLoad.claims).toEqual([]);
+    });
+
+    it('goes when it was reserved while its title was removed', async () => {
+      const test = await setupTest();
+      test.claim(test.bob, movie(1));
+      await test.watchlist(test.bob, movie(1));
+      const find = test.library.findWatchlistKeys.bind(test.library);
+      jest.spyOn(test.library, 'findWatchlistKeys').mockImplementationOnce(async () => {
+        const keys = await find();
+        await test.service.keepAutomatically(
+          movie(1),
+          [test.bob.id],
+          test.offer(movie(1), 1, 60),
+          false
+        );
+        return keys;
+      });
+      await test.service.remove(test.bob.id, ['m:1']);
+      expect(await test.states(test.bob)).toEqual({ 'm:1': 'declined' });
       expect(test.mediaLoad.claims).toEqual([]);
     });
 
@@ -883,6 +922,20 @@ describe('profile library', () => {
 
   const LIST = { sort: 'size', order: 'desc', offset: 0, limit: 10 } as const;
 
+  it('warns again whoever shares the space, once someone made room', async () => {
+    const test = await setupTest();
+    await test.share(100, [test.ann, test.bob]);
+    test.claim(test.ann, movie(1));
+    test.claim(test.bob, movie(3));
+    await test.notices.usageChanged(test.ann.id);
+    await test.notices.usageChanged(test.bob.id);
+    const sent = async (user: User) =>
+      (await database.getUserRepository().findById(user.id))?.storageNoticeSent;
+    expect([await sent(test.ann), await sent(test.bob)]).toEqual([true, true]);
+    await test.service.remove(test.bob.id, ['m:3']);
+    expect([await sent(test.ann), await sent(test.bob)]).toEqual([false, false]);
+  });
+
   describe('cleaning up', () => {
     const DAY = 24 * HOUR;
 
@@ -942,6 +995,41 @@ describe('profile library', () => {
         }),
       ]);
       expect(await test.notified(test.bob)).toEqual([]);
+    });
+
+    it('leaves what is watched again, or no longer to be cleaned up, as it goes', async () => {
+      const test = await setupTest();
+      const long = new Date(test.clock.now + HOUR);
+      for (const id of [1, 2, 3]) {
+        test.claim(test.ann, movie(id));
+        await test.watch(test.ann, movie(id), long);
+      }
+      await test.setUser(test.ann, { libraryCleanupDays: 7 });
+      test.clock.now += 8 * 24 * HOUR;
+      const stop = test.service.stopKeeping.bind(test.service);
+      const meanwhile = (change: () => Promise<unknown>) =>
+        jest.spyOn(test.service, 'stopKeeping').mockImplementationOnce(async (...args) => {
+          await change();
+          return stop(...args);
+        });
+      const held = () => test.mediaLoad.claims.map(claim => claim.sourceId);
+
+      meanwhile(() => test.setUser(test.ann, { libraryCleanupDays: null }));
+      await test.cleanup.cleanUp();
+      expect(held()).toEqual([1, 2, 3]);
+      expect(await test.notified(test.ann)).not.toContain('library_cleaned');
+
+      await test.setUser(test.ann, { libraryCleanupDays: 7 });
+      meanwhile(() =>
+        database
+          .getRepository(Progress)
+          .update(
+            { userId: test.ann.id, playableKey: 'm:2' },
+            { state: 'paused', updatedAt: new Date(test.clock.now) }
+          )
+      );
+      await test.cleanup.cleanUp();
+      expect(held()).toEqual([2]);
     });
 
     it('leaves what came back after it was watched', async () => {

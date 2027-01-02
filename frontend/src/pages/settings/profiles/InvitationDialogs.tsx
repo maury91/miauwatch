@@ -20,7 +20,7 @@ import {
   supportsAiSubtitles,
   supportsStorage,
 } from './managedProfile';
-import { StorageLimitFields } from './StorageLimitFields';
+import { StorageFields } from './StorageFields';
 import { useRequest } from './useRequest';
 
 const NAME_NAV = 'invitation-name';
@@ -199,11 +199,11 @@ function InvitationForm({
   const [lifetime, setLifetime] = useState(invitation ? KEEP : DEFAULT_LIFETIME);
   // As it was when the form opened: the list may load again meanwhile
   const [initial] = useState({
-    storageQuotaBytes: invitation?.storageQuotaBytes ?? null,
+    storagePoolId: invitation?.storagePoolId ?? null,
     canDownload: invitation?.canDownload ?? true,
     canUseAiSubtitles: invitation?.canUseAiSubtitles ?? true,
   });
-  const [quota, setQuota] = useState(initial.storageQuotaBytes);
+  const [poolId, setPoolId] = useState(initial.storagePoolId);
   const [canDownload, setCanDownload] = useState(initial.canDownload);
   const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(initial.canUseAiSubtitles);
   const valid = !email.trim() || isEmail(email);
@@ -217,7 +217,7 @@ function InvitationForm({
         label: name.trim() || null,
         email: email.trim() || null,
         ...(lifetime !== KEEP && { expiresInDays: Number(lifetime) }),
-        ...(quota !== initial.storageQuotaBytes && { storageQuotaBytes: quota }),
+        ...(poolId && poolId !== initial.storagePoolId && { storagePoolId: poolId }),
         ...(canDownload !== initial.canDownload && { canDownload }),
         ...(canUseAiSubtitles !== initial.canUseAiSubtitles && { canUseAiSubtitles }),
       })
@@ -276,10 +276,10 @@ function InvitationForm({
           ]}
         />
         {(!invitation || supportsStorage(invitation)) && (
-          <StorageLimitFields
-            quotaBytes={quota}
+          <StorageFields
+            poolId={poolId}
             canDownload={canDownload}
-            onQuota={setQuota}
+            onPool={setPoolId}
             onCanDownload={setCanDownload}
           />
         )}

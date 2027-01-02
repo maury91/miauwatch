@@ -29,7 +29,7 @@ export interface StorageItemView {
   activeStreams: number;
   seedEndsAt: string | null;
   /** How many profiles it is there for: deleting it takes it from them. */
-  keptBy: number;
+  keptBy: number | null;
   /**
    * The last 5 seconds' transfer while its torrent is loaded: bytes per second (`httpDownload`
    * is the part from HTTP web seeds) and connected peers; null when not loaded.
@@ -93,9 +93,9 @@ export interface StorageInventoryResponse {
     chargedBytes: number;
     filesystem: { totalBytes: number; freeBytes: number; device?: number } | null;
     /** What is there for profiles, in full for each that shares it. */
-    keptByProfilesBytes: number;
+    keptByProfilesBytes: number | null;
     /** Of that, what is counted more than once because a file is there for several profiles. */
-    sharedBytes: number;
+    sharedBytes: number | null;
     /** Downloads nobody plays, which may make room for someone watching; null when it can't tell. */
     reclaimableBytes: number | null;
     /** The databases that could be measured; they may sit on another disk than the downloads. */

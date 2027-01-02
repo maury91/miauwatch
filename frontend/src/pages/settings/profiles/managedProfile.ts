@@ -4,6 +4,7 @@ import type {
   ManagedProfileListItem,
   ProfileAction,
   ProfileActivity,
+  StoragePoolView,
 } from '@miauwatch/backend';
 import type { ApiRequestError } from '@shared/api/authenticated-request';
 import { type MessageKey, t } from '@shared/i18n';
@@ -55,17 +56,30 @@ export const formatDay = (iso: string): string =>
 export const supportsStorage = ({ canDownload }: { canDownload?: boolean }): boolean =>
   typeof canDownload === 'boolean';
 
-/** "Storage: 12 GiB of 50 GiB". */
-export const storageUsage = ({
-  storageQuotaBytes,
-  storageUsedBytes,
-}: Pick<ManagedProfileListItem, 'storageQuotaBytes' | 'storageUsedBytes'>): string =>
-  storageQuotaBytes === null
-    ? t('manageProfiles.usageUnlimited', { used: formatBytes(storageUsedBytes) })
-    : t('manageProfiles.usage', {
-        used: formatBytes(storageUsedBytes),
-        quota: formatBytes(storageQuotaBytes),
-      });
+/** The pool a profile or an invitation is in: without one of its own, the one new profiles join. */
+export const poolOf = (
+  { storagePoolId }: { storagePoolId: string | null },
+  pools: StoragePoolView[] | undefined
+): StoragePoolView | undefined =>
+  pools?.find(pool => pool.id === storagePoolId) ?? pools?.find(pool => pool.isDefault);
+
+/** "60 GiB of 75 GiB", or what it uses when it has no maximum. */
+export const poolUsage = ({ maxBytes, usedBytes }: StoragePoolView): string =>
+  maxBytes === null
+    ? t('storage.poolUnlimited', { used: formatBytes(usedBytes) })
+    : t('storage.poolUsed', { used: formatBytes(usedBytes), max: formatBytes(maxBytes) });
+
+/** "Storage: 12 GiB · Friends"; without the pool while the pools aren't known. */
+export const storageUsage = (
+  profile: Pick<ManagedProfileListItem, 'storagePoolId' | 'storageUsedBytes'>,
+  pools: StoragePoolView[] | undefined
+): string => {
+  const pool = poolOf(profile, pools);
+  const used = formatBytes(profile.storageUsedBytes);
+  return pool
+    ? t('manageProfiles.usageIn', { used, pool: pool.name })
+    : t('manageProfiles.usage', { used });
+};
 
 /** Whether the server lets administrators decide who may use AI subtitles. */
 export const supportsAiSubtitles = ({
@@ -106,7 +120,12 @@ const ERROR_KEYS: Record<string, MessageKey> = {
   invitation_expired: 'manageProfiles.error.invitation_expired',
   invitation_revoked: 'manageProfiles.error.invitation_revoked',
   no_request: 'manageProfiles.error.no_request',
-  not_more: 'library.askNotMore',
+  no_limit: 'library.askNoLimit',
+  pool_name_taken: 'storage.poolError.nameTaken',
+  guarantee_over_maximum: 'storage.poolError.overMaximum',
+  guarantee_over_limit: 'storage.poolError.overLimit',
+  pools_changed: 'storage.poolError.changed',
+  no_pool: 'storage.poolError.gone',
 };
 
 /** Why a request failed, in the user's language when the reason is a known one. */
@@ -134,6 +153,7 @@ const ACTION_KEYS: Record<ProfileAction, MessageKey> = {
   role_changed: 'manageProfiles.action.role_changed',
   signed_out: 'manageProfiles.action.signed_out',
   storage_changed: 'manageProfiles.action.storage_changed',
+  storage_pools_changed: 'manageProfiles.action.storage_pools_changed',
   storage_request_declined: 'manageProfiles.action.storage_request_declined',
   unblocked: 'manageProfiles.action.unblocked',
 };

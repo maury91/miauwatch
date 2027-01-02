@@ -14,6 +14,7 @@ import {
   invitations,
   managedProfiles,
   profileActivity,
+  storagePools,
 } from '@/__test-utils__/fixtures/managed-profiles.fixtures';
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 
@@ -40,6 +41,7 @@ function answer({ method, path }: Call): Reply {
   const reply = replies[`${method} ${path}`];
   if (reply) return reply;
   if (path.endsWith('/auth/sessions')) return { body: profilesFixture };
+  if (path === '/api/admin/storage-pools') return { body: storagePools() };
   if (path === '/api/admin/profiles') return { body: profiles };
   if (path === '/api/admin/profiles/activity') {
     return { body: { items: profileActivity(), next: null } };
@@ -265,7 +267,7 @@ describe('ManageProfilesPage', () => {
     press('Delete');
     const dialog = screen.getByRole('dialog');
     expect(await within(dialog).findByText('34 watchlist titles')).toBeInTheDocument();
-    expect(within(dialog).getByText('3 saved titles, 12 GiB')).toBeInTheDocument();
+    expect(within(dialog).getByText('3 titles on the server, 12 GiB')).toBeInTheDocument();
     expect(within(dialog).getByText('4 GiB can then be freed on the server')).toBeInTheDocument();
     expect(within(dialog).getByText('1 rating')).toBeInTheDocument();
     expect(within(dialog).getByText('The Trakt connection')).toBeInTheDocument();
@@ -347,37 +349,42 @@ describe('ManageProfilesPage', () => {
     expect(screen.getByText('Trakt needs connecting again')).toBeInTheDocument();
   });
 
-  it('changes how much a profile may keep, saying when that is less than it uses', async () => {
-    Object.assign(byName('Alex'), {
-      storageUsedBytes: 60 * GIB,
-      storageQuotaBytes: 100 * GIB,
-    });
+  it('moves a profile to another pool', async () => {
+    Object.assign(byName('Alex'), { storageUsedBytes: 60 * GIB });
     const { open, press, sent } = await setupTest();
-    expect(screen.getByText('Storage: 60 GiB of 100 GiB')).toBeInTheDocument();
+    expect(await screen.findByText('Storage: 60 GiB · Testers')).toBeInTheDocument();
     open('Alex');
     press('Edit');
-    const quota = within(screen.getByRole('dialog')).getByLabelText('Storage limit');
-    fireEvent.change(quota, { target: { value: String(50 * GIB) } });
-    expect(screen.getByText(/It already uses 60 GiB/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('switch', { name: 'Can save titles' }));
+    const pool = within(screen.getByRole('dialog')).getByLabelText('Storage pool');
+    expect(pool).toHaveValue('pool-testers');
+    expect(screen.getByText('72 GiB of 75 GiB')).toBeInTheDocument();
+    fireEvent.change(pool, { target: { value: 'pool-friends' } });
+    expect(screen.getByText('140 GiB, no maximum')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Can download its watchlist' }));
     press('Save');
     await screen.findByText('Saved.');
     expect(sent('PATCH').map(({ body }) => body)).toEqual([
-      { storageQuotaBytes: 50 * GIB, canDownload: false },
+      { storagePoolId: 'pool-friends', canDownload: false },
     ]);
+  });
+
+  it("says when what a profile holds isn't known", async () => {
+    Object.assign(byName('Alex'), { storageUsedBytes: null });
+    await setupTest();
+    expect(await screen.findByText('Storage: Unavailable · Testers')).toBeInTheDocument();
   });
 
   it('leaves the storage out with a server from before it', async () => {
     Object.assign(byName('Alex'), {
       canDownload: undefined,
-      storageQuotaBytes: undefined,
+      storagePoolId: undefined,
       storageUsedBytes: undefined,
     });
     const { open, press } = await setupTest();
     open('Alex');
     press('Edit');
-    expect(screen.queryByRole('switch', { name: 'Can save titles' })).toBeNull();
-    expect(screen.queryByLabelText('Storage limit')).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Can download its watchlist' })).toBeNull();
+    expect(screen.queryByLabelText('Storage pool')).toBeNull();
   });
 
   it('turns AI subtitles off for a profile', async () => {
@@ -426,17 +433,15 @@ describe('ManageProfilesPage', () => {
 
   it.each([
     [
-      'Give this space',
-      'The storage limit of Alex is saved.',
-      { answer: 'approve', requestId: 'r1', storageQuotaBytes: 200 * GIB },
+      'Approve',
+      'The request of Alex is approved.',
+      { answer: 'approve', requestId: 'r1', storagePoolId: 'pool-friends' },
     ],
     ['Decline', 'The request is declined.', { answer: 'decline', requestId: 'r1' }],
   ])('answers a storage request: %s', async (button, notice, body) => {
     Object.assign(byName('Alex'), {
-      storageQuotaBytes: 100 * GIB,
       storageRequest: {
         id: 'r1',
-        requestedBytes: 200 * GIB,
         message: 'For the holidays',
         createdAt: '2026-12-20T10:00:00.000Z',
       },
@@ -445,8 +450,12 @@ describe('ManageProfilesPage', () => {
     expect(screen.getByText('Asks for storage')).toBeInTheDocument();
     open('Alex');
     press('Answer storage request');
-    expect(screen.getByText('Asks for 200 GiB of storage.')).toBeInTheDocument();
+    expect(screen.getByText('Asks for more storage.')).toBeInTheDocument();
     expect(screen.getByText('For the holidays')).toBeInTheDocument();
+    const pool = await within(screen.getByRole('dialog')).findByLabelText('Storage pool');
+    // Where it is now
+    expect(pool).toHaveValue('pool-testers');
+    fireEvent.change(pool, { target: { value: 'pool-friends' } });
     press(button);
     expect(await screen.findByText(notice)).toBeInTheDocument();
     expect(sent('POST')).toMatchObject([
@@ -576,18 +585,25 @@ describe('ManageProfilesPage', () => {
       ]);
     });
 
-    it('changes how much the invited profile may keep', async () => {
+    it('changes the pool an invited profile joins', async () => {
       const { open, press, sent } = await setupTest();
       await screen.findByRole('list', { name: 'Invitations' });
       replies[`PATCH /api/admin/invitations/${pending.id}`] = { body: pending };
       open('Noa');
       press('Edit');
-      fireEvent.change(screen.getByLabelText('Storage limit'), { target: { value: 'unlimited' } });
-      fireEvent.click(screen.getByRole('switch', { name: 'Can save titles' }));
+      fireEvent.change(await screen.findByLabelText('Storage pool'), {
+        target: { value: 'pool-friends' },
+      });
+      fireEvent.click(screen.getByRole('switch', { name: 'Can download its watchlist' }));
       submit();
       expect(await screen.findByText('Saved.')).toBeInTheDocument();
       expect(sent('PATCH').map(({ body }) => body)).toEqual([
-        { label: 'Noa', email: 'noa@example.com', storageQuotaBytes: null, canDownload: false },
+        {
+          label: 'Noa',
+          email: 'noa@example.com',
+          storagePoolId: 'pool-friends',
+          canDownload: false,
+        },
       ]);
     });
 

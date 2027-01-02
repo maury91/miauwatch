@@ -28,14 +28,17 @@ export function StorageUsage({
   usage,
   profiles,
   databases = [],
+  targetBytes = null,
   onDeleteBackups,
   deletingBackups = false,
 }: {
   usage: Usage;
-  /** What profiles keep, and may keep; older servers leave it out. */
+  /** What profiles keep; older servers leave it out. */
   profiles?: Partial<StorageInventoryResponse['summary']>;
   /** The databases the server measured, listed under the bar (older servers send none). */
   databases?: readonly StorageDatabaseView[];
+  /** What the hourly clean-up brings downloads back to; 0 or null for none. */
+  targetBytes?: number | null;
   /** Asks to delete the database backups; no button without it. */
   onDeleteBackups?: () => void;
   deletingBackups?: boolean;
@@ -44,6 +47,9 @@ export function StorageUsage({
   const { totalBytes, segments, usedBytes, freeBytes, limitBytes, reserveBytes, chargedBytes } =
     usage;
   const limitShare = limitBytes === null ? null : Math.min(1, limitBytes / totalBytes);
+  // Without effect at the limit or over it
+  const target =
+    targetBytes && (limitBytes === null || targetBytes < limitBytes) ? targetBytes : null;
   const miauwatch = segments.filter(segment => segment.category !== 'other');
   const other = segments.find(segment => segment.category === 'other');
   // The playback reserve is free space held back: drawn next to Miauwatch's data, so the rest of
@@ -98,6 +104,9 @@ export function StorageUsage({
           <span className={styles.freeSpace} />
           {other && bar(other)}
         </div>
+        {target !== null && (
+          <span className={styles.target} style={{ left: percent(target / totalBytes) }} />
+        )}
         {limitShare !== null && (
           <span className={styles.limit} style={{ left: percent(limitShare) }}>
             <span className={styles.limitLabel} data-side={limitShare > 0.5 ? 'end' : 'start'}>
@@ -119,6 +128,13 @@ export function StorageUsage({
         {shownFree !== null && (
           <LegendItem swatch={styles.swatch.free} label={t('storage.free')} bytes={shownFree} />
         )}
+        {target !== null && (
+          <LegendItem
+            swatch={styles.targetSwatch}
+            label={t('storage.field.STORAGE_TARGET')}
+            bytes={target}
+          />
+        )}
         {other && legend(other)}
       </ul>
       {limitBytes !== null && (
@@ -134,16 +150,8 @@ export function StorageUsage({
           </Text>
         </div>
       )}
-      {profiles?.keptByProfilesBytes !== undefined && (
-        <Profiles
-          summary={profiles}
-          keptBytes={profiles.keptByProfilesBytes}
-          // The bar marks no saved limit of 0, but it still leaves profiles no room
-          budgetBytes={Math.min(
-            limitBytes ?? profiles.storageBudgetBytes ?? totalBytes,
-            usage.capacityBytes ?? Infinity
-          )}
-        />
+      {profiles && (profiles.keptByProfilesBytes ?? profiles.reclaimableBytes ?? null) !== null && (
+        <Profiles summary={profiles} />
       )}
       {databases.length > 0 && (
         <Databases
@@ -156,23 +164,17 @@ export function StorageUsage({
   );
 }
 
-/** What profiles keep of the downloads, and what they may keep in all. */
+/** What profiles keep of the downloads. */
 function Profiles({
-  summary: { sharedBytes, reclaimableBytes, quotaBytes },
-  keptBytes,
-  budgetBytes,
+  summary: { keptByProfilesBytes, sharedBytes, reclaimableBytes },
 }: {
   summary: Partial<StorageInventoryResponse['summary']>;
-  keptBytes: number;
-  /** What Miauwatch may use, and the disk has. */
-  budgetBytes: number;
 }) {
   const t = useT();
   const facts = [
-    ['storage.keptByProfiles', keptBytes],
+    ['storage.keptByProfiles', keptByProfilesBytes],
     ['storage.sharedSaved', sharedBytes],
     ['storage.reclaimable', reclaimableBytes],
-    ['storage.quotaTotal', quotaBytes],
   ] as const;
   return (
     <div className={styles.databases}>
@@ -188,13 +190,6 @@ function Profiles({
           )
         )}
       </ul>
-      {(quotaBytes ?? 0) > budgetBytes && (
-        <div className={styles.note}>
-          <Text variant="caption" tone="secondary">
-            {t('storage.quotaOverDisk')}
-          </Text>
-        </div>
-      )}
     </div>
   );
 }

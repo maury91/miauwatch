@@ -8,6 +8,7 @@ import type {
   PasswordResetLink,
   ProfileActivityPage,
   ProfileDeletionPreview,
+  StoragePoolsResponse,
   UserDto,
   UserRole,
 } from '@miauwatch/backend';
@@ -21,6 +22,7 @@ import type { RootState } from '@store/store';
 
 const routes = backendClient.api.admin.profiles;
 const invitationRoutes = backendClient.api.admin.invitations;
+const poolRoutes = backendClient.api.admin['storage-pools'];
 
 type Api = Pick<BaseQueryApi, 'dispatch' | 'getState'>;
 interface RequestOptions {
@@ -60,10 +62,20 @@ export interface CreateAccountRequest {
 
 /** What a profile may do on the server; servers from before a limit reject it. */
 export interface ProfileLimits {
-  /** Null is unlimited. */
-  storageQuotaBytes?: number | null;
+  /** The profiles it shares storage with. */
+  storagePoolId?: string;
   canDownload?: boolean;
   canUseAiSubtitles?: boolean;
+}
+
+/** A pool of profiles that share storage, as an administrator sets it. */
+export interface StoragePoolDetails {
+  name: string;
+  /** Null is no maximum. */
+  maxBytes: number | null;
+  guaranteedBytes: number;
+  /** New profiles join it from now on; only another pool can take that over. */
+  isDefault?: true;
 }
 
 export interface InvitationDetails extends ProfileLimits {
@@ -82,11 +94,11 @@ export interface UpdateManagedProfileRequest {
 export const managedProfilesApi = createApi({
   reducerPath: 'managedProfilesApi',
   baseQuery: async () => ({ error: { status: 501, data: 'Not implemented' } }),
-  tagTypes: ['Invitation', 'ManagedProfile'],
+  tagTypes: ['Invitation', 'ManagedProfile', 'StoragePool'],
   endpoints: builder => {
     const action = (send: (id: string, options: RequestOptions) => Promise<Response>) =>
       builder.mutation<ManagedProfile, string>({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         async queryFn(id, api) {
           const result = await adminRequest<ManagedProfile>(
             api,
@@ -96,6 +108,15 @@ export const managedProfilesApi = createApi({
           if ('data' in result) relistSessions(api);
           return result;
         },
+      });
+    /** Every change of the pools may move profiles and invitations, and is an activity. */
+    const poolChange = <Arg>(send: (arg: Arg, options: RequestOptions) => Promise<Response>) =>
+      builder.mutation<StoragePoolsResponse, Arg>({
+        invalidatesTags: ['Invitation', 'ManagedProfile', 'StoragePool'],
+        queryFn: (arg, api) =>
+          adminRequest<StoragePoolsResponse>(api, t('manageProfiles.actionFailed'), options =>
+            send(arg, options)
+          ),
       });
     return {
       getManagedProfiles: builder.query<ManagedProfileListItem[], void>({
@@ -126,7 +147,7 @@ export const managedProfilesApi = createApi({
       }),
       /** Create an account for someone else, without signing it in on this device. */
       createAccount: builder.mutation<UserDto, CreateAccountRequest>({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         queryFn: (account, api) =>
           adminRequest<UserDto>(api, t('api.failedToCreateTheProfile'), options =>
             backendClient.api.auth.users.$post(
@@ -136,7 +157,7 @@ export const managedProfilesApi = createApi({
           ),
       }),
       updateManagedProfile: builder.mutation<ManagedProfile, UpdateManagedProfileRequest>({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         async queryFn({ id, changes }, api) {
           const result = await adminRequest<ManagedProfile>(
             api,
@@ -147,17 +168,17 @@ export const managedProfilesApi = createApi({
           return result;
         },
       }),
-      /** Give a profile that asked for storage this much, or turn the request down. */
+      /** Put a profile that asked for storage in this pool, or turn the request down. */
       answerStorageRequest: builder.mutation<
         { success: true },
         {
           id: string;
           answer:
-            | { answer: 'approve'; requestId: string; storageQuotaBytes: number | null }
+            | { answer: 'approve'; requestId: string; storagePoolId: string }
             | { answer: 'decline'; requestId: string };
         }
       >({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         queryFn: ({ id, answer }, api) =>
           adminRequest<{ success: true }>(api, t('manageProfiles.actionFailed'), options =>
             routes[':id']['storage-request'].$post({ param: { id }, json: answer }, options)
@@ -175,7 +196,7 @@ export const managedProfilesApi = createApi({
       ),
       /** Start the recovery period: the profile can be restored until it is over. */
       deleteProfile: builder.mutation<DeleteProfileResponse, string>({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         async queryFn(id, api) {
           const result = await adminRequest<DeleteProfileResponse>(
             api,
@@ -188,7 +209,7 @@ export const managedProfilesApi = createApi({
       }),
       /** Erase it for good; `email` confirms which one. */
       eraseProfile: builder.mutation<DeleteProfileResponse, { id: string; email: string }>({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         queryFn: ({ id, email }, api) =>
           adminRequest<DeleteProfileResponse>(api, t('manageProfiles.actionFailed'), options =>
             routes[':id'].erase.$post({ param: { id }, json: { email } }, options)
@@ -196,7 +217,7 @@ export const managedProfilesApi = createApi({
       }),
       /** The link is in this answer only: the server keeps no copy of its token. */
       createResetLink: builder.mutation<PasswordResetLink, string>({
-        invalidatesTags: ['ManagedProfile'],
+        invalidatesTags: ['ManagedProfile', 'StoragePool'],
         queryFn: (id, api) =>
           adminRequest<PasswordResetLink>(api, t('manageProfiles.actionFailed'), options =>
             routes[':id']['reset-link'].$post({ param: { id } }, options)
@@ -238,6 +259,29 @@ export const managedProfilesApi = createApi({
             invitationRoutes[':id'].$delete({ param: { id } }, options)
           ),
       }),
+      /** The pools profiles share storage in, the last to make room first. */
+      getStoragePools: builder.query<StoragePoolsResponse, void>({
+        providesTags: ['StoragePool'],
+        queryFn: (_arg, api) =>
+          adminRequest<StoragePoolsResponse>(api, t('storage.poolsFailed'), options =>
+            poolRoutes.$get({}, options)
+          ),
+      }),
+      createStoragePool: poolChange<StoragePoolDetails>((details, options) =>
+        poolRoutes.$post({ json: details }, options)
+      ),
+      updateStoragePool: poolChange<{ id: string; changes: Partial<StoragePoolDetails> }>(
+        ({ id, changes }, options) =>
+          poolRoutes[':id'].$patch({ param: { id }, json: changes }, options)
+      ),
+      /** All of them, the highest first. */
+      reorderStoragePools: poolChange<string[]>((ids, options) =>
+        poolRoutes.order.$put({ json: { ids } }, options)
+      ),
+      /** Delete a pool, whose profiles and invitations move to another. */
+      deleteStoragePool: poolChange<{ id: string; moveTo: string }>(({ id, moveTo }, options) =>
+        poolRoutes[':id'].$delete({ param: { id }, json: { moveTo } }, options)
+      ),
     };
   },
 });
@@ -261,4 +305,9 @@ export const {
   useUpdateInvitationMutation,
   useRenewInvitationMutation,
   useRevokeInvitationMutation,
+  useGetStoragePoolsQuery,
+  useCreateStoragePoolMutation,
+  useUpdateStoragePoolMutation,
+  useReorderStoragePoolsMutation,
+  useDeleteStoragePoolMutation,
 } = managedProfilesApi;

@@ -9,6 +9,10 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - Videos now play on iPhones in many cases where they stopped with an error or never started: Miauwatch repackages files Safari can't open. This needs iOS 17.1 or later; older versions play MP4 files only.
 - When your browser can't play a video's format, the player tries another source by itself. **Try again** no longer goes back to the one that can't play, and isn't offered when that is all there is.
 
+### Sources
+
+- Episodes of a newer anime season are found when the show's information lists all its seasons as one. They showed as not available to watch yet.
+
 ### Storage
 
 - Administrators can put people in **storage pools** that share space, on the Storage page. Give a pool a maximum, or none, and the part of it others can't take. When the server is full, the last pool makes room first. Pools replace the storage limit of each profile.
@@ -18,7 +22,7 @@ Release notes for viewers and self-hosters. See the [detailed changelog](DETAILE
 - **Save** is gone, and **My storage** now shows everything that is on the server for you. Titles you saved that are on your watchlist stay as its downloads, if it may download; the others can be deleted when room is needed. Put a title on your watchlist to have it ready.
 - Update the download service (media-load) together with the main server: an older one doesn't know the pools.
 - Downloads make room for new ones sooner: after 2 days instead of 14 when everyone who started them has finished, or stopped in the first 10% and didn't come back. Titles on a watchlist stay. Change the times in the Storage settings, under **Delete watched downloads after** and **Delete barely watched downloads after**.
-- The Storage settings have a **Target size** next to the limit. Downloads may still grow up to the limit, but a gentle hourly clean-up brings them back to the target, starting with what people are least likely to miss. Nothing used in the last day goes. It is off until you set it, and needs the updated download service.
+- The Storage settings have a **Target size** next to the limit. Downloads may still grow up to the limit, but a gentle hourly clean-up brings them back to the target, starting with what people are least likely to miss. Nothing used in the last day goes, unless you lower the limit itself below what is there. It is off until you set it, and needs the updated download service.
 - When space runs out, Miauwatch deletes as few downloads as it can. It used to delete hundreds that held almost nothing.
 
 ## 2026-12-31 v0.7.0 Profiles

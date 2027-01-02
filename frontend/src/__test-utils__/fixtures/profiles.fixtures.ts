@@ -32,7 +32,6 @@ const profile = (
     libraryCleanupDays: null,
     notifications: {
       betterQuality: true,
-      library: true,
       newEpisodes: true,
       storage: true,
       storageRequests: true,

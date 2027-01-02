@@ -64,7 +64,7 @@ export class ManagedProfilesService {
       return {
         ...toManagedProfile(user),
         lastActiveAt: at === undefined ? null : new Date(at).toISOString(),
-        storageUsedBytes: holdings.usage(user.id),
+        storageUsedBytes: holdings.known ? holdings.usage(user.id) : null,
         storageRequest: requests.get(user.id) ?? null,
         // Nothing is said of those Trakt is paused for
         trakt: trakt && user.status === 'active' ? (trakt.get(user.id) ?? 'not_connected') : null,
@@ -102,9 +102,13 @@ export class ManagedProfilesService {
     const titles = new Set(holdings.ofUser(id).map(hold => hold.playableKey));
     return {
       ...data,
-      library: titles.size,
-      libraryBytes: holdings.usage(id),
-      reclaimableBytes: holdings.freedBy(id, titles).soleBytes,
+      ...(holdings.known
+        ? {
+            library: titles.size,
+            libraryBytes: holdings.usage(id),
+            reclaimableBytes: holdings.freedBy(id, titles).soleBytes,
+          }
+        : { library: null, libraryBytes: null, reclaimableBytes: null }),
       traktConnected,
     };
   }

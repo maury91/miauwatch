@@ -66,7 +66,13 @@ describe('profile links', () => {
       auditLogService: audit,
       onStatusChanged: jest.fn(),
     });
-    const links = new ProfileLinksService({ db: database, lifecycle, auditLogService: audit });
+    const onProfileCreated = jest.fn();
+    const links = new ProfileLinksService({
+      db: database,
+      lifecycle,
+      auditLogService: audit,
+      onProfileCreated,
+    });
     const admin = await authService.createUser('admin@example.com', 'password', UserRole.ADMIN);
     const other = await authService.createUser('other@example.com', 'password', UserRole.ADMIN);
     const user = await authService.createUser('user@example.com', 'password');
@@ -109,6 +115,7 @@ describe('profile links', () => {
         ...changes,
       });
     return {
+      onProfileCreated,
       accept,
       actor,
       admin,
@@ -167,7 +174,7 @@ describe('profile links', () => {
   });
 
   it('creates one profile from twenty simultaneous acceptances', async () => {
-    const { links, actor } = await setupTest();
+    const { links, actor, onProfileCreated } = await setupTest();
     const { token } = await links.createInvitation({}, actor);
     const before = await database.getRepository(User).count();
     const results = await Promise.allSettled(
@@ -181,6 +188,7 @@ describe('profile links', () => {
     );
     expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
     expect(await database.getRepository(User).count()).toBe(before + 1);
+    expect(onProfileCreated).toHaveBeenCalledTimes(1);
   });
 
   it('keeps an invitation usable when the email address is taken', async () => {

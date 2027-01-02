@@ -640,8 +640,12 @@ describe('AuthService', () => {
       mockUserRepository.findByEmail.mockResolvedValue(null);
       mockUserRepository.create.mockImplementation(async user => user as User);
 
+      const created = jest.fn();
+      authService.onProfileCreated(created);
+
       await authService.createUser('new@example.com', 'password', UserRole.USER);
 
+      expect(created).toHaveBeenCalledTimes(1);
       expect(mockUserRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ email: 'new@example.com', avatar: generatedLook })
       );

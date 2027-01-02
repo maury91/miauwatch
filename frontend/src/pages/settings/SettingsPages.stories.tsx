@@ -9,6 +9,13 @@ import {
   useGetTransferChartQuery,
   useGetVpnChartQuery,
 } from '@features/diagnostics/api/diagnostics.api';
+import {
+  useCreateStoragePoolMutation,
+  useDeleteStoragePoolMutation,
+  useGetStoragePoolsQuery,
+  useReorderStoragePoolsMutation,
+  useUpdateStoragePoolMutation,
+} from '@features/profiles/api/managed-profiles.api';
 import * as sourcesApi from '@features/sources/api/sources.api';
 import {
   useGetProvidersQuery,
@@ -35,6 +42,7 @@ import DiagnosticsPage from './DiagnosticsPage';
 import SourcesPage from './SourcesPage';
 import StoragePage from './StoragePage';
 
+import { storagePools } from '@/__test-utils__/fixtures/managed-profiles.fixtures';
 import { mutationTrigger } from '@/__test-utils__/mutationTrigger';
 
 const GiB = 1024 ** 3;
@@ -350,7 +358,12 @@ const STORAGE_SETTINGS: ConfigEntryView[] = [
   storageSetting(
     'STORAGE_THRESHOLD',
     '50GB',
-    'Maximum disk space available to downloaded content. When reached, the oldest content is removed to stay within this limit.'
+    'The most disk space downloads may ever take. A download that would go over it first removes others, least needed first.'
+  ),
+  storageSetting(
+    'STORAGE_TARGET',
+    '40GB',
+    'How much disk space downloads should settle at, below the limit. Over it, a gentle hourly clean-up removes what nobody is likely to miss. 0 turns it off.'
   ),
   storageSetting(
     'STORAGE_PLAYBACK_RESERVE',
@@ -367,6 +380,18 @@ const STORAGE_SETTINGS: ConfigEntryView[] = [
     'DUPLICATE_DOWNLOAD_GRACE',
     '3d',
     'How long a second download of a title waits unused before it is deleted.',
+    { inputType: 'time', timeUnits: ['h', 'd'], serviceGroup: 'SOURCE', advanced: true }
+  ),
+  storageSetting(
+    'DOWNLOAD_WATCHED_AFTER',
+    '2d',
+    'How long a download stays once everyone who started it has finished it.',
+    { inputType: 'time', timeUnits: ['h', 'd'], serviceGroup: 'SOURCE', advanced: true }
+  ),
+  storageSetting(
+    'DOWNLOAD_BARELY_WATCHED_AFTER',
+    '2d',
+    'How long a download stays once whoever started it left in the first 10%.',
     { inputType: 'time', timeUnits: ['h', 'd'], serviceGroup: 'SOURCE', advanced: true }
   ),
   storageSetting(
@@ -487,6 +512,25 @@ export const Storage: Story = {
       mutationTrigger({ success: true, files: 1, bytes: 7.4 * GiB }),
       { isLoading: false },
     ] as never);
+    for (const hook of [
+      useCreateStoragePoolMutation,
+      useUpdateStoragePoolMutation,
+      useReorderStoragePoolsMutation,
+      useDeleteStoragePoolMutation,
+    ])
+      mocked(hook as () => unknown).mockReturnValue([mutationTrigger(), { isLoading: false }]);
+    mocked(useGetStoragePoolsQuery).mockReturnValue({
+      data: {
+        pools: storagePools().pools.map(pool =>
+          pool.maxBytes === null
+            ? { ...pool, usedBytes: 12 * GiB }
+            : { ...pool, maxBytes: 15 * GiB, guaranteedBytes: 5 * GiB, usedBytes: 7 * GiB }
+        ),
+        limitBytes: 50 * GiB,
+        targetBytes: 40 * GiB,
+      },
+      refetch: fn(),
+    } as never);
     mocked(useGetStorageInventoryQuery).mockReturnValue({
       data: {
         summary: {

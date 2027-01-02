@@ -1,4 +1,5 @@
 import {
+  AIR_DATE_TOLERANCE_DAYS,
   ANI_ZIP_URL,
   type AniZip,
   DAY_MS,
@@ -113,7 +114,7 @@ export class AnimeResolver {
       if (request.media.kind === 'movie') {
         const [entry] = this.lists.movie(request.media.tmdbId);
         if (!entry) return null;
-        const data = await this.read(entry.anilistId, signal).catch(() => null);
+        const data = await this.read(entry, signal).catch(() => null);
         return {
           ...namesOf(data),
           anilistId: entry.anilistId,
@@ -130,15 +131,17 @@ export class AnimeResolver {
         forSeason.length ? forSeason : season > 0 ? all.filter(e => e.tmdbSeason === null) : []
       ).slice(0, MAX_ENTRIES);
       if (!candidates.length || request.episode === undefined) return { titles: [] };
-      const entries = (
-        await Promise.all(
-          candidates.map(async entry => {
-            const data = await this.read(entry.anilistId, signal).catch(() => null);
-            return data ? toEntry(entry, data) : null;
-          })
-        )
-      ).filter((e): e is Entry => e !== null);
-      const match = pickEpisode(entries, season, request.episode, days(request.airDate));
+      const entries = await this.entries(candidates, signal);
+      const airDay = days(request.airDate);
+      const match =
+        pickEpisode(entries, season, request.episode, airDay) ??
+        (await this.pickFromOtherSeasons(
+          all.filter(e => e.tmdbSeason !== 0 && !candidates.includes(e)),
+          season,
+          request.episode,
+          airDay,
+          signal
+        ));
       if (!match) return { titles: [...new Set(entries.flatMap(e => namesOf(e.data).titles))] };
       const { entry, episode } = match;
       const info = episode.info;
@@ -176,6 +179,38 @@ export class AnimeResolver {
   }
 
   /**
+   * The episode in an entry the list files under another TMDB season: TMDB may keep in one season
+   * what the list has as two. Only by air date, as its number counts from another season's start.
+   */
+  private async pickFromOtherSeasons(
+    others: AnimeEntry[],
+    season: number,
+    episode: number,
+    airDay: number | null,
+    signal: AbortSignal
+  ): Promise<ReturnType<typeof pickEpisode>> {
+    if (airDay === null || !others.length) return null;
+    const distance = (entry: AnimeEntry) => Math.abs((entry.tmdbSeason ?? season) - season);
+    const nearest = [...others].sort((a, b) => distance(a) - distance(b)).slice(0, MAX_ENTRIES);
+    const match = pickEpisode(await this.entries(nearest, signal), season, episode, airDay);
+    const sameDay = match?.episode.dates.some(
+      date => Math.abs(date - airDay) <= AIR_DATE_TOLERANCE_DAYS
+    );
+    return sameDay ? match : null;
+  }
+
+  /** The entries with their episodes; one whose mapping can't be read is left out. */
+  private async entries(list: AnimeEntry[], signal: AbortSignal): Promise<Entry[]> {
+    const read = await Promise.all(
+      list.map(async entry => {
+        const data = await this.read(entry, signal).catch(() => null);
+        return data ? toEntry(entry, data) : null;
+      })
+    );
+    return read.filter((e): e is Entry => e !== null);
+  }
+
+  /**
    * A TMDB special: matched by title (then air date) against the entries TMDB files under
    * season 0 and the "S<n>" specials of the show's TV entries, never by number.
    */
@@ -193,7 +228,7 @@ export class AnimeResolver {
       await Promise.all(
         [...dedicated.map(e => [e, true] as const), ...series.map(e => [e, false] as const)].map(
           async ([entry, isDedicated]) => {
-            const data = await this.read(entry.anilistId, signal).catch(() => null);
+            const data = await this.read(entry, signal).catch(() => null);
             return data
               ? { entry: toEntry(entry, data, { specials: !isDedicated }), dedicated: isDedicated }
               : null;
@@ -238,13 +273,28 @@ export class AnimeResolver {
     };
   }
 
-  /** ani.zip's mapping of one AniList entry, cached: longer once it has finished airing. */
-  private async read(anilistId: number, signal: AbortSignal): Promise<AniZip> {
+  /**
+   * ani.zip's mapping of one entry. ani.zip may not have linked a new AniList entry to its AniDB
+   * one, and then lists no episodes for it: it is asked by the AniDB id instead.
+   */
+  private async read(entry: AnimeEntry, signal: AbortSignal): Promise<AniZip> {
+    const data = await this.mapping('anilist_id', entry.anilistId, signal);
+    if (!entry.anidbId || Object.keys(data.episodes ?? {}).length) return data;
+    const byAnidb = await this.mapping('anidb_id', entry.anidbId, signal).catch(() => null);
+    return Object.keys(byAnidb?.episodes ?? {}).length ? byAnidb! : data;
+  }
+
+  /** One ani.zip mapping, cached: longer once it has finished airing. */
+  private async mapping(
+    param: 'anilist_id' | 'anidb_id',
+    id: number,
+    signal: AbortSignal
+  ): Promise<AniZip> {
     if (!this.url) throw new Error('ani.zip lookups are turned off');
-    const key = `anizip:${anilistId}`;
+    const key = param === 'anilist_id' ? `anizip:${id}` : `anizip:anidb:${id}`;
     const cached = this.store.animeCache<AniZip>(key);
     if (cached) return cached;
-    const data = await this.http.json<AniZip>(`${this.url}?anilist_id=${anilistId}`, {
+    const data = await this.http.json<AniZip>(`${this.url}?${param}=${id}`, {
       signal,
       perMinute: 60,
     });

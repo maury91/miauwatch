@@ -128,17 +128,28 @@ describe('MyStoragePage', () => {
 
   it('says how much is used, and how each title stands', async () => {
     const { onOpenTitle } = await setupTest();
-    expect(await screen.findByRole('progressbar', { name: 'Space used' })).toHaveAttribute(
-      'aria-valuetext',
-      '24 GiB of 25 GiB'
-    );
-    expect(await screen.findByText('Saved · 8 GiB · Watched')).toBeInTheDocument();
-    expect(screen.getByText('Downloading, 42% · 2 GiB')).toBeInTheDocument();
-    expect(
-      screen.getByText('Waiting for room in your storage · 8 GiB · From your watchlist')
-    ).toBeInTheDocument();
+    expect(await screen.findByText('72 GiB of 75 GiB')).toBeInTheDocument();
+    const parts = within(screen.getByRole('list', { name: 'Space you share' }));
+    expect(parts.getAllByRole('listitem').map(part => part.textContent)).toEqual([
+      'You24 GiB',
+      'Others48 GiB',
+    ]);
+    expect(await screen.findByText('Downloaded · 8 GiB · Watched')).toBeInTheDocument();
+    expect(screen.getByText('Downloading, 42% · 2 GiB · Up next')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for room · 8 GiB · From your watchlist')).toBeInTheDocument();
     press('The End of Oak Street · S1 E1');
     expect(onOpenTitle).toHaveBeenCalledWith(items[1]!.playable);
+  });
+
+  it('says that a full space never stops watching', async () => {
+    summary = librarySummary({
+      shared: { usedBytes: 80 * GIB, maxBytes: 75 * GIB },
+      watched: { count: 0, bytes: 0 },
+    });
+    await setupTest();
+    expect(await screen.findByText('80 GiB of 75 GiB')).toBeInTheDocument();
+    expect(screen.getByText(/almost full\. You can still watch/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask for more space' })).toBeInTheDocument();
   });
 
   it('suggests the watched titles when the space runs out', async () => {
@@ -217,34 +228,9 @@ describe('MyStoragePage', () => {
     });
     fireEvent.click(dialog().getByRole('button', { name: 'Send request' }));
     expect(await screen.findByText('Request sent.')).toBeInTheDocument();
-    // The first size above the 25 GiB it has
-    expect(sent('/library/storage-request')).toEqual([
-      { requestedBytes: 50 * GIB, message: 'Holidays' },
-    ]);
-    expect(await screen.findByText(/You asked for 50 GiB/)).toBeInTheDocument();
+    expect(sent('/library/storage-request')).toEqual([{ message: 'Holidays' }]);
+    expect(await screen.findByText(/You asked for more space/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Change request' })).toBeInTheDocument();
-  });
-
-  it('asks for a size above the limit, also when that is raised meanwhile', async () => {
-    const { sent, dialog, store } = await setupTest();
-    await screen.findByText('The Housemaid');
-    press('Ask for more space');
-    const size = () => dialog().getByRole('combobox', { name: 'Space you need' });
-    const raise = async (quotaGib: number) => {
-      summary = { ...summary, quotaBytes: quotaGib * GIB };
-      act(() => void store.dispatch(libraryApi.util.invalidateTags(['Library'])));
-    };
-    fireEvent.change(size(), { target: { value: String(100 * GIB) } });
-    await raise(50);
-    await waitFor(() => expect(within(size()).queryByText('50 GiB')).toBeNull());
-    expect(size()).toHaveValue(String(100 * GIB));
-    await raise(100);
-    await waitFor(() => expect(size()).toHaveValue(String(200 * GIB)));
-    fireEvent.click(dialog().getByRole('button', { name: 'Send request' }));
-    expect(await screen.findByText('Request sent.')).toBeInTheDocument();
-    expect(sent('/library/storage-request')).toEqual([
-      { requestedBytes: 200 * GIB, message: null },
-    ]);
   });
 
   it('saves the watchlist download choice, then reads the storage again', async () => {
@@ -268,12 +254,12 @@ describe('MyStoragePage', () => {
     await dialog().findByText(/gives back/);
     fireEvent.click(dialog().getByRole('button', { name: 'Remove' }));
     await screen.findByText(/^Removed\./);
-    expect(sent('/library/remove').at(-1)).toEqual({ ids: [items[0]!.id.replace(/1$/, '2')] });
+    expect(sent('/library/remove').at(-1)).toEqual({ ids: [libraryItems()[1]!.id] });
   });
 
   it('saves after how long watched titles are removed', async () => {
     const { sent } = await setupTest();
-    await screen.findByText('Kept titles');
+    await screen.findByText('Your titles');
     fireEvent.change(screen.getByRole('combobox', { name: /^Remove what I watched/ }), {
       target: { value: '14' },
     });
@@ -282,11 +268,14 @@ describe('MyStoragePage', () => {
     );
   });
 
-  it('says that titles cannot be saved, and offers no more space without a limit', async () => {
-    summary = librarySummary({ canDownload: false, quotaBytes: null });
+  it('says that the watchlist cannot download, and offers no more space where there is no limit', async () => {
+    summary = librarySummary({ canDownload: false, shared: null });
     await setupTest();
-    expect(await screen.findByText(/You can't save titles\./)).toBeInTheDocument();
-    expect(screen.getByText('24 GiB used, no limit')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Your watchlist can't download by itself\./)
+    ).toBeInTheDocument();
+    expect(screen.getByText('24 GiB used')).toBeInTheDocument();
+    expect(screen.queryByText('Others')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ask for more space' })).toBeNull();
   });
 
@@ -305,7 +294,7 @@ describe('MyStoragePage', () => {
     try {
       summary = librarySummary({ downloading: 0, waiting: 0 });
       await setupTest();
-      expect(await screen.findByText('Downloading, 42% · 2 GiB')).toBeInTheDocument();
+      expect(await screen.findByText('Downloading, 42% · 2 GiB · Up next')).toBeInTheDocument();
       items = items.map(item => ({ ...item, state: 'ready' as const, progressPercent: null }));
       await act(() => vi.advanceTimersByTimeAsync(11_000));
       await waitFor(() => expect(screen.queryByText(/^Downloading/)).toBeNull());

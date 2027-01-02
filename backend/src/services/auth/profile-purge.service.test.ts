@@ -60,7 +60,8 @@ describe('ProfilePurgeService', () => {
     };
     const mediaLoad = {
       releaseClaims: jest.fn().mockResolvedValue(undefined),
-      listsClaims: () => false,
+      listsClaims: jest.fn(() => false),
+      listClaims: jest.fn().mockResolvedValue([]),
     };
     const onPurged = jest.fn();
     const libraryRepository = new ProfileLibraryRepository(database);
@@ -108,7 +109,19 @@ describe('ProfilePurgeService', () => {
       openByProfile: async () => new Map(),
     });
     const actor = { id: admin.id, email: admin.email };
-    return { purge, lifecycle, managed, lists, mediaLoad, onPurged, users, gone, kept, actor };
+    return {
+      purge,
+      lifecycle,
+      managed,
+      lists,
+      mediaLoad,
+      storage,
+      onPurged,
+      users,
+      gone,
+      kept,
+      actor,
+    };
   };
 
   /** Something of the user's in every table that can hold it. */
@@ -342,7 +355,9 @@ describe('ProfilePurgeService', () => {
   });
 
   it('lists profiles with their last use, counts what deletion erases and pages the activity', async () => {
-    const { purge, lifecycle, managed, lists, gone, kept, actor } = await setupTest();
+    const { purge, lifecycle, managed, lists, mediaLoad, storage, gone, kept, actor } =
+      await setupTest();
+    mediaLoad.listsClaims.mockReturnValue(true);
     lists.getTraktConnections.mockResolvedValueOnce([{ subjectId: gone.id, lostAt: 'then' }]);
     const listed = await managed.list();
     const of = (list: typeof listed, email: string) =>
@@ -370,6 +385,15 @@ describe('ProfilePurgeService', () => {
     });
     lists.getTraktAssociation.mockRejectedValueOnce(new Error('away'));
     expect(await managed.deletionPreview(gone.id)).toMatchObject({ traktConnected: null });
+    // Not as if it held nothing
+    mediaLoad.listClaims.mockRejectedValueOnce(new Error('away'));
+    storage.changed();
+    expect(await managed.deletionPreview(gone.id)).toMatchObject({
+      library: null,
+      libraryBytes: null,
+      reclaimableBytes: null,
+    });
+    storage.changed();
 
     // Signed out and without progress, the last use is still known
     await database.getRepository(Progress).delete({ userId: kept.id });

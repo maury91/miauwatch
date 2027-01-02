@@ -1,7 +1,8 @@
 import { logger } from '@logger';
-import { IsNull, Not } from 'typeorm';
+import { type EntityManager, In, IsNull, LessThanOrEqual, Not } from 'typeorm';
 
 import type { Database } from '@database/database';
+import { Progress } from '@entities/progress.entity';
 import { User } from '@entities/user.entity';
 import type { NotifiedTitle } from '@mytypes/notification.types';
 import type { NotificationService } from '@services/notifications/notification.service';
@@ -45,12 +46,17 @@ export class LibraryCleanupService {
     const { view, service, notifications } = this.options;
     const finished = await view.finishedBefore(userId, before);
     if (!finished.length) return;
-    await service.stopKeeping(
-      userId,
-      finished.map(({ key }) => key)
+    const gone = new Set(
+      await service.stopKeeping(
+        userId,
+        finished.map(({ key }) => key),
+        (keys, em) => this.stillDue(userId, keys, em)
+      )
     );
+    if (!gone.size) return;
     const titles = new Map<string, NotifiedTitle>();
-    for (const { playable, title } of finished) {
+    for (const { key: playableKey, playable, title } of finished) {
+      if (!gone.has(playableKey)) continue;
       if (playable.kind === 'movie') {
         titles.set(`m:${playable.mediaId}`, { title, seasonNumber: null, episodes: null });
         continue;
@@ -61,6 +67,19 @@ export class LibraryCleanupService {
       titles.set(key, { title, seasonNumber, episodes });
     }
     await notifications.libraryCleaned(userId, [...titles.values()]);
+  }
+
+  /** Those not watched again since they were found, by what the profile chooses now. */
+  private async stillDue(userId: string, keys: string[], em: EntityManager): Promise<string[]> {
+    const { now = Date.now } = this.options;
+    const user = await em.findOneBy(User, { id: userId });
+    if (user?.status !== 'active' || !user.libraryCleanupDays) return [];
+    const untouched = await em.findBy(Progress, {
+      userId,
+      playableKey: In(keys),
+      updatedAt: LessThanOrEqual(cleanupBefore(now(), user.libraryCleanupDays)),
+    });
+    return untouched.map(({ playableKey }) => playableKey);
   }
 }
 

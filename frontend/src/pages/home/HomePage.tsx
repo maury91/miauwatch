@@ -606,12 +606,11 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
   const onRowReady = useStableCallback((slug: string) => onRowDataReady(slug));
   // The rail is memoized: stable callbacks keep row moves from re-rendering it.
   const onSidebarSearch = useStableCallback(navigation.openSearch);
-  const openMyStorage = () => navigate({ type: 'myStorage' });
   const onOpenNotification = useStableCallback((notification: NotificationItem) => {
     if (notification.type === 'storage_request')
       return navigate({ type: 'manageProfiles' }, { parent: { type: 'home' } });
     if (notification.type === 'trakt_reconnect') return navigate({ type: 'myProfile' });
-    if (isStorageNotification(notification)) return openMyStorage();
+    if (isStorageNotification(notification)) return navigate({ type: 'myStorage' });
     const target = notificationPlayable(notification);
     if (target) navigation.openPlayer(target, { type: 'home' });
     else if (notification.mediaId !== null)
@@ -900,8 +899,6 @@ const HomeContent: FC<HomePageProps> = ({ route, interactive = true, onHydrated 
             onWatch={navigation.openPlayer}
             onEpisodeFocus={setDetailsEpisode}
             preparationInputs={preparationInputs}
-            savePreferences={preferences}
-            onOpenStorage={openMyStorage}
           />
         ) : view === 'details' ? (
           <div className={styles.fullPageState}>

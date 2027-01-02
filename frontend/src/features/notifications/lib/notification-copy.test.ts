@@ -70,19 +70,6 @@ describe('notificationCopy', () => {
     expect(notificationCopy(item({ type: 'movie_quality_upgrade' })).text).toBe('stored message');
   });
 
-  it('says which saved titles are ready', () => {
-    const ready = (changes: Partial<NotificationItem>) =>
-      notificationCopy(item({ type: 'library_ready', ...changes })).text;
-    expect(ready({})).toBe('Ready to watch.');
-    expect(ready({ mediaType: 'tv', seasonNumber: 1, episodeNumber: 3 })).toBe(
-      'S1 E3 is ready to watch.'
-    );
-    const titles = [{ title: 'Example Film', seasonNumber: 1, episodes: 8 }];
-    expect(ready({ mediaType: 'tv', seasonNumber: 1, titles })).toBe(
-      '8 episodes of season 1 are ready to watch.'
-    );
-  });
-
   it('names what was removed after watching, up to a few', () => {
     const cleaned = (titles: NotificationItem['titles']) =>
       notificationCopy(item({ type: 'library_cleaned', mediaType: null, mediaId: null, titles }))

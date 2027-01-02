@@ -1,4 +1,4 @@
-import { In, type Repository } from 'typeorm';
+import { type EntityManager, In, type Repository } from 'typeorm';
 
 import type { Database } from '@database/database';
 import {
@@ -32,7 +32,7 @@ export interface ReservationRequest {
   userId: string;
   playable: PlayableRef;
   file: LibraryFile;
-  /** What users hold, and what the profile's pool may. */
+  /** What users held when it was last read, and what the profile's pool may. */
   holdings: StorageHoldings;
   maxBytes: number | null;
   /** What downloads settle at, and an equal part of it; null while it isn't known. */
@@ -134,31 +134,20 @@ export class ProfileLibraryRepository {
       )
         return { status: 'waiting', item: existing };
 
-      const kept = await em.findBy(ProfileLibraryItem, {
-        userId,
-        state: In([...CHARGED_STATES]),
-      });
-      // Those reserved since the holdings were read count too
-      const files = new Map<string, LibraryFile>();
-      for (const { sourceId, filePath, chargedBytes } of kept)
-        if (sourceId !== null && filePath !== null)
-          files.set(`${sourceId}|${filePath}`, { sourceId, filePath, bytes: chargedBytes });
-      const added = holdings.costOf(userId, files.values());
-      const withFile = holdings.costOf(
-        userId,
-        files.set(`${file.sourceId}|${file.filePath}`, file).values()
-      );
+      const charged = await em.findBy(ProfileLibraryItem, { state: In([...CHARGED_STATES]) });
+      const kept = charged.filter(item => item.userId === userId);
+      // Those reserved since the holdings were read count too, whoever they are for
+      const held = holdings.with(charged);
+      const cost = held.costOf(userId, [file]);
       const unfinished = kept.filter(item => item.state !== 'ready').length;
       // What is there already, for the profile or others, takes no more room
       const poolIsFull =
-        maxBytes !== null &&
-        withFile.pool > added.pool &&
-        holdings.poolUsageOf(userId) + withFile.pool > maxBytes;
+        maxBytes !== null && cost.pool > 0 && held.poolUsageOf(userId) + cost.pool > maxBytes;
       const serverIsFull =
         target !== null &&
-        withFile.total > added.total &&
-        holdings.totals().distinctBytes + withFile.total > target.bytes &&
-        holdings.usage(userId) + withFile.own > target.equalShare;
+        cost.total > 0 &&
+        held.totals().distinctBytes + cost.total > target.bytes &&
+        held.usage(userId) + cost.own > target.equalShare;
       const reason: LibraryStateReason | null =
         poolIsFull || serverIsFull
           ? 'quota'
@@ -187,20 +176,50 @@ export class ProfileLibraryRepository {
     });
   }
 
-  /** Remember that a profile let a title go that its watchlist would download. */
-  async decline(userId: string, playable: PlayableRef, now = new Date()): Promise<void> {
-    await this.repository
-      .createQueryBuilder()
-      .insert()
-      .values({
-        userId,
-        playableKind: playable.kind,
-        playableKey: playableKey(playable),
-        state: 'declined',
-        stateChangedAt: now,
-      })
-      .orIgnore()
-      .execute();
+  /**
+   * Stop charging a profile's copies of titles, and remember the `listed` ones as declined, also
+   * those it has no copy of: its watchlist would download them again. At once, so a copy reserved
+   * meanwhile goes too. `stillGoing` leaves out titles that should stay after all. Returns the
+   * titles let go and their copies, as they were.
+   */
+  letGo(
+    userId: string,
+    playableKeys: string[],
+    listed: ReadonlySet<string>,
+    stillGoing: (keys: string[], em: EntityManager) => Promise<string[]> = async keys => keys,
+    now = new Date()
+  ): Promise<{ keys: string[]; items: ProfileLibraryItem[] }> {
+    return this.database.transaction(async em => {
+      const keys = await stillGoing(playableKeys, em);
+      const items = await em.findBy(ProfileLibraryItem, { userId, playableKey: In(keys) });
+      const change = (going: ProfileLibraryItem[], state: LibraryState) =>
+        em.update(
+          ProfileLibraryItem,
+          { id: In(going.map(item => item.id)) },
+          { state, stateReason: null, stateChangedAt: now, completedAt: null }
+        );
+      await change(
+        items.filter(item => listed.has(item.playableKey)),
+        'declined'
+      );
+      await change(
+        items.filter(item => !listed.has(item.playableKey)),
+        'removing'
+      );
+      const recorded = new Set(items.map(item => item.playableKey));
+      for (const key of keys) {
+        const playable = playableFromKey(key);
+        if (playable && listed.has(key) && !recorded.has(key))
+          await em.insert(ProfileLibraryItem, {
+            userId,
+            playableKind: playable.kind,
+            playableKey: key,
+            state: 'declined',
+            stateChangedAt: now,
+          });
+      }
+      return { keys, items };
+    });
   }
 
   /** Change a copy while it is in one of `from`; null when it is not, or is gone. */

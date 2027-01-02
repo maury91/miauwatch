@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 
 import type { Database } from '@database/database';
 import { StoragePool } from '@entities/storage-pool.entity';
-import { User } from '@entities/user.entity';
+import { User, UserRole } from '@entities/user.entity';
 import { HttpError } from '@errors/http.error';
 
 /** The pools, the highest first, and who is in which. */
@@ -37,9 +37,13 @@ export class PoolLayout {
 export const findPools = (em: Pick<EntityManager, 'find'>): Promise<StoragePool[]> =>
   em.find(StoragePool, { order: { position: 'ASC', createdAt: 'ASC' } });
 
-/** The pool new profiles join; null without any pools. */
-export async function defaultPoolId(em: EntityManager): Promise<string | null> {
-  return (await em.findOneBy(StoragePool, { isDefault: true }))?.id ?? null;
+/** The pool new profiles join: the default one; administrators, the highest. Null without any. */
+export async function defaultPoolId(em: EntityManager, role?: UserRole): Promise<string | null> {
+  const [pool] = await em.find(StoragePool, {
+    order: role === UserRole.ADMIN ? { position: 'ASC' } : { isDefault: 'DESC' },
+    take: 1,
+  });
+  return pool?.id ?? null;
 }
 
 /** Someone is put in this pool: it must still be there. */

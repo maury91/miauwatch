@@ -8,7 +8,7 @@ import type {
 const GIB = 1024 ** 3;
 
 const item = (id: number, overrides: Partial<LibraryItem>): LibraryItem => ({
-  id: `4f6b5f0e-0000-4000-8000-00000000000${id}`,
+  id: `m:${id}`,
   playable: { kind: 'movie', mediaId: id },
   title: 'Example Film',
   episodeName: null,
@@ -16,7 +16,7 @@ const item = (id: number, overrides: Partial<LibraryItem>): LibraryItem => ({
   poster: null,
   state: 'ready',
   reason: null,
-  origin: 'manual',
+  origin: 'watched',
   bytes: 8 * GIB,
   progressPercent: 100,
   watched: false,
@@ -32,6 +32,8 @@ export const libraryItems = (): LibraryItem[] => [
     title: 'The End of Oak Street',
     episodeName: 'Pilot',
     year: null,
+    id: 'e:20:1:1',
+    origin: 'next',
     playable: { kind: 'episode', showMediaId: 20, seasonNumber: 1, episodeNumber: 1 },
     state: 'downloading',
     progressPercent: 42,
@@ -44,7 +46,7 @@ export const libraryItems = (): LibraryItem[] => [
     origin: 'watchlist',
     progressPercent: null,
   }),
-  item(4, { title: 'Coyote vs. Acme', state: 'failed', reason: 'no_source' }),
+  item(4, { title: 'Coyote vs. Acme', state: 'failed', reason: 'no_source', origin: 'watchlist' }),
 ];
 
 export const libraryPage = (items = libraryItems()): LibraryPage => ({
@@ -78,7 +80,7 @@ export const librarySuggestions = (): LibrarySuggestion[] => [
 
 export const librarySummary = (overrides: Partial<LibrarySummary> = {}): LibrarySummary => ({
   usedBytes: 24 * GIB,
-  quotaBytes: 25 * GIB,
+  shared: { usedBytes: 72 * GIB, maxBytes: 75 * GIB },
   canDownload: true,
   autoDownloadWatchlist: true,
   available: true,

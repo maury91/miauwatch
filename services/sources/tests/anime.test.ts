@@ -71,6 +71,22 @@ const fribb = [
     themoviedb_id: { tv: 901 },
     season: { tmdb: 0 },
   },
+  // TMDB keeps one season of 27 episodes (TMDB 902); the list files the second cour under a TMDB
+  // season 2, and ani.zip knows that cour's episodes by its AniDB id only.
+  {
+    type: 'TV',
+    anilist_id: 3001,
+    anidb_id: 701,
+    themoviedb_id: { tv: 902 },
+    season: { tvdb: 1, tmdb: 1 },
+  },
+  {
+    type: 'TV',
+    anilist_id: 3002,
+    anidb_id: 702,
+    themoviedb_id: { tv: 902 },
+    season: { tvdb: 2, tmdb: 2 },
+  },
 ];
 const SPECIALS: Record<number, object> = {
   2001: {
@@ -123,6 +139,23 @@ const aniZip = (anilistId: number) => {
   };
 };
 
+/** A cour of TMDB show 902: weekly episodes from week `first`. */
+const wallCour = (season: number, count: number, first: number, before: number) => ({
+  titles: { 'x-jat': 'Koori no Kabe', en: 'The Walls of Ice' },
+  episodes: Object.fromEntries(
+    Array.from({ length: count }, (_, i) => [
+      String(i + 1),
+      {
+        anidbEid: 70000 + season * 100 + i + 1,
+        seasonNumber: season,
+        episodeNumber: i + 1,
+        absoluteEpisodeNumber: before + i + 1,
+        airDate: iso(day((first + i) * 7)),
+      },
+    ])
+  ),
+});
+
 const setup = () => {
   const dir = mkdtempSync(join(tmpdir(), 'anime-'));
   dirs.push(dir);
@@ -133,7 +166,11 @@ const setup = () => {
       calls.push(url.href);
       if (url.href === LISTS) return Response.json(fribb);
       if (url.href.startsWith(ANI_ZIP)) {
+        if (url.searchParams.get('anidb_id') === '702')
+          return Response.json(wallCour(2, 13, 26, 14));
         const id = Number(url.searchParams.get('anilist_id'));
+        if (id === 3001) return Response.json(wallCour(1, 14, 0, 0));
+        if (id === 3002) return Response.json({ episodes: {}, mappings: { anidb_id: null } });
         return Response.json(SPECIALS[id] ?? aniZip(id));
       }
       return new Response('unexpected', { status: 500 });
@@ -189,6 +226,50 @@ it('places a TMDB episode in its AniList cour by air date', async () => {
       entryEpisodes: 18,
       year: 2024,
     },
+  });
+});
+
+const walls = (episode: number, airDate?: string, season = 1): SourceSearchRequest => ({
+  media: { kind: 'show', tmdbId: 902, imdbId: null, title: 'The Walls of Ice', year: 2024 },
+  season,
+  episode,
+  airDate,
+  purpose: 'interactive',
+});
+
+it('finds an episode the list files under another season, by its AniDB mapping', async () => {
+  const { resolver, calls } = setup();
+  const request = walls(26, iso(day((26 + 11) * 7)));
+  const anime = await resolver.resolve(request, signal());
+  expect(anime).toMatchObject({
+    anilistId: 3002,
+    anidbAid: 702,
+    episode: { number: 12, absolute: 26, releaseSeason: 2, tvdb: { season: 2, episode: 12 } },
+  });
+  expect(
+    matchAnimeRelease(
+      '[Group] The Walls of Ice S02E12 1080p WEB-DL',
+      anime!,
+      request,
+      false,
+      2024,
+      ['The Walls of Ice']
+    )
+  ).toBe('episode');
+  // Both mappings are cached, the empty one included.
+  const asked = calls.length;
+  await resolver.resolve(request, signal());
+  expect(calls).toHaveLength(asked);
+});
+
+it('matches another season by air date only, never by position', async () => {
+  const { resolver } = setup();
+  expect((await resolver.resolve(walls(26), signal()))?.episode).toBeUndefined();
+  expect((await resolver.resolve(walls(26, '2030-01-01'), signal()))?.episode).toBeUndefined();
+  // Season 1's own episodes don't need the other entry.
+  expect((await resolver.resolve(walls(3, iso(day(14))), signal()))?.episode).toMatchObject({
+    number: 3,
+    releaseSeason: 1,
   });
 });
 

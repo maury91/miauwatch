@@ -5,6 +5,7 @@ import {
   useGetInvitationsQuery,
   useGetManagedProfilesQuery,
   useGetProfileActivityInfiniteQuery,
+  useGetStoragePoolsQuery,
 } from '@features/profiles/api/managed-profiles.api';
 import { configureStore } from '@reduxjs/toolkit';
 import { authSlice } from '@store/slices/auth';
@@ -19,6 +20,7 @@ import {
   invitations,
   managedProfiles,
   profileActivity,
+  storagePools,
 } from '@/__test-utils__/fixtures/managed-profiles.fixtures';
 import { profilesFixture } from '@/__test-utils__/fixtures/profiles.fixtures';
 import { mutationTrigger } from '@/__test-utils__/mutationTrigger';
@@ -92,6 +94,7 @@ const meta = {
       data: invitations(),
       refetch: fn(),
     } as never);
+    mocked(useGetStoragePoolsQuery).mockReturnValue({ data: storagePools() } as never);
     mocked(useGetManagedProfilesQuery).mockReturnValue({
       data: managedProfiles(),
       isLoading: false,
@@ -143,10 +146,8 @@ export const StorageRequest: Story = {
         {
           ...alex,
           storageUsedBytes: 46 * GIB,
-          storageQuotaBytes: 50 * GIB,
           storageRequest: {
             id: 'request-1',
-            requestedBytes: 100 * GIB,
             message: 'For the holidays',
             createdAt: new Date().toISOString(),
           },

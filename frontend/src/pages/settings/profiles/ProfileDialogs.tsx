@@ -1,4 +1,3 @@
-import { quotaFromValue, quotaItems, quotaValue } from '@features/library/lib/quota';
 import {
   useAnswerStorageRequestMutation,
   useBlockProfileMutation,
@@ -7,6 +6,7 @@ import {
   useDeleteProfileMutation,
   useEraseProfileMutation,
   useGetDeletionPreviewQuery,
+  useGetStoragePoolsQuery,
   useRestoreProfileMutation,
   useSignOutProfileMutation,
   useUnblockProfileMutation,
@@ -19,7 +19,6 @@ import {
   Message,
   PasswordField,
   ProgressSpinner,
-  Select,
   Stack,
   Switch,
   Text,
@@ -36,13 +35,15 @@ import { LinkDialog } from './LinkDialog';
 import {
   formatDay,
   isEmail,
+  poolOf,
   profileName,
   profileState,
   storageUsage,
   supportsAiSubtitles,
   supportsStorage,
 } from './managedProfile';
-import { StorageLimitFields } from './StorageLimitFields';
+import { StorageFields } from './StorageFields';
+import { StoragePoolSelect } from './StoragePoolSelect';
 import { useRequest } from './useRequest';
 
 const NAV = {
@@ -107,6 +108,7 @@ function DetailsDialog({
   const { busy, error, run } = useRequest();
   const [unblock] = useUnblockProfileMutation();
   const [restore] = useRestoreProfileMutation();
+  const pools = useGetStoragePoolsQuery().data?.pools;
   const name = profileName(profile);
   const state = profileState(profile);
 
@@ -210,7 +212,7 @@ function DetailsDialog({
           <Text tone="secondary">
             {t('manageProfiles.since', { date: formatDay(profile.createdAt) })}
           </Text>
-          {supportsStorage(profile) && <Text tone="secondary">{storageUsage(profile)}</Text>}
+          {supportsStorage(profile) && <Text tone="secondary">{storageUsage(profile, pools)}</Text>}
           {profile.canDownload === false && (
             <Text tone="secondary">{t('manageProfiles.noDownloads')}</Text>
           )}
@@ -233,7 +235,7 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
   const [name, setName] = useState(profile.displayName ?? '');
   const [email, setEmail] = useState(profile.email);
   const [administrator, setAdministrator] = useState(profile.role === 'admin');
-  const [quota, setQuota] = useState(profile.storageQuotaBytes);
+  const [poolId, setPoolId] = useState(profile.storagePoolId);
   const [canDownload, setCanDownload] = useState(profile.canDownload);
   const [canUseAiSubtitles, setCanUseAiSubtitles] = useState(profile.canUseAiSubtitles);
   const back = () => {
@@ -247,7 +249,7 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
     ...(administrator !== (initial.role === 'admin')
       ? { role: (administrator ? 'admin' : 'user') as UserRole }
       : {}),
-    ...(quota !== initial.storageQuotaBytes ? { storageQuotaBytes: quota } : {}),
+    ...(poolId && poolId !== initial.storagePoolId ? { storagePoolId: poolId } : {}),
     ...(canDownload !== initial.canDownload ? { canDownload } : {}),
     ...(canUseAiSubtitles !== initial.canUseAiSubtitles ? { canUseAiSubtitles } : {}),
   };
@@ -298,11 +300,10 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
           />
         )}
         {supportsStorage(profile) && (
-          <StorageLimitFields
-            quotaBytes={quota}
+          <StorageFields
+            poolId={poolId}
             canDownload={canDownload}
-            usedBytes={profile.storageUsedBytes}
-            onQuota={setQuota}
+            onPool={setPoolId}
             onCanDownload={setCanDownload}
           />
         )}
@@ -315,27 +316,28 @@ function EditDialog({ profile, own, onView, onDone }: ProfileDialogProps & { own
   );
 }
 
-/** A profile asked for more storage: give it, perhaps another size, or decline. */
+/** A profile asked for more storage: choose its pool, which may be enlarged, or decline. */
 function StorageRequestDialog({ profile, onView, onDone }: ProfileDialogProps) {
   const t = useT();
   const { busy, error, run } = useRequest();
   const [answerRequest] = useAnswerStorageRequestMutation();
   // What is answered is what is shown, whatever the profile asks meanwhile
   const [request] = useState(profile.storageRequest);
-  const asked = request?.requestedBytes ?? null;
-  const [quota, setQuota] = useState(asked);
+  const pools = useGetStoragePoolsQuery().data?.pools;
+  const [chosen, setChosen] = useState(profile.storagePoolId);
+  const poolId = poolOf({ storagePoolId: chosen }, pools)?.id;
   const name = profileName(profile);
   const back = () => {
     if (!busy) onView('details');
   };
   const answer = (approve: boolean) =>
     void run(async () => {
-      if (!request) return;
+      if (!request || (approve && !poolId)) return;
       const requestId = request.id;
       await answerRequest({
         id: profile.id,
         answer: approve
-          ? { answer: 'approve', requestId, storageQuotaBytes: quota }
+          ? { answer: 'approve', requestId, storagePoolId: poolId! }
           : { answer: 'decline', requestId },
       }).unwrap();
       onDone(
@@ -350,14 +352,14 @@ function StorageRequestDialog({ profile, onView, onDone }: ProfileDialogProps) {
       title={t('manageProfiles.storageAnswerTitle', { name })}
       size="sm"
       actionsLayout="column"
-      initialNavId="storage-request-quota"
+      initialNavId="storage-request-pool"
       onDismiss={back}
       actions={
         <>
           <Button
             navId="storage-request-approve"
             fullWidth
-            disabled={busy || !request}
+            disabled={busy || !request || !poolId}
             onClick={() => answer(true)}
           >
             {t('manageProfiles.storageApprove')}
@@ -378,17 +380,12 @@ function StorageRequestDialog({ profile, onView, onDone }: ProfileDialogProps) {
     >
       <Stack gap="md">
         <div>
-          <Text>{t('manageProfiles.storageAsked', { size: formatBytes(asked) })}</Text>
+          <Text>{t('manageProfiles.storageAsked')}</Text>
           {request?.message && <Text tone="secondary">{request.message}</Text>}
-          <Text tone="secondary">{storageUsage(profile)}</Text>
+          <Text tone="secondary">{storageUsage(profile, pools)}</Text>
         </div>
-        <Select
-          navId="storage-request-quota"
-          label={t('manageProfiles.quota')}
-          value={quotaValue(quota)}
-          items={quotaItems(t, asked)}
-          onChange={value => setQuota(quotaFromValue(value))}
-        />
+        <Text tone="secondary">{t('manageProfiles.storageAnswerHint')}</Text>
+        <StoragePoolSelect navId="storage-request-pool" poolId={chosen} onChange={setChosen} />
         <RequestError>{error}</RequestError>
       </Stack>
     </Dialog>
@@ -505,15 +502,16 @@ function DeleteDialog({ profile, onView, onDone }: ProfileDialogProps) {
           <li>{t('manageProfiles.preview.watchlist', { count: preview.watchlist })}</li>
           <li>{t('manageProfiles.preview.progress', { count: preview.progress })}</li>
           <li>{t('manageProfiles.preview.ratings', { count: preview.ratings })}</li>
-          {preview.library > 0 && (
+          {preview.library === null && <li>{t('manageProfiles.preview.libraryUnknown')}</li>}
+          {(preview.library ?? 0) > 0 && (
             <li>
               {t('manageProfiles.preview.library', {
-                count: preview.library,
+                count: preview.library!,
                 size: formatBytes(preview.libraryBytes),
               })}
             </li>
           )}
-          {preview.reclaimableBytes > 0 && (
+          {(preview.reclaimableBytes ?? 0) > 0 && (
             <li>
               {t('manageProfiles.preview.reclaimable', {
                 size: formatBytes(preview.reclaimableBytes),

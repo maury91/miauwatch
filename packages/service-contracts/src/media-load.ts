@@ -755,9 +755,10 @@ export const mediaLoad = contract('media-load', '1.12', {
    * title's alternatives, so playing one replaces the others). A source already stored counts what
    * it holds against the threshold; on disk, only what it holds of `path` (the file's path in the
    * torrent) counts as already allocated. Without `path` none does: the disk check always applies.
+   * With `userId` (since 1.12), what other pools than that user's are guaranteed stays too.
    */
   playbackFits: call<
-    { items: Array<{ sourceId: number; bytes: number; path?: string }> },
+    { items: Array<{ sourceId: number; bytes: number; path?: string }>; userId?: string },
     boolean[]
   >({
     since: 3,

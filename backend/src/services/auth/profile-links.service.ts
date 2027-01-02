@@ -76,6 +76,8 @@ export interface ProfileLinksServiceOptions {
   db: Pick<Database, 'getRepository' | 'transaction'>;
   lifecycle: Pick<AccountLifecycleService, 'accessEnded' | 'endAccess'>;
   auditLogService: Pick<AuditLogService, 'logSecurityEvent'>;
+  /** Someone new shares the server's storage. */
+  onProfileCreated?: () => void;
 }
 
 /**
@@ -232,6 +234,7 @@ export class ProfileLinksService {
       const user = await em.findOneByOrFail(User, { id: created.id });
       return { user, createdBy: invitation.createdBy };
     });
+    this.options.onProfileCreated?.();
     await this.options.auditLogService.logSecurityEvent({
       eventType: AuditEventType.USER_CREATION,
       severity: AuditEventSeverity.INFO,

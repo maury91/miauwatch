@@ -103,6 +103,17 @@ export class StorageHoldings {
     }
   }
 
+  /** The same with watchlist downloads recorded since. */
+  with(rows: ProfileLibraryItem[]): StorageHoldings {
+    const held = new Set(this.holds.map(hold => `${hold.userId}|${fileKey(hold)}`));
+    const added = rows
+      .flatMap(unclaimed)
+      .filter(hold => !held.has(`${hold.userId}|${fileKey(hold)}`));
+    return added.length
+      ? new StorageHoldings([...this.holds, ...added], this.known, this.layout)
+      : this;
+  }
+
   ofUser(userId: string): Hold[] {
     return this.byUser.get(userId) ?? [];
   }

@@ -4,22 +4,22 @@ import type { Translation } from '../types';
 export const library: Translation<typeof english> = {
   'library.title': 'Mano saugykla',
   'library.description':
-    'Jums serveryje laikomi filmai ir serijos. Tai, ką išsaugote, netrinama, kai serveriui prireikia vietos.',
+    'Jums serveryje esantys filmai ir serijos: ką žiūrėjote, kas toliau ir sąrašas „Žiūrėti vėliau“.',
   'library.loading': 'Įkeliama jūsų saugykla…',
   'library.loadFailed': 'Nepavyko įkelti jūsų saugyklos.',
-  'library.saveFailed': 'Nepavyko išsaugoti. Bandykite dar kartą.',
   'library.removeFailed': 'Nepavyko pašalinti. Bandykite dar kartą.',
   'library.requestFailed': 'Nepavyko išsiųsti prašymo. Bandykite dar kartą.',
-  'library.unlimited': 'Be ribos',
   'library.episode': '{season} sez. {episode} ser.',
   'library.profileRow': 'Mano saugykla',
-  'library.profileRowDescription': 'Jums serveryje laikomi filmai ir serijos.',
+  'library.profileRowDescription': 'Jums serveryje esantys filmai ir serijos.',
   'library.open': 'Atidaryti',
-  'library.openStorage': 'Atidaryti „Mano saugykla“',
 
   'library.usage': 'Užimta vieta',
-  'library.usedOf': '{used} iš {quota}',
-  'library.usedUnlimited': 'Užimta {used}, be ribos',
+  'library.usedOf': '{used} iš {max}',
+  'library.used': 'Užimta {used}',
+  'library.sharedSpace': 'Bendra vieta',
+  'library.you': 'Jūs',
+  'library.others': 'Kiti',
   'library.moviesTotal': {
     one: '{count} filmas, {size}',
     few: '{count} filmai, {size}',
@@ -45,37 +45,40 @@ export const library: Translation<typeof english> = {
     other: '{count} laukia',
   },
   'library.sharedNote':
-    'Kūrinys, kurį laiko ir kiti, kiekvienam skaičiuojamas visas, nors serveris jį saugo vieną kartą.',
-  'library.almostFull': 'Jūsų saugykla beveik pilna.',
+    'Kūrinys, kuris skirtas ir kitiems, jums skaičiuojamas tik iš dalies arba visai neskaičiuojamas.',
+  'library.sharedSpaceNote':
+    'Ši vieta niekada netrukdo žiūrėti. Kai ji pilna, vietą atlaisvina senesni atsisiuntimai, pirmiausia to, kas jų turi daugiausia.',
+  'library.almostFull':
+    'Jūsų bendra vieta beveik pilna. Žiūrėti vis tiek galite: vietą atlaisvina senesni atsisiuntimai.',
   'library.almostFullWatched': {
-    one: 'Jūsų saugykla beveik pilna. Pašalinę {count} pažiūrėtą kūrinį atgausite {size}.',
-    few: 'Jūsų saugykla beveik pilna. Pašalinę {count} pažiūrėtus kūrinius atgausite {size}.',
-    many: 'Jūsų saugykla beveik pilna. Pašalinę {count} pažiūrėto kūrinio atgausite {size}.',
-    other: 'Jūsų saugykla beveik pilna. Pašalinę {count} pažiūrėtų kūrinių atgausite {size}.',
+    one: 'Jūsų bendra vieta beveik pilna. Žiūrėti vis tiek galite: vietą atlaisvina senesni atsisiuntimai. Pašalinę {count} pažiūrėtą kūrinį atgausite {size}.',
+    few: 'Jūsų bendra vieta beveik pilna. Žiūrėti vis tiek galite: vietą atlaisvina senesni atsisiuntimai. Pašalinę {count} pažiūrėtus kūrinius atgausite {size}.',
+    many: 'Jūsų bendra vieta beveik pilna. Žiūrėti vis tiek galite: vietą atlaisvina senesni atsisiuntimai. Pašalinę {count} pažiūrėto kūrinio atgausite {size}.',
+    other:
+      'Jūsų bendra vieta beveik pilna. Žiūrėti vis tiek galite: vietą atlaisvina senesni atsisiuntimai. Pašalinę {count} pažiūrėtų kūrinių atgausite {size}.',
   },
   'library.showWatched': 'Rodyti pažiūrėtus',
   'library.notAllowed':
-    'Negalite išsaugoti kūrinių. Tai gali leisti administratorius. Kas jau yra, lieka, kol pašalinsite.',
-  'library.notAvailable': 'Šiuo metu serveris negali išsaugoti kūrinių.',
+    'Sąrašas „Žiūrėti vėliau“ negali atsisiųsti savaime. Tai gali leisti administratorius.',
+  'library.notAvailable': 'Šiuo metu serveris negali pasakyti, kas čia jums yra.',
 
   'library.askMore': 'Prašyti daugiau vietos',
   'library.changeRequest': 'Keisti prašymą',
-  'library.asked': 'Paprašėte {size}. Administratorius atsakys.',
+  'library.asked': 'Paprašėte daugiau vietos. Administratorius atsakys.',
   'library.askTitle': 'Prašyti daugiau vietos',
   'library.askDescription':
     'Administratoriai mato, kiek vietos naudojate, bet ne kuriuos kūrinius.',
-  'library.askSize': 'Kiek vietos reikia',
   'library.askMessage': 'Žinutė',
   'library.askSend': 'Siųsti prašymą',
   'library.askSent': 'Prašymas išsiųstas.',
-  'library.askNotMore': 'Jau turite bent tiek vietos.',
+  'library.askNoLimit': 'Jūsų vieta nebeturi ribos.',
 
   'library.auto': 'Atsisiųsti sąrašą „Žiūrėti vėliau“',
   'library.autoDescription':
-    'Filmai iš sąrašo „Žiūrėti vėliau“ ir naujos jo serialų serijos atsisiunčiamos savaime, kol telpa. Jei jų neišsaugosite, jie gali būti ištrinti, kai serveriui prireiks vietos. Išjungus lieka tai, kas jau atsisiųsta.',
+    'Filmai iš sąrašo „Žiūrėti vėliau“ ir naujos jo serialų serijos atsisiunčiamos savaime, kol telpa jūsų saugykloje. Išjungus lieka tai, kas jau atsisiųsta.',
   'library.cleanup': 'Šalinti, ką pažiūrėjau',
   'library.cleanupDescription':
-    'Pažiūrėti filmai ir serijos savaime pašalinami iš jūsų saugyklos, o pranešime nurodoma, kurie. Po peržiūros iš naujo išsaugoti kūriniai lieka.',
+    'Pažiūrėti filmai ir serijos savaime pašalinami iš jūsų saugyklos, o pranešime nurodoma, kurie.',
   'library.cleanupNever': 'Niekada',
   'library.cleanupAfter': {
     one: 'Po {count} dienos',
@@ -93,7 +96,7 @@ export const library: Translation<typeof english> = {
     other: '{title} · {count} serijų',
   },
 
-  'library.kept': 'Laikomi kūriniai',
+  'library.kept': 'Jūsų kūriniai',
   'library.filterKind': 'Rodyti',
   'library.all': 'Filmai ir serijos',
   'library.movies': 'Filmai',
@@ -106,7 +109,8 @@ export const library: Translation<typeof english> = {
   'library.sort.added': 'Vėliausiai pridėti',
   'library.sort.size': 'Didžiausi pirmiau',
   'library.sort.lastWatched': 'Seniausiai žiūrėti',
-  'library.empty': 'Dar nieko nėra. Prie filmo ar serijos pasirinkite „Išsaugoti“.',
+  'library.empty':
+    'Dar nieko nėra. Čia atsiras tai, ką žiūrite, ir atsisiųstas sąrašas „Žiūrėti vėliau“.',
   'library.noMatches': 'Šių filtrų neatitinka nė vienas kūrinys.',
   'library.results': {
     one: '{count} kūrinys, {size}',
@@ -125,78 +129,19 @@ export const library: Translation<typeof english> = {
   },
   'library.done': 'Baigti',
   'library.fromWatchlist': 'Iš sąrašo „Žiūrėti vėliau“',
+  'library.upNext': 'Kita serija',
   'library.watched': 'Pažiūrėta',
 
-  'library.state.ready': 'Išsaugota',
+  'library.state.ready': 'Atsisiųsta',
   'library.state.downloading': 'Atsisiunčiama',
   'library.state.downloadingPercent': 'Atsisiunčiama, {percent} %',
-  'library.state.waitingQuota': 'Laukia vietos jūsų saugykloje',
+  'library.state.waitingQuota': 'Laukia vietos',
   'library.state.waitingDisk': 'Laukia vietos serveryje',
   'library.state.waitingQueue': 'Laukia kitų atsisiuntimų',
   'library.state.waitingPermission': 'Laukia leidimo atsisiųsti',
   'library.state.failed': 'Atsisiųsti nepavyko',
 
-  'library.save': 'Išsaugoti',
-  'library.saveMovie': 'Išsaugoti mano saugykloje',
-  'library.saveEpisode': 'Išsaugoti „{name}“ mano saugykloje',
-  'library.saveEpisodes': 'Išsaugoti serijas',
-  'library.saveEpisodesDescription': 'Pasirinkite, kurias serijas laikyti serveryje.',
-  'library.allSeasons': 'Visi sezonai',
-  'library.lookingUp': 'Ieškoma serijų…',
-  'library.takes': {
-    one: 'Galima išsaugoti {count} seriją. Ji užima {size}.',
-    few: 'Galima išsaugoti {count} serijas. Jos užima {size}.',
-    many: 'Galima išsaugoti {count} serijos. Jos užima {size}.',
-    other: 'Galima išsaugoti {count} serijų. Jos užima {size}.',
-  },
-  'library.automaticToo': {
-    one: '{count} atsisiųsta iš sąrašo „Žiūrėti vėliau“ ir liks išsaugota.',
-    few: '{count} atsisiųstos iš sąrašo „Žiūrėti vėliau“ ir liks išsaugotos.',
-    many: '{count} atsisiųsta iš sąrašo „Žiūrėti vėliau“ ir liks išsaugota.',
-    other: '{count} atsisiųsta iš sąrašo „Žiūrėti vėliau“ ir liks išsaugota.',
-  },
-  'library.alreadySaved': {
-    one: '{count} jau išsaugota.',
-    few: '{count} jau išsaugotos.',
-    many: '{count} jau išsaugota.',
-    other: '{count} jau išsaugota.',
-  },
-  'library.unavailable': {
-    one: '{count} neturi atsisiuntimo šaltinio.',
-    few: '{count} neturi atsisiuntimo šaltinio.',
-    many: '{count} neturi atsisiuntimo šaltinio.',
-    other: '{count} neturi atsisiuntimo šaltinio.',
-  },
-  'library.allNeed': 'Kad tilptų visos, jūsų saugykloje reikia dar {size}.',
-  'library.saveCount': {
-    one: 'Išsaugoti {count} seriją',
-    few: 'Išsaugoti {count} serijas',
-    many: 'Išsaugoti {count} serijos',
-    other: 'Išsaugoti {count} serijų',
-  },
-  'library.saveFitting': {
-    one: 'Išsaugoti telpančią {count}',
-    few: 'Išsaugoti telpančias {count}',
-    many: 'Išsaugoti telpančias {count}',
-    other: 'Išsaugoti telpančias {count}',
-  },
-  'library.savedOne': 'Išsaugota jūsų saugykloje.',
-  'library.savedEpisodes': {
-    one: 'Išsaugota {count} serija.',
-    few: 'Išsaugotos {count} serijos.',
-    many: 'Išsaugota {count} serijos.',
-    other: 'Išsaugota {count} serijų.',
-  },
-  'library.notSaved': 'Neišsaugota',
-  'library.refused.quota':
-    'Jūsų saugykla pilna: reikia dar {size}. Pašalinkite kūrinių arba paprašykite daugiau vietos.',
-  'library.refused.noRoom': 'Serveryje dabar nėra vietos. Bandykite vėliau.',
-  'library.refused.noSource': 'Atsisiuntimo šaltinis nerastas. Bandykite vėliau.',
-  'library.refused.permission': 'Negalite išsaugoti kūrinių. Tai gali leisti administratorius.',
-  'library.refused.unavailable': 'Šiuo metu serveris negali išsaugoti kūrinių. Bandykite vėliau.',
-
   'library.remove': 'Pašalinti',
-  'library.removeSaved': 'Pašalinti iš mano saugyklos',
   'library.removeName': 'Pašalinti „{name}“ iš mano saugyklos',
   'library.removeTitle': 'Pašalinti „{name}“ iš jūsų saugyklos?',
   'library.removeCount': {
@@ -208,6 +153,6 @@ export const library: Translation<typeof english> = {
   'library.removeDescription':
     'Pašalintus kūrinius vis tiek galėsite žiūrėti, bet gali tekti atsisiųsti iš naujo.',
   'library.recovers': 'Atgausite {size} savo vietos.',
-  'library.reclaimable': 'Serveryje galima atlaisvinti {size}: niekas kitas to nelaiko.',
+  'library.reclaimable': 'Serveryje galima atlaisvinti {size}: niekam kitam to nereikia.',
   'library.removed': 'Pašalinta. Atgauta {size}.',
 };

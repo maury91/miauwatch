@@ -1050,8 +1050,17 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
      */
     const open = new Map<
       number,
-      { storage: Storage; started: boolean; bytes: number; gone: Set<string> }
+      {
+        storage: Storage;
+        started: boolean;
+        bytes: number;
+        gone: Set<string>;
+        /** Gone since its last step that freed something: they go along with its next. */
+        pending: string[];
+      }
     >();
+    /** Files that may go only because of what goes before them. */
+    const unlocked = new Set<string>();
     for (const id of await this.storageFiles.findIdleStorageIds(excludeSourceId)) {
       if (skipped.has(id)) continue;
       const storage = await this.storageRepository.findById(id);
@@ -1061,8 +1070,24 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         (usedAfter(storage, unusedSince) ||
           claimsOf.get(id)?.some(claim => claim.kind === 'warmup'));
       if (!wanted)
-        open.set(id, { storage, started: reason === 'maximum', bytes: 0, gone: new Set() });
+        open.set(id, {
+          storage,
+          started: reason === 'maximum',
+          bytes: 0,
+          gone: new Set(),
+          pending: [],
+        });
     }
+    for (const id of open.keys())
+      for (const claim of claimsOf.get(id) ?? [])
+        if (standing.rankOf(claim) > maxRank) unlocked.add(`${id}|${claim.path}`);
+    /** Only the claims read here may go: a file claimed since stays. */
+    const mayGoOf = (id: number, paths: ReadonlySet<string>): MayGo => {
+      const yielding = new Set(
+        (claimsOf.get(id) ?? []).filter(({ path }) => paths.has(path)).map(claimKey)
+      );
+      return claim => yielding.has(claimKey(claim));
+    };
 
     /** What of a storage would go next. */
     const nextStep = (
@@ -1091,15 +1116,23 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       return next;
     };
 
-    const chosen: Array<Eviction & { rank: number; order: number[]; bytes: bigint }> = [];
+    const chosen: Array<{
+      id: number;
+      storage: Storage;
+      paths: string[];
+      rank: number;
+      order: number[];
+      bytes: bigint;
+      unlocked: boolean;
+    }> = [];
     let freed = 0n;
     while (freed < missing && open.size) {
       let best: { id: number; step: NonNullable<ReturnType<typeof nextStep>> } | undefined;
       for (const [id, entry] of open) {
         const step = nextStep(id, entry);
-        // Nothing left, or protected: as files go, the others only get more so
+        // Nothing left, or protected for now: that may change as others go
         if (!step || step.rank > maxRank) {
-          open.delete(id);
+          if ((claimsOf.get(id) ?? []).every(({ path }) => entry.gone.has(path))) open.delete(id);
           continue;
         }
         if (!best || comesBefore(step.order, best.step.order)) best = { id, step };
@@ -1108,36 +1141,59 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       const { id, step } = best;
       const entry = open.get(id)!;
       for (const path of step.paths) entry.gone.add(path);
-      const going = new Set(
-        (claimsOf.get(id) ?? []).filter(({ path }) => entry.gone.has(path)).map(claimKey)
-      );
-      const mayGo: MayGo = claim => going.has(claimKey(claim));
-      const total = await this.reclaimableBytes(entry.storage, mayGo, standing);
+      entry.pending.push(...step.paths);
+      const total = await this.reclaimableBytes(entry.storage, mayGoOf(id, entry.gone), standing);
       const bytes = BigInt(Math.max(0, total - entry.bytes));
       entry.started = true;
       entry.bytes = Math.max(total, entry.bytes);
       // Also when it frees nothing by itself: it goes along with the storage's next step
       standing.drop(id, step.paths);
       if (!bytes) continue;
-      chosen.push({ id, mayGo, rank: step.rank, order: step.order.slice(0, 3), bytes });
+      const paths = entry.pending;
+      entry.pending = [];
+      chosen.push({
+        id,
+        storage: entry.storage,
+        paths,
+        rank: step.rank,
+        order: step.order.slice(0, 3),
+        bytes,
+        unlocked: paths.some(path => unlocked.has(`${id}|${path}`)),
+      });
       freed += bytes;
     }
 
-    const spared = new Set<(typeof chosen)[number]>();
+    const going = new Set(chosen);
+    const stepsOf = (id: number) => [...going].filter(step => step.id === id);
+    const pathsOf = (steps: typeof chosen) => new Set(steps.flatMap(({ paths }) => paths));
+    /** What each storage frees by the steps still going. */
+    const frees = new Map<number, bigint>();
+    for (const { id, bytes } of chosen) frees.set(id, (frees.get(id) ?? 0n) + bytes);
     // Those that should make the room last first, then the most protected and the smallest, so as
     // many as possible stay
-    for (const eviction of [...chosen]
+    for (const step of [...chosen]
       .reverse()
       .sort(
         (a, b) => compareOrder(b.order, a.order) || b.rank - a.rank || Number(a.bytes - b.bytes)
       )) {
-      if (freed - eviction.bytes < missing) continue;
-      freed -= eviction.bytes;
-      spared.add(eviction);
+      // A later one may go only because this one does
+      if (chosen.slice(chosen.indexOf(step) + 1).some(later => later.unlocked && going.has(later)))
+        continue;
+      const rest = stepsOf(step.id).filter(other => other !== step);
+      // Measured again: files share pieces, and its other steps may have counted on this one
+      const left = rest.length
+        ? BigInt(
+            await this.reclaimableBytes(step.storage, mayGoOf(step.id, pathsOf(rest)), standing)
+          )
+        : 0n;
+      const after = freed - frees.get(step.id)! + left;
+      if (after < missing) continue;
+      freed = after;
+      frees.set(step.id, left);
+      going.delete(step);
     }
-    // A storage's later step takes what its earlier ones do
     const evictions = new Map<number, Eviction>();
-    for (const eviction of chosen) if (!spared.has(eviction)) evictions.set(eviction.id, eviction);
+    for (const { id } of going) evictions.set(id, { id, mayGo: mayGoOf(id, pathsOf(stepsOf(id))) });
     return { evictions: [...evictions.values()], freed };
   }
 
@@ -1647,21 +1703,30 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
    * (never padded). A source already stored keeps its charge (admission does not evict it) but
    * for its reservation, which the request replaces; only what it holds of the item's own file
    * (`path`) counts as already allocated, on disk and against the threshold, since its directory
-   * may hold other files (episodes, extras, remuxes).
+   * may hold other files (episodes, extras, remuxes). What is guaranteed to other pools than
+   * `userId`'s stays as well; without a user that isn't told.
    */
   async playbackFits(
-    items: Array<{ sourceId: number; bytes: number; path?: string }>
+    items: Array<{ sourceId: number; bytes: number; path?: string }>,
+    userId?: string
   ): Promise<boolean[]> {
     if (!items.length) return [];
     const storages = await this.storageRepository.findAll();
     const candidates = new Set(items.map(item => item.sourceId));
     const pinned = new Set(await this.storageFiles.findPinnedStorageIds());
     for (const storage of storages) if (candidates.has(storage.sourceId)) pinned.delete(storage.id);
+    const guaranteed = await this.guaranteedToOthers(userId, pinned);
+    const stays = (storage: Storage, bytes: number) =>
+      Math.min(bytes, guaranteed.get(storage.id) ?? 0);
     let pinnedCharge = 0;
     let evictableAllocated = 0;
     for (const storage of storages) {
       if (pinned.has(storage.id)) pinnedCharge += chargeOf(storage);
-      else evictableAllocated += storage.allocatedBytes ?? 0;
+      else {
+        const allocated = storage.allocatedBytes ?? 0;
+        pinnedCharge += stays(storage, chargeOf(storage));
+        evictableAllocated += allocated - stays(storage, allocated);
+      }
     }
     const budget = Number(this.maxStorageBytes) - pinnedCharge;
     let disk = Number.POSITIVE_INFINITY;
@@ -1684,9 +1749,10 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         const ownAllocated = own?.allocatedBytes ?? 0;
         // Admission never evicts the source it admits for: its charge stays, except for its
         // reservation, which this request replaces (charged without one, it is what it holds)
-        const budgetRoom = budget + (own && ownPinned ? chargeOf(own) : 0);
+        const ownStays = own && (ownPinned ? chargeOf(own) : stays(own, chargeOf(own)));
+        const budgetRoom = budget + (ownStays ?? 0);
         const retained = own ? chargeOf({ ...own, reservedBytes: 0 }) : 0;
-        const diskRoom = disk - (own && !ownPinned ? ownAllocated : 0);
+        const diskRoom = disk - (own && !ownPinned ? ownAllocated - stays(own, ownAllocated) : 0);
         // Only what the source holds of this very file is already allocated for it
         const held =
           own && path ? Math.min(needed, await this.fileHeldBytes(own, path, needed)) : 0;
@@ -1696,6 +1762,39 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         return retained + additional <= budgetRoom && (additional <= 0 || additional <= diskRoom);
       })
     );
+  }
+
+  /**
+   * By storage, the bytes of its files a user's playback can't take, as other pools are guaranteed
+   * them. Without what is pinned, which is there anyway. An estimate: which files admission would
+   * leave a pool depends on what it takes first.
+   */
+  private async guaranteedToOthers(
+    userId: string | undefined,
+    pinned: ReadonlySet<number>
+  ): Promise<Map<number, number>> {
+    const staying = new Map<number, number>();
+    if (!userId || !this.storageFiles.getPools().some(pool => pool.guaranteedBytes > 0))
+      return staying;
+    const claims = await this.storageFiles.findClaimedFiles();
+    const standing = await this.standing(
+      { storageId: null, path: '', kind: 'playback', ownerKey: `user:${userId}:`, bytes: 0 },
+      claims
+    );
+    const files = new Map<string, ClaimedFile[]>();
+    for (const claim of claims) {
+      if (pinned.has(claim.storageId)) continue;
+      const key = `${claim.storageId}|${claim.path}`;
+      files.set(key, [...(files.get(key) ?? []), claim]);
+    }
+    // The largest first leaves a pool closest to its guarantee
+    for (const held of [...files.values()].sort((a, b) => b[0]!.bytes - a[0]!.bytes)) {
+      const { storageId, path, bytes } = held[0]!;
+      if (held.every(claim => standing.rankOf(claim) <= RETAINED_EVICTION_RANK))
+        standing.drop(storageId, [path]);
+      else staying.set(storageId, (staying.get(storageId) ?? 0) + bytes);
+    }
+    return staying;
   }
 
   /**

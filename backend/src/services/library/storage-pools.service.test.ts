@@ -30,7 +30,6 @@ describe('StoragePoolsService', () => {
     const onChanged = jest.fn();
     const service = new StoragePoolsService({
       db: database,
-      pools,
       storage: {
         changed: jest.fn(),
         holdings: async () => new StorageHoldings(holds, true, await pools.layout()),
@@ -63,6 +62,14 @@ describe('StoragePoolsService', () => {
       names: async () => (await service.list()).pools.map(pool => pool.name),
     };
   };
+
+  it('gives the first administrator the highest pool', async () => {
+    const { friends, poolOf } = await setupTest();
+    const admin = { email: 'first@example.com', passwordHash: 'x', role: UserRole.ADMIN };
+    const created = await database.getUserRepository().createAdminIfNone(admin);
+    expect(await poolOf(created!)).toBe(friends.id);
+    expect(await database.getUserRepository().createAdminIfNone(admin)).toBeNull();
+  });
 
   it('lists the pools, the highest first, with who is in them and what they hold', async () => {
     const { service, join, holds } = await setupTest();

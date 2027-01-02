@@ -1,6 +1,6 @@
 import { fn } from 'storybook/test';
 
-/** Stand-in for stories and tests of other features: nothing is kept, and nothing can be saved. */
+/** Stand-in for stories and tests of other features: nothing is there. */
 export const libraryApi = {
   reducerPath: 'libraryApi',
   reducer: (state: unknown = {}) => state,
@@ -14,8 +14,6 @@ const query = () => fn(() => ({ data: undefined, isLoading: false, refetch: fn()
 
 export const useGetLibrarySummaryQuery = query();
 export const useGetLibraryInfiniteQuery = query();
-export const useGetLibraryStatusQuery = query();
 export const useGetRemovalPreviewQuery = query();
-export const useSaveToLibraryMutation = mutation();
 export const useRemoveFromLibraryMutation = mutation();
 export const useRequestStorageMutation = mutation();

@@ -210,6 +210,15 @@ describe('storage routes', () => {
     expect(onRemoved).toHaveBeenCalledWith(2);
   });
 
+  it("doesn't say too little while what profiles keep isn't known", async () => {
+    const { app, userStorage } = setupTest();
+    userStorage.holdings.mockResolvedValue(new StorageHoldings([], false, new PoolLayout([], [])));
+    expect(await (await app.request('/storage')).json()).toMatchObject({
+      summary: { keptByProfilesBytes: null, sharedBytes: null },
+      items: [{ keptBy: null }],
+    });
+  });
+
   it('reports the server database, its backups and media-load’s database', async () => {
     const dataDir = await mkdtemp(path.join(os.tmpdir(), 'storage-databases-'));
     try {

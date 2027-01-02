@@ -341,6 +341,7 @@ try {
       .catch(error => logger.warn('App', 'Could not pass on the storage pools yet', error));
     reconcileSoon();
   };
+  authService.onProfileCreated(poolsChanged);
   /** What a profile may hold changed. */
   const storageChanged = (userId: string) => {
     poolsChanged();
@@ -358,7 +359,6 @@ try {
   });
   const storagePoolsService = new StoragePoolsService({
     db,
-    pools: storagePools,
     storage: userStorage,
     auditLogService,
     onChanged: poolsChanged,
@@ -523,6 +523,7 @@ try {
     db,
     lifecycle: accountLifecycleService,
     auditLogService,
+    onProfileCreated: poolsChanged,
   });
   const audioSourcesService = new AudioSourcesService(
     mediaService,
@@ -633,6 +634,8 @@ try {
   });
   if (disableBackgroundTasks) {
     logger.info('App', 'Background tasks disabled - running in on-demand mode only');
+    // The reconciler tells media-load the pools otherwise
+    poolsChanged();
   } else {
     logger.info('App', 'Starting background tasks...');
     const libraryCleanup = new LibraryCleanupService({

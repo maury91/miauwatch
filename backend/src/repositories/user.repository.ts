@@ -3,10 +3,11 @@ import { type EntityManager, IsNull, LessThanOrEqual, Not, type Repository } fro
 import type { Database } from '@database/database';
 import { PasswordReset } from '@entities/password-reset.entity';
 import { RefreshToken } from '@entities/refresh-token.entity';
-import { StoragePool } from '@entities/storage-pool.entity';
-import { User, UserRole } from '@entities/user.entity';
+import { User, type UserRole } from '@entities/user.entity';
 import type { LanguagePreferences } from '@mytypes/language-preferences.types';
 import { sqliteTime } from '@utils/sqlite-time.util';
+
+import { defaultPoolId } from './storage-pool.repository';
 
 export class UserRepository {
   private readonly repository: Repository<User>;
@@ -44,15 +45,7 @@ export class UserRepository {
 
   /** Without a storage pool it joins the default one; an administrator, the highest. */
   async create(user: Partial<User>): Promise<User> {
-    const [pool] = user.storagePoolId
-      ? []
-      : await this.database.getRepository(StoragePool).find({
-          order: user.role === UserRole.ADMIN ? { position: 'ASC' } : { isDefault: 'DESC' },
-          take: 1,
-        });
-    return this.repository.save(
-      this.repository.create({ ...user, storagePoolId: user.storagePoolId ?? pool?.id ?? null })
-    );
+    return this.database.transaction(em => createIn(em, user));
   }
 
   async update(id: string, user: Partial<User>): Promise<User | null> {
@@ -188,8 +181,16 @@ export class UserRepository {
       if (existing) {
         return null;
       }
-      const newUser = em.create(User, user);
-      return em.save(User, newUser);
+      return createIn(em, user);
     });
   }
 }
+
+/** With its pool, which can't be deleted in between. */
+const createIn = async (em: EntityManager, user: Partial<User>): Promise<User> =>
+  em.save(
+    em.create(User, {
+      ...user,
+      storagePoolId: user.storagePoolId ?? (await defaultPoolId(em, user.role)),
+    })
+  );

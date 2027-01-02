@@ -23,8 +23,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
 export interface ManagedProfileListItem extends ManagedProfile {
   /** When the profile last used the server; null when it never did. */
   lastActiveAt: string | null;
-  /** What it keeps on the server. */
-  storageUsedBytes: number;
+  /** What it keeps on the server; null while the download service can't say. */
+  storageUsedBytes: number | null;
   /** Its open request for more storage. */
   storageRequest: OpenStorageRequest | null;
   /** Null when it isn't known, or the profile isn't active. */
@@ -39,11 +39,11 @@ export interface ProfileDeletionPreview {
   /** Movies and episodes with saved progress. */
   progress: number;
   ratings: number;
-  /** Titles it keeps on the server, and what they take of its storage. */
-  library: number;
-  libraryBytes: number;
+  /** Titles it keeps on the server, and what they take; null while that isn't known. */
+  library: number | null;
+  libraryBytes: number | null;
   /** Of `libraryBytes`, what nobody else keeps: it can be deleted when room is needed. */
-  reclaimableBytes: number;
+  reclaimableBytes: number | null;
   /** Null when the list service can't say. */
   traktConnected: boolean | null;
 }
