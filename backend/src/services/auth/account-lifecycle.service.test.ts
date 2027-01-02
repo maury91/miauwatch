@@ -5,6 +5,7 @@ import { createTestDatabase } from '@__test-utils__/database.helpers';
 import type { Context } from 'hono';
 
 import type { Database } from '@database/database';
+import { StoragePool } from '@entities/storage-pool.entity';
 import { UserRole } from '@entities/user.entity';
 import {
   EmailTakenError,
@@ -305,7 +306,8 @@ describe('AccountLifecycleService', () => {
   it('changes what a profile may keep, saying so once', async () => {
     const { service, user, actor, auditLogService, onStorageChanged } = await setupTest();
     const users = database.getUserRepository();
-    const limits = { storageQuotaBytes: 5_000, canDownload: false };
+    const pool = await database.getRepository(StoragePool).save({ name: 'Friends', position: 0 });
+    const limits = { storagePoolId: pool.id, canDownload: false };
     await service.update(user.id, limits, actor);
     await service.update(user.id, limits, actor);
     await service.update(user.id, { displayName: 'Eve' }, actor);
@@ -314,9 +316,9 @@ describe('AccountLifecycleService', () => {
     expect(auditLogService.logSecurityEvent.mock.calls[0][0]).toMatchObject({
       metadata: { action: 'storage_changed' },
     });
-    await service.update(user.id, { storageQuotaBytes: null }, actor);
-    expect((await users.findById(user.id))?.storageQuotaBytes).toBeNull();
-    expect(onStorageChanged).toHaveBeenCalledTimes(2);
+    await expect(
+      service.update(user.id, { storagePoolId: crypto.randomUUID() }, actor)
+    ).rejects.toMatchObject({ code: 'no_pool' });
   });
 
   it('signs a profile out everywhere without blocking it', async () => {

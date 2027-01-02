@@ -19,9 +19,12 @@ const isSourceFilesKey = (key: string): key is SourceFilesKey =>
 /** Shown first: what decides how much Miauwatch keeps and for how long. */
 export const MAIN_STORAGE_KEYS = [
   'STORAGE_THRESHOLD',
+  'STORAGE_TARGET',
   'STORAGE_PLAYBACK_RESERVE',
   'CONTENT_SEED_DURATION_SECONDS',
   'DUPLICATE_DOWNLOAD_GRACE',
+  'DOWNLOAD_WATCHED_AFTER',
+  'DOWNLOAD_BARELY_WATCHED_AFTER',
   'DOWNLOAD_ABANDONED_AFTER',
   'WATCH_ONCE_ABANDONED_HOURS',
   ...SOURCE_FILES_KEYS,
@@ -35,9 +38,12 @@ export const ADVANCED_STORAGE_KEYS = [
 /** Each setting's configuration group: the page saves every group it changed. */
 const STORAGE_KEY_GROUPS: Record<string, string> = {
   STORAGE_THRESHOLD: STORAGE_SETTINGS_GROUP,
+  STORAGE_TARGET: STORAGE_SETTINGS_GROUP,
   STORAGE_PLAYBACK_RESERVE: STORAGE_SETTINGS_GROUP,
   CONTENT_SEED_DURATION_SECONDS: STORAGE_SETTINGS_GROUP,
   DUPLICATE_DOWNLOAD_GRACE: SOURCE_SETTINGS_GROUP,
+  DOWNLOAD_WATCHED_AFTER: SOURCE_SETTINGS_GROUP,
+  DOWNLOAD_BARELY_WATCHED_AFTER: SOURCE_SETTINGS_GROUP,
   DOWNLOAD_ABANDONED_AFTER: SOURCE_SETTINGS_GROUP,
   WATCH_ONCE_ABANDONED_HOURS: SOURCE_SETTINGS_GROUP,
   SOURCE_FILES_ENGAGED: SOURCE_SETTINGS_GROUP,
@@ -54,15 +60,24 @@ const SIZE_UNITS = ['MB', 'GB', 'TB'];
 const TIME_UNITS = ['s', 'm', 'h', 'd'];
 const SECONDS_PER: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400 };
 
+const SIZE_KEYS: readonly string[] = [
+  'STORAGE_THRESHOLD',
+  'STORAGE_TARGET',
+  'STORAGE_PLAYBACK_RESERVE',
+];
+
 /** Labels for people; the Configuration page keeps the keys' own names. */
 const LABELS: Record<string, MessageKey> = {
   STORAGE_THRESHOLD: 'storage.field.STORAGE_THRESHOLD',
+  STORAGE_TARGET: 'storage.field.STORAGE_TARGET',
   STORAGE_PLAYBACK_RESERVE: 'storage.field.STORAGE_PLAYBACK_RESERVE',
   CONTENT_SEED_DURATION_SECONDS: 'storage.field.CONTENT_SEED_DURATION_SECONDS',
   DOWNLOAD_PATH: 'storage.field.DOWNLOAD_PATH',
   DOWNLOAD_PATH_EXCLUSIVE: 'storage.field.DOWNLOAD_PATH_EXCLUSIVE',
   STORAGE_PAD_FILE_SIZES: 'storage.field.STORAGE_PAD_FILE_SIZES',
   DUPLICATE_DOWNLOAD_GRACE: 'storage.field.DUPLICATE_DOWNLOAD_GRACE',
+  DOWNLOAD_WATCHED_AFTER: 'storage.field.DOWNLOAD_WATCHED_AFTER',
+  DOWNLOAD_BARELY_WATCHED_AFTER: 'storage.field.DOWNLOAD_BARELY_WATCHED_AFTER',
   DOWNLOAD_ABANDONED_AFTER: 'storage.field.DOWNLOAD_ABANDONED_AFTER',
   WATCH_ONCE_ABANDONED_HOURS: 'storage.field.WATCH_ONCE_ABANDONED_HOURS',
   SOURCE_FILES_ENGAGED: 'storage.field.SOURCE_FILES_ENGAGED',
@@ -86,8 +101,10 @@ export function storageSettingEntries(entries: ConfigEntryView[]): ConfigEntryVi
 export function storageFieldEntry(entry: ConfigEntryView): ConfigEntryView {
   const key = LABELS[entry.key];
   const label = key ? t(key) : entry.label;
-  if (entry.key === 'STORAGE_THRESHOLD' || entry.key === 'STORAGE_PLAYBACK_RESERVE') {
-    return { ...entry, label, inputType: 'size', sizeUnits: SIZE_UNITS };
+  if (SIZE_KEYS.includes(entry.key)) {
+    const description =
+      entry.key === 'STORAGE_TARGET' ? t('storage.targetDescription') : entry.description;
+    return { ...entry, label, description, inputType: 'size', sizeUnits: SIZE_UNITS };
   }
   if (entry.key === 'CONTENT_SEED_DURATION_SECONDS') {
     return {
@@ -101,6 +118,12 @@ export function storageFieldEntry(entry: ConfigEntryView): ConfigEntryView {
   }
   if (entry.key === 'DUPLICATE_DOWNLOAD_GRACE') {
     return { ...entry, label, description: t('storage.duplicateGraceDescription') };
+  }
+  if (entry.key === 'DOWNLOAD_WATCHED_AFTER') {
+    return { ...entry, label, description: t('storage.watchedDescription') };
+  }
+  if (entry.key === 'DOWNLOAD_BARELY_WATCHED_AFTER') {
+    return { ...entry, label, description: t('storage.barelyWatchedDescription') };
   }
   if (entry.key === 'DOWNLOAD_ABANDONED_AFTER') {
     return { ...entry, label, description: t('storage.abandonedDescription') };
@@ -124,7 +147,7 @@ export function toFieldValue(key: string, stored: string): string {
     const unit = [...TIME_UNITS].reverse().find(option => seconds % SECONDS_PER[option]! === 0)!;
     return `${seconds / SECONDS_PER[unit]!}${unit}`;
   }
-  if (key === 'STORAGE_THRESHOLD' || key === 'STORAGE_PLAYBACK_RESERVE') {
+  if (SIZE_KEYS.includes(key)) {
     return value.replace(/\s+/g, '').toUpperCase();
   }
   return stored;

@@ -15,6 +15,7 @@ import { expandEquivalentOrigins, isTvAppOrigin } from '@utils/origin.util';
 
 import { createAdminInvitationRoutes } from './admin-invitations.routes';
 import { createAdminProfileRoutes } from './admin-profiles.routes';
+import { createAdminStoragePoolRoutes } from './admin-storage-pools.routes';
 import { createArtworkRoutes } from './artwork.routes';
 import { createAuthRoutes } from './auth.routes';
 import type { Deps, RouteDeps } from './common.types';
@@ -84,6 +85,7 @@ function createApiRoutes(services: Deps) {
       .route('/auth', createProfileRoutes(deps))
       .route('/admin/profiles', createAdminProfileRoutes(deps))
       .route('/admin/invitations', createAdminInvitationRoutes(deps))
+      .route('/admin/storage-pools', createAdminStoragePoolRoutes(deps))
       .route('/config', createConfigRoutes(deps))
       .route('/integrations', createIntegrationRoutes(deps))
       .route('/library', createLibraryRoutes(deps))

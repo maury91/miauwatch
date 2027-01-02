@@ -6,6 +6,11 @@ export const section = style({
   marginBottom: space.xl,
 });
 
+/** Who shares storage with whom, under the disk bar. */
+export const pools = style({
+  marginTop: space.xl,
+});
+
 /** The settings card, under the disk bar it changes. */
 export const settings = style({
   marginTop: space.lg,

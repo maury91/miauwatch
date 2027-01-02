@@ -10,6 +10,7 @@ import type { DiagnosticsChartsService } from '@services/diagnostics/diagnostics
 import type { SourceJourneyService } from '@services/diagnostics/source-journey.service';
 import type { LibraryViewService } from '@services/library/library-view.service';
 import type { ProfileLibraryService } from '@services/library/profile-library.service';
+import type { StoragePoolsService } from '@services/library/storage-pools.service';
 import type { StorageRequestsService } from '@services/library/storage-requests.service';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { TraktSyncService } from '@services/list/trakt-sync.service';
@@ -57,6 +58,7 @@ export interface Deps {
   /** What profiles keep on the server, and what they ask for. */
   profileLibraryService: ProfileLibraryService;
   libraryViewService: LibraryViewService;
+  storagePoolsService: StoragePoolsService;
   storageRequestsService: StorageRequestsService;
   catalogClient: CatalogClientService;
   configurationService: ConfigurationService;

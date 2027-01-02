@@ -4,20 +4,14 @@ import { z } from 'zod';
 
 import { InvalidTokenError } from '@errors/auth.errors';
 import { authGuard } from '@middleware/auth.middleware';
-import {
-  episodePlayableRefSchema,
-  moviePlayableRefSchema,
-  preloadPreferencesSchema,
-} from '@mytypes/playable.types';
+import { playableFromKey } from '@mytypes/playable.types';
 
 import type { RouteDeps } from './common.types';
-import { storageQuotaSchema } from './profile.schema';
 
 const MAX_PAGE = 100;
 /** A long show has a thousand episodes; the body limit allows about five times that. */
 const MAX_REMOVED_AT_ONCE = 5_000;
 
-const id = z.number().int().positive().safe();
 const queryId = z.coerce.number().int().positive().safe();
 
 const listSchema = z.object({
@@ -34,51 +28,34 @@ const listSchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE).default(50),
 });
 
-const saveSchema = z
-  .object({
-    target: z.discriminatedUnion('kind', [
-      moviePlayableRefSchema,
-      episodePlayableRefSchema,
-      z
-        .object({
-          kind: z.literal('season'),
-          showMediaId: id,
-          seasonNumber: z.number().int().nonnegative(),
-        })
-        .strict(),
-      z.object({ kind: z.literal('show'), showMediaId: id }).strict(),
-    ]),
-    /** What the device plays, so the copy kept is one it can. */
-    preferences: preloadPreferencesSchema,
-    /** Save the episodes: how many `confirm` said would be, `fits` and `automatic` together. */
-    confirmed: z.number().int().nonnegative().optional(),
-  })
-  .strict();
-
 const removeSchema = z
   .object({
-    ids: z.array(z.uuid()).min(1).max(MAX_REMOVED_AT_ONCE),
+    ids: z
+      .array(
+        z
+          .string()
+          .max(64)
+          .refine(key => playableFromKey(key) !== null)
+      )
+      .min(1)
+      .max(MAX_REMOVED_AT_ONCE),
     /** Only say what removing them would do. */
     dryRun: z.boolean().optional(),
   })
   .strict();
 
-const storageRequestSchema = z
-  .object({
-    requestedBytes: storageQuotaSchema,
-    message: z
-      .string()
-      .trim()
-      .max(200)
-      .nullable()
-      .optional()
-      .transform(message => message || null),
-  })
-  .strict();
+/** Apps from before pools also say how much they would like, which is left out. */
+const storageRequestSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .max(200)
+    .nullable()
+    .optional()
+    .transform(message => message || null),
+});
 
-const titleSchema = z.object({ kind: z.enum(['movie', 'show']), mediaId: queryId });
-
-/** What the signed-in profile keeps on the server, mounted under `/api/library`. */
+/** What is on the server for the signed-in profile, mounted under `/api/library`. */
 export const createLibraryRoutes = ({
   rateLimitGuard,
   libraryViewService,
@@ -97,17 +74,6 @@ export const createLibraryRoutes = ({
       if (!summary) throw new InvalidTokenError();
       return c.json(summary);
     })
-    .get('/status', rateLimitGuard(10), authGuard(), zValidator('query', titleSchema), async c =>
-      c.json(await libraryViewService.status(c.get('sessionInfo').user.id, c.req.valid('query')))
-    )
-    .post('/', rateLimitGuard(2), authGuard(), zValidator('json', saveSchema), async c => {
-      const { target, preferences, confirmed } = c.req.valid('json');
-      return c.json(
-        await profileLibraryService.save(c.get('sessionInfo').user.id, target, preferences, {
-          ...(confirmed !== undefined && { confirmed }),
-        })
-      );
-    })
     .post('/remove', rateLimitGuard(5), authGuard(), zValidator('json', removeSchema), async c => {
       const { ids, dryRun = false } = c.req.valid('json');
       const { user } = c.get('sessionInfo');
@@ -119,9 +85,7 @@ export const createLibraryRoutes = ({
       authGuard(),
       zValidator('json', storageRequestSchema),
       async c => {
-        const { requestedBytes, message } = c.req.valid('json');
-        return c.json(
-          await storageRequestsService.ask(c.get('sessionInfo').user.id, requestedBytes, message)
-        );
+        const { message } = c.req.valid('json');
+        return c.json(await storageRequestsService.ask(c.get('sessionInfo').user.id, message));
       }
     );

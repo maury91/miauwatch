@@ -103,6 +103,7 @@ export const TEST_SETTINGS: EngineSettings = {
   DOWNLOAD_PATH: '/tmp/test-downloads',
   DOWNLOAD_PATH_EXCLUSIVE: true,
   STORAGE_THRESHOLD: 10n * 1024n ** 3n,
+  STORAGE_TARGET: 0n,
   STORAGE_PLAYBACK_RESERVE: 0n,
   SOURCE_SECURITY_KEY: Buffer.alloc(32, 7).toString('base64'),
 };

@@ -11,7 +11,6 @@ const storageApi = vi.hoisted(() => ({
       keptByProfilesBytes?: number;
       sharedBytes?: number;
       reclaimableBytes?: number | null;
-      quotaBytes?: number | null;
       filesystem: { totalBytes: number; freeBytes: number } | null;
       databases?: Array<{
         kind: 'server' | 'backups' | 'media-load';
@@ -126,8 +125,28 @@ vi.mock('@features/storage/api/storage.api', () => ({
     storageApi.databaseSpace(arg, options),
 }));
 
+const poolsApi = vi.hoisted(() => ({
+  data: undefined as unknown,
+  error: undefined as unknown,
+  refetch: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  reorder: vi.fn(),
+  remove: vi.fn(),
+}));
+
+vi.mock('@features/profiles/api/managed-profiles.api', () => ({
+  useGetStoragePoolsQuery: () => poolsApi,
+  useCreateStoragePoolMutation: () => [poolsApi.create],
+  useUpdateStoragePoolMutation: () => [poolsApi.update],
+  useReorderStoragePoolsMutation: () => [poolsApi.reorder],
+  useDeleteStoragePoolMutation: () => [poolsApi.remove],
+}));
+
 import { computeUsage } from './storage/storageInventory';
 import StoragePage from './StoragePage';
+
+import { GIB, storagePools } from '@/__test-utils__/fixtures/managed-profiles.fixtures';
 
 const baseItem = {
   sourceId: 7,
@@ -161,12 +180,26 @@ beforeEach(() => {
     items: [{ ...baseItem }],
   };
   storageApi.error = undefined;
+  Object.assign(poolsApi, { data: undefined, error: undefined });
+  for (const change of [poolsApi.create, poolsApi.update, poolsApi.reorder, poolsApi.remove])
+    change.mockReset().mockReturnValue({ unwrap: async () => storagePools() });
   configApi.entries = [
     configEntry('CONTENT_DOWNLOAD_LIMIT', '20MB'),
     configEntry('STORAGE_THRESHOLD', '50GB'),
+    configEntry('STORAGE_TARGET', '0GB'),
     configEntry('STORAGE_PLAYBACK_RESERVE', '10GB'),
     configEntry('CONTENT_SEED_DURATION_SECONDS', '3600', { inputType: 'number' }),
     configEntry('DUPLICATE_DOWNLOAD_GRACE', '3d', {
+      inputType: 'time',
+      timeUnits: ['h', 'd'],
+      serviceGroup: 'SOURCE',
+    }),
+    configEntry('DOWNLOAD_WATCHED_AFTER', '2d', {
+      inputType: 'time',
+      timeUnits: ['h', 'd'],
+      serviceGroup: 'SOURCE',
+    }),
+    configEntry('DOWNLOAD_BARELY_WATCHED_AFTER', '2d', {
       inputType: 'time',
       timeUnits: ['h', 'd'],
       serviceGroup: 'SOURCE',
@@ -479,6 +512,27 @@ describe('Storage settings page', () => {
     fireEvent.change(reserve, { target: { value: '50' } });
     fireEvent.blur(reserve);
     expect(screen.getByText(/All storage is reserved for playback/)).toBeInTheDocument();
+  });
+
+  it('saves a target size, and warns while it is over the limit', async () => {
+    render(<StoragePage onDismiss={vi.fn()} />);
+    const target = screen.getByLabelText('Target size');
+    const type = (value: string) => {
+      fireEvent.focus(target);
+      fireEvent.change(target, { target: { value } });
+      fireEvent.blur(target);
+    };
+    type('60');
+    expect(screen.getByText(/The target is higher than the storage limit/)).toBeInTheDocument();
+    type('35');
+    expect(screen.queryByText(/The target is higher than/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(configApi.save).toHaveBeenCalledWith({
+        service: 'MEDIA_LOAD',
+        entries: [{ key: 'STORAGE_TARGET', value: '35GB' }],
+      })
+    );
   });
 
   it('warns when the limit is more than the disk can hold', () => {
@@ -816,29 +870,7 @@ describe('Storage settings page', () => {
     expect(await dialog.findByText("Couldn't delete the backups. Try again.")).toBeInTheDocument();
   });
 
-  it('compares the limits of profiles with the disk when it is smaller than the storage limit', () => {
-    Object.assign(storageApi.data!.summary, {
-      storageBudgetBytes: 500 * 1024 ** 3,
-      filesystem: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
-      keptByProfilesBytes: 20 * 1024 ** 3,
-      quotaBytes: 200 * 1024 ** 3,
-    });
-    render(<StoragePage onDismiss={vi.fn()} />);
-    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
-  });
-
-  it('compares the limits of profiles with a saved storage limit of 0', () => {
-    Object.assign(storageApi.data!.summary, {
-      storageBudgetBytes: 0,
-      filesystem: { totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3 },
-      keptByProfilesBytes: 0,
-      quotaBytes: 10 * 1024 ** 3,
-    });
-    render(<StoragePage onDismiss={vi.fn()} />);
-    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
-  });
-
-  it('says what profiles keep, and that their limits exceed the disk', () => {
+  it('says what profiles keep', () => {
     const { rerender } = render(<StoragePage onDismiss={vi.fn()} />);
     // An older server says nothing about it
     expect(screen.queryByText('Storage of profiles')).toBeNull();
@@ -846,7 +878,6 @@ describe('Storage settings page', () => {
       keptByProfilesBytes: 20 * 1024 ** 3,
       sharedBytes: 5 * 1024 ** 3,
       reclaimableBytes: null,
-      quotaBytes: 200 * 1024 ** 3,
     });
     storageApi.data!.items[0]!.keptBy = 2;
     storageApi.data = { ...storageApi.data! };
@@ -855,12 +886,10 @@ describe('Storage settings page', () => {
     expect(facts.getAllByRole('listitem').map(item => item.textContent)).toEqual([
       'Kept by profiles20 GiB',
       'Saved by sharing5 GiB',
-      'Total of the limits set200 GiB',
     ]);
-    expect(screen.getByText(/The limits add up to more/)).toBeInTheDocument();
     expect(screen.getByText(/Kept by 2 profiles/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete download for Example Film' }));
-    expect(screen.getByText(/2 profiles keep this/)).toBeInTheDocument();
+    expect(screen.getByText(/This is there for 2 profiles/)).toBeInTheDocument();
   });
 
   it('prevents removing a download while it is being watched', () => {
@@ -883,5 +912,102 @@ describe('Storage settings page', () => {
       'This download is currently being watched'
     );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  describe('pools', () => {
+    const setup = () => {
+      poolsApi.data = storagePools();
+      render(<StoragePage onDismiss={vi.fn()} />);
+      const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+      const dialog = () => within(screen.getByRole('dialog'));
+      const size = (label: string, value: string) => {
+        const field = dialog().getByLabelText(label);
+        fireEvent.focus(field);
+        fireEvent.change(field, { target: { value } });
+        fireEvent.blur(field);
+      };
+      return { click, dialog, size };
+    };
+
+    it('shows how full each pool is, and who joins which', () => {
+      setup();
+      const [friends, testers] = within(
+        screen.getByRole('list', { name: 'Storage pools' })
+      ).getAllByRole('listitem');
+      expect(friends).toHaveTextContent('140 GiB, no maximum · 3 people');
+      expect(friends).not.toHaveTextContent('New profiles join here');
+      expect(testers).toHaveTextContent('72 GiB of 75 GiB · 30 GiB guaranteed · 8 people');
+      expect(testers).toHaveTextContent('New profiles join here');
+    });
+
+    it('creates a pool that new profiles join', async () => {
+      const { click, dialog, size } = setup();
+      click('New pool');
+      expect(dialog().getByRole('button', { name: 'Save' })).toBeDisabled();
+      fireEvent.change(dialog().getByLabelText('Name'), { target: { value: ' Family ' } });
+      fireEvent.click(dialog().getByRole('switch', { name: 'Has a maximum' }));
+      size('Maximum (GiB)', '40');
+      size('Guaranteed (GiB)', '50');
+      expect(dialog().getByText(/can't be guaranteed more than its maximum/)).toBeInTheDocument();
+      expect(dialog().getByRole('button', { name: 'Save' })).toBeDisabled();
+      // 300 GiB, less the 30 GiB of Testers
+      expect(dialog().getByText(/Up to 270 GiB can be guaranteed/)).toBeInTheDocument();
+      size('Guaranteed (GiB)', '10');
+      fireEvent.click(dialog().getByRole('switch', { name: 'New profiles join this pool' }));
+      fireEvent.click(dialog().getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Family is saved.')).toBeInTheDocument();
+      expect(poolsApi.create).toHaveBeenCalledWith({
+        name: 'Family',
+        maxBytes: 40 * GIB,
+        guaranteedBytes: 10 * GIB,
+        isDefault: true,
+      });
+    });
+
+    it('sends only what changed in a pool, and says why it was refused', async () => {
+      const { click, dialog } = setup();
+      click('Testers');
+      expect(dialog().getByRole('switch', { name: 'New profiles join this pool' })).toBeDisabled();
+      fireEvent.click(dialog().getByRole('switch', { name: 'Has a maximum' }));
+      poolsApi.update.mockReturnValueOnce({
+        unwrap: () => Promise.reject({ details: { code: 'guarantee_over_limit' } }),
+      });
+      fireEvent.click(dialog().getByRole('button', { name: 'Save' }));
+      expect(await dialog().findByText(/more than the storage limit/)).toBeInTheDocument();
+      fireEvent.click(dialog().getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Testers is saved.')).toBeInTheDocument();
+      expect(poolsApi.update).toHaveBeenLastCalledWith({
+        id: 'pool-testers',
+        changes: { maxBytes: null },
+      });
+    });
+
+    it('changes the order', async () => {
+      const { click } = setup();
+      expect(screen.getByRole('button', { name: 'Move Friends up' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Move Testers down' })).toBeDisabled();
+      click('Move Testers up');
+      await waitFor(() =>
+        expect(poolsApi.reorder).toHaveBeenCalledWith(['pool-testers', 'pool-friends'])
+      );
+    });
+
+    it('asks where the people of a deleted pool go', async () => {
+      const { click, dialog } = setup();
+      click('Delete Friends');
+      expect(dialog().getByLabelText('Move them to')).toHaveValue('pool-testers');
+      fireEvent.click(dialog().getByRole('button', { name: 'Delete pool' }));
+      expect(await screen.findByText('Friends is deleted.')).toBeInTheDocument();
+      expect(poolsApi.remove).toHaveBeenCalledWith({ id: 'pool-friends', moveTo: 'pool-testers' });
+    });
+
+    it('offers another try when the pools fail to load', () => {
+      poolsApi.error = {};
+      render(<StoragePage onDismiss={vi.fn()} />);
+      const message = screen.getByText("Couldn't load the storage pools.");
+      expect(message).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(poolsApi.refetch).toHaveBeenCalled();
+    });
   });
 });

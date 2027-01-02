@@ -15,7 +15,7 @@ import { encryptedText } from '@utils/encrypted-column.util';
 import { Storage } from './storage.entity';
 
 /** Why a file of a stored source is wanted. */
-export type ClaimKind = 'playback' | 'prefetch' | 'saved' | 'warmup' | 'watched' | 'watchlist';
+export type ClaimKind = 'playback' | 'prefetch' | 'warmup' | 'watched' | 'watchlist';
 
 /** WebTorrent piece priority requested by each claim kind. */
 export const CLAIM_PRIORITY: Record<ClaimKind, number> = {
@@ -24,20 +24,18 @@ export const CLAIM_PRIORITY: Record<ClaimKind, number> = {
   watched: 1,
   warmup: 1,
   watchlist: 0,
-  saved: 1,
 };
 
 /**
  * Eviction protection, lowest first: storage whose strongest live claim ranks at or below an
- * admission's limit may be evicted for it. Playback is never evictable, nor is what a profile saved.
+ * admission's limit may be evicted for it. Playback is never evictable.
  */
 export const CLAIM_RANK: Record<ClaimKind, number> = {
   warmup: 1,
   watchlist: 2,
   watched: 3,
   prefetch: 4,
-  saved: 5,
-  playback: 6,
+  playback: 5,
 };
 
 /** Claims that only prepare content nobody has asked to watch yet. */

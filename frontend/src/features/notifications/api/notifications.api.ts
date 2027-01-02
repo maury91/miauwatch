@@ -11,8 +11,6 @@ import type { RootState } from '@store/store';
 export type StorageNotificationType =
   | 'library_cleaned'
   | 'library_removed'
-  | 'library_too_large'
-  | 'library_waiting'
   | 'storage_almost_full'
   | 'storage_request'
   | 'storage_request_approved'
@@ -22,7 +20,6 @@ export interface NotificationItem {
   id: number;
   type:
     | StorageNotificationType
-    | 'library_ready'
     | 'movie_quality_upgrade'
     | 'source_available'
     | 'trakt_reconnect'

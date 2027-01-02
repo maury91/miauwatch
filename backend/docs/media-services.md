@@ -61,30 +61,42 @@ Follow the schemas in the [movie](../src/routes/movie.routes.ts), [show](../src/
 
 ## Profile libraries
 
-What a profile keeps on the server is in `profile_library`, one row for each movie or episode. The routes are under `/api/library` and act on the signed-in profile:
+What is on the server for a profile comes from media-load's claims: titles it watched, next episodes prepared for it, and what its watchlist downloaded. Only the last has rows here, in `profile_library`, one for each movie or episode. The routes are under `/api/library` and act on the signed-in profile:
 
-| Method and path                                                               | Behavior                                                                                                                                                             |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /?kind=&showMediaId=&seasonNumber=&watched=&sort=&order=&offset=&limit=` | What it keeps, with titles and progress; `sort` is `added`, `size` or `lastWatched`                                                                                  |
-| `GET /summary`                                                                | Usage, quota, permission, totals by state, an open storage request, and up to five suggestions                                                                       |
-| `GET /status?kind=&mediaId=`                                                  | How a movie, or a show's episodes, stand                                                                                                                             |
-| `POST /` with `{ target, preferences, confirmed? }`                           | Saves a movie or episode. For a season or show, the first call answers `confirm` with how many episodes fit; repeating it with that number as `confirmed` saves them |
-| `POST /remove` with `{ ids, dryRun? }`                                        | Stops keeping them; `dryRun` only says what that gives back                                                                                                          |
-| `POST /storage-request` with `{ requestedBytes, message? }`                   | Asks the administrators for a larger quota; asking again changes the open request. 409 `not_more` when the quota is already that large                               |
+| Method and path                                                               | Behavior                                                                                                                                                   |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /?kind=&showMediaId=&seasonNumber=&watched=&sort=&order=&offset=&limit=` | What is there for it, with titles and progress; `sort` is `added`, `size` or `lastWatched`                                                                 |
+| `GET /summary`                                                                | Usage, the space shared with its pool (`shared`, null without a maximum), permission, totals by state, an open storage request, and up to five suggestions |
+| `POST /remove` with `{ ids, dryRun? }`                                        | Lets titles go; `ids` are their playable keys, and `dryRun` only says what that gives back. 503 when media-load can't say what is there                    |
+| `POST /storage-request` with `{ message? }`                                   | Asks the administrators for more space; asking again changes the open request. 409 `no_limit` when the pool has no maximum                                 |
 
-A save that can't be done is not an error: it answers `{ status: "refused", reason, missingBytes }`.
+- **Limits** are set on [storage pools](#storage-pools), not on profiles. Administrators set `users.storagePoolId` and `canDownload` (whether its watchlist may download), for a [profile or an invitation](authentication.md#blocked-profiles-and-roles).
+- **Usage** is what the profile holds, whatever it is there for. A file held by several profiles counts only for the highest of their pools, in equal parts for its members there. One holding two episodes counts once.
+- **Making room** is up to media-load, which gets the pools with `setStoragePools` at startup, when one changes and with every reconciliation. A full pool never blocks watching. See [claims](../../docs/architecture/source-identity-and-file-claims.md#claims-and-selection).
+- **Two databases.** The row of a watchlist download is written first, in one transaction with the check for room, then the file is claimed in media-load under `library:<user id>:<row id>`.
+- **`library.reconcile`** runs at startup and every 15 minutes. It sends the pools, claims again what lost its claim, records finished and evicted copies, releases claims without a row after an hour, gives up copies whose title is no longer on the watchlist, starts waiting copies that fit by now, and starts again those claimed while the network was cut off. When media-load can't be reached it changes nothing.
+- **Watchlist downloads** go to active profiles with `canDownload` and `autoDownloadWatchlist`, at most five unfinished ones each, while their pool is below its maximum. Once the server holds its storage target, a profile that already holds an equal part of that waits too. An evicted copy waits a day before it is tried again. Removing any title that is still on the watchlist is remembered (`declined`), so it isn't downloaded again.
+- **Suggestions** are movies and shows whose copies are all ready, and either all watched or untouched for 60 days, the largest first.
+- **`library.cleanup`** runs at startup and once a day, for active profiles with `libraryCleanupDays` (7, 14 or 30). It lets go of what was finished that long ago. Watchlist downloads go too, and aren't downloaded again.
+- **An older media-load** (before contract 1.12) doesn't know the pools and makes room as it did before. One before 1.11 has no storage target, and one before 1.9 can't list its claims, so My storage can't say what is there, and nothing is removed.
 
-- **Quota.** Administrators set `users.storageQuotaBytes` (`null` is unlimited) and `canDownload`, for a [profile or an invitation](authentication.md#blocked-profiles-and-roles). Lowering them deletes nothing.
-- **Two databases.** The row is written first, in one transaction with the quota check, then the file is claimed in media-load under `library:<row id>`: `saved` for what the profile chose, `watchlist` for automatic downloads. See [claims](../../docs/architecture/source-identity-and-file-claims.md#claims-and-selection).
-- **Usage** is the sum of the charged bytes of rows that are reserved, downloading or ready, with a file holding two episodes counted once. Every profile is charged in full for a shared file.
-- **`library.reconcile`** runs at startup and every 15 minutes. It claims again what lost its claim, records finished and evicted copies, releases claims without a row after an hour, gives up watchlist copies whose title is no longer on the watchlist, starts waiting copies that fit by now, and starts again those claimed while the network was cut off. When media-load can't be reached it changes nothing.
-- **Watchlist downloads** go to active profiles with `canDownload` and `autoDownloadWatchlist`, at most five unfinished ones each. An evicted copy waits a day before it is tried again. Removing any copy whose title is still on the watchlist is remembered (`declined`), so it isn't downloaded again. An episode waiting for room holds back only the profile it waits for.
-- **Suggestions** are movies and shows whose kept copies are all ready, and either all watched or untouched for 60 days, the largest first.
-- **`library.cleanup`** runs at startup and once a day, for active profiles with `libraryCleanupDays` (7, 14 or 30). It removes what was finished that long ago, but only when it was finished after `savedAt`, the last time it was saved. Watchlist downloads go too, and aren't downloaded again.
-- **Notices.** A row saved by hand carries a pending `notice` until `library.reconcile` announces it: `library_ready` once the season's other pending episodes are ready too, or after six hours, and `library_waiting` once when the server is full. Copies that were already there aren't announced.
-- **An older media-load** (before contract 1.9) doesn't know `saved` claims, so saving is refused until it is updated. Watchlist downloads work.
+### Storage pools
 
-Implementation: [saving and removing](../src/services/library/profile-library.service.ts), [reconciler](../src/services/library/library-reconciler.service.ts), [listing](../src/services/library/library-view.service.ts), [automatic removal](../src/services/library/library-cleanup.service.ts), [notices](../src/services/library/storage-notices.service.ts), [requests](../src/services/library/storage-requests.service.ts) and [routes](../src/routes/library.routes.ts).
+Profiles share storage in the pools of `storage_pool`, ordered by `position`, the highest first. What they mean for viewers is in [storage pools](../../docs/features/storage-privacy.md#storage-pools). `users.storagePoolId` is null for the default pool, and so is an invitation's. New administrators join the highest pool, everyone else the default one.
+
+Administrators manage them under `/api/admin/storage-pools`. Every answer is the whole list with each pool's people and usage, the storage limit and the target:
+
+| Method and path                                                 | Behavior                                                                                    |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GET /`                                                         | The pools, the highest first                                                                |
+| `POST /` with `{ name, maxBytes, guaranteedBytes, isDefault? }` | Adds one, last. `maxBytes` null is no maximum                                               |
+| `PATCH /:id` with any of the same fields                        | Changes it. `isDefault` can only be `true`: another pool takes it over                      |
+| `PUT /order` with `{ ids }`                                     | Puts all of them in this order. 409 `pools_changed` when one was added or deleted meanwhile |
+| `DELETE /:id` with `{ moveTo }`                                 | Deletes it and moves its profiles and invitations, and the default, to `moveTo`             |
+
+A name that is taken answers 409 `pool_name_taken`, a guarantee above the pool's maximum `guarantee_over_maximum`, and raising one so that all together exceed the storage limit `guarantee_over_limit`. Changes are audited as `storage_pools_changed`.
+
+Implementation: [who holds what](../src/services/library/user-storage.service.ts), [pools](../src/services/library/storage-pools.service.ts), [watchlist downloads and removing](../src/services/library/profile-library.service.ts), [reconciler](../src/services/library/library-reconciler.service.ts), [listing](../src/services/library/library-view.service.ts), [automatic removal](../src/services/library/library-cleanup.service.ts), [notices](../src/services/library/storage-notices.service.ts), [requests](../src/services/library/storage-requests.service.ts) and [routes](../src/routes/library.routes.ts). In media-load: [standing](../../services/media-load/src/storage/storage-standing.ts).
 
 ## Sources and availability
 

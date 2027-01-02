@@ -17,6 +17,7 @@ import {
   type SourceDescriptor,
   type StorageBitfield,
   type StorageInventory,
+  type StoragePool,
   type StorageRemovalResult,
   type StorageState,
   type SyncPriority,
@@ -118,8 +119,12 @@ const HTTP_LAYOUT_TIMEOUT_MS = 90_000;
 const MIN_GUARDED_REMOVAL = 4;
 /** The contract minor that builds `RemuxPlan.synced`; an older one ignores the field. */
 const MIN_SYNCED_REMUX = 6;
-/** The contract minor that keeps `saved` claims and lists them. */
-const MIN_SAVED_CLAIMS = 9;
+/** The contract minor that lists claims. */
+const MIN_LISTED_CLAIMS = 9;
+/** The contract minor that settles downloads at a target. */
+const MIN_STORAGE_TARGET = 11;
+/** The contract minor that makes room by pool. */
+const MIN_STORAGE_POOLS = 12;
 
 const targetRef = (target: PlaybackTarget): TargetRef => ({
   sourceId: target.source.id,
@@ -444,9 +449,9 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     );
   }
 
-  /** Whether the connected media-load can keep files for good (1.9); false offline. */
-  supportsSavedClaims(): boolean {
-    return (this.peerMinor() ?? 0) >= MIN_SAVED_CLAIMS;
+  /** Whether the connected media-load can say what it keeps for whom (1.9); false offline. */
+  listsClaims(): boolean {
+    return (this.peerMinor() ?? 0) >= MIN_LISTED_CLAIMS;
   }
 
   /** The live claims of these kinds (rejects `unsupported` before 1.9). */
@@ -454,6 +459,12 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
     return this.engine(() =>
       this.client.listClaims({ kinds, ...(ownerPrefix ? { ownerPrefix } : {}) })
     );
+  }
+
+  /** The pools users share storage in, the highest first; an older media-load has none. */
+  async setStoragePools(pools: StoragePool[]): Promise<void> {
+    if ((this.peerMinor() ?? 0) >= MIN_STORAGE_POOLS)
+      await this.engine(() => this.client.setStoragePools({ pools }));
   }
 
   /* ---------- warmup ---------- */
@@ -552,14 +563,18 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
    * Whether streaming each item's file (`bytes`, its length in the torrent) could be admitted once
    * evictable storage is freed. `path` (the file in the torrent) lets a source already stored
    * count only what it holds of that file as allocated. Null when the engine cannot say (unreachable, or an older
-   * media-load): callers then try the source as before, and admission still decides.
+   * media-load): callers then try the source as before, and admission still decides. For a user,
+   * what is guaranteed to other storage pools isn't evictable.
    */
   async playbackFits(
-    items: Array<{ sourceId: number; bytes: number; path?: string }>
+    items: Array<{ sourceId: number; bytes: number; path?: string }>,
+    userId?: string
   ): Promise<boolean[] | null> {
     if (!items.length) return [];
     try {
-      return await this.engine(() => this.client.playbackFits({ items }));
+      return await this.engine(() =>
+        this.client.playbackFits({ items, ...(userId ? { userId } : {}) })
+      );
     } catch (error) {
       logger.debug('MediaLoadClient', 'Could not check storage room for playback', error);
       return null;
@@ -601,6 +616,18 @@ export class MediaLoadClientService extends RemoteService<typeof mediaLoad> {
         new ContractError('unsupported', 'Conditional removal needs media-load 1.4')
       );
     return this.engine(() => this.client.removeStorage({ sourceId, ...conditions }));
+  }
+
+  /**
+   * One step of bringing downloads back to the storage target and pools to their maximum, sparing
+   * what was used after `unusedSince`: the bytes it freed, 0 once done. An older media-load (before 1.11) has none.
+   */
+  async trimStorage(unusedSince: Date): Promise<number> {
+    if ((this.peerMinor() ?? 0) < MIN_STORAGE_TARGET) return 0;
+    const { bytes } = await this.engine(() =>
+      this.client.trimStorage({ unusedSince: unusedSince.toISOString() })
+    );
+    return bytes;
   }
 
   /**

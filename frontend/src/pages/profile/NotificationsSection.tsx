@@ -11,7 +11,6 @@ import { useChoice, useSaveQueue } from './useChoices';
 const TOPICS = [
   'newEpisodes',
   'betterQuality',
-  'library',
   'storage',
   'trakt',
   'storageRequests',

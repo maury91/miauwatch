@@ -1,6 +1,5 @@
-import type { LibraryItem, SaveRefusal } from '@miauwatch/backend';
+import type { LibraryItem } from '@miauwatch/backend';
 import type { MessageKey, Translate } from '@shared/i18n';
-import { formatBytes } from '@shared/lib/format-bytes';
 
 type Copy = Pick<LibraryItem, 'progressPercent' | 'reason' | 'state'>;
 
@@ -25,23 +24,6 @@ export function stateLabel(t: Translate, { state, reason, progressPercent }: Cop
     case 'failed':
       return t('library.state.failed');
   }
-}
-
-const REFUSALS: Record<SaveRefusal, MessageKey> = {
-  no_room: 'library.refused.noRoom',
-  no_source: 'library.refused.noSource',
-  permission: 'library.refused.permission',
-  quota: 'library.refused.quota',
-  size_unknown: 'library.refused.noSource',
-  unavailable: 'library.refused.unavailable',
-};
-
-/** Why nothing was saved. */
-export function refusalText(
-  t: Translate,
-  { reason, missingBytes }: { reason: SaveRefusal; missingBytes: number | null }
-): string {
-  return t(REFUSALS[reason], { size: formatBytes(missingBytes ?? 0) });
 }
 
 /** A copy's name: the movie, or the show with its episode. */

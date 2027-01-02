@@ -62,6 +62,7 @@ export const storage = {
   'storage.duration.minute': { one: '{count} minute', other: '{count} minutes' },
   'storage.duration.second': { one: '{count} second', other: '{count} seconds' },
   'storage.field.STORAGE_THRESHOLD': 'Storage limit',
+  'storage.field.STORAGE_TARGET': 'Target size',
   'storage.field.STORAGE_PLAYBACK_RESERVE': 'Reserved for playback',
   'storage.field.CONTENT_SEED_DURATION_SECONDS': 'Seeding after download',
   'storage.field.DOWNLOAD_PATH': 'Download folder',
@@ -69,6 +70,9 @@ export const storage = {
   'storage.field.STORAGE_PAD_FILE_SIZES': 'Pad file sizes',
   'storage.seedDescription':
     'Choose how long to share each download after it finishes. Set it to 0 to stop sharing right away.',
+  'storage.targetDescription':
+    "Downloads may grow past this, up to the limit. Once an hour, Miauwatch then removes the ones people are least likely to miss until they're back at this size. Nothing used in the last day goes, nor what a pool is guaranteed. 0 turns it off.",
+  'storage.targetOverLimit': 'The target is higher than the storage limit, so it has no effect.',
   'storage.zeroLimit': 'A storage limit of 0 prevents Miauwatch from saving downloads.',
   'storage.limitOverDisk':
     'The limit exceeds the space Miauwatch can use on this disk ({capacity}). Downloads will stop when the disk fills up.',
@@ -130,6 +134,12 @@ export const storage = {
   'storage.field.DUPLICATE_DOWNLOAD_GRACE': 'Delete extra copies after',
   'storage.duplicateGraceDescription':
     'When a movie or episode is downloaded more than once and one copy is complete, Miauwatch keeps the complete copy played last and deletes the others once nobody has used them for this long.',
+  'storage.field.DOWNLOAD_WATCHED_AFTER': 'Delete watched downloads after',
+  'storage.watchedDescription':
+    'A download is deleted this long after everyone who started it has finished it, or stopped in the credits. Titles on a watchlist and episodes someone else is about to reach stay.',
+  'storage.field.DOWNLOAD_BARELY_WATCHED_AFTER': 'Delete barely watched downloads after',
+  'storage.barelyWatchedDescription':
+    'A download is deleted when whoever started it stopped in the first 10% and hasn’t come back for this long. Titles on a watchlist and the next episode of a show someone is following stay.',
   'storage.field.DOWNLOAD_ABANDONED_AFTER': 'Delete unwatched downloads after',
   'storage.abandonedDescription':
     'A download is deleted when nobody has played any of its titles, or any episode of its show, for this long. Downloads of titles on a watchlist stay.',
@@ -149,12 +159,47 @@ export const storage = {
   'storage.keptByProfiles': 'Kept by profiles',
   'storage.sharedSaved': 'Saved by sharing',
   'storage.reclaimable': 'Can be freed',
-  'storage.quotaTotal': 'Total of the limits set',
-  'storage.quotaOverDisk':
-    'The limits add up to more than Miauwatch can use, so the server can fill up before the profiles reach them.',
+  'storage.pools': 'Storage pools',
+  'storage.poolsDescription':
+    'The people in a pool share its space. When the server is full, the last pool makes room first, down to what it is guaranteed.',
+  'storage.poolsFailed': "Couldn't load the storage pools.",
+  'storage.newPool': 'New pool',
+  'storage.editPool': 'Edit {name}',
+  'storage.poolDefault': 'New profiles join here',
+  'storage.poolPeople': { one: '{count} person', other: '{count} people' },
+  'storage.poolUsed': '{used} of {max}',
+  'storage.poolUnlimited': '{used}, no maximum',
+  'storage.poolGuaranteed': '{size} guaranteed',
+  'storage.poolUp': 'Move {name} up',
+  'storage.poolDown': 'Move {name} down',
+  'storage.poolDelete': 'Delete {name}',
+  'storage.poolName': 'Name',
+  'storage.poolNameHint': 'Only administrators see it.',
+  'storage.poolLimited': 'Has a maximum',
+  'storage.poolLimitedHint':
+    'Its people can always watch. Over the maximum, the downloads unused for longest go within the hour.',
+  'storage.poolMaximum': 'Maximum (GiB)',
+  'storage.poolGuarantee': 'Guaranteed (GiB)',
+  'storage.poolGuaranteeHint': "Space the other pools can't take from it.",
+  'storage.poolGuaranteeLeft': 'Up to {size} can be guaranteed.',
+  'storage.poolJoin': 'New profiles join this pool',
+  'storage.poolJoinHint': 'To change this, turn it on for another pool.',
+  'storage.poolSaved': '{name} is saved.',
+  'storage.poolDeleted': '{name} is deleted.',
+  'storage.deletePool': 'Delete pool',
+  'storage.deletePoolTitle': 'Delete {name}?',
+  'storage.deletePoolDescription':
+    'Its people and open invitations move to the pool you choose. No download is deleted right away.',
+  'storage.deletePoolTo': 'Move them to',
+  'storage.poolError.nameTaken': 'Another pool already has this name.',
+  'storage.poolError.overMaximum': "A pool can't be guaranteed more than its maximum.",
+  'storage.poolError.overLimit':
+    "All pools together can't be guaranteed more than the storage limit.",
+  'storage.poolError.changed': 'The pools changed meanwhile. Try again.',
+  'storage.poolError.gone': 'This pool no longer exists.',
   'storage.keptBy': { one: 'Kept by {count} profile', other: 'Kept by {count} profiles' },
   'storage.confirmKept': {
-    one: '{count} profile keeps this. It is told that the copy was deleted.',
-    other: '{count} profiles keep this. They are told that the copy was deleted.',
+    one: 'This is there for {count} profile, which may have to download it again.',
+    other: 'This is there for {count} profiles, which may have to download it again.',
   },
 } satisfies MessageSection;

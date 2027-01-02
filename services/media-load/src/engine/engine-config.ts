@@ -20,6 +20,8 @@ export interface EngineSettings {
   /** Anything in DOWNLOAD_PATH that no storage record owns may be deleted. */
   DOWNLOAD_PATH_EXCLUSIVE: boolean;
   STORAGE_THRESHOLD: bigint;
+  /** What downloads settle at, within STORAGE_THRESHOLD; 0 for no target. */
+  STORAGE_TARGET: bigint;
   STORAGE_PLAYBACK_RESERVE: bigint;
   /** Delivered with `attach`, never as a setting. */
   SOURCE_SECURITY_KEY: string;
@@ -116,6 +118,7 @@ export const parseEngineSettings = (
     // On unless turned off, like the schema's default
     DOWNLOAD_PATH_EXCLUSIVE: flag('DOWNLOAD_PATH_EXCLUSIVE', true),
     STORAGE_THRESHOLD: size('STORAGE_THRESHOLD', 50n * UNITS.GB),
+    STORAGE_TARGET: size('STORAGE_TARGET', 0n),
     STORAGE_PLAYBACK_RESERVE: size('STORAGE_PLAYBACK_RESERVE', 0n),
     SOURCE_SECURITY_KEY: securityKey,
   };

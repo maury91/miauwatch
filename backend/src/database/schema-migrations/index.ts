@@ -21,11 +21,13 @@ import { AddShowSourceStats1797897600000 } from './AddShowSourceStats17978976000
 import { AddSourceJourneys1797811200000 } from './AddSourceJourneys1797811200000';
 import { AddSourceLanguages1796515200000 } from './AddSourceLanguages1796515200000';
 import { AddSourceTransport1796860800000 } from './AddSourceTransport1796860800000';
+import { AddStoragePools1798888196109 } from './AddStoragePools1798888196109';
 import { AddSyncMap1798070400000 } from './AddSyncMap1798070400000';
 import { AddSyncMapMatchKind1798156800000 } from './AddSyncMapMatchKind1798156800000';
 import { AddWatchEvents1798455276436 } from './AddWatchEvents1798455276436';
 import { AddWatchOnce1795843200000 } from './AddWatchOnce1795843200000';
 import { Baseline1794506434316 } from './Baseline1794506434316';
+import { RemoveSavedTitles1798876800000 } from './RemoveSavedTitles1798876800000';
 
 export type SchemaMigration = new () => MigrationInterface;
 
@@ -61,4 +63,6 @@ export const schemaMigrations: SchemaMigration[] = [
   AddAiSubtitlesPermission1798466400000,
   AddAuditStatusCode1798649374170,
   AddEpisodeRuntime1798652189845,
+  RemoveSavedTitles1798876800000,
+  AddStoragePools1798888196109,
 ];

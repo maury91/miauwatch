@@ -18,14 +18,6 @@ const NOTICE_COPY: Record<NoticeType, { heading: MessageKey; text: MessageKey }>
     heading: 'notifications.libraryRemoved',
     text: 'notifications.libraryRemovedText',
   },
-  library_too_large: {
-    heading: 'notifications.libraryTooLarge',
-    text: 'notifications.libraryTooLargeText',
-  },
-  library_waiting: {
-    heading: 'notifications.libraryWaiting',
-    text: 'notifications.libraryWaitingText',
-  },
   storage_almost_full: {
     heading: 'notifications.storageAlmostFull',
     text: 'notifications.storageAlmostFullText',
@@ -96,13 +88,6 @@ function titleNames({ titles }: NotificationItem): string {
   return more > 0 ? t('notifications.andMore', { titles: named, count: more }) : named;
 }
 
-function readyText(notification: NotificationItem): string {
-  const { seasonNumber: season, episodeNumber: episode, titles } = notification;
-  if (season == null) return t('notifications.readyMovie');
-  if (episode != null) return t('notifications.readyEpisode', { season, episode });
-  return t('notifications.readySeason', { season, count: titles?.[0]?.episodes ?? 0 });
-}
-
 /** Heading and sentence for a notification, from its type rather than its stored message. */
 export function notificationCopy(notification: NotificationItem): NotificationCopy {
   if (isNotice(notification)) {
@@ -116,14 +101,6 @@ export function notificationCopy(notification: NotificationItem): NotificationCo
     };
   }
   const { title } = notification;
-  if (notification.type === 'library_ready')
-    return {
-      heading: t('notifications.ready'),
-      title,
-      text: readyText(notification),
-      qualityLabel: null,
-      release: null,
-    };
   const label = qualityLabel(notification.quality);
   const release = sourceLabel(notification.sourceType);
   const withQuality = (sentence: string) =>

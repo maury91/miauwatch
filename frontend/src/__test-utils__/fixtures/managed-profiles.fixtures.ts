@@ -2,6 +2,7 @@ import type {
   Invitation,
   ManagedProfileListItem,
   ProfileActivity,
+  StoragePoolsResponse,
   UserRole,
 } from '@miauwatch/backend';
 
@@ -27,7 +28,7 @@ const managed = (
     statusChangedAt: null,
     purgeAfter: null,
     createdAt: '2026-03-02T10:00:00.000Z',
-    storageQuotaBytes: null,
+    storagePoolId: null,
     canDownload: true,
     canUseAiSubtitles: true,
     storageUsedBytes: 0,
@@ -49,7 +50,7 @@ const other = (n: number, displayName: string, overrides: Partial<ManagedProfile
 
 /** One profile in every state; the first is the administrator watching. */
 export const managedProfiles = (): ManagedProfileListItem[] => [
-  managed(0, { role: 'admin' as UserRole }),
+  managed(0, { role: 'admin' as UserRole, storagePoolId: 'pool-friends' }),
   managed(1),
   managed(2, { lastActiveAt: null }),
   other(1, 'Robin', { status: 'blocked', statusChangedAt: ago(3 * DAY_MS) }),
@@ -92,7 +93,7 @@ export const invitations = (): Invitation[] => [
     id: '2f6b5f0e-0000-4000-8000-000000000001',
     label: 'Noa',
     email: 'noa@example.com',
-    storageQuotaBytes: 50 * GIB,
+    storagePoolId: 'pool-testers',
     canDownload: true,
     canUseAiSubtitles: true,
     state: 'pending',
@@ -103,7 +104,7 @@ export const invitations = (): Invitation[] => [
     id: '2f6b5f0e-0000-4000-8000-000000000002',
     label: null,
     email: null,
-    storageQuotaBytes: null,
+    storagePoolId: null,
     canDownload: true,
     canUseAiSubtitles: true,
     state: 'expired',
@@ -114,7 +115,7 @@ export const invitations = (): Invitation[] => [
     id: '2f6b5f0e-0000-4000-8000-000000000003',
     label: 'Alex',
     email: null,
-    storageQuotaBytes: null,
+    storagePoolId: null,
     canDownload: true,
     canUseAiSubtitles: true,
     state: 'accepted',
@@ -122,3 +123,29 @@ export const invitations = (): Invitation[] => [
     createdAt: ago(20 * DAY_MS),
   },
 ];
+
+/** The pools a server starts with: new profiles join the second. */
+export const storagePools = (): StoragePoolsResponse => ({
+  pools: [
+    {
+      id: 'pool-friends',
+      name: 'Friends',
+      maxBytes: null,
+      guaranteedBytes: 0,
+      isDefault: false,
+      people: 3,
+      usedBytes: 140 * GIB,
+    },
+    {
+      id: 'pool-testers',
+      name: 'Testers',
+      maxBytes: 75 * GIB,
+      guaranteedBytes: 30 * GIB,
+      isDefault: true,
+      people: 8,
+      usedBytes: 72 * GIB,
+    },
+  ],
+  limitBytes: 300 * GIB,
+  targetBytes: 200 * GIB,
+});

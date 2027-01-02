@@ -66,7 +66,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Almost full, with a title in every state. */
+/** A shared space that is almost full, with a title in every state. */
 export const Default: Story = {};
 
 /** Titles that could go, above the list. */
@@ -74,13 +74,13 @@ export const Suggestions: Story = {
   beforeEach: () => show(librarySummary({ suggestions: librarySuggestions() })),
 };
 
-/** Nothing kept, and no limit. */
+/** Nothing there, and no limit. */
 export const Empty: Story = {
   beforeEach: () =>
     show(
       librarySummary({
         usedBytes: 0,
-        quotaBytes: null,
+        shared: null,
         movies: { count: 0, bytes: 0 },
         episodes: { count: 0, bytes: 0 },
         watched: { count: 0, bytes: 0 },

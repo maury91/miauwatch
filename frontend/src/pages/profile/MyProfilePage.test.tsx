@@ -228,7 +228,7 @@ describe('MyProfilePage', () => {
 
   it('says how much storage is used, and opens it', async () => {
     const { onOpenStorage } = await setupTest();
-    expect(await screen.findByText('24 GiB of 25 GiB')).toBeInTheDocument();
+    expect(await screen.findByText('24 GiB')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'My storage Open' }));
     expect(onOpenStorage).toHaveBeenCalled();
   });
@@ -376,7 +376,8 @@ describe('MyProfilePage', () => {
     };
     await setupTest();
     await waitFor(() => expect(screen.queryByRole('switch', { name: 'Trakt' })).toBeNull());
-    expect(toggleOf('Saved titles')).toBeInTheDocument();
+    expect(toggleOf('Storage')).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Saved titles' })).toBeNull();
     expect(screen.queryByRole('switch', { name: 'Storage requests' })).toBeNull();
   });
 });

@@ -32,13 +32,14 @@ describe('TitleEngagementRepository', () => {
       playableKey: string,
       state: Progress['state'],
       daysAgo: number,
-      userId = user.id
+      userId = user.id,
+      positionSeconds = 10
     ) => {
       const saved = await database.getRepository(Progress).save({
         userId,
         playableKind: playableKey.startsWith('m:') ? 'movie' : 'episode',
         playableKey,
-        positionSeconds: 10,
+        positionSeconds,
         durationSeconds: 100,
         state,
       });
@@ -256,6 +257,123 @@ describe('TitleEngagementRepository', () => {
         [series.key('2:1'), at(3)],
       ])
     );
+  });
+
+  it('finds the movies everyone who started them finished, in the credits at least', async () => {
+    const { factory, progress, database } = await setupTest();
+    const other = await database
+      .getRepository(User)
+      .save({ email: 'other@example.com', passwordHash: 'x' });
+    const movies = [];
+    for (let index = 0; index < 5; index++) movies.push(await factory.createTestMovie());
+    const [finished, credits, shared, left, unplayed] = movies.map(movie => ({
+      key: `m:${movie.id}`,
+      playable: `m:${movie.mediaId}`,
+    }));
+    await progress(finished!.playable, 'completed', 5);
+    await progress(finished!.playable, 'completed', 3, other.id);
+    await progress(credits!.playable, 'paused', 4, undefined, 90);
+    await progress(shared!.playable, 'completed', 5);
+    await progress(shared!.playable, 'paused', 9, other.id, 50);
+    await progress(left!.playable, 'paused', 4, undefined, 89);
+
+    const at = (days: number) => Math.floor((NOW - days * DAY) / 1000) * 1000;
+    expect(
+      await database.getTitleEngagementRepository().findDone(
+        [finished, credits, shared, left, unplayed].map(movie => movie!.key),
+        NOW
+      )
+    ).toEqual(
+      new Map([
+        [finished!.key, { finishedAt: at(3), leftAt: null }],
+        [credits!.key, { finishedAt: at(4), leftAt: null }],
+      ])
+    );
+  });
+
+  it('counts an episode finished by its own plays, unless a viewer is coming up to it', async () => {
+    const { show, progress, database } = await setupTest();
+    const other = await database
+      .getRepository(User)
+      .save({ email: 'other@example.com', passwordHash: 'x' });
+    const series = await show([4]);
+    const at = (days: number) => Math.floor((NOW - days * DAY) / 1000) * 1000;
+    const find = () =>
+      database
+        .getTitleEngagementRepository()
+        .findDone(['1:1', '1:2', '1:3', '1:4'].map(series.key), NOW);
+    await progress(`e:${series.mediaId}:1:1`, 'completed', 6);
+    await progress(`e:${series.mediaId}:1:2`, 'completed', 5);
+    await progress(`e:${series.mediaId}:1:3`, 'completed', 1);
+    expect(await find()).toEqual(
+      new Map([
+        [series.key('1:1'), { finishedAt: at(6), leftAt: null }],
+        [series.key('1:2'), { finishedAt: at(5), leftAt: null }],
+        [series.key('1:3'), { finishedAt: at(1), leftAt: null }],
+      ])
+    );
+    // Someone else has finished the first one: the next ones are still ahead of them
+    await progress(`e:${series.mediaId}:1:1`, 'completed', 2, other.id);
+    expect([...(await find()).keys()]).toEqual([series.key('1:1')]);
+    // But not for ever
+    await database
+      .getRepository(Progress)
+      .query(`UPDATE progress SET updatedAt = '2026-10-01 00:00:00' WHERE userId = ?`, [other.id]);
+    expect((await find()).size).toBe(3);
+  });
+
+  it('counts a title left barely watched, but not one someone is partway through', async () => {
+    const { factory, progress, database } = await setupTest();
+    const other = await database
+      .getRepository(User)
+      .save({ email: 'other@example.com', passwordHash: 'x' });
+    const movies = [];
+    for (let index = 0; index < 4; index++) movies.push(await factory.createTestMovie());
+    const [tried, both, partway, tenth] = movies.map(movie => ({
+      key: `m:${movie.id}`,
+      playable: `m:${movie.mediaId}`,
+    }));
+    await progress(tried!.playable, 'paused', 5, undefined, 9);
+    await progress(tried!.playable, 'playing', 4, other.id, 0);
+    await progress(both!.playable, 'completed', 6);
+    await progress(both!.playable, 'paused', 3, other.id, 5);
+    await progress(partway!.playable, 'paused', 5, undefined, 5);
+    await progress(partway!.playable, 'paused', 5, other.id, 40);
+    await progress(tenth!.playable, 'paused', 5, undefined, 10);
+
+    const at = (days: number) => Math.floor((NOW - days * DAY) / 1000) * 1000;
+    expect(
+      await database.getTitleEngagementRepository().findDone(
+        [tried, both, partway, tenth].map(movie => movie!.key),
+        NOW
+      )
+    ).toEqual(
+      new Map([
+        [tried!.key, { finishedAt: null, leftAt: at(4) }],
+        [both!.key, { finishedAt: at(6), leftAt: at(3) }],
+      ])
+    );
+  });
+
+  it('keeps an episode barely started by someone following its show', async () => {
+    const { show, progress, database } = await setupTest();
+    const series = await show([3]);
+    const find = async () => [
+      ...(
+        await database
+          .getTitleEngagementRepository()
+          .findDone(['1:1', '1:2', '1:3'].map(series.key), NOW)
+      ).keys(),
+    ];
+    // Only tried: not following it
+    await progress(`e:${series.mediaId}:1:2`, 'paused', 4, undefined, 3);
+    expect(await find()).toEqual([series.key('1:2')]);
+    // The next episode started by itself after the first one
+    await progress(`e:${series.mediaId}:1:1`, 'completed', 5);
+    expect(await find()).toEqual([series.key('1:1')]);
+    // They went on without it
+    await progress(`e:${series.mediaId}:1:3`, 'completed', 3);
+    expect(await find()).toEqual(['1:1', '1:2', '1:3'].map(series.key));
   });
 
   it('finds the titles on a user’s own watchlist, every episode of a saved show', async () => {

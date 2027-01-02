@@ -25,7 +25,6 @@ import {
   List,
   ListItem,
   Message,
-  ProgressBar,
   ProgressSpinner,
   Section,
   Select,
@@ -44,6 +43,7 @@ import { useState } from 'react';
 import { SettingsLayout } from '../settings/SettingsLayout';
 import { AskStorageDialog } from './AskStorageDialog';
 import * as styles from './myStoragePage.css';
+import { SharedSpace } from './SharedSpace';
 
 import DeleteIcon from '~icons/mdi/delete-outline';
 import MovieIcon from '~icons/mdi/movie-open-outline';
@@ -67,7 +67,7 @@ const NAV = {
 
 /** While something downloads or waits, how often the page is read again. */
 const POLL_MS = 10_000;
-/** From this share of the quota on, the page says what can be done about it. */
+/** From this share of the space on, the page says what can be done about it. */
 const ALMOST_FULL = 0.95;
 
 /** After how many days what was watched may be removed. */
@@ -98,7 +98,7 @@ function filtersOf(kind: string, watched: Watched, sort: Sort): LibraryFilters {
   };
 }
 
-/** What the watching profile keeps on the server, how much it takes, and removing it. */
+/** What is on the server for the watching profile, how much it takes, and removing it. */
 export default function MyStoragePage({
   onDismiss,
   onOpenTitle,
@@ -172,10 +172,9 @@ export default function MyStoragePage({
       initialNavId={NAV.auto}
       overlay={
         <>
-          {dialog?.type === 'ask' && data && data.quotaBytes !== null && (
+          {dialog?.type === 'ask' && data && (
             <AskStorageDialog
               session={session}
-              quotaBytes={data.quotaBytes}
               request={data.request}
               onDone={text => {
                 close();
@@ -454,7 +453,7 @@ export default function MyStoragePage({
   );
 }
 
-/** How much of its space the profile uses, and what it can do when that runs out. */
+/** How much the profile uses, of a space it shares or not, and what it can do when that is full. */
 function Usage({
   summary,
   onAsk,
@@ -465,23 +464,14 @@ function Usage({
   onShowWatched: () => void;
 }) {
   const t = useT();
-  const { usedBytes, quotaBytes, movies, episodes, downloading, waiting, watched, request } =
-    summary;
-  const used = formatBytes(usedBytes);
-  const share = quotaBytes ? usedBytes / quotaBytes : quotaBytes === 0 ? 1 : null;
+  const { usedBytes, shared, movies, episodes, downloading, waiting, watched, request } = summary;
   return (
     <Surface as="section" border radius="lg" padding="lg" aria-label={t('library.usage')}>
       <div className={styles.usage}>
-        {share === null || quotaBytes === null ? (
-          <Text variant="heading">{t('library.usedUnlimited', { used })}</Text>
+        {shared ? (
+          <SharedSpace usedBytes={usedBytes} shared={shared} />
         ) : (
-          <ProgressBar
-            label={t('library.usage')}
-            value={share}
-            valueText={t('library.usedOf', { used, quota: formatBytes(quotaBytes) })}
-            showLabel
-            size="lg"
-          />
+          <Text variant="heading">{t('library.used', { used: formatBytes(usedBytes) })}</Text>
         )}
         <div className={styles.facts}>
           {movies.count > 0 && (
@@ -509,8 +499,8 @@ function Usage({
         ) : !summary.available ? (
           <Message>{t('library.notAvailable')}</Message>
         ) : (
-          share !== null &&
-          share >= ALMOST_FULL && (
+          shared &&
+          shared.usedBytes >= shared.maxBytes * ALMOST_FULL && (
             <Message
               tone="warning"
               toneLabel={t('common.warning')}
@@ -531,10 +521,8 @@ function Usage({
             </Message>
           )
         )}
-        {request && (
-          <Text>{t('library.asked', { size: formatBytes(request.requestedBytes) })}</Text>
-        )}
-        {quotaBytes !== null && (
+        {request && <Text>{t('library.asked')}</Text>}
+        {shared && (
           <ActionGroup>
             <Button navId={NAV.ask} onClick={onAsk}>
               {t(request ? 'library.changeRequest' : 'library.askMore')}
@@ -542,7 +530,7 @@ function Usage({
           </ActionGroup>
         )}
         <Text variant="caption" tone="secondary">
-          {t('library.sharedNote')}
+          {[...(shared ? [t('library.sharedSpaceNote')] : []), t('library.sharedNote')].join(' ')}
         </Text>
       </div>
     </Surface>
@@ -556,6 +544,7 @@ function factsOf(t: Translate, item: LibraryItem): string[] {
     ...(item.state !== 'failed' && item.bytes > 0 ? [formatBytes(item.bytes)] : []),
     ...(item.watched ? [t('library.watched')] : []),
     ...(item.origin === 'watchlist' ? [t('library.fromWatchlist')] : []),
+    ...(item.origin === 'next' ? [t('library.upNext')] : []),
   ];
 }
 

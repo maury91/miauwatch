@@ -239,6 +239,7 @@ export class Database {
   public getTitleEngagementRepository: jest.Mock;
   public titleEngagementRepository = {
     findTitleLevels: jest.fn(() => Promise.resolve({ engagedTitles: [], notStartedTitles: [] })),
+    findDone: jest.fn(() => Promise.resolve(new Map())),
     findLastPlayed: jest.fn(() => Promise.resolve(new Map())),
     findWatchlisted: jest.fn(() => Promise.resolve(new Set())),
   };

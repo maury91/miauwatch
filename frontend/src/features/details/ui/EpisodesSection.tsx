@@ -1,5 +1,3 @@
-import { stateLabel } from '@features/library/lib/library-copy';
-import { isSaved, type TitleLibrary } from '@features/library/ui/useTitleLibrary';
 import { progressForPlayable } from '@features/progress/api/progress.api';
 import type { ProgressEntry, SeasonResponse } from '@miauwatch/backend';
 import {
@@ -7,7 +5,6 @@ import {
   Button,
   EpisodeItem,
   Heading,
-  IconButton,
   List,
   Message,
   ProgressSpinner,
@@ -22,8 +19,6 @@ import { useId } from 'react';
 import { episodeNavId, episodeProgress, episodeProgressLabel } from './episodes.utils';
 import * as styles from './mediaDetails.css';
 
-import SaveIcon from '~icons/mdi/download-outline';
-import SavedIcon from '~icons/mdi/harddisk';
 import NoSourceIcon from '~icons/mdi/video-off-outline';
 
 /** Scrolling within this many screens of the end of the loaded seasons loads the next one. */
@@ -53,8 +48,6 @@ interface EpisodesSectionProps {
   onNearEnd?: () => void;
   /** Availability pushed over realtime by playable key; newer than the season response. */
   pushedAvailability?: Readonly<Record<string, 'available' | 'pending' | 'unavailable'>>;
-  /** Which episodes the profile keeps on the server, and saving them. */
-  library?: TitleLibrary;
 }
 
 /**
@@ -75,7 +68,6 @@ export function EpisodesSection({
   onMore,
   onNearEnd,
   pushedAvailability = {},
-  library,
 }: EpisodesSectionProps) {
   const t = useT();
   const headingId = useId();
@@ -121,8 +113,6 @@ export function EpisodesSection({
                         number: episode.episodeNumber,
                         title: episode.title,
                       });
-                      const copy = library?.copyOf(playable);
-                      const saved = isSaved(copy);
                       return (
                         <EpisodeItem
                           key={episode.id}
@@ -130,26 +120,11 @@ export function EpisodesSection({
                           title={name}
                           description={episode.overview ?? undefined}
                           still={artworkUrl(episode.still ?? fallbackStill, 'still', 300)}
-                          status={copy && stateLabel(t, copy)}
                           progress={episodeProgress(entry)}
                           progressText={episodeProgressLabel(entry) ?? undefined}
                           badge={
-                            unavailable && !copy ? (
+                            unavailable ? (
                               <Badge icon={<NoSourceIcon />}>{t('details.noSource')}</Badge>
-                            ) : undefined
-                          }
-                          trailing={
-                            library && (saved || (library.offered && !unavailable)) ? (
-                              <IconButton
-                                navId={`episode-save:${section.seasonNumber}:${episode.episodeNumber}`}
-                                label={t(saved ? 'library.removeName' : 'library.saveEpisode', {
-                                  name,
-                                })}
-                                tooltip={t(saved ? 'library.remove' : 'library.save')}
-                                icon={saved ? <SavedIcon /> : <SaveIcon />}
-                                loading={library.isSaving(playable)}
-                                onClick={() => library.toggle(playable, name)}
-                              />
                             ) : undefined
                           }
                           // Still playable: the player offers to notify when a source is out

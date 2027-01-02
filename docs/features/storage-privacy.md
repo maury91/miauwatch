@@ -51,15 +51,33 @@ When the seeding period ends, Miauwatch can disconnect the torrent while retaini
 
 ## Automatic space management
 
-Miauwatch tracks downloaded and reserved space against its storage budget. When it needs to reclaim space, it considers how files are currently being used and protects active playback. Retained downloads may eventually be removed to make room for other content.
+Miauwatch tracks downloaded and reserved space against two sizes, both in the Storage settings:
 
-This means a previously downloaded title is not guaranteed to stay on disk forever. It may need downloading again after cleanup. To keep one, [save it](accounts.md#my-storage): a saved title stays when the server needs room, and goes by itself only if you turned on **Remove what I watched**. What all profiles save together is limited to the storage budget minus the playback reserve, so there is always room to watch something else.
+- **Storage limit** is the most downloads may ever take. When a new one doesn't fit, others make room at once. What is being watched never goes. If you lower the limit, the next hourly clean-up brings downloads back under it.
+- **Target size** is what downloads should settle at. They may grow past it, up to the limit, for example on a busy evening. An hourly clean-up then brings them back. It is off (0) until you set it.
+
+The hourly clean-up is gentle. It starts with extra copies and titles that everyone finished or left, before their usual wait is over. Then come downloads nobody has any use for, and then the ones unused for longest, whoever they are for. Nothing used in the last day goes, nor what a [pool](#storage-pools) is guaranteed, so downloads can stay above the target for a while.
+
+This means a previously downloaded title is not guaranteed to stay on disk forever. It may need downloading again after cleanup. What goes first when a new download needs room depends on the pools.
+
+### Storage pools
+
+Everyone on the server is in a pool, and the people in a pool share its space. Administrators manage the pools on the Storage page, and choose someone's pool in [Manage profiles](accounts.md#manage-profiles) or when inviting them. A server starts with two: **Friends**, without a maximum, and **Testers**, with a maximum of 75 GiB of which 30 GiB is guaranteed. New profiles join Testers.
+
+- **Maximum** is the most a pool should hold. Watching is never refused for it: a pool can go over while the server has room, and the hourly clean-up brings it back, the downloads unused for longest first. Nothing used in the last day goes.
+- **Guaranteed** is the part other pools can't take. They may use it while the pool doesn't need it; its people get it back by watching. All guarantees together fit in the storage limit.
+- **Order** decides who makes room when the server is full: downloads nobody has any use for go first, then those of pools over their maximum, then the last pool's, down to what it is guaranteed.
+- Inside a pool, whoever holds the most makes room first, so one person's downloads don't push out everyone else's.
+- A watchlist download never takes room from a higher pool, nor from people in its own pool who hold less. It waits while its pool is full.
+- A download people in several pools have counts for the highest of them, in equal parts for its people there.
+
+One pool is the one new profiles join. Deleting a pool asks where its people and open invitations go. People never see their pool's name or who else is in it.
 
 ## Storage dashboard and manual cleanup
 
 Administrators can see storage use, the configured budget, reserved space, and free disk space. The download list shows completion, disk use, activity, and whether a download is seeding or retained locally.
 
-An administrator can confirm removal of an inactive download to free space. Removal is blocked while it is being actively streamed. If profiles keep the download, the list says how many, and they are told that it was deleted.
+An administrator can confirm removal of an inactive download to free space. Removal is blocked while it is being actively streamed. The list says for how many profiles a download is there. Those whose watchlist downloaded it are told that it was deleted.
 
 **Storage of profiles** shows how much all profiles keep together, how much is saved because several keep the same file, and how much can be freed.
 

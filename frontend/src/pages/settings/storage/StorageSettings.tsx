@@ -43,7 +43,7 @@ interface StorageSettingsProps {
 }
 
 /**
- * Media-load's storage settings, where their effect shows: the limit and playback reserve (drawn
+ * Media-load's storage settings, where their effect shows: the limit, target and playback reserve (drawn
  * on the disk bar as they're typed), how long finished downloads seed, and where files go. The
  * same values stay editable on the Configuration page.
  */
@@ -51,7 +51,7 @@ export function StorageSettings({ form, capacityBytes }: StorageSettingsProps) {
   const t = useT();
   const titleId = useId();
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const { formLimitBytes: limitBytes, reserveBytes } = form.draft;
+  const { formLimitBytes: limitBytes, reserveBytes, targetBytes } = form.draft;
   const byKey = (keys: readonly string[]) => form.entries.filter(entry => keys.includes(entry.key));
 
   const field = (entry: ConfigEntryView) => (
@@ -70,6 +70,9 @@ export function StorageSettings({ form, capacityBytes }: StorageSettingsProps) {
       : null,
     limitBytes !== null && reserveBytes !== null && reserveBytes >= limitBytes && limitBytes > 0
       ? t('storage.reserveTakesAll')
+      : null,
+    limitBytes !== null && targetBytes !== null && targetBytes > limitBytes && limitBytes > 0
+      ? t('storage.targetOverLimit')
       : null,
   ].filter((warning): warning is string => warning !== null);
 

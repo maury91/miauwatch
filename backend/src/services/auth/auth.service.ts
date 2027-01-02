@@ -157,6 +157,9 @@ export class AuthService {
     return { status: 'ready' };
   }
 
+  /** Someone new shares the server's storage. */
+  private profileCreated: () => void = () => {};
+
   constructor(
     db: Database,
     private readonly auditLogService: AuditLogService,
@@ -228,6 +231,10 @@ export class AuthService {
     /* eslint-enable no-console */
   }
 
+  onProfileCreated(listener: () => void): void {
+    this.profileCreated = listener;
+  }
+
   /**
    * Creates the first admin user via the setup endpoint.
    * Returns null when the feature flag is disabled (caller should return 404).
@@ -249,6 +256,7 @@ export class AuthService {
     if (!newUser) {
       throw new AdminAlreadyExistsError();
     }
+    this.profileCreated();
     await this.auditLogService.logSecurityEvent({
       eventType: AuditEventType.USER_CREATION,
       severity: AuditEventSeverity.INFO,
@@ -293,6 +301,7 @@ export class AuthService {
       // Generated once, so every profile has a Plushie from the start
       avatar: profile.avatar ?? randomAvatar(),
     });
+    this.profileCreated();
 
     // Create audit log for user creation
     await this.auditLogService.logSecurityEvent({

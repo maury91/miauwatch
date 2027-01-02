@@ -10,6 +10,7 @@ import type { ServiceInstanceStatus } from '@mytypes/configuration';
 import { MediaRatingRepository } from '@repositories/media-rating.repository';
 import { ProfileLibraryRepository } from '@repositories/profile-library.repository';
 import { RecentSearchRepository } from '@repositories/recent-search.repository';
+import { StoragePoolRepository } from '@repositories/storage-pool.repository';
 import { AccountLifecycleService } from '@services/auth/account-lifecycle.service';
 import { AuthService } from '@services/auth/auth.service';
 import { ProfileLinksService } from '@services/auth/profile-links.service';
@@ -37,7 +38,9 @@ import { LibraryReconciler } from '@services/library/library-reconciler.service'
 import { LibraryViewService } from '@services/library/library-view.service';
 import { ProfileLibraryService } from '@services/library/profile-library.service';
 import { StorageNoticesService } from '@services/library/storage-notices.service';
+import { StoragePoolsService } from '@services/library/storage-pools.service';
 import { StorageRequestsService } from '@services/library/storage-requests.service';
+import { UserStorageService } from '@services/library/user-storage.service';
 import { ListClientService } from '@services/list/list-client.service';
 import { SuspendedProfilesSync } from '@services/list/suspended-profiles.sync';
 import { TraktSyncService } from '@services/list/trakt-sync.service';
@@ -284,21 +287,24 @@ try {
       dedupeKey: `watchlist:movie:${movieMediaId}`,
       payload: { movieMediaId },
     });
+  const storagePools = new StoragePoolRepository(db);
+  const userStorage = new UserStorageService({
+    pools: storagePools,
+    library: profileLibrary,
+    mediaLoad: mediaLoadClient,
+  });
   const storageNotices = new StorageNoticesService({
     db,
-    library: profileLibrary,
+    storage: userStorage,
     notifications: notificationService,
   });
   const profileLibraryService = new ProfileLibraryService({
     db,
     library: profileLibrary,
     sources: db.getContentSourceRepository(),
+    storage: userStorage,
     mediaLoad: mediaLoadClient,
-    mediaService,
-    preparation: playablePreparationService,
-    profiles: profileService,
     notices: storageNotices,
-    canConvertHevc: () => audioPlaybackService.canConvertHevc(),
     onRoom: reconcileSoon,
     downloadMovie,
   });
@@ -306,6 +312,7 @@ try {
     db,
     library: profileLibrary,
     service: profileLibraryService,
+    storage: userStorage,
     mediaLoad: mediaLoadClient,
     notices: storageNotices,
     watchlists: {
@@ -326,30 +333,46 @@ try {
         logger.warn('App', 'Could not remove what the watchlist downloaded yet', error)
       );
   });
-  /** What a profile may keep changed. */
+  /** The pools, or who is in them, changed. */
+  const poolsChanged = () => {
+    userStorage.changed();
+    userStorage
+      .pushPools()
+      .catch(error => logger.warn('App', 'Could not pass on the storage pools yet', error));
+    reconcileSoon();
+  };
+  authService.onProfileCreated(poolsChanged);
+  /** What a profile may hold changed. */
   const storageChanged = (userId: string) => {
+    poolsChanged();
     void storageNotices.usageChanged(userId);
     profileLibraryService
       .automaticChanged(userId)
       .catch(error => logger.warn('App', 'Could not apply a storage change yet', error));
-    reconcileSoon();
   };
   const storageRequestsService = new StorageRequestsService({
     db,
     notifications: notificationService,
     auditLogService,
+    isLimited: async userId => (await userStorage.sharedSpace(userId)) !== null,
     onStorageChanged: storageChanged,
+  });
+  const storagePoolsService = new StoragePoolsService({
+    db,
+    storage: userStorage,
+    auditLogService,
+    onChanged: poolsChanged,
   });
   const libraryViewService = new LibraryViewService({
     db,
     library: profileLibrary,
-    mediaLoad: mediaLoadClient,
+    storage: userStorage,
     requests: storageRequestsService,
   });
   const storageInventoryService = new StorageInventoryService({
     contentSources: db.getContentSourceRepository(),
     mediaLoadClient,
-    library: profileLibrary,
+    userStorage,
     onRemoved: sourceId => profileLibraryService.sourceRemoved(sourceId),
     dataDir: configurationService.getOrThrow('DATA_DIR'),
     database: db,
@@ -500,6 +523,7 @@ try {
     db,
     lifecycle: accountLifecycleService,
     auditLogService,
+    onProfileCreated: poolsChanged,
   });
   const audioSourcesService = new AudioSourcesService(
     mediaService,
@@ -610,6 +634,8 @@ try {
   });
   if (disableBackgroundTasks) {
     logger.info('App', 'Background tasks disabled - running in on-demand mode only');
+    // The reconciler tells media-load the pools otherwise
+    poolsChanged();
   } else {
     logger.info('App', 'Starting background tasks...');
     const libraryCleanup = new LibraryCleanupService({
@@ -726,13 +752,13 @@ try {
       db,
       listClient,
       auditLogService,
-      profileLibrary,
-      profileLibraryService,
+      userStorage,
       storageRequestsService
     ),
     profileLibraryService,
     libraryViewService,
     storageRequestsService,
+    storagePoolsService,
     auditLogService,
     sourceJourneyService: new SourceJourneyService(
       db.getSourceJourneyRepository(),

@@ -11,6 +11,20 @@ export const ENGAGED_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Watched up to here, a title is taken for finished: many players are closed in the credits. */
+export const FINISHED_FRACTION = 0.9;
+
+/** Left before here, a title was only tried: whoever doesn't come back soon isn't interested. */
+export const BARELY_WATCHED_FRACTION = 0.1;
+
+/** When viewers were done with a title, as epoch ms. At least one is set. */
+export interface TitleDone {
+  /** The last time someone finished it, if anyone did. */
+  finishedAt: number | null;
+  /** The last time someone left it barely watched, if anyone did. They may still come back. */
+  leftAt: number | null;
+}
+
 /**
  * Titles by how likely they are to be watched, keyed `m:<movieId>` or `e:<episodeId>`. Titles
  * in neither list are unlikely to be watched.
@@ -73,6 +87,101 @@ GROUP BY e.id`,
       [ids('m:'), ids('e:')]
     );
     return new Map(rows.map(({ key, at }) => [key, sqliteTime(at)]));
+  }
+
+  /**
+   * When viewers were done with each title, of those nobody is partway through: everyone who
+   * started it finished it (see `FINISHED_FRACTION`) or left it barely watched (see
+   * `BARELY_WATCHED_FRACTION`). Keyed as `findLastPlayed`, but an episode counts only its own
+   * plays: its show may go on for months. It is left out while someone following the show, who
+   * watched any of it in the last `ENGAGED_DAYS`, hasn't got past it: a next episode that
+   * started by itself was not turned down.
+   */
+  async findDone(titles: string[], now = Date.now()): Promise<Map<string, TitleDone>> {
+    const ids = (prefix: string) =>
+      JSON.stringify(
+        titles.filter(title => title.startsWith(prefix)).map(title => +title.slice(2))
+      );
+    const wanted: Array<{ key: string; playableKey: string }> = await this.progress.query(
+      `
+SELECT 'm:' || m.id AS key, 'm:' || m.tmdbId AS playableKey
+FROM movie m
+WHERE m.id IN (SELECT value FROM json_each(?))
+UNION ALL
+SELECT 'e:' || e.id, 'e:' || t.tmdbId || ':' || s.seasonNumber || ':' || e.episodeNumber
+FROM episode e
+JOIN season s ON s.id = e.seasonId
+JOIN tv_show t ON t.id = s.tvShowId
+WHERE e.id IN (SELECT value FROM json_each(?))`,
+      [ids('m:'), ids('e:')]
+    );
+    if (!wanted.length) return new Map();
+
+    type Play = { userId: string; finished: boolean; barely: boolean; at: number };
+    type Viewer = { season: number; episode: number; at: number; watchedAt: number };
+    const plays = new Map<string, Play[]>();
+    /**
+     * Where each viewer is in each show, and when they last watched more than a bit of it: show
+     * id, then user id.
+     */
+    const shows = new Map<number, Map<string, Viewer>>();
+    const rows = await this.progress.find({
+      select: {
+        userId: true,
+        playableKey: true,
+        state: true,
+        updatedAt: true,
+        positionSeconds: true,
+        durationSeconds: true,
+      },
+    });
+    for (const row of rows) {
+      const at = new Date(row.updatedAt).getTime();
+      const finished =
+        row.state === 'completed' ||
+        (row.durationSeconds > 0 && row.positionSeconds >= row.durationSeconds * FINISHED_FRACTION);
+      const others = plays.get(row.playableKey) ?? [];
+      const barely =
+        !finished &&
+        row.durationSeconds > 0 &&
+        row.positionSeconds < row.durationSeconds * BARELY_WATCHED_FRACTION;
+      others.push({ userId: row.userId, finished, barely, at });
+      plays.set(row.playableKey, others);
+      const ref = playableFromKey(row.playableKey);
+      if (ref?.kind !== 'episode') continue;
+      const viewers = shows.get(ref.showMediaId) ?? new Map<string, Viewer>();
+      shows.set(ref.showMediaId, viewers);
+      const latest = viewers.get(row.userId);
+      const position = { season: ref.seasonNumber, episode: ref.episodeNumber };
+      const watchedAt = Math.max(latest?.watchedAt ?? 0, barely ? 0 : at);
+      if (!latest || at > latest.at || (at === latest.at && before(latest, position)))
+        viewers.set(row.userId, { ...position, at, watchedAt });
+      else latest.watchedAt = watchedAt;
+    }
+
+    const latest = (times: Play[]) =>
+      times.length ? Math.max(...times.map(play => play.at)) : null;
+    const done = new Map<string, TitleDone>();
+    for (const { key, playableKey } of wanted) {
+      const own = plays.get(playableKey);
+      if (!own?.every(play => play.finished || play.barely)) continue;
+      const ref = playableFromKey(playableKey);
+      if (ref?.kind === 'episode') {
+        const episode = { season: ref.seasonNumber, episode: ref.episodeNumber };
+        const coming = [...(shows.get(ref.showMediaId) ?? [])].some(
+          ([userId, viewer]) =>
+            viewer.watchedAt >= now - ENGAGED_DAYS * DAY_MS &&
+            !before(episode, viewer) &&
+            !own.some(play => play.userId === userId && play.finished)
+        );
+        if (coming) continue;
+      }
+      done.set(key, {
+        finishedAt: latest(own.filter(play => play.finished)),
+        leftAt: latest(own.filter(play => play.barely)),
+      });
+    }
+    return done;
   }
 
   /**

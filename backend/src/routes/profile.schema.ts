@@ -26,9 +26,6 @@ export const avatarLookSchema = z
     message: `At most ${MAX_AVATAR_OPTIONS} avatar options`,
   });
 
-/** Bytes a profile may keep on the server; 0 keeps nothing. */
-export const storageQuotaSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-
 export const displayNameSchema = z.string().trim().min(1).max(40);
 
 export const watchOnceSchema = z.object({ watchOnce: z.boolean() }).strict();

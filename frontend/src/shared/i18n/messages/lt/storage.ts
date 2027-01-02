@@ -85,6 +85,7 @@ export const storage: Translation<typeof english> = {
     other: '{count} sekundžių',
   },
   'storage.field.STORAGE_THRESHOLD': 'Saugyklos limitas',
+  'storage.field.STORAGE_TARGET': 'Tikslinis dydis',
   'storage.field.STORAGE_PLAYBACK_RESERVE': 'Vieta atkūrimui',
   'storage.field.CONTENT_SEED_DURATION_SECONDS': 'Dalijimasis po atsisiuntimo',
   'storage.field.DOWNLOAD_PATH': 'Atsisiuntimų aplankas',
@@ -92,6 +93,10 @@ export const storage: Translation<typeof english> = {
   'storage.field.STORAGE_PAD_FILE_SIZES': 'Iš anksto skirti vietos failams',
   'storage.seedDescription':
     'Pasirinkite, kiek laiko dalytis failu, kai jis atsisiųstas. Įveskite 0, kad dalijimasis baigtųsi iškart.',
+  'storage.targetDescription':
+    'Atsisiuntimai gali jį viršyti, bet ne daugiau nei limitas. Tuomet „Miauwatch“ kas valandą šalina tuos, kurių mažiausiai reikės, kol vėl pasiekiamas šis dydis. Nešalinama tai, kas naudota per pastarąją parą, ir grupei garantuota vieta. 0 – išjungta.',
+  'storage.targetOverLimit':
+    'Tikslinis dydis didesnis už saugyklos limitą, todėl neturi jokio poveikio.',
   'storage.zeroLimit': 'Nustačius 0 limitą, „Miauwatch“ negalės išsaugoti atsisiuntimų.',
   'storage.limitOverDisk':
     'Limitas viršija „Miauwatch“ prieinamą vietą diske ({capacity}). Kai diskas prisipildys, atsisiuntimai sustos.',
@@ -159,6 +164,12 @@ export const storage: Translation<typeof english> = {
   'storage.field.DUPLICATE_DOWNLOAD_GRACE': 'Ištrinti papildomas kopijas po',
   'storage.duplicateGraceDescription':
     'Kai filmas ar serija atsisiųsti kelis kartus ir viena kopija yra baigta, Miauwatch palieka paskutinę žiūrėtą baigtą kopiją, o kitas ištrina, kai jų niekas nenaudojo tiek laiko.',
+  'storage.field.DOWNLOAD_WATCHED_AFTER': 'Ištrinti peržiūrėtus atsisiuntimus po',
+  'storage.watchedDescription':
+    'Atsisiuntimas ištrinamas praėjus tiek laiko, kai visi jį pradėję baigė žiūrėti arba sustojo per titrus. Pavadinimai žiūrėjimo sąraše ir serijos, prie kurių kas nors kitas tuoj prieis, lieka.',
+  'storage.field.DOWNLOAD_BARELY_WATCHED_AFTER': 'Ištrinti vos pradėtus atsisiuntimus po',
+  'storage.barelyWatchedDescription':
+    'Atsisiuntimas ištrinamas, jei jį pradėję žiūrėti sustojo per pirmuosius 10 % ir tiek laiko negrįžo. Pavadinimai žiūrėjimo sąraše ir kita kieno nors žiūrimo serialo serija lieka.',
   'storage.field.DOWNLOAD_ABANDONED_AFTER': 'Ištrinti nežiūrimus atsisiuntimus po',
   'storage.abandonedDescription':
     'Atsisiuntimas ištrinamas, kai niekas tiek laiko nežiūrėjo nė vieno jo pavadinimo ar jo serialo serijos. Pavadinimų, esančių žiūrėjimo sąraše, atsisiuntimai lieka.',
@@ -179,9 +190,49 @@ export const storage: Translation<typeof english> = {
   'storage.keptByProfiles': 'Laiko profiliai',
   'storage.sharedSaved': 'Sutaupyta dalijantis',
   'storage.reclaimable': 'Galima atlaisvinti',
-  'storage.quotaTotal': 'Nustatytų ribų suma',
-  'storage.quotaOverDisk':
-    'Ribų suma didesnė už vietą, kurią gali naudoti „Miauwatch“, todėl serveris gali prisipildyti anksčiau, nei profiliai pasieks savo ribas.',
+  'storage.pools': 'Saugyklos grupės',
+  'storage.poolsDescription':
+    'Grupės žmonės dalijasi jos vieta. Kai serveris pilnas, pirmiausia vietą atlaisvina paskutinė grupė, kol lieka tiek, kiek jai garantuota.',
+  'storage.poolsFailed': 'Nepavyko įkelti saugyklos grupių.',
+  'storage.newPool': 'Nauja grupė',
+  'storage.editPool': 'Keisti grupę „{name}“',
+  'storage.poolDefault': 'Čia patenka nauji profiliai',
+  'storage.poolPeople': {
+    one: '{count} žmogus',
+    few: '{count} žmonės',
+    many: '{count} žmogaus',
+    other: '{count} žmonių',
+  },
+  'storage.poolUsed': '{used} iš {max}',
+  'storage.poolUnlimited': '{used}, be maksimumo',
+  'storage.poolGuaranteed': 'garantuota {size}',
+  'storage.poolUp': 'Perkelti „{name}“ aukštyn',
+  'storage.poolDown': 'Perkelti „{name}“ žemyn',
+  'storage.poolDelete': 'Ištrinti „{name}“',
+  'storage.poolName': 'Pavadinimas',
+  'storage.poolNameHint': 'Jį mato tik administratoriai.',
+  'storage.poolLimited': 'Turi maksimumą',
+  'storage.poolLimitedHint':
+    'Jos žmonės visada gali žiūrėti. Viršijus maksimumą, ilgiausiai nenaudoti atsisiuntimai pašalinami per valandą.',
+  'storage.poolMaximum': 'Maksimumas (GiB)',
+  'storage.poolGuarantee': 'Garantuota (GiB)',
+  'storage.poolGuaranteeHint': 'Vieta, kurios kitos grupės negali iš jos paimti.',
+  'storage.poolGuaranteeLeft': 'Galima garantuoti iki {size}.',
+  'storage.poolJoin': 'Į šią grupę patenka nauji profiliai',
+  'storage.poolJoinHint': 'Norėdami tai pakeisti, įjunkite šią parinktį kitoje grupėje.',
+  'storage.poolSaved': 'Grupė „{name}“ išsaugota.',
+  'storage.poolDeleted': 'Grupė „{name}“ ištrinta.',
+  'storage.deletePool': 'Ištrinti grupę',
+  'storage.deletePoolTitle': 'Ištrinti grupę „{name}“?',
+  'storage.deletePoolDescription':
+    'Jos žmonės ir atviri kvietimai pereis į jūsų pasirinktą grupę. Joks atsisiuntimas nebus ištrintas iš karto.',
+  'storage.deletePoolTo': 'Perkelti į',
+  'storage.poolError.nameTaken': 'Kita grupė jau turi šį pavadinimą.',
+  'storage.poolError.overMaximum': 'Grupei negalima garantuoti daugiau nei jos maksimumas.',
+  'storage.poolError.overLimit':
+    'Visoms grupėms kartu negalima garantuoti daugiau nei saugyklos limitas.',
+  'storage.poolError.changed': 'Grupės tuo metu pasikeitė. Pabandykite dar kartą.',
+  'storage.poolError.gone': 'Šios grupės nebėra.',
   'storage.keptBy': {
     one: 'Laiko {count} profilis',
     few: 'Laiko {count} profiliai',
@@ -189,9 +240,9 @@ export const storage: Translation<typeof english> = {
     other: 'Laiko {count} profilių',
   },
   'storage.confirmKept': {
-    one: 'Tai laiko {count} profilis. Jam bus pranešta, kad kopija ištrinta.',
-    few: 'Tai laiko {count} profiliai. Jiems bus pranešta, kad kopija ištrinta.',
-    many: 'Tai laiko {count} profilio. Jiems bus pranešta, kad kopija ištrinta.',
-    other: 'Tai laiko {count} profilių. Jiems bus pranešta, kad kopija ištrinta.',
+    one: 'Tai skirta {count} profiliui, jam gali tekti atsisiųsti iš naujo.',
+    few: 'Tai skirta {count} profiliams, jiems gali tekti atsisiųsti iš naujo.',
+    many: 'Tai skirta {count} profilio, jam gali tekti atsisiųsti iš naujo.',
+    other: 'Tai skirta {count} profilių, jiems gali tekti atsisiųsti iš naujo.',
   },
 };

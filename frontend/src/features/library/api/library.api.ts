@@ -2,19 +2,12 @@ import { profileRequest } from '@features/profiles/api/profiles.api';
 import type {
   LibraryPage,
   LibraryRemoval,
-  LibraryStatus,
   LibrarySummary,
-  LibraryTarget,
   OpenStorageRequest,
-  PreloadIntentRequest,
-  SaveResult,
 } from '@miauwatch/backend';
 import { createApi } from '@reduxjs/toolkit/query/react';
 import { backendClient } from '@shared/api/backend-client';
 import { t } from '@shared/i18n';
-
-/** How this device plays, so what is saved is a copy it can play. */
-export type SavePreferences = NonNullable<PreloadIntentRequest['preferences']>;
 
 export interface LibraryFilters {
   kind?: 'episode' | 'movie';
@@ -32,7 +25,7 @@ interface Owned {
 const PAGE_SIZE = 50;
 const routes = backendClient.api.library;
 
-/** What the profile keeps on the server (My storage). */
+/** What is on the server for the profile (My storage). */
 export const libraryApi = createApi({
   reducerPath: 'libraryApi',
   baseQuery: async () => ({ error: { status: 501, data: 'Not implemented' } }),
@@ -73,29 +66,6 @@ export const libraryApi = createApi({
         ),
     }),
 
-    /** How a movie, or a show's episodes, stand for the profile. */
-    getLibraryStatus: builder.query<
-      LibraryStatus,
-      Owned & { kind: 'movie' | 'show'; mediaId: number }
-    >({
-      providesTags: ['Library'],
-      queryFn: ({ session, kind, mediaId }, { dispatch }) =>
-        profileRequest<LibraryStatus>(session, dispatch, t('library.loadFailed'), options =>
-          routes.status.$get({ query: { kind, mediaId: String(mediaId) } }, options)
-        ),
-    }),
-
-    saveToLibrary: builder.mutation<
-      SaveResult,
-      Owned & { target: LibraryTarget; preferences: SavePreferences; confirmed?: number }
-    >({
-      invalidatesTags: result => (result?.status === 'saved' ? ['Library'] : []),
-      queryFn: ({ session, ...body }, { dispatch }) =>
-        profileRequest<SaveResult>(session, dispatch, t('library.saveFailed'), options =>
-          routes.$post({ json: body }, options)
-        ),
-    }),
-
     /** What removing titles would free. */
     getRemovalPreview: builder.query<LibraryRemoval, Owned & { ids: string[] }>({
       keepUnusedDataFor: 0,
@@ -114,10 +84,7 @@ export const libraryApi = createApi({
     }),
 
     /** Ask the administrators for more storage, or change what was asked. */
-    requestStorage: builder.mutation<
-      OpenStorageRequest,
-      Owned & { requestedBytes: number; message: string | null }
-    >({
+    requestStorage: builder.mutation<OpenStorageRequest, Owned & { message: string | null }>({
       invalidatesTags: ['Library'],
       queryFn: ({ session, ...body }, { dispatch }) =>
         profileRequest<OpenStorageRequest>(session, dispatch, t('library.requestFailed'), options =>
@@ -130,8 +97,6 @@ export const libraryApi = createApi({
 export const {
   useGetLibrarySummaryQuery,
   useGetLibraryInfiniteQuery,
-  useGetLibraryStatusQuery,
-  useSaveToLibraryMutation,
   useGetRemovalPreviewQuery,
   useRemoveFromLibraryMutation,
   useRequestStorageMutation,

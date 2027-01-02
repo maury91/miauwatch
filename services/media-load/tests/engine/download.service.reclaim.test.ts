@@ -95,7 +95,7 @@ describe('reclaiming files of a pack', () => {
       completeFiles: number[];
       claims?: Array<{
         file: number;
-        kind: 'playback' | 'saved' | 'warmup' | 'watched';
+        kind: 'playback' | 'warmup' | 'watched';
         ownerKey: string;
       }>;
     }
@@ -301,7 +301,7 @@ describe('reclaiming files of a pack', () => {
       // The tenth episode's last piece (14) is still missing.
       verifiedPieces: 14,
       completeFiles: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-      claims: [{ file: 9, kind: 'watched', ownerKey: 'user:1:next' }],
+      claims: [{ file: 9, kind: 'warmup', ownerKey: 'lease:1' }],
     });
     const tenth = pack.layout.files[9].path;
     const chargeBefore = await charge(storageService, pack.source.id);
@@ -343,7 +343,7 @@ describe('reclaiming files of a pack', () => {
     const pack = await createPack(ctx, {
       lengths: [6, 14, 6],
       completeFiles: [0, 1, 2],
-      claims: [{ file: 1, kind: 'watched', ownerKey: 'user:1' }],
+      claims: [{ file: 1, kind: 'warmup', ownerKey: 'lease:1' }],
     });
     const [a, b, c] = pack.layout.files.map(file => file.path);
 
@@ -371,13 +371,13 @@ describe('reclaiming files of a pack', () => {
     expect(addTorrent).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves a saved neighbor whole, its shared boundary piece included', async () => {
+  it('leaves the neighbor of someone within their limit whole, its shared boundary piece included', async () => {
     const ctx = await setupTest();
     const { storageService, addTorrent } = ctx;
     const pack = await createPack(ctx, {
       lengths: [6, 14, 6],
       completeFiles: [0, 1, 2],
-      claims: [{ file: 1, kind: 'saved', ownerKey: 'library:1' }],
+      claims: [{ file: 1, kind: 'watched', ownerKey: 'user:1:m:1' }],
     });
     const [a, b, c] = pack.layout.files.map(file => file.path);
 
@@ -403,13 +403,13 @@ describe('reclaiming files of a pack', () => {
   });
 
   describe('with the torrent attached and its progress not saved yet', () => {
-    /** A [0,6), B [6,20) saved: piece 1 is shared, and the storage row does not have it. */
+    /** A [0,6), B [6,20) kept for a user: piece 1 is shared, and the storage row does not have it. */
     const attach = async (sharedPieceVerified: boolean) => {
       const ctx = await setupTest();
       const pack = await createPack(ctx, {
         lengths: [6, 14],
         completeFiles: [],
-        claims: [{ file: 1, kind: 'saved', ownerKey: 'library:1' }],
+        claims: [{ file: 1, kind: 'watched', ownerKey: 'user:1:m:1' }],
       });
       const recorded = Uint8Array.of(0b10111000);
       await ctx.database
@@ -496,15 +496,15 @@ describe('reclaiming files of a pack', () => {
     });
   });
 
-  it('leaves every saved neighbor whole when files between them go', async () => {
+  it('leaves every such neighbor whole when files between them go', async () => {
     const ctx = await setupTest();
     const { storageService } = ctx;
     const pack = await createPack(ctx, {
       lengths: [6, 6, 6, 6, 6],
       completeFiles: [0, 1, 2, 3, 4],
       claims: [
-        { file: 1, kind: 'saved', ownerKey: 'library:1' },
-        { file: 3, kind: 'saved', ownerKey: 'library:2' },
+        { file: 1, kind: 'watched', ownerKey: 'user:1:m:1' },
+        { file: 3, kind: 'watched', ownerKey: 'user:2:m:1' },
       ],
     });
     const files = pack.layout.files.map(file => file.path);
@@ -592,7 +592,7 @@ describe('reclaiming files of a pack', () => {
       lengths: Array(10).fill(EPISODE_BYTES),
       verifiedPieces: 14,
       completeFiles: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-      claims: [{ file: 9, kind: 'watched', ownerKey: 'user:1:next' }],
+      claims: [{ file: 9, kind: 'warmup', ownerKey: 'lease:1' }],
     });
     const used = await charge(storageService, pack.source.id);
     // The new admission only fits once most of the pack is reclaimed.
@@ -622,7 +622,7 @@ describe('reclaiming files of a pack', () => {
       lengths: Array(10).fill(EPISODE_BYTES),
       verifiedPieces: 14,
       completeFiles: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-      claims: [{ file: 9, kind: 'watched', ownerKey: 'user:1:next' }],
+      claims: [{ file: 9, kind: 'warmup', ownerKey: 'lease:1' }],
     });
     const before = await charge(storageService, pack.source.id);
     await setThreshold(BigInt(before - 1));
@@ -741,7 +741,7 @@ describe('reclaiming files of a pack', () => {
       lengths: Array(10).fill(EPISODE_BYTES),
       verifiedPieces: 14,
       completeFiles: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-      claims: [{ file: 9, kind: 'watched', ownerKey: 'user:1:next' }],
+      claims: [{ file: 9, kind: 'warmup', ownerKey: 'lease:1' }],
     });
     const used = await charge(storageService, pack.source.id);
     await setThreshold(BigInt(used + 20_000));

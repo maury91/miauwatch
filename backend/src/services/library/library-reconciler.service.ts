@@ -10,7 +10,6 @@ import { playableFromKey } from '@mytypes/playable.types';
 import {
   DISK_RETRY_MS,
   isCharged,
-  isFromWatchlist,
   isListed,
   type ProfileLibraryRepository,
 } from '@repositories/profile-library.repository';
@@ -22,26 +21,33 @@ import {
   type ProfileLibraryService,
 } from './profile-library.service';
 import type { StorageNoticesService } from './storage-notices.service';
+import type { UserStorageService } from './user-storage.service';
 
-/** A claim nobody recorded is left this long, so a save under way isn't undone. */
+/** A claim nobody recorded is left this long, so one being started isn't undone. */
 const ORPHAN_AFTER_MS = 60 * 60 * 1000;
-/** A copy just reserved is still being started by whoever saved it. */
+/** A copy just reserved is still being started by whoever reserved it. */
 const STARTING_MS = 5 * 60 * 1000;
 /** Owner keys of watchlist downloads from before profiles had libraries. */
 const LEGACY_MOVIE_CLAIM = /^watchlist:movie:(\d+)$/;
+/** The owner key of a copy's claim from before it named the profile. */
+const formerClaimKey = ({ id }: ProfileLibraryItem) => `${LIBRARY_CLAIM_PREFIX}${id}`;
 
 export interface LibraryReconcilerOptions {
   db: Pick<Database, 'getRepository'>;
   library: ProfileLibraryRepository;
   service: Pick<
     ProfileLibraryService,
-    'automaticProfiles' | 'release' | 'removeItems' | 'restart' | 'start' | 'storedTarget'
+    | 'automaticProfiles'
+    | 'release'
+    | 'removeItems'
+    | 'reserve'
+    | 'restart'
+    | 'start'
+    | 'storedTarget'
   >;
-  mediaLoad: Pick<
-    MediaLoadClientService,
-    'isFileComplete' | 'listClaims' | 'releaseClaims' | 'supportsSavedClaims'
-  >;
-  notices: Pick<StorageNoticesService, 'announce' | 'copyTooLarge' | 'usageChanged'>;
+  storage: Pick<UserStorageService, 'available' | 'changed' | 'pushPools'>;
+  mediaLoad: Pick<MediaLoadClientService, 'isFileComplete' | 'listClaims' | 'releaseClaims'>;
+  notices: Pick<StorageNoticesService, 'usageChanged'>;
   /** The profiles with a movie on their watchlist, and a request to download it for them. */
   watchlists: {
     movieOwners(mediaId: number): Promise<string[]>;
@@ -53,7 +59,7 @@ export interface LibraryReconcilerOptions {
 }
 
 /**
- * Brings what profiles keep and what media-load claims back together: after a crash between the
+ * Brings what watchlists download and what media-load claims back together: after a crash between the
  * two, an eviction, or a time either was unreachable. Nothing is decided without media-load's
  * answer: no answer is not "no claims".
  */
@@ -93,15 +99,17 @@ export class LibraryReconciler {
   }
 
   private async run(): Promise<void> {
-    const { library, mediaLoad } = this.options;
+    const { library, mediaLoad, storage } = this.options;
+    // First: making room for what this run starts goes by them
+    await this.quietly('the storage pools', () => storage.pushPools());
     // An older media-load can't list its claims: only finished downloads can be told
-    if (!mediaLoad.supportsSavedClaims()) return this.noteFinished();
+    if (!storage.available()) return this.noteFinished();
     await this.finishRemovals();
     await this.dropUnlisted();
     await this.dropWatched();
     // The copies first: one recorded after media-load answered would seem to have no claim
     const items = await library.findByStates(CHARGED_STATES);
-    const claims = await mediaLoad.listClaims(['saved', 'watchlist']);
+    const claims = await mediaLoad.listClaims(['watchlist']);
     const byOwner = new Map<string, ClaimRecord[]>();
     for (const claim of claims)
       byOwner.set(claim.ownerKey, [...(byOwner.get(claim.ownerKey) ?? []), claim]);
@@ -109,19 +117,24 @@ export class LibraryReconciler {
     for (const item of items)
       await this.quietly(item.id, async () => {
         // What a blocked profile's watchlist was still downloading stops, until it is back
-        if (item.origin === 'watchlist' && item.state !== 'ready' && !allowed.has(item.userId)) {
+        if (item.state !== 'ready' && !allowed.has(item.userId)) {
           await library.transition(item.id, ['reserved', 'downloading'], 'awaiting_storage', {
             stateReason: 'permission',
           });
           await this.options.service.release(item);
-        } else await this.reconcileItem(item, byOwner.get(libraryClaimKey(item.id)) ?? []);
+        } else
+          await this.reconcileItem(
+            item,
+            byOwner.get(libraryClaimKey(item)) ?? [],
+            byOwner.get(formerClaimKey(item)) ?? []
+          );
       });
     await this.releaseOrphans(claims);
+    storage.changed();
     await this.startWaiting();
-    await this.quietly('what to tell', () => this.options.notices.announce());
   }
 
-  /** The active profiles that may keep titles. */
+  /** The active profiles that may download their watchlist. */
   private async allowedProfiles(): Promise<Set<string>> {
     const users = await this.options.db
       .getRepository(User)
@@ -152,9 +165,12 @@ export class LibraryReconciler {
   /** What the watchlist brought goes with its entry, also when that was removed unnoticed. */
   private async dropUnlisted(): Promise<void> {
     const { library, service } = this.options;
-    const items = (
-      await library.findByStates([...CHARGED_STATES, 'awaiting_storage', 'failed', 'declined'])
-    ).filter(isFromWatchlist);
+    const items = await library.findByStates([
+      ...CHARGED_STATES,
+      'awaiting_storage',
+      'failed',
+      'declined',
+    ]);
     if (!items.length) return;
     // Read after the copies: a title is on a watchlist before it is downloaded for it
     const watchlists = await library.findWatchlistKeys();
@@ -167,7 +183,7 @@ export class LibraryReconciler {
   /** An episode the watchlist downloaded has done its work once watched. */
   private async dropWatched(): Promise<void> {
     const items = (await this.options.library.findByStates(['ready', 'awaiting_storage'])).filter(
-      item => item.origin === 'watchlist' && item.playableKind === 'episode'
+      item => item.playableKind === 'episode'
     );
     if (!items.length) return;
     const watched = await this.options.db.getRepository(Progress).find({
@@ -185,18 +201,26 @@ export class LibraryReconciler {
     );
   }
 
-  private async reconcileItem(item: ProfileLibraryItem, claims: ClaimRecord[]): Promise<void> {
-    const { library, service, notices } = this.options;
+  private async reconcileItem(
+    item: ProfileLibraryItem,
+    claims: ClaimRecord[],
+    former: ClaimRecord[]
+  ): Promise<void> {
+    const { library, mediaLoad, service, notices } = this.options;
     const starting =
       item.state === 'reserved' && this.now() - item.stateChangedAt.getTime() < STARTING_MS;
-    const manual = item.origin === 'manual';
-    const claim = claims.find(
-      ({ kind, sourceId, filePath }) =>
-        sourceId === item.sourceId && filePath === item.filePath && (kind === 'saved') === manual
-    );
+    const ofItem = ({ sourceId, filePath }: ClaimRecord) =>
+      sourceId === item.sourceId && filePath === item.filePath;
+    const claim = claims.find(ofItem);
     if (!claim) {
+      if (former.some(ofItem)) {
+        // Claimed again with its profile's name before the old claim goes, so the file stays
+        await service.restart(item);
+        await mediaLoad.releaseClaims(item.sourceId!, formerClaimKey(item));
+        return;
+      }
       if (starting) return;
-      if (manual || item.state === 'reserved') {
+      if (item.state === 'reserved') {
         await service.restart(item);
         return;
       }
@@ -208,16 +232,7 @@ export class LibraryReconciler {
       return;
     }
     if (claim.bytes && claim.bytes !== item.chargedBytes) {
-      if (!(await library.recharge(item.id, claim.bytes))) {
-        await library.transition(item.id, CHARGED_STATES, 'awaiting_storage', {
-          stateReason: 'quota',
-          chargedBytes: claim.bytes,
-        });
-        await service.release(item);
-        await notices.copyTooLarge(item);
-        await notices.usageChanged(item.userId);
-        return;
-      }
+      await library.recharge(item.id, claim.bytes);
       await notices.usageChanged(item.userId);
     }
     // Claimed while the network was cut off, or its start was cut short: nothing downloads it
@@ -229,7 +244,6 @@ export class LibraryReconciler {
     if (item.state !== state)
       await library.transition(item.id, CHARGED_STATES, state, {
         completedAt: claim.complete ? new Date(this.now()) : null,
-        ...(claim.complete && manual && { notice: 'ready' }),
       });
   }
 
@@ -243,7 +257,7 @@ export class LibraryReconciler {
       checked.add(key);
       await this.quietly(ownerKey, async () => {
         if (ownerKey.startsWith(LIBRARY_CLAIM_PREFIX)) {
-          const item = await library.findById(ownerKey.slice(LIBRARY_CLAIM_PREFIX.length));
+          const item = await library.findById(ownerKey.slice(ownerKey.lastIndexOf(':') + 1));
           if (!item || !isCharged(item) || item.sourceId !== sourceId)
             await mediaLoad.releaseClaims(sourceId, ownerKey);
           return;
@@ -267,14 +281,17 @@ export class LibraryReconciler {
     const waiting = await library.findByStates(['awaiting_storage']);
     if (!waiting.length) return;
     const users = await db.getRepository(User).find({
-      select: { id: true, autoDownloadWatchlist: true },
-      where: { id: In([...new Set(waiting.map(item => item.userId))]), status: 'active' },
+      select: { id: true },
+      where: {
+        id: In([...new Set(waiting.map(item => item.userId))]),
+        status: 'active',
+        autoDownloadWatchlist: true,
+      },
     });
-    const automatic = new Map(users.map(user => [user.id, user.autoDownloadWatchlist ?? false]));
+    const automatic = new Set(users.map(user => user.id));
     const queues = new Map<string, ProfileLibraryItem[]>();
     for (const item of waiting) {
       if (!automatic.has(item.userId)) continue;
-      if (item.origin === 'watchlist' && !automatic.get(item.userId)) continue;
       queues.set(item.userId, [...(queues.get(item.userId) ?? []), item]);
     }
     while (queues.size)
@@ -289,11 +306,7 @@ export class LibraryReconciler {
     const { library, service, mediaLoad, notices } = this.options;
     const playable = playableFromKey(item.playableKey);
     if (!playable) return;
-    if (
-      item.origin === 'watchlist' &&
-      item.stateReason === 'disk' &&
-      this.now() - item.stateChangedAt.getTime() < DISK_RETRY_MS
-    )
+    if (item.stateReason === 'disk' && this.now() - item.stateChangedAt.getTime() < DISK_RETRY_MS)
       return;
     const target = await service.storedTarget(item);
     if (!target) {
@@ -302,24 +315,20 @@ export class LibraryReconciler {
       });
       return;
     }
-    const reservation = await library.reserve(
-      {
-        userId: item.userId,
-        playable,
-        file: {
-          sourceId: target.source.id,
-          filePath: target.filePath,
-          bytes: item.chargedBytes,
-          complete: await mediaLoad.isFileComplete(target.source.id, target.filePath),
-        },
-        origin: item.origin,
-        // Removed or saved meanwhile: that stands
-        retryOf: item.id,
+    const reservation = await service.reserve({
+      userId: item.userId,
+      playable,
+      file: {
+        sourceId: target.source.id,
+        filePath: target.filePath,
+        bytes: item.chargedBytes,
+        complete: await mediaLoad.isFileComplete(target.source.id, target.filePath),
       },
-      new Date(this.now())
-    );
+      // Removed meanwhile: that stands
+      retryOf: item.id,
+    });
     if (reservation.status !== 'reserved') return;
-    await service.start(reservation.item, target, { retry: true });
+    await service.start(reservation.item, target);
     await notices.usageChanged(item.userId);
   }
 

@@ -51,10 +51,12 @@ MEDIA_LOAD_SERVICE_URL=http://miauwatch-media-load:3004 # http://vpn:3004 with d
 These settings belong to this service's `MEDIA_LOAD` group. The backend keeps the stored or environment value and pushes it to the service, so set them where you set the backend's:
 
 - the download settings: `CONTENT_DOWNLOAD_LIMIT`, `CONTENT_UPLOAD_LIMIT`, `CONTENT_CONNECTION_LIMIT`, `CONTENT_CONNECTION_BUDGET`, `CONTENT_SEED_DURATION_SECONDS` and `DISABLE_DISCOVERY`
-- the storage settings: `STORAGE_THRESHOLD`, `STORAGE_PLAYBACK_RESERVE`, `DOWNLOAD_PATH`, `DOWNLOAD_PATH_EXCLUSIVE` and `STORAGE_PAD_FILE_SIZES` (`DOWNLOAD_SALT` is no longer used)
+- the storage settings: `STORAGE_THRESHOLD`, `STORAGE_TARGET`, `STORAGE_PLAYBACK_RESERVE`, `DOWNLOAD_PATH`, `DOWNLOAD_PATH_EXCLUSIVE` and `STORAGE_PAD_FILE_SIZES` (`DOWNLOAD_SALT` is no longer used)
 - the trackers: `STATIC_TRACKERS`, `BEST_TRACKERS_DOWNLOAD_URL`, `BLACKLISTED_TRACKERS_DOWNLOAD_URL` and `SCRAPE_TRACKERS` (comma-separated UDP or HTTP announce URLs, advanced)
 
 Limits and storage thresholds apply at once. The connection settings, `DISABLE_DISCOVERY` and the tracker lists apply when the service restarts.
+
+`STORAGE_THRESHOLD` (default `50GB`) is the most downloads may ever take: one that would go over it first removes others. `STORAGE_TARGET` (default `0GB`, off) is what they should settle at, for example `200GB` under a limit of `300GB`. Over it, the hourly clean-up removes what people are least likely to miss. See [Automatic space management](../features/storage-privacy.md#automatic-space-management).
 
 `STORAGE_PAD_FILE_SIZES` (default `true`, advanced) pads every downloaded file on disk to a rounded size filled with random bytes. This reduces what file sizes give away rather than preventing a match: many torrents share each rounded size, but a padded size can still be compared with a torrent's padded sizes, and a size that is already round stays exactly as it was. Files over 64 KiB grow by at most about 3%; files under 64 KiB all take 64 KiB, so many small files can cost far more than 3%. The setting is read when a torrent is added: new downloads are padded from the start, and a current-version download already on disk is padded the next time its torrent is added again (resumed, seeded again or re-downloaded). Files only read from disk keep their size. Downloads from before the per-download encryption keys are never padded. Turning it off leaves padded files readable.
 
@@ -219,6 +221,8 @@ SOURCE_FILES_NOT_STARTED=2
 SOURCE_FILES_UNLIKELY=1
 SOURCE_RACE_SIZE=5
 DUPLICATE_DOWNLOAD_GRACE=3d
+DOWNLOAD_WATCHED_AFTER=2d
+DOWNLOAD_BARELY_WATCHED_AFTER=2d
 DOWNLOAD_ABANDONED_AFTER=14d
 WATCH_ONCE_ABANDONED_HOURS=48
 ```
@@ -229,6 +233,8 @@ WATCH_ONCE_ABANDONED_HOURS=48
 - **SOURCE_FILES_ENGAGED**, **SOURCE_FILES_NOT_STARTED**, **SOURCE_FILES_UNLIKELY**: How many sources per movie or episode keep their torrent file, ranked by streaming score, by how likely the title is to be watched (0 or more each). Engaged (default 4): played in the last 30 days and not finished, the next episodes of a show being watched (the rest of its season and the next one), and what users saved to their watchlist. Not started (default 2): titles in the other lists (a show's first season), later episodes, and titles left unfinished more than 30 days ago. Unlikely (default 1): everything else, finished titles and already watched episodes included. Torrent files are most of the database's size, so the others are not fetched in the background, and a periodic cleanup drops theirs (and the files of sources judged to hold no video). Playback fetches a missing file again when it reaches that source. Downloaded sources and sources that played well keep their file
 - **SOURCE_RACE_SIZE**: How many sources download at the same time when Watch starts and nothing is ready (default 5, 1 to 10). Each gets an equal share of `CONTENT_DOWNLOAD_LIMIT`; the one that fills its own file fastest plays and the others stop. 1 tries them one after another
 - **DUPLICATE_DOWNLOAD_GRACE**: How long an extra download of a movie or episode waits unused before it is deleted (default `3d`, hours or days). When a title has a complete download of that title alone (a season pack does not count for its episodes), it keeps that copy, preferring a complete download of the title alone over a complete pack and then the copy played last (else the one used last, else the best ranked); the others go once nothing streams or has used them for this long. A copy held for a viewer's watched or watchlist titles can still go; one with any other claim (playback, warmup) stays. Titles with only partial downloads keep them all
+- **DOWNLOAD_WATCHED_AFTER**: How long a download stays once it was watched (default `2d`, hours or days). A download goes once everyone who started any of its titles finished it, or stopped in its last 10%, and nobody used or started it for this long. Titles on a watchlist, episodes that a viewer active in the last 30 days hasn't reached yet, and season packs with an unfinished episode stay. Checked hourly
+- **DOWNLOAD_BARELY_WATCHED_AFTER**: How long a download stays once it was tried and left (default `2d`, hours or days). It goes when whoever started it stopped in the first 10%, or finished it, and nobody came back for this long. The same downloads stay as for `DOWNLOAD_WATCHED_AFTER`, and so does an episode barely started by a viewer who watched more of its show in the last 30 days, unless they went on to a later one. Downloads left further in wait for `DOWNLOAD_ABANDONED_AFTER`
 - **DOWNLOAD_ABANDONED_AFTER**: How long a download waits with nobody playing it before it is deleted (default `14d`, hours or days). A download goes once none of its movies or episodes (for an episode, no episode of its show) was played or started for this long, media-load saw no use of it, and nothing streams or claims it but a past watch. Downloads of titles on a watchlist stay. Checked hourly, after the duplicate copies
 - **WATCH_ONCE_ABANDONED_HOURS**: Hours without a new grant or progress update before a watch-once download is deleted (default `48`). Set on the Storage screen; it moved from the server settings, and a saved value carries over
 

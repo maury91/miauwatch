@@ -2,6 +2,7 @@ import {
   useGetInvitationsQuery,
   useGetManagedProfilesQuery,
   useGetProfileActivityInfiniteQuery,
+  useGetStoragePoolsQuery,
 } from '@features/profiles/api/managed-profiles.api';
 import { ProfileAvatar } from '@features/profiles/avatar/ProfileAvatar';
 import type { Invitation, ManagedProfileListItem } from '@miauwatch/backend';
@@ -56,6 +57,8 @@ export default function ManageProfilesPage({ onDismiss }: { onDismiss: () => voi
     refetchOnMountOrArgChange: true,
   });
   const profiles = useMemo(() => (data ? sortProfiles(data, ownId) : []), [data, ownId]);
+  // Its dialogs and rows read it too: an administrator may have changed the pools elsewhere
+  useGetStoragePoolsQuery(undefined, { refetchOnMountOrArgChange: true });
   const invitations = useGetInvitationsQuery(undefined, { refetchOnMountOrArgChange: true });
   // On a phone the badges would squeeze the name out of its row: they go under it instead
   const compact = useWindowClass() === 'compact';
@@ -261,6 +264,7 @@ function ProfileFacts({
   children?: ReactNode;
 }) {
   const t = useT();
+  const pools = useGetStoragePoolsQuery().data?.pools;
   return (
     <span className={styles.details}>
       {profile.displayName && <span>{profile.email}</span>}
@@ -269,7 +273,7 @@ function ProfileFacts({
           ? t('manageProfiles.lastActive', { when: formatRelativeTime(profile.lastActiveAt) })
           : t('manageProfiles.neverActive')}
       </span>
-      {supportsStorage(profile) && <span>{storageUsage(profile)}</span>}
+      {supportsStorage(profile) && <span>{storageUsage(profile, pools)}</span>}
       {profile.trakt && <span>{t(TRAKT_STATE[profile.trakt])}</span>}
       {children}
     </span>

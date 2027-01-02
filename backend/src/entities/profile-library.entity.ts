@@ -14,9 +14,6 @@ import { encryptedText } from '@utils/encrypted-column.util';
 
 import { User } from './user.entity';
 
-/** Who asked for the copy: the profile itself, or its watchlist. */
-export type LibraryOrigin = 'manual' | 'watchlist';
-
 /**
  * - `reserved`: charged, and about to be asked of media-load;
  * - `downloading` / `ready`: media-load keeps the file for it;
@@ -38,10 +35,7 @@ export type LibraryState =
 /** Why a copy waits (`queue`: its turn among the profile's automatic downloads), or failed. */
 export type LibraryStateReason = 'disk' | 'no_source' | 'permission' | 'queue' | 'quota';
 
-/** Something about a copy its profile is still to be told: it is ready, or waits for the server. */
-export type LibraryNotice = 'ready' | 'waiting';
-
-/** The states that count towards the profile's quota. */
+/** The states that count towards the profile's limit. */
 export const CHARGED_STATES = [
   'reserved',
   'downloading',
@@ -49,8 +43,8 @@ export const CHARGED_STATES = [
 ] as const satisfies LibraryState[];
 
 /**
- * A movie or episode a profile keeps on the server. Its id owns the claim on the file in
- * media-load (`library:<id>`), so removing one episode of a pack leaves the others kept.
+ * A movie or episode downloaded for a profile's watchlist. Its id owns the claim on the file in
+ * media-load (`library:<userId>:<id>`), so removing one episode of a pack leaves the others kept.
  */
 @Entity('profile_library')
 @Unique(['userId', 'playableKey'])
@@ -90,12 +84,9 @@ export class ProfileLibraryItem {
   })
   filePath: string | null;
 
-  /** The file's size, charged to the quota in `CHARGED_STATES`. */
+  /** The file's size, counted towards the limit in `CHARGED_STATES`. */
   @Column({ type: 'integer', default: 0 })
   chargedBytes: number;
-
-  @Column({ type: 'varchar', length: 16 })
-  origin: LibraryOrigin;
 
   @Column({ type: 'varchar', length: 24 })
   state: LibraryState;
@@ -109,14 +100,6 @@ export class ProfileLibraryItem {
 
   @Column({ type: 'datetime', nullable: true })
   completedAt: Date | null;
-
-  /** Set until `StorageNoticesService.announce` told the profile. */
-  @Column({ type: 'varchar', length: 8, nullable: true })
-  notice: LibraryNotice | null;
-
-  /** When it was last asked for: a viewing before that is no reason to stop keeping it. */
-  @Column({ type: 'datetime', nullable: true })
-  savedAt: Date | null;
 
   @CreateDateColumn()
   createdAt: Date;

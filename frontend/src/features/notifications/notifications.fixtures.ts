@@ -87,11 +87,11 @@ export const notificationReadItems: NotificationItem[] = [
 export const notificationLibraryItems: NotificationItem[] = [
   notification({
     id: 7,
-    type: 'library_ready',
+    type: 'library_removed',
     mediaType: 'tv',
     title: 'The End of Oak Street',
     seasonNumber: 1,
-    titles: [{ title: 'The End of Oak Street', seasonNumber: 1, episodes: 8 }],
+    episodeNumber: 6,
     createdAt: hoursAgo(100),
   }),
   notification({

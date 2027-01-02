@@ -1,10 +1,9 @@
 /**
  * What a profile can be told about, each turned on or off in My profile. Answers to something the
- * profile asked for, and what became of titles it kept, are always told.
+ * profile asked for, and what became of titles it had, are always told.
  */
 export const NOTIFICATION_TOPICS = [
   'betterQuality',
-  'library',
   'newEpisodes',
   'storage',
   'storageRequests',

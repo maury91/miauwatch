@@ -12,8 +12,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
   /** When a deleted profile is erased; past while that is still being done. Null for the others. */
   purgeAfter: string | null;
   createdAt: string;
-  /** How much it may keep on the server; null is unlimited. */
-  storageQuotaBytes: number | null;
+  /** The pool whose storage it shares; the default one when null. */
+  storagePoolId: string | null;
   /** Whether it may keep titles on the server. */
   canDownload: boolean;
   /** Whether it may use AI subtitles, when the server has them. */
@@ -23,8 +23,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
 export interface ManagedProfileListItem extends ManagedProfile {
   /** When the profile last used the server; null when it never did. */
   lastActiveAt: string | null;
-  /** What it keeps on the server. */
-  storageUsedBytes: number;
+  /** What it keeps on the server; null while the download service can't say. */
+  storageUsedBytes: number | null;
   /** Its open request for more storage. */
   storageRequest: OpenStorageRequest | null;
   /** Null when it isn't known, or the profile isn't active. */
@@ -39,11 +39,11 @@ export interface ProfileDeletionPreview {
   /** Movies and episodes with saved progress. */
   progress: number;
   ratings: number;
-  /** Titles it keeps on the server, and what they take of its storage. */
-  library: number;
-  libraryBytes: number;
+  /** Titles it keeps on the server, and what they take; null while that isn't known. */
+  library: number | null;
+  libraryBytes: number | null;
   /** Of `libraryBytes`, what nobody else keeps: it can be deleted when room is needed. */
-  reclaimableBytes: number;
+  reclaimableBytes: number | null;
   /** Null when the list service can't say. */
   traktConnected: boolean | null;
 }
@@ -72,6 +72,7 @@ export type ProfileAction =
   | 'role_changed'
   | 'signed_out'
   | 'storage_changed'
+  | 'storage_pools_changed'
   | 'storage_request_declined'
   | 'unblocked';
 

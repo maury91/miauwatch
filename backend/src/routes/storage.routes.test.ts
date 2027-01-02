@@ -8,6 +8,8 @@ import path from 'path';
 import { UserRole } from '@entities/user.entity';
 import { handleError } from '@middleware/error-handler.middleware';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
+import { PoolLayout } from '@repositories/storage-pool.repository';
+import { StorageHoldings } from '@services/library/user-storage.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import { StorageInventoryService } from '@services/storage/storage-inventory.service';
 
@@ -72,10 +74,8 @@ const setupTest = (
       },
     ]),
   };
-  const library = {
-    countProfilesBySource: jest.fn().mockResolvedValue(new Map()),
-    totals: jest.fn().mockResolvedValue({ keptBytes: 0, distinctBytes: 0 }),
-    totalQuota: jest.fn().mockResolvedValue(null),
+  const userStorage = {
+    holdings: jest.fn(async () => new StorageHoldings([], true, new PoolLayout([], []))),
   };
   const onRemoved = jest.fn().mockResolvedValue(0);
   const app = new Hono();
@@ -96,7 +96,7 @@ const setupTest = (
       storageInventoryService: new StorageInventoryService({
         mediaLoadClient: mediaLoadClient as unknown as MediaLoadClientService,
         contentSources: contentSourceRepository as unknown as ContentSourceRepository,
-        library,
+        userStorage,
         onRemoved,
         dataDir,
         database: describeSpace ? { describeSpace } : undefined,
@@ -104,7 +104,7 @@ const setupTest = (
       }),
     })
   );
-  return { app, mediaLoadClient, contentSourceRepository, library, onRemoved };
+  return { app, mediaLoadClient, contentSourceRepository, userStorage, onRemoved };
 };
 
 describe('storage routes', () => {
@@ -132,7 +132,6 @@ describe('storage routes', () => {
         keptByProfilesBytes: 0,
         sharedBytes: 0,
         reclaimableBytes: null,
-        quotaBytes: null,
         databases: [],
       },
       items: [
@@ -170,31 +169,54 @@ describe('storage routes', () => {
   });
 
   it('says what profiles keep and what can be deleted, and who loses a removed download', async () => {
-    const { app, library, mediaLoadClient, onRemoved } = setupTest();
+    const { app, userStorage, mediaLoadClient, onRemoved } = setupTest();
     const inventory = await mediaLoadClient.getInventory();
     const [item] = inventory.items;
     mediaLoadClient.getInventory.mockResolvedValue({
       ...inventory,
       items: [
         { ...item, claimKinds: ['watched'] },
-        { ...item, claimKinds: ['saved'] },
+        { ...item, claimKinds: ['playback'] },
         { ...item, claimKinds: [], activeStreams: 1 },
       ],
     });
-    library.countProfilesBySource.mockResolvedValue(new Map([[2, 3]]));
-    library.totals.mockResolvedValue({ keptBytes: 300, distinctBytes: 100 });
-    library.totalQuota.mockResolvedValue(5_000);
+    userStorage.holdings.mockResolvedValue(
+      new StorageHoldings(
+        ['a', 'b', 'c'].map(userId => ({
+          userId,
+          playableKey: 'm:1',
+          origin: 'watched' as const,
+          sourceId: 2,
+          filePath: 'movie.mkv',
+          ownerKey: `user:${userId}:m:1`,
+          bytes: 100,
+          storedBytes: 100,
+          complete: true,
+          createdAt: new Date(),
+        })),
+        true,
+        new PoolLayout([], [])
+      )
+    );
     expect(await (await app.request('/storage')).json()).toMatchObject({
       summary: {
         keptByProfilesBytes: 300,
         sharedBytes: 200,
         reclaimableBytes: item.allocatedBytes,
-        quotaBytes: 5_000,
       },
       items: [{ keptBy: 3 }, { keptBy: 3 }, { keptBy: 3 }],
     });
     expect((await app.request('/storage/2', { method: 'DELETE' })).status).toBe(200);
     expect(onRemoved).toHaveBeenCalledWith(2);
+  });
+
+  it("doesn't say too little while what profiles keep isn't known", async () => {
+    const { app, userStorage } = setupTest();
+    userStorage.holdings.mockResolvedValue(new StorageHoldings([], false, new PoolLayout([], [])));
+    expect(await (await app.request('/storage')).json()).toMatchObject({
+      summary: { keptByProfilesBytes: null, sharedBytes: null },
+      items: [{ keptBy: null }],
+    });
   });
 
   it('reports the server database, its backups and media-load’s database', async () => {

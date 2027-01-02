@@ -50,8 +50,6 @@ export interface NotifiedSource {
 
 /** What a profile turns off to not be told; the types that aren't here are always told. */
 const TOPICS: Partial<Record<NotificationType, NotificationTopic>> = {
-  library_ready: 'library',
-  library_waiting: 'storage',
   movie_quality_upgrade: 'betterQuality',
   storage_almost_full: 'storage',
   storage_request: 'storageRequests',
@@ -297,60 +295,19 @@ export class NotificationService {
     });
   }
 
-  /** Something happened to a title the user keeps. */
-  async aboutLibraryItem(
-    userId: string,
-    playable: PlayableRef,
-    type: 'library_removed' | 'library_too_large'
-  ): Promise<void> {
+  /** An administrator deleted a download that was there for the user's watchlist. */
+  async aboutLibraryItem(userId: string, playable: PlayableRef): Promise<void> {
     const episode = playable.kind === 'episode' ? playable : null;
     const mediaId = playable.kind === 'movie' ? playable.mediaId : playable.showMediaId;
     await this.insertForUsers([userId], {
-      dedupeKey: `${type === 'library_removed' ? 'rm' : 'big'}:${Date.now()}:${mediaId}:${episode ? `${episode.seasonNumber}:${episode.episodeNumber}` : ''}`,
-      type,
+      dedupeKey: `rm:${Date.now()}:${mediaId}:${episode ? `${episode.seasonNumber}:${episode.episodeNumber}` : ''}`,
+      type: 'library_removed',
       mediaType: episode ? 'tv' : 'movie',
       mediaId,
       title: await this.titleOf(playable),
-      message:
-        type === 'library_removed'
-          ? 'An administrator deleted the copy you kept.'
-          : 'The copy is larger than expected and no longer fits your storage.',
+      message: 'An administrator deleted the copy downloaded for you.',
       seasonNumber: episode?.seasonNumber ?? null,
       episodeNumber: episode?.episodeNumber ?? null,
-      ...sourceColumns(),
-      previousSourceType: null,
-    });
-  }
-
-  /** Titles the user saved are ready, or wait for the server: a movie, or episodes of a season. */
-  async aboutSavedTitles(
-    userId: string,
-    notice: 'ready' | 'waiting',
-    playables: PlayableRef[],
-    at: Date
-  ): Promise<void> {
-    const [first] = playables;
-    if (!first) return;
-    const title = await this.titleOf(first);
-    const season = first.kind === 'episode' ? first : null;
-    const many = playables.length > 1;
-    const mediaId = first.kind === 'movie' ? first.mediaId : first.showMediaId;
-    await this.insertForUsers([userId], {
-      dedupeKey: `${notice}:${mediaId}:${season?.seasonNumber ?? ''}:${at.getTime()}`,
-      type: notice === 'ready' ? 'library_ready' : 'library_waiting',
-      mediaType: season ? 'tv' : 'movie',
-      mediaId,
-      title,
-      message:
-        notice === 'ready'
-          ? `${many ? `${playables.length} episodes are` : 'What you saved is'} ready to watch.`
-          : 'The server has no room yet. It downloads by itself once there is.',
-      titles:
-        season && many
-          ? [{ title, seasonNumber: season.seasonNumber, episodes: playables.length }]
-          : null,
-      seasonNumber: season?.seasonNumber ?? null,
-      episodeNumber: season && !many ? season.episodeNumber : null,
       ...sourceColumns(),
       previousSourceType: null,
     });

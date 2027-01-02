@@ -1887,10 +1887,13 @@ describe('PlayablePreparationService', () => {
       warmOptions(onSourceAttempt)
     );
 
-    expect(storage.playbackFits).toHaveBeenCalledWith([
-      { sourceId: 1, bytes: 43e9, path: 'Movie/movie.mkv' },
-      { sourceId: 2, bytes: 4e9, path: 'Movie/movie.mkv' },
-    ]);
+    expect(storage.playbackFits).toHaveBeenCalledWith(
+      [
+        { sourceId: 1, bytes: 43e9, path: 'Movie/movie.mkv' },
+        { sourceId: 2, bytes: 4e9, path: 'Movie/movie.mkv' },
+      ],
+      undefined
+    );
     expect(prepared.source).toBe(small);
     expect(onSourceAttempt.mock.calls.map(([attempt]) => attempt)).toEqual([
       { sourceId: 2, position: 1, total: 1 },
@@ -1975,9 +1978,10 @@ describe('PlayablePreparationService', () => {
 
     const prepared = await service.prepare({ kind: 'movie', mediaId: 42 }, warmOptions());
 
-    expect(storage.playbackFits).toHaveBeenCalledWith([
-      { sourceId: 1, bytes: 8e9, path: 'Movie/movie.mkv' },
-    ]);
+    expect(storage.playbackFits).toHaveBeenCalledWith(
+      [{ sourceId: 1, bytes: 8e9, path: 'Movie/movie.mkv' }],
+      undefined
+    );
     expect(prepared.source).toBe(pack);
   });
 
@@ -3179,10 +3183,13 @@ describe('PlayablePreparationService', () => {
         }
       );
 
-      expect(playbackFits).toHaveBeenCalledWith([
-        { sourceId: 41, bytes: 6 * GB, path: 'Show.S01E02.2160p.mkv' },
-        { sourceId: 42, bytes: 1.2 * GB, path: 'Show S01/Show.S01E02.mkv' },
-      ]);
+      expect(playbackFits).toHaveBeenCalledWith(
+        [
+          { sourceId: 41, bytes: 6 * GB, path: 'Show.S01E02.2160p.mkv' },
+          { sourceId: 42, bytes: 1.2 * GB, path: 'Show S01/Show.S01E02.mkv' },
+        ],
+        undefined
+      );
       expect(prepared.source).toBe(pack);
     });
 

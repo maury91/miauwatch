@@ -83,6 +83,21 @@ export const limit = style({
   borderLeft: `2px solid ${color.text}`,
 });
 
+/** What the hourly clean-up settles at: a thinner mark, named in the legend. */
+export const target = style({
+  position: 'absolute',
+  top: '1.5rem',
+  bottom: 0,
+  width: 0,
+  borderLeft: `2px dashed ${color.text}`,
+});
+
+export const targetSwatch = style({
+  width: 0,
+  borderLeft: `2px dashed ${color.text}`,
+  borderRadius: 0,
+});
+
 export const limitLabel = style({
   position: 'absolute',
   top: 0,

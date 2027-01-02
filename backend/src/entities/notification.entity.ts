@@ -19,10 +19,7 @@ import { User } from './user.entity';
 
 export type NotificationType =
   | 'library_cleaned'
-  | 'library_ready'
   | 'library_removed'
-  | 'library_too_large'
-  | 'library_waiting'
   | 'movie_quality_upgrade'
   | 'source_available'
   | 'storage_almost_full'

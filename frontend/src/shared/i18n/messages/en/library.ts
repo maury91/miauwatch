@@ -1,58 +1,60 @@
 import type { MessageSection } from '../types';
 
-/** What the profile keeps on the server: My storage, and saving titles from their page. */
+/** What is on the server for the profile: My storage. */
 export const library = {
   'library.title': 'My storage',
   'library.description':
-    'Movies and episodes kept on the server for you. What you save is not deleted when the server needs room.',
+    'Movies and episodes on the server for you: what you watched, what comes next and your watchlist.',
   'library.loading': 'Loading your storage…',
   'library.loadFailed': "Couldn't load your storage.",
-  'library.saveFailed': "Couldn't save this. Try again.",
   'library.removeFailed': "Couldn't remove this. Try again.",
   'library.requestFailed': "Couldn't send the request. Try again.",
-  'library.unlimited': 'Unlimited',
   'library.episode': 'S{season} E{episode}',
   'library.profileRow': 'My storage',
-  'library.profileRowDescription': 'The movies and episodes kept on the server for you.',
+  'library.profileRowDescription': 'The movies and episodes on the server for you.',
   'library.open': 'Open',
-  'library.openStorage': 'Open My storage',
 
   'library.usage': 'Space used',
-  'library.usedOf': '{used} of {quota}',
-  'library.usedUnlimited': '{used} used, no limit',
+  'library.usedOf': '{used} of {max}',
+  'library.used': '{used} used',
+  'library.sharedSpace': 'Space you share',
+  'library.you': 'You',
+  'library.others': 'Others',
   'library.moviesTotal': { one: '{count} movie, {size}', other: '{count} movies, {size}' },
   'library.episodesTotal': { one: '{count} episode, {size}', other: '{count} episodes, {size}' },
   'library.downloadingTotal': { one: '{count} downloading', other: '{count} downloading' },
   'library.waitingTotal': { one: '{count} waiting', other: '{count} waiting' },
   'library.sharedNote':
-    'A title others keep too counts in full for each of you, although the server stores it once.',
-  'library.almostFull': 'Your storage is almost full.',
+    'A title that is there for others too counts only in part for you, or not at all.',
+  'library.sharedSpaceNote':
+    'This space never stops you from watching. When it is full, older downloads make room, those of whoever has the most first.',
+  'library.almostFull':
+    'The space you share is almost full. You can still watch: older downloads make room.',
   'library.almostFullWatched': {
-    one: 'Your storage is almost full. Removing {count} finished title gives back {size}.',
-    other: 'Your storage is almost full. Removing {count} finished titles gives back {size}.',
+    one: 'The space you share is almost full. You can still watch: older downloads make room. Removing {count} finished title gives back {size}.',
+    other:
+      'The space you share is almost full. You can still watch: older downloads make room. Removing {count} finished titles gives back {size}.',
   },
   'library.showWatched': 'Show watched titles',
-  'library.notAllowed':
-    "You can't save titles. An administrator can allow it. What is already here stays until you remove it.",
-  'library.notAvailable': "The server can't save titles at the moment.",
+  'library.notAllowed': "Your watchlist can't download by itself. An administrator can allow it.",
+  'library.notAvailable': "The server can't say what is here for you at the moment.",
 
   'library.askMore': 'Ask for more space',
   'library.changeRequest': 'Change request',
-  'library.asked': 'You asked for {size}. An administrator will answer.',
+  'library.asked': 'You asked for more space. An administrator will answer.',
   'library.askTitle': 'Ask for more space',
   'library.askDescription': 'Administrators see how much you use, not which titles.',
-  'library.askSize': 'Space you need',
   'library.askMessage': 'Message',
   'library.askSend': 'Send request',
   'library.askSent': 'Request sent.',
-  'library.askNotMore': 'You already have at least this much space.',
+  'library.askNoLimit': 'Your space has no limit any more.',
 
   'library.auto': 'Download my watchlist',
   'library.autoDescription':
-    'Movies on your watchlist and new episodes of its shows download by themselves while they fit. They can be deleted when the server needs room, unless you save them. Turning this off keeps what is already downloaded.',
+    'Movies on your watchlist and new episodes of its shows download by themselves while they fit your space. Turning this off keeps what is already downloaded.',
   'library.cleanup': 'Remove what I watched',
   'library.cleanupDescription':
-    'Watched movies and episodes leave your storage by themselves, and a notification says which. What you saved again after watching it stays.',
+    'Watched movies and episodes leave your storage by themselves, and a notification says which.',
   'library.cleanupNever': 'Never',
   'library.cleanupAfter': { one: 'After {count} day', other: 'After {count} days' },
 
@@ -65,7 +67,7 @@ export const library = {
     other: '{title} · {count} episodes',
   },
 
-  'library.kept': 'Kept titles',
+  'library.kept': 'Your titles',
   'library.filterKind': 'Show',
   'library.all': 'Movies and episodes',
   'library.movies': 'Movies',
@@ -78,7 +80,8 @@ export const library = {
   'library.sort.added': 'Latest added',
   'library.sort.size': 'Largest first',
   'library.sort.lastWatched': 'Watched longest ago',
-  'library.empty': 'Nothing saved yet. Choose Save on a movie or an episode to keep it here.',
+  'library.empty':
+    'Nothing here yet. What you watch shows up here, and so does your watchlist once it downloads.',
   'library.noMatches': 'No titles match these filters.',
   'library.results': { one: '{count} title, {size}', other: '{count} titles, {size}' },
   'library.showMore': 'Show more',
@@ -87,55 +90,19 @@ export const library = {
   'library.selected': { one: '{count} selected', other: '{count} selected' },
   'library.done': 'Done',
   'library.fromWatchlist': 'From your watchlist',
+  'library.upNext': 'Up next',
   'library.watched': 'Watched',
 
-  'library.state.ready': 'Saved',
+  'library.state.ready': 'Downloaded',
   'library.state.downloading': 'Downloading',
   'library.state.downloadingPercent': 'Downloading, {percent}%',
-  'library.state.waitingQuota': 'Waiting for room in your storage',
+  'library.state.waitingQuota': 'Waiting for room',
   'library.state.waitingDisk': 'Waiting for room on the server',
   'library.state.waitingQueue': 'Waiting for other downloads',
   'library.state.waitingPermission': 'Waiting for permission to download',
   'library.state.failed': 'Download failed',
 
-  'library.save': 'Save',
-  'library.saveMovie': 'Save to my storage',
-  'library.saveEpisode': 'Save {name} to my storage',
-  'library.saveEpisodes': 'Save episodes',
-  'library.saveEpisodesDescription': 'Choose which episodes to keep on the server.',
-  'library.allSeasons': 'All seasons',
-  'library.lookingUp': 'Looking up the episodes…',
-  'library.takes': {
-    one: '{count} episode can be saved. It takes {size}.',
-    other: '{count} episodes can be saved. They take {size}.',
-  },
-  'library.automaticToo': {
-    one: '{count} downloaded for your watchlist will be kept for good.',
-    other: '{count} downloaded for your watchlist will be kept for good.',
-  },
-  'library.alreadySaved': { one: '{count} is already saved.', other: '{count} are already saved.' },
-  'library.unavailable': {
-    one: '{count} has no source to download.',
-    other: '{count} have no source to download.',
-  },
-  'library.allNeed': 'Saving all of them needs {size} more in your storage.',
-  'library.saveCount': { one: 'Save {count} episode', other: 'Save {count} episodes' },
-  'library.saveFitting': {
-    one: 'Save the {count} that fits',
-    other: 'Save the {count} that fit',
-  },
-  'library.savedOne': 'Saved to your storage.',
-  'library.savedEpisodes': { one: '{count} episode saved.', other: '{count} episodes saved.' },
-  'library.notSaved': 'Not saved',
-  'library.refused.quota':
-    'Your storage is full: this needs {size} more. Remove some titles or ask for more space.',
-  'library.refused.noRoom': 'The server has no room for this right now. Try again later.',
-  'library.refused.noSource': 'No source to download was found. Try again later.',
-  'library.refused.permission': "You can't save titles. An administrator can allow it.",
-  'library.refused.unavailable': "The server can't save titles at the moment. Try again later.",
-
   'library.remove': 'Remove',
-  'library.removeSaved': 'Remove from my storage',
   'library.removeName': 'Remove {name} from my storage',
   'library.removeTitle': 'Remove {name} from your storage?',
   'library.removeCount': {
@@ -145,6 +112,6 @@ export const library = {
   'library.removeDescription':
     'Removed titles can still be watched, but they may have to download again.',
   'library.recovers': 'This gives back {size} of your space.',
-  'library.reclaimable': '{size} can be freed on the server: nobody else keeps it.',
+  'library.reclaimable': '{size} can be freed on the server: nobody else has it.',
   'library.removed': 'Removed. {size} given back.',
 } satisfies MessageSection;

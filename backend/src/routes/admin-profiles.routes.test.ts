@@ -119,7 +119,7 @@ describe('admin profile routes', () => {
     expect((await app.request(`/${ID}/unblock`, { method: 'POST' })).status).toBe(404);
   });
 
-  it("changes a profile's storage, and refuses a size that is none", async () => {
+  it("changes a profile's storage pool, and refuses what is none", async () => {
     const { app, accountLifecycleService, actor } = setupTest();
     const patch = (body: object) =>
       app.request(`/${ID}`, {
@@ -127,13 +127,13 @@ describe('admin profile routes', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-    expect((await patch({ storageQuotaBytes: null, canDownload: false })).status).toBe(200);
+    expect((await patch({ storagePoolId: ID, canDownload: false })).status).toBe(200);
     expect(accountLifecycleService.update).toHaveBeenCalledWith(
       ID,
-      { storageQuotaBytes: null, canDownload: false },
+      { storagePoolId: ID, canDownload: false },
       actor
     );
-    expect((await patch({ storageQuotaBytes: -1 })).status).toBe(400);
+    expect((await patch({ storagePoolId: null })).status).toBe(400);
   });
 
   it("answers a profile's request for storage", async () => {
@@ -145,10 +145,8 @@ describe('admin profile routes', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-    expect((await answer({ answer: 'approve', requestId, storageQuotaBytes: 5_000 })).status).toBe(
-      200
-    );
-    expect(storageRequestsService.approve).toHaveBeenCalledWith(ID, requestId, 5_000, actor);
+    expect((await answer({ answer: 'approve', requestId, storagePoolId: ID })).status).toBe(200);
+    expect(storageRequestsService.approve).toHaveBeenCalledWith(ID, requestId, ID, actor);
     // Another administrator answered it meanwhile
     expect((await answer({ answer: 'decline', requestId })).status).toBe(404);
     expect((await answer({ answer: 'decline' })).status).toBe(400);

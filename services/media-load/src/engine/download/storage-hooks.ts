@@ -163,7 +163,7 @@ export class StorageHooks {
             for (const [index, piece] of own.entries())
               await called<void>(cb => store.put(piece, data[index]!, cb));
           }
-        // A saved neighbor may have fetched one while its file was being deleted
+        // A kept neighbor may have fetched one while its file was being deleted
         unverify();
       } catch (error) {
         if (live) for (const piece of kept) unverifyPiece(live, piece);

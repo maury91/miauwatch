@@ -16,6 +16,7 @@ import {
 } from '@errors/auth.errors';
 import { HttpError } from '@errors/http.error';
 import type { ProfileAction } from '@mytypes/managed-profile.types';
+import { requirePool } from '@repositories/storage-pool.repository';
 import type { PlaybackSessionService } from '@services/playback/playback-session.service';
 import type { AuditLogService } from '@services/security/audit-log.service';
 
@@ -48,8 +49,8 @@ export interface ProfileChanges {
   displayName?: string;
   email?: string;
   role?: UserRole;
-  /** How much it may keep on the server; null is unlimited. */
-  storageQuotaBytes?: number | null;
+  /** The pool whose storage it shares. */
+  storagePoolId?: string;
   canDownload?: boolean;
   canUseAiSubtitles?: boolean;
 }
@@ -198,7 +199,7 @@ export class AccountLifecycleService {
    */
   async update(
     userId: string,
-    { displayName, email, role, storageQuotaBytes, canDownload, canUseAiSubtitles }: ProfileChanges,
+    { displayName, email, role, storagePoolId, canDownload, canUseAiSubtitles }: ProfileChanges,
     actor: LifecycleActor,
     passwordHash?: string
   ): Promise<User | null> {
@@ -229,8 +230,10 @@ export class AccountLifecycleService {
         }
         changes.role = role;
       }
-      if (storageQuotaBytes !== undefined && storageQuotaBytes !== user.storageQuotaBytes)
-        changes.storageQuotaBytes = storageQuotaBytes;
+      if (storagePoolId !== undefined && storagePoolId !== user.storagePoolId) {
+        await requirePool(em, storagePoolId);
+        changes.storagePoolId = storagePoolId;
+      }
       if (canDownload !== undefined && canDownload !== user.canDownload)
         changes.canDownload = canDownload;
       if (canUseAiSubtitles !== undefined && canUseAiSubtitles !== user.canUseAiSubtitles)
@@ -246,7 +249,7 @@ export class AccountLifecycleService {
     // The address itself stays out of the log, which outlives the profile
     if (changes.email) await this.audit('email_changed', user, actor);
     if (changes.displayName !== undefined) await this.audit('renamed', user, actor);
-    if (changes.storageQuotaBytes !== undefined || changes.canDownload !== undefined) {
+    if (changes.storagePoolId !== undefined || changes.canDownload !== undefined) {
       this.options.onStorageChanged?.(userId);
       await this.audit('storage_changed', user, actor);
     }

@@ -620,7 +620,8 @@ export class PlayablePreparationService {
           sourceId: source.id,
           bytes: files[index]?.length ?? 0,
           path: files[index]?.path,
-        }))
+        })),
+        options
       );
       if (noRoom.size) recordNoRoom(noRoom);
       eligible = avoid(eligible);
@@ -1092,7 +1093,8 @@ export class PlayablePreparationService {
           .map(match => {
             const file = fileOf(match.source);
             return { sourceId: match.source.id, bytes: file?.length ?? 0, path: file?.path };
-          })
+          }),
+        options
       );
       if (noRoom.size) {
         recordNoRoom(noRoom);
@@ -1468,9 +1470,10 @@ export class PlayablePreparationService {
       this.throwIfAborted(options.signal);
       if (
         (
-          await this.withoutRoom([
-            { sourceId: source.id, bytes: file?.length ?? source.size, path: file?.path },
-          ])
+          await this.withoutRoom(
+            [{ sourceId: source.id, bytes: file?.length ?? source.size, path: file?.path }],
+            options
+          )
         ).size
       )
         continue;
@@ -1672,7 +1675,10 @@ export class PlayablePreparationService {
             starved = true;
             continue;
           }
-          if ((await this.withoutRoom([{ sourceId: source.id, bytes, path: file?.path }])).size)
+          if (
+            (await this.withoutRoom([{ sourceId: source.id, bytes, path: file?.path }], options))
+              .size
+          )
             continue;
           entered++;
           return source;
@@ -1771,10 +1777,11 @@ export class PlayablePreparationService {
    * still unknown (0), or an engine that cannot tell, rules nothing out: admission still decides.
    */
   private async withoutRoom(
-    items: Array<{ sourceId: number; bytes: number; path?: string }>
+    items: Array<{ sourceId: number; bytes: number; path?: string }>,
+    { userId }: Pick<PreparationOptions, 'userId'>
   ): Promise<Set<number>> {
     const sized = items.filter(item => item.bytes > 0);
-    const fits = this.storage?.playbackFits ? await this.storage.playbackFits(sized) : null;
+    const fits = this.storage?.playbackFits ? await this.storage.playbackFits(sized, userId) : null;
     if (!fits) return new Set();
     const tooLarge = new Set(
       sized.filter((_, index) => fits[index] === false).map(i => i.sourceId)

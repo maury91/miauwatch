@@ -557,116 +557,13 @@ describe('StorageService', () => {
     });
   });
 
-  describe('saved files', () => {
-    const originalEnv = { ...process.env };
-    afterEach(() => {
-      for (const key of ['STORAGE_THRESHOLD', 'STORAGE_PLAYBACK_RESERVE'])
-        if (originalEnv[key] === undefined) delete process.env[key];
-        else process.env[key] = originalEnv[key];
-    });
-
-    const admit = async (
-      storageService: StorageService,
-      kind: ClaimKind,
-      kilobytes: number,
-      sourceId?: number
-    ) => {
-      const id = sourceId ?? (await testDataFactory.createTestContentSource(0)).id;
-      await storageService.createStorage({
-        sourceId: id,
-        location: `/tmp/test/saved-${id}`,
-        size: kilobytes * 1024,
-        reservedBytes: kilobytes * 1024,
-        claim: { path: 'movie.mkv', input: { kind, ownerKey: `library:${id}`, expiresAt: null } },
-      });
-      return id;
-    };
-
-    it('never evicts a saved file, for a viewer either', async () => {
-      const { storageService } = setupTest();
-      process.env.STORAGE_THRESHOLD = '1MB';
-      process.env.STORAGE_PLAYBACK_RESERVE = '100KB';
-      await storageService.reload();
-      const saved = await admit(storageService, 'saved', 700);
-
-      await expect(admit(storageService, 'playback', 600)).rejects.toThrow(
-        'Insufficient storage capacity'
-      );
-      expect(await storageService.getStorageBySource(saved)).not.toBeNull();
-    });
-
-    it('keeps the playback reserve out of what can be saved', async () => {
-      const { storageService } = setupTest();
-      process.env.STORAGE_THRESHOLD = '1MB';
-      process.env.STORAGE_PLAYBACK_RESERVE = '400KB';
-      await storageService.reload();
-      const saved = await admit(storageService, 'saved', 500);
-
-      await expect(admit(storageService, 'saved', 200)).rejects.toThrow(
-        'Insufficient storage capacity'
-      );
-      // What isn't pinned may still use the reserve, and repeating a save changes nothing
-      await admit(storageService, 'watched', 200);
-      await admit(storageService, 'saved', 500, saved);
-      // Saving what is stored already counts the same as downloading it
-      const watched = await admit(storageService, 'watched', 200);
-      await expect(admit(storageService, 'saved', 200, watched)).rejects.toThrow(
-        'Insufficient storage capacity'
-      );
-    });
-
-    it('counts a file whose room a viewer reserved beside a saved one', async () => {
-      const { storageService } = setupTest();
-      process.env.STORAGE_THRESHOLD = '1MB';
-      process.env.STORAGE_PLAYBACK_RESERVE = '400KB';
-      await storageService.reload();
-      const source = await admit(storageService, 'saved', 500);
-      const other = (kind: ClaimKind) =>
-        storageService.createStorage({
-          sourceId: source,
-          location: `/tmp/test/saved-${source}`,
-          size: 800 * 1024,
-          reservedBytes: 800 * 1024,
-          claim: { path: 'other.mkv', input: { kind, ownerKey: 'other', expiresAt: null } },
-        });
-      await other('playback');
-      await expect(other('saved')).rejects.toThrow('Insufficient storage capacity');
-      // The one saved already may be claimed again
-      await admit(storageService, 'saved', 500, source);
-    });
-
-    it('gives back the room of a file a viewer opened beside a saved one', async () => {
-      const { storageService } = setupTest();
-      process.env.STORAGE_THRESHOLD = '100KB';
-      process.env.STORAGE_PLAYBACK_RESERVE = '20KB';
-      await storageService.reload();
-      const source = await admit(storageService, 'saved', 60);
-      await storageService.updateEncryptedLayout(source, {
-        storeName: 'pack',
-        filenameSalt: 'salt',
-        pieceLength: 16,
-        files: [
-          { path: 'movie.mkv', length: 60 * 1024 - 32, offset: 0 },
-          { path: 'other.mkv', length: 30 * 1024, offset: 60 * 1024 - 32 },
-        ],
-      });
-      await claim(storageService, source, 'playback', { path: 'other.mkv', ownerKey: 'viewer' });
-      await storageService.reserveStorage(source, 90 * 1024);
-      await storageService.trimSavedReservation(source);
-      expect((await storageService.getStorageBySource(source))?.reservedBytes).toBe(90 * 1024);
-
-      await storageService.releaseClaims(source, { ownerKey: 'viewer' });
-      await storageService.trimSavedReservation(source);
-      expect((await storageService.getStorageBySource(source))?.reservedBytes).toBe(60 * 1024);
-      await admit(storageService, 'playback', 20);
-    });
-
+  describe('claims of an owner prefix', () => {
     it('lists the claims of an owner prefix with how far each file is', async () => {
       const { storageService } = setupTest();
       const source = await testDataFactory.createTestContentSource(0);
       await storageService.createStorage({
         sourceId: source.id,
-        location: '/tmp/test/saved-list',
+        location: '/tmp/test/claims-list',
         size: 16,
       });
       await storageService.updateEncryptedLayout(source.id, {
@@ -679,7 +576,10 @@ describe('StorageService', () => {
         ],
       });
       await storageService.markFilesComplete(source.id, ['E01.mkv']);
-      await claim(storageService, source.id, 'saved', { path: 'E01.mkv', ownerKey: 'library:a' });
+      await claim(storageService, source.id, 'watchlist', {
+        path: 'E01.mkv',
+        ownerKey: 'library:a',
+      });
       await claim(storageService, source.id, 'watchlist', {
         path: 'E02.mkv',
         ownerKey: 'library:b',
@@ -690,7 +590,7 @@ describe('StorageService', () => {
       });
       await claim(storageService, source.id, 'watched', { path: 'E02.mkv', ownerKey: 'library:c' });
 
-      const claims = await storageService.listClaims(['saved', 'watchlist'], 'library:');
+      const claims = await storageService.listClaims(['watchlist'], 'library:');
 
       expect(
         claims
@@ -706,7 +606,7 @@ describe('StorageService', () => {
         { owner: 'library:a', file: 'E01.mkv', complete: true, bytes: 8, storedBytes: 8 },
         { owner: 'library:b', file: 'E02.mkv', complete: false, bytes: 8, storedBytes: 0 },
       ]);
-      expect(await storageService.listClaims(['saved', 'watchlist'])).toHaveLength(3);
+      expect(await storageService.listClaims(['watchlist'])).toHaveLength(3);
     });
   });
 
@@ -735,6 +635,393 @@ describe('StorageService', () => {
         await claim(storageService, source.id, kind, { ownerKey: `${kind}:${index}` });
       return source.id;
     };
+
+    describe('between pools', () => {
+      const MB = 1024 ** 2;
+      /** A service with room for 10 MB where `holdings` are downloaded, 1 MB = one unit. */
+      const shared = async (
+        pools: Array<[users: string, max?: number | null, guaranteed?: number]>,
+        holdings: Array<[owner: string, kind: ClaimKind, megabytes: number]>,
+        target = 0
+      ) => {
+        const config = testConfig({
+          STORAGE_THRESHOLD: BigInt(10 * MB),
+          STORAGE_TARGET: BigInt(target * MB),
+          STORAGE_PAD_FILE_SIZES: false,
+        });
+        const storageService = new StorageService(database, config);
+        storageService.setPools(
+          pools.map(([users, max = null, guaranteed = 0]) => ({
+            userIds: [...users],
+            maxBytes: max === null ? null : max * MB,
+            guaranteedBytes: guaranteed * MB,
+          }))
+        );
+        const admit = async (ownerKey: string, kind: ClaimKind, megabytes: number) => {
+          const { id } = await testDataFactory.createTestContentSource(0);
+          await storageService.createStorage({
+            sourceId: id,
+            location: `/tmp/test/between-${id}`,
+            size: megabytes * MB,
+            reservedBytes: megabytes * MB,
+            speculative: kind !== 'watched',
+            claim: { path: 'movie.mkv', input: { kind, ownerKey, expiresAt: null } },
+          });
+          await storageService.recordFiles(id, {
+            storeName: 'movie',
+            filenameSalt: 'salt',
+            pieceLength: MB,
+            files: [{ path: 'movie.mkv', length: megabytes * MB, offset: 0 }],
+          });
+          return id;
+        };
+        const ids: number[] = [];
+        for (const holding of holdings) ids.push(await admit(...holding));
+        const stored = async () =>
+          Promise.all(ids.map(async id => !!(await storageService.getStorageBySource(id))));
+        return { admit, stored, storageService, config, ids };
+      };
+
+      it('takes from the lower pool first, down to its guarantee', async () => {
+        const { admit, stored } = await shared(
+          [['a'], ['tu', null, 3]],
+          [
+            ['user:a:m:1', 'watched', 3],
+            ['user:t:m:2', 'watched', 3],
+            ['user:u:m:3', 'watched', 4],
+          ]
+        );
+        await admit('user:a:m:4', 'watched', 4);
+        expect(await stored()).toEqual([true, true, false]);
+        // What is left of theirs is guaranteed: a makes the room with their own
+        await admit('user:a:m:5', 'watched', 3);
+        expect(await stored()).toEqual([false, true, false]);
+      });
+
+      it('gives a pool its guarantee back when one of them watches', async () => {
+        const { admit, stored } = await shared(
+          [['a'], ['t', 5, 3]],
+          [
+            ['user:a:m:1', 'watched', 5],
+            ['user:a:m:2', 'watched', 5],
+          ]
+        );
+        await expect(admit('library:t:1', 'watchlist', 3)).rejects.toThrow(
+          'Insufficient storage capacity'
+        );
+        expect(await stored()).toEqual([true, true]);
+        await admit('user:t:m:3', 'watched', 3);
+        expect(await stored()).toEqual([false, true]);
+      });
+
+      it('never refuses a viewer while anything else may go', async () => {
+        const { admit, stored } = await shared(
+          [['a'], ['t', 5, 1]],
+          [
+            ['user:a:m:1', 'watched', 5],
+            ['user:t:m:2', 'watched', 5],
+          ]
+        );
+        await admit('user:t:m:3', 'watched', 4);
+        expect(await stored()).toEqual([true, false]);
+        // Nothing of their own is left that would do
+        await admit('user:t:m:4', 'watched', 9);
+        expect(await stored()).toEqual([false, false]);
+      });
+
+      it('refuses a viewer only what is guaranteed to others', async () => {
+        const { admit, stored } = await shared(
+          [['a'], ['t', null, 5]],
+          [['user:t:m:1', 'watched', 5]]
+        );
+        await expect(admit('user:a:m:2', 'watched', 6)).rejects.toThrow(
+          'Insufficient storage capacity'
+        );
+        expect(await stored()).toEqual([true]);
+      });
+
+      it('frees what may go only once its viewer holds less', async () => {
+        const { admit, stored, storageService, config, ids } = await shared(
+          [['ab']],
+          [
+            ['user:a:m:1', 'watched', 4],
+            ['user:b:m:2', 'watched', 3],
+            ['user:b:m:3', 'watched', 3],
+          ]
+        );
+        config.set('STORAGE_THRESHOLD', BigInt(4 * MB));
+        await storageService.reload();
+        // 1 more: a's 4 aren't enough by themselves, and then b holds more than a
+        await admit('next:a:m:4', 'prefetch', 1);
+        const left = await stored();
+        expect(left[0]).toBe(false);
+        expect(left.filter(Boolean)).toHaveLength(1);
+        expect(ids).toHaveLength(3);
+      });
+
+      it('keeps a file of a pack that another one makes unneeded', async () => {
+        const { admit, storageService } = await shared([['ab']], []);
+        const { id } = await testDataFactory.createTestContentSource(0);
+        storageService.registerReclaimHandler({
+          verifiedPieces: () => undefined,
+          reclaim: async () => undefined,
+          reselect: async () => undefined,
+        });
+        await storageService.createStorage({
+          sourceId: id,
+          location: '/tmp/test/between-pack',
+          size: 10 * MB,
+          pieceLength: MB,
+          totalPieces: 10,
+          downloadedPieces: createBitfield(10, 100),
+          reservedBytes: 10 * MB,
+          claim: {
+            path: 'small.mkv',
+            input: { kind: 'watchlist', ownerKey: 'library:b:1', expiresAt: null },
+          },
+        });
+        await storageService.updateEncryptedLayout(id, {
+          storeName: 'pack',
+          filenameSalt: 'salt',
+          pieceLength: MB,
+          files: [
+            { path: 'small.mkv', length: 2 * MB, offset: 0 },
+            { path: 'large.mkv', length: 8 * MB, offset: 2 * MB },
+          ],
+        });
+        await storageService.claimFile(
+          id,
+          'large.mkv',
+          {
+            kind: 'watched',
+            ownerKey: 'user:b:m:2',
+            expiresAt: null,
+          },
+          true
+        );
+        const pack = (await storageService.getStorageBySource(id))!;
+        await database.getStorageRepository().update(pack.id, {
+          allocatedBytes: 10 * MB,
+          reservedBytes: 0,
+        });
+        const gone: string[][] = [];
+        const reclaim = storageService['reclaimFilesDeferred'].bind(storageService);
+        storageService['reclaimFilesDeferred'] = async (sourceId, mayGo, ...rest) => {
+          gone.push(
+            (await storageService['storageFiles'].findClaimedFiles())
+              .filter(claim => mayGo(claim))
+              .map(({ path }) => path)
+          );
+          return reclaim(sourceId, mayGo, ...rest);
+        };
+        await admit('user:a:m:5', 'watched', 5);
+        expect(gone).toEqual([['large.mkv']]);
+      });
+
+      it('tells a viewer what does not fit beside what is guaranteed to others', async () => {
+        const { storageService, ids } = await shared(
+          [['a'], ['t', null, 5]],
+          [
+            ['user:t:m:1', 'watched', 5],
+            ['user:t:m:2', 'watched', 2],
+          ]
+        );
+        const { id } = await testDataFactory.createTestContentSource(0);
+        const fits = (bytes: number, user?: string, sourceId = id) =>
+          storageService.playbackFits([{ sourceId, bytes: bytes * MB }], user);
+        expect(await fits(6)).toEqual([true]);
+        expect(await fits(6, 'a')).toEqual([false]);
+        expect(await fits(5, 'a')).toEqual([true]);
+        expect(await fits(6, 't')).toEqual([true]);
+        // Guaranteed or not, a source that is there fits itself
+        expect(await fits(5, 'a', ids[0])).toEqual([true]);
+      });
+
+      it('refuses a watchlist download that would take from who holds no more', async () => {
+        const { admit, stored } = await shared(
+          [['abc']],
+          [
+            ['library:b:1', 'watchlist', 4],
+            ['user:a:m:2', 'watched', 3],
+            ['user:a:m:3', 'watched', 3],
+          ]
+        );
+        await expect(admit('library:c:1', 'watchlist', 4)).rejects.toThrow(
+          'Insufficient storage capacity'
+        );
+        expect(await stored()).toEqual([true, true, true]);
+        await admit('library:c:1', 'watchlist', 2);
+        expect(await stored()).toEqual([true, false, true]);
+      });
+
+      it('goes by the highest pool for what several share', async () => {
+        const { admit, stored, storageService, ids } = await shared(
+          [['a'], ['t']],
+          [
+            ['user:t:m:1', 'watched', 5],
+            ['user:t:m:2', 'watched', 5],
+          ]
+        );
+        await claim(storageService, ids[0]!, 'watched', { ownerKey: 'user:a:m:1' });
+        await admit('library:a:1', 'watchlist', 2);
+        expect(await stored()).toEqual([true, false]);
+      });
+
+      it('takes no more episodes of a pack than it needs', async () => {
+        const { admit, storageService } = await shared([['a'], ['t', null, 2]], []);
+        const pack = await testDataFactory.createTestContentSource(0);
+        const pieceLength = MB / 64;
+        const paths = ['E1.mkv', 'E2.mkv', 'E3.mkv'];
+        await storageService.createStorage({
+          sourceId: pack.id,
+          location: '/tmp/test/pool-pack',
+          size: 9 * MB,
+          pieceLength,
+          totalPieces: 576,
+          downloadedPieces: createBitfield(576, 100),
+          reservedBytes: 9 * MB,
+        });
+        await storageService.updateEncryptedLayout(pack.id, {
+          storeName: 'pack',
+          filenameSalt: 'salt',
+          pieceLength,
+          files: paths.map((path, index) => ({ path, length: 3 * MB, offset: index * 3 * MB })),
+        });
+        for (const path of paths)
+          await claim(storageService, pack.id, 'watched', { path, ownerKey: `user:t:${path}` });
+        const gone: string[] = [];
+        storageService.registerReclaimHandler({
+          verifiedPieces: () => undefined,
+          reclaim: async (_, files) => void gone.push(...files),
+          reselect: async () => undefined,
+        });
+        await admit('user:a:m:1', 'watched', 2);
+        expect(gone).toHaveLength(1);
+      });
+
+      describe('over the target', () => {
+        /** Everything was last used two days ago, but for `recent`. */
+        const age = async (ids: number[], recent: number[] = []) => {
+          const storages = database.getStorageRepository();
+          for (const id of ids) {
+            if (recent.includes(id)) continue;
+            const storage = (await storages.findBySourceId(id))!;
+            const before = new Date(Date.now() - 2 * 86_400_000);
+            await storages.update(storage.id, { lastInterestAt: before });
+          }
+        };
+        const yesterday = () => new Date(Date.now() - 86_400_000);
+        const trim = async (storageService: StorageService) => {
+          let bytes = 0;
+          for (;;) {
+            const freed = await storageService.trimStorage(yesterday());
+            if (!freed) return bytes / MB;
+            bytes += freed;
+          }
+        };
+
+        it('lets downloads grow up to the limit', async () => {
+          const { stored, storageService } = await shared(
+            [['ab']],
+            [
+              ['user:a:m:1', 'watched', 5],
+              ['user:b:m:2', 'watched', 5],
+            ],
+            6
+          );
+          expect(await stored()).toEqual([true, true]);
+          expect(await storageService.getInventory()).toMatchObject({
+            storageBudgetBytes: 10 * MB,
+            storageTargetBytes: 6 * MB,
+          });
+        });
+
+        it('takes what was unused longest, until back at it, but for a guarantee', async () => {
+          const { stored, storageService, ids } = await shared(
+            [['ab'], ['t', null, 2]],
+            [
+              ['user:t:m:1', 'watched', 2],
+              ['user:a:m:2', 'watched', 2],
+              ['user:b:m:3', 'watched', 2],
+              ['user:b:m:4', 'watched', 3],
+            ],
+            7
+          );
+          await age(ids);
+          expect(await trim(storageService)).toBe(2);
+          expect(await stored()).toEqual([true, false, true, true]);
+        });
+
+        it('takes what nobody asks for first, and nothing below the target', async () => {
+          const { stored, storageService, ids } = await shared(
+            [['a']],
+            [
+              ['user:a:m:1', 'watched', 3],
+              ['user:a:m:2', 'watched', 3],
+              ['gone', 'watched', 2],
+            ],
+            6
+          );
+          await storageService.releaseClaims(ids[2]!);
+          await age(ids);
+          expect(await trim(storageService)).toBe(2);
+          expect(await stored()).toEqual([true, true, false]);
+        });
+
+        it('spares what was used lately, is warming up, or is guaranteed', async () => {
+          const { stored, storageService, ids } = await shared(
+            [['a'], ['b', null, 4]],
+            [
+              ['user:a:m:1', 'watched', 3],
+              ['lease', 'warmup', 2],
+              ['user:b:m:3', 'watched', 4],
+            ],
+            2
+          );
+          await age(ids, [ids[0]!]);
+          expect(await trim(storageService)).toBe(0);
+          expect(await stored()).toEqual([true, true, true]);
+        });
+
+        it('brings a pool back to its maximum while the server has room', async () => {
+          const { stored, storageService, ids } = await shared(
+            [['a'], ['tu', 4]],
+            [
+              ['user:a:m:1', 'watched', 3],
+              ['user:t:m:2', 'watched', 1],
+              ['user:u:m:3', 'watched', 2],
+              ['user:u:m:4', 'watched', 2],
+              ['gone', 'watched', 1],
+            ]
+          );
+          await storageService.releaseClaims(ids[4]!);
+          await age(ids);
+          expect(await trim(storageService)).toBe(2);
+          expect(await stored()).toEqual([true, true, false, true, true]);
+        });
+
+        it('goes back below a lowered limit whoever holds it, but never stops a stream', async () => {
+          const { stored, storageService, config, ids } = await shared(
+            [['ab', null, 10]],
+            [
+              ['user:a:m:1', 'watched', 5],
+              ['user:b:m:2', 'watched', 5],
+            ]
+          );
+          expect(await trim(storageService)).toBe(0);
+          await storageService.setPlaybackActive(ids[0]!, true);
+          config.set('STORAGE_THRESHOLD', BigInt(4 * MB));
+          await storageService.reload();
+          expect(await trim(storageService)).toBe(5);
+          expect(await stored()).toEqual([true, false]);
+        });
+
+        it('has no effect above the limit', async () => {
+          const { storageService } = await shared([], [], 20);
+          expect((await storageService.getInventory()).storageTargetBytes).toBe(10 * MB);
+        });
+      });
+    });
 
     it("never lets speculative admission evict another user's prefetch or playback", async () => {
       await withThreshold(async () => {
@@ -826,17 +1113,22 @@ describe('StorageService', () => {
         downloadedPieces: new Uint8Array([0xff]),
         totalPieces: 7,
       });
-      await claim(storageService, id, 'saved', { path: 'E2.mkv', ownerKey: 'library:a' });
+      await claim(storageService, id, 'watched', { path: 'E2.mkv', ownerKey: 'user:a:m:1' });
       const plans = storageService as unknown as {
-        planReclaim: (storage: unknown, rank: number) => Promise<unknown>;
+        planReclaim: (
+          storage: unknown,
+          mayGo: () => boolean,
+          standing: unknown
+        ) => Promise<unknown>;
+        standing: () => Promise<unknown>;
         chargeAfterReclaim: (storage: unknown, plan: unknown) => number;
       };
       const storage = {
         ...(await storageService.getStorageBySource(id))!,
         allocatedBytes: 3 * 65_536,
       };
-      const plan = await plans.planReclaim(storage, 4);
-      // The saved file, and the first one again for the piece they share
+      const plan = await plans.planReclaim(storage, () => false, await plans.standing());
+      // The kept file, and the first one again for the piece they share
       expect(plans.chargeAfterReclaim(storage, plan)).toBe(2 * 65_536);
     });
 
@@ -846,7 +1138,7 @@ describe('StorageService', () => {
     ])('%s', async (_, verifiedLive) => {
       const MB = 1024 ** 2;
       const pieceLength = 16 * 1024;
-      // The last byte of the big file shares its piece with the small saved one
+      // The last byte of the big file shares its piece with the small kept one
       const lengths = [64 * MB + 1, pieceLength];
       const charge = lengths[0]! + lengths[1]!;
       const totalPieces = Math.ceil(charge / pieceLength);
@@ -878,10 +1170,13 @@ describe('StorageService', () => {
         pieceLength,
         files: [
           { path: 'gone.mkv', length: lengths[0]!, offset: 0 },
-          { path: 'saved.mkv', length: lengths[1]!, offset: lengths[0]! },
+          { path: 'kept.mkv', length: lengths[1]!, offset: lengths[0]! },
         ],
       });
-      await claim(storageService, pack.id, 'saved', { path: 'saved.mkv', ownerKey: 'library:a' });
+      await claim(storageService, pack.id, 'watchlist', {
+        path: 'kept.mkv',
+        ownerKey: 'library:a:1',
+      });
       await database
         .getStorageRepository()
         .update(storage.id, { allocatedBytes: charge, reservedBytes: 0 });
@@ -889,6 +1184,7 @@ describe('StorageService', () => {
       const admission = storageService.createStorage({
         sourceId: next.id,
         location: '/tmp/test/evict-beside-live-piece',
+        speculative: true,
         size: 32 * MB,
         reservedBytes: 32 * MB,
       });
@@ -1019,6 +1315,87 @@ describe('StorageService', () => {
         // A viewer's own playback may still take its place
         await storageService.createStorage(storage);
         expect(await storageService.getStorageBySource(racing)).toBeNull();
+      });
+    });
+
+    it('spares downloads that hold little when a later one has to go anyway', async () => {
+      await withThreshold(async () => {
+        const { storageService } = setupTest();
+        const store = async (name: string, reservedBytes: number) => {
+          const movie = await testDataFactory.createTestMovie();
+          const source = await testDataFactory.createTestContentSource(movie.id);
+          await storageService.createStorage({
+            sourceId: source.id,
+            location: `/tmp/test/spare-${name}`,
+            size: 5 * 1024 ** 3,
+            reservedBytes,
+            partialReservation: true,
+          });
+          return source.id;
+        };
+        const empty = await store('empty', 0);
+        const small = [await store('small-1', 10 * 1024), await store('small-2', 20 * 1024)];
+        const large = await store('large', 900 * 1024);
+        const newest = await store('newest', 100 * 1024);
+        process.env.STORAGE_THRESHOLD = '1MB';
+        await storageService.reload();
+
+        const added = await store('added', 800 * 1024);
+
+        expect(await storageService.getStorageBySource(large)).toBeNull();
+        for (const id of [empty, ...small, newest, added])
+          expect(await storageService.getStorageBySource(id)).not.toBeNull();
+      });
+    });
+
+    /** Store `reservedBytes` under a live claim of `kind`, if any. */
+    const hold = async (service: StorageService, reservedBytes: number, kind?: ClaimKind) => {
+      const movie = await testDataFactory.createTestMovie();
+      const source = await testDataFactory.createTestContentSource(movie.id);
+      await service.createStorage({
+        sourceId: source.id,
+        location: `/tmp/test/hold-${source.id}`,
+        size: reservedBytes,
+        reservedBytes,
+      });
+      if (kind) await claim(service, source.id, kind);
+      return source.id;
+    };
+
+    it('spares a protected download rather than a smaller unprotected one', async () => {
+      await withThreshold(async () => {
+        const { storageService } = setupTest();
+        const KB = 1024;
+        const unclaimed = await hold(storageService, 100 * KB);
+        const warmed = await hold(storageService, 300 * KB, 'warmup');
+        const watched = await hold(storageService, 500 * KB, 'watched');
+        process.env.STORAGE_THRESHOLD = '1MB';
+        await storageService.reload();
+
+        // 600 KB are missing: all three are in line, but the first and the last are enough
+        await hold(storageService, 724 * KB);
+
+        expect(await storageService.getStorageBySource(unclaimed)).toBeNull();
+        expect(await storageService.getStorageBySource(warmed)).not.toBeNull();
+        expect(await storageService.getStorageBySource(watched)).toBeNull();
+      });
+    });
+
+    it('comes back to a download that was busy when its turn came', async () => {
+      await withThreshold(async () => {
+        const { storageService } = setupTest();
+        const sourceId = await hold(storageService, 2 * 1024 * 1024);
+        process.env.STORAGE_THRESHOLD = '1MB';
+        await storageService.reload();
+        // Free when planned, busy when its turn comes, free again
+        const answers = [false, true];
+        (storageService as unknown as { isBusy: () => boolean }).isBusy = () =>
+          answers.shift() ?? false;
+
+        await storageService.cleanup(true);
+
+        expect(answers).toEqual([]);
+        expect(await storageService.getStorageBySource(sourceId)).toBeNull();
       });
     });
 
@@ -2660,7 +3037,7 @@ describe('StorageService', () => {
     });
 
     it('prevents cleanup while playback is active and resets stale counters', async () => {
-      const { storageService, database } = setupTest();
+      const { storageService } = setupTest();
       const movie = await testDataFactory.createTestMovie();
       const source = await testDataFactory.createTestContentSource(movie.id);
       const storage = await storageService.createStorage({
@@ -2673,7 +3050,7 @@ describe('StorageService', () => {
       await expect(storageService.removeStorage(source.id)).resolves.toBe(0);
       expect(await storageService.getStorageById(storage.id)).not.toBeNull();
 
-      await database.getStorageRepository().resetActiveStreams();
+      await storageService.resetActiveStreams();
       expect((await storageService.getStorageById(storage.id))?.activeStreams).toBe(0);
     });
 

@@ -1,12 +1,11 @@
-import type {
-  LibraryOrigin,
-  LibraryState,
-  LibraryStateReason,
-} from '@entities/profile-library.entity';
+import type { LibraryState, LibraryStateReason } from '@entities/profile-library.entity';
 
 import type { PlayableRef } from './playable.types';
 
-export type { LibraryOrigin, LibraryState, LibraryStateReason };
+export type { LibraryState, LibraryStateReason };
+
+/** Why a title is there: it was watched, comes next, or is on the watchlist. */
+export type LibraryOrigin = 'next' | 'watched' | 'watchlist';
 
 /** After how many days what a profile watched may stop being kept. */
 export const LIBRARY_CLEANUP_DAYS = [7, 14, 30] as const;
@@ -18,8 +17,9 @@ export type LibraryItemState = Extract<
   'awaiting_storage' | 'downloading' | 'failed' | 'ready'
 >;
 
-/** One movie or episode the profile keeps, or is waiting to. */
+/** One movie or episode that is there for the profile, or is waiting to be. */
 export interface LibraryItem {
+  /** The title's playable key. */
   id: string;
   playable: PlayableRef;
   /** The movie's title or the show's name. */
@@ -32,7 +32,7 @@ export interface LibraryItem {
   state: LibraryItemState;
   reason: LibraryStateReason | null;
   origin: LibraryOrigin;
-  /** What it takes from the quota; what it would take while it waits. */
+  /** What it takes from the limit, the profile's part of a shared file; its size while it waits. */
   bytes: number;
   /** How much of it is downloaded, 0–100; null when that isn't known. */
   progressPercent: number | null;
@@ -66,12 +66,11 @@ export interface LibraryTotal {
 /** A profile's open request for more storage. */
 export interface OpenStorageRequest {
   id: string;
-  requestedBytes: number;
   message: string | null;
   createdAt: string;
 }
 
-/** A kept movie or show the profile may not need any more. */
+/** A movie or show the profile may not need any more. */
 export interface LibrarySuggestion {
   kind: 'movie' | 'show';
   mediaId: number;
@@ -79,19 +78,19 @@ export interface LibrarySuggestion {
   poster: string | null;
   /** Everything kept of it was watched, or none of it was touched for a long time. */
   reason: 'unused' | 'watched';
-  /** The copies to remove: one, or a show's episodes. */
+  /** The titles to remove: one, or a show's episodes. */
   ids: string[];
   bytes: number;
 }
 
 export interface LibrarySummary {
   usedBytes: number;
-  /** Null is unlimited. */
-  quotaBytes: number | null;
-  /** Whether an administrator lets the profile keep titles. */
+  /** The limited space the profile shares with others, who aren't named; null without a limit. */
+  shared: { usedBytes: number; maxBytes: number } | null;
+  /** Whether an administrator lets the profile download its watchlist. */
   canDownload: boolean;
   autoDownloadWatchlist: boolean;
-  /** False while the download service can't keep titles (it is older, or unreachable). */
+  /** False while the download service can't say what is there (it is older, or unreachable). */
   available: boolean;
   movies: LibraryTotal;
   episodes: LibraryTotal;
@@ -105,45 +104,6 @@ export interface LibrarySummary {
   request: OpenStorageRequest | null;
 }
 
-/** What to keep: a title, or every aired episode of a season or show. */
-export type LibraryTarget =
-  | PlayableRef
-  | { kind: 'season'; showMediaId: number; seasonNumber: number }
-  | { kind: 'show'; showMediaId: number };
-
-export type SaveRefusal =
-  | 'no_room'
-  | 'no_source'
-  | 'permission'
-  | 'quota'
-  | 'size_unknown'
-  | 'unavailable';
-
-/**
- * - `saved`: that many titles are now kept, `alreadySaved` ones included;
- * - `confirm`: several episodes, nothing saved yet; ask before saving the ones that fit;
- * - `refused`: nothing was saved. `missingBytes` is how much space it lacks (`quota`).
- */
-export type SaveResult =
-  | {
-      status: 'confirm';
-      /** Aired episodes. */
-      total: number;
-      alreadySaved: number;
-      /** Those the watchlist downloaded, which saving keeps for good. */
-      automatic: number;
-      /** Episodes without a source to download. */
-      unavailable: number;
-      /** Episodes that can be saved, and what they add to the usage. */
-      fits: number;
-      fitsBytes: number;
-      /** What every episode found would add. */
-      bytes: number;
-      missingBytes: number;
-    }
-  | { status: 'refused'; reason: SaveRefusal; missingBytes: number | null }
-  | { status: 'saved'; saved: number };
-
 /** What removing titles does, or did. */
 export interface LibraryRemoval {
   items: number;
@@ -151,13 +111,4 @@ export interface LibraryRemoval {
   recoveredBytes: number;
   /** For administrators: what no other profile keeps, and can be deleted when room is needed. */
   reclaimableBytes?: number;
-}
-
-/** How the titles of a movie or show stand, for its page. */
-export interface LibraryStatus {
-  available: boolean;
-  canDownload: boolean;
-  items: Array<
-    Pick<LibraryItem, 'id' | 'origin' | 'playable' | 'progressPercent' | 'reason' | 'state'>
-  >;
 }
