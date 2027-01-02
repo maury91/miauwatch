@@ -1,13 +1,9 @@
+import type { StoragePool } from '@miauwatch/service-contracts';
 import type { Database } from 'bun:sqlite';
 
 import type { Encryption } from '../lib/encryption';
-import {
-  CLAIM_RANK,
-  type ClaimInput,
-  type ClaimKind,
-  type StorageFile,
-  type StorageFileClaim,
-} from './types';
+import type { ClaimedFile } from './storage-standing';
+import type { ClaimInput, ClaimKind, StorageFile, StorageFileClaim } from './types';
 
 interface FileRow {
   id: number;
@@ -31,10 +27,8 @@ interface ClaimRow {
   updatedAt: number;
 }
 
-/** SQL rank of a claim row alias `c`; unclaimed storage ranks 0. */
-const CLAIM_RANK_SQL = `CASE c.kind ${Object.entries(CLAIM_RANK)
-  .map(([kind, rank]) => `WHEN '${kind}' THEN ${rank}`)
-  .join(' ')} ELSE 0 END`;
+/** The `meta` row the storage pools are kept in. */
+const POOLS_KEY = 'storagePools';
 
 const LIVE_CLAIM = 'c.storageId = s.id AND (c.expiresAt IS NULL OR c.expiresAt > $now)';
 
@@ -226,59 +220,67 @@ export class StorageFileRepository {
     return rows.map(row => row.storageId);
   }
 
-  /**
-   * Idle storage (no active stream), least protected first: by strongest live claim rank (storage
-   * with no live claims ranks 0), then least recently wanted. Whether any of it may actually go
-   * depends on the rank of each file; see `StorageService.reclaimFiles`.
-   */
-  async findIdleStorageIds(excludeSourceId?: number, now = new Date()): Promise<number[]> {
-    const exclude = excludeSourceId === undefined ? '' : 'AND s.sourceId != $exclude';
+  /** Idle storage (no active stream), the one wanted longest ago first. */
+  async findIdleStorageIds(excludeSourceId?: number): Promise<number[]> {
     return this.db
-      .query<{ id: number }, Record<string, number>>(
-        `SELECT s.id AS id, COALESCE(MAX(${CLAIM_RANK_SQL}), 0) AS claimRank
-         FROM storage s LEFT JOIN storage_file_claim c ON ${LIVE_CLAIM}
-         WHERE s.activeStreams = 0 ${exclude}
-         GROUP BY s.id
-         ORDER BY claimRank ASC, s.lastInterestAt ASC, s.lastAccessAt ASC, s.createdAt ASC`
+      .query<{ id: number }, [number]>(
+        `SELECT id FROM storage WHERE activeStreams = 0 AND sourceId != ?
+         ORDER BY lastInterestAt ASC, lastAccessAt ASC, createdAt ASC`
       )
-      .all({
-        $now: now.getTime(),
-        ...(excludeSourceId === undefined ? {} : { $exclude: excludeSourceId }),
-      })
+      .all(excludeSourceId ?? -1)
       .map(row => Number(row.id));
   }
 
-  /** Storages holding a file with a live claim of this kind. */
-  async findStorageIdsClaimed(kind: ClaimKind, now = new Date()): Promise<number[]> {
+  /** Every live claim with the length of its file; 0 while the source's files are unknown. */
+  async findClaimedFiles(now = new Date()): Promise<ClaimedFile[]> {
     return this.db
-      .query<{ id: number }, [string, number]>(
-        `SELECT DISTINCT storageId AS id FROM storage_file_claim
-         WHERE kind = ? AND (expiresAt IS NULL OR expiresAt > ?)`
+      .query<Omit<ClaimedFile, 'path'> & { k: string }, [number]>(
+        `SELECT c.storageId, c.k, c.kind, c.ownerKey, COALESCE(f.length, 0) AS bytes
+         FROM storage_file_claim c
+         LEFT JOIN storage_file f ON f.storageId = c.storageId AND f.k = c.k
+         WHERE c.expiresAt IS NULL OR c.expiresAt > ?`
       )
-      .all(kind, now.getTime())
-      .map(row => Number(row.id));
+      .all(now.getTime())
+      .map(({ k, ...claim }) => ({ ...claim, path: this.encryption.decryptString(k) }));
   }
 
-  /** Storages no admission may evict: an open stream, or a live playback or saved claim. */
+  /** The storage pools as last told, the highest first. */
+  getPools(): StoragePool[] {
+    const row = this.db
+      .query<{ value: string }, [string]>('SELECT value FROM meta WHERE key = ?')
+      .get(POOLS_KEY);
+    return row ? (JSON.parse(row.value) as StoragePool[]) : [];
+  }
+
+  setPools(pools: readonly StoragePool[]): void {
+    this.db
+      .query(
+        `INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value`
+      )
+      .run(POOLS_KEY, JSON.stringify(pools));
+  }
+
+  /** Storages no admission may evict: an open stream, or a live playback claim. */
   async findPinnedStorageIds(now = new Date()): Promise<number[]> {
     return this.db
       .query<{ id: number }, Record<string, number>>(
         `SELECT s.id AS id FROM storage s
          WHERE s.activeStreams > 0
-            OR EXISTS (SELECT 1 FROM storage_file_claim c WHERE ${LIVE_CLAIM} AND c.kind IN ('playback', 'saved'))`
+            OR EXISTS (SELECT 1 FROM storage_file_claim c WHERE ${LIVE_CLAIM} AND c.kind = 'playback')`
       )
       .all({ $now: now.getTime() })
       .map(row => Number(row.id));
   }
 
-  /** Sources whose live claims are all speculative (nobody watches, has watched or saved them). */
+  /** Sources whose live claims are all speculative (nobody watches or has watched them). */
   async findSpeculativeSourceIds(now = new Date()): Promise<number[]> {
     return this.db
       .query<{ sourceId: number }, Record<string, number>>(
         `SELECT s.sourceId AS sourceId
          FROM storage s INNER JOIN storage_file_claim c ON ${LIVE_CLAIM}
          GROUP BY s.id
-         HAVING SUM(CASE WHEN c.kind IN ('playback', 'watched', 'saved') THEN 1 ELSE 0 END) = 0`
+         HAVING SUM(CASE WHEN c.kind IN ('playback', 'watched') THEN 1 ELSE 0 END) = 0`
       )
       .all({ $now: now.getTime() })
       .map(row => Number(row.sourceId));

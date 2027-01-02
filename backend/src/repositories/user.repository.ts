@@ -3,8 +3,8 @@ import { type EntityManager, IsNull, LessThanOrEqual, Not, type Repository } fro
 import type { Database } from '@database/database';
 import { PasswordReset } from '@entities/password-reset.entity';
 import { RefreshToken } from '@entities/refresh-token.entity';
-import type { UserRole } from '@entities/user.entity';
-import { User } from '@entities/user.entity';
+import { StoragePool } from '@entities/storage-pool.entity';
+import { User, UserRole } from '@entities/user.entity';
 import type { LanguagePreferences } from '@mytypes/language-preferences.types';
 import { sqliteTime } from '@utils/sqlite-time.util';
 
@@ -42,9 +42,17 @@ export class UserRepository {
     });
   }
 
+  /** Without a storage pool it joins the default one; an administrator, the highest. */
   async create(user: Partial<User>): Promise<User> {
-    const newUser = this.repository.create(user);
-    return this.repository.save(newUser);
+    const [pool] = user.storagePoolId
+      ? []
+      : await this.database.getRepository(StoragePool).find({
+          order: user.role === UserRole.ADMIN ? { position: 'ASC' } : { isDefault: 'DESC' },
+          take: 1,
+        });
+    return this.repository.save(
+      this.repository.create({ ...user, storagePoolId: user.storagePoolId ?? pool?.id ?? null })
+    );
   }
 
   async update(id: string, user: Partial<User>): Promise<User | null> {

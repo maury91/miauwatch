@@ -345,6 +345,8 @@ New screens need English, Italian and Lithuanian messages, remote navigation, an
 
 ## Phase 5: personal library and quotas
 
+**Replaced since.** Saving titles is gone, and a limit is no longer a personal space for them: it counts everything that is on the server for a profile, shared files in equal parts, and decides whose files go first when room is needed. [Profile libraries](../../backend/docs/media-services.md#profile-libraries) describes what is built; the rest of this section and decisions 3 and 4 are kept as history.
+
 Built. See [accounts](../features/accounts.md#my-storage) and [profile libraries](../../backend/docs/media-services.md#profile-libraries) for the behavior. Differences from the design below:
 
 - **An older media-load** makes saving unavailable instead of putting saved files at risk. Watchlist downloads keep working with it.

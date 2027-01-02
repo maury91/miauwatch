@@ -12,8 +12,8 @@ export interface ManagedProfile extends Pick<UserDto, 'avatar' | 'avatarVersion'
   /** When a deleted profile is erased; past while that is still being done. Null for the others. */
   purgeAfter: string | null;
   createdAt: string;
-  /** How much it may keep on the server; null is unlimited. */
-  storageQuotaBytes: number | null;
+  /** The pool whose storage it shares; the default one when null. */
+  storagePoolId: string | null;
   /** Whether it may keep titles on the server. */
   canDownload: boolean;
   /** Whether it may use AI subtitles, when the server has them. */
@@ -72,6 +72,7 @@ export type ProfileAction =
   | 'role_changed'
   | 'signed_out'
   | 'storage_changed'
+  | 'storage_pools_changed'
   | 'storage_request_declined'
   | 'unblocked';
 

@@ -391,7 +391,6 @@ describe('AuthService', () => {
         libraryCleanupDays: null,
         notifications: {
           betterQuality: true,
-          library: true,
           newEpisodes: true,
           storage: true,
           storageRequests: true,
@@ -523,7 +522,6 @@ describe('AuthService', () => {
             libraryCleanupDays: null,
             notifications: {
               betterQuality: true,
-              library: true,
               newEpisodes: true,
               storage: true,
               storageRequests: true,
@@ -594,7 +592,6 @@ describe('AuthService', () => {
             libraryCleanupDays: null,
             notifications: {
               betterQuality: true,
-              library: true,
               newEpisodes: true,
               storage: true,
               storageRequests: true,

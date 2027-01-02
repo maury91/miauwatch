@@ -44,12 +44,21 @@ A claim identifies storage, path, kind, owner key, optional byte range, and opti
 | `watchlist` | 0                       | 2                             |
 | `watched`   | 1                       | 3                             |
 | `prefetch`  | 1                       | 4                             |
-| `saved`     | 1                       | 5; protected from reclamation |
 | `playback`  | 10                      | 6; protected from reclamation |
 
 Download priority and retention protection are separate properties. Selection uses the union of live claims, applying the highest applicable priority to overlapping data. Releasing one owner does not release another owner's interest. Paused sources have no selected pieces until resumed. Matching subtitle sidecars copy the video's live claims.
 
-What a profile keeps is claimed once for each of its movies or episodes, with the owner key `library:<row id>`: `saved` for what it chose, `watchlist` for automatic downloads. An owner per profile wouldn't do, since removing one episode of a pack would release the others. Nothing evicts a `saved` file, so all of them together must leave the playback reserve free; a claim beyond that is refused. The backend compares its rows with `listClaims`; see [profile libraries](../../backend/docs/media-services.md#profile-libraries).
+The owner key names the user a claim is for: `user:<user>:<title>` for what they watched, `next:<user>:<title>` for a next episode and `library:<user>:<row>` for a download of their watchlist. Each title has its own owner, since removing one episode of a pack must not release the others. The backend compares its rows with `listClaims`; see [profile libraries](../../backend/docs/media-services.md#profile-libraries).
+
+`StorageStanding` adds the users' [pools](../../backend/docs/media-services.md#storage-pools) to the ranks above. The backend sends them with `setStoragePools`, the highest first, each with its users, its maximum and its guarantee. A file counts for the highest pool among its claimants, in equal parts for its claimants there. Users in no pool share one below the others.
+
+- **Order.** Unclaimed files and warmups go first, then files of pools over their maximum, then those of the pools below the requester's, the lowest first, then those of its own pool. Files of higher pools come last, and only for playback. While the requester's pool is below its guarantee, higher pools give way before its own files do. Within a pool, the requester's files go first, then those of whoever holds most.
+- **A guarantee** protects a pool's files when losing them would leave it below the guarantee. Other pools can't evict them, so a start can be refused when nothing else is left. Only bringing downloads back under a lowered threshold goes before it.
+- **Watching** is never refused because of a pool's maximum.
+- **A watchlist download or next episode** never evicts files of higher pools, nor of users in its own pool who hold less than the requester. A watchlist download whose pool is over its maximum evicts only unclaimed files and warmups. A next episode may replace what its own viewer watched.
+- **A plan is recomputed as files go**, so a pool that is back within its maximum or at its guarantee is protected again.
+- **A race** (`warmup` claims of a start with several sources) is protected like a viewer, as someone is waiting for it.
+- **`trimStorage`** is called by the backend's hourly `StorageCleanupService` until it frees nothing. Over the target it evicts the files unused for longest, whoever holds them, down to the guarantees. Then it does so for each pool over its maximum, also when the server has room. It leaves storage used in the last day or being warmed up. Each call frees about 4 GB and then lets waiting admissions through. Over the threshold itself (it was lowered), everything not being played may go.
 
 Both run in the media-load service. `StorageService` owns claim persistence and storage admission. `DownloadService` owns WebTorrent selection and applies claim changes through per-source reconciliation. Admission records its claim with the admitted storage, preventing an unclaimed interval in which cleanup could remove a newly accepted request. Expiry cleanup releases expired claims and reconciles affected source selections; startup clears transient playback claims.
 
@@ -67,7 +76,7 @@ Storage accounting includes physical allocation and reservations. Reservations f
 
 Reclamation ranks each file by its strongest live claim. A file is eligible only when its protection is within the admission's allowed rank and it contains reclaimable data. Active streams block reclamation, and pieces overlapping a live playback claim are protected. The entire storage is removed only when no stronger claimed file remains and whole-storage removal is permitted.
 
-A torrent piece can overlap adjacent files. Removing one file clears verification for the affected pieces, including shared boundary pieces. Kept neighbors that lose a boundary piece become incomplete and can fetch that piece again, except a neighbor with a `saved` claim: its boundary piece is kept, and stays charged. A file that owns no independently reclaimable piece does not trigger a deletion that frees nothing.
+A torrent piece can overlap adjacent files. Removing one file clears verification for the affected pieces, including shared boundary pieces. Kept neighbors that lose a boundary piece become incomplete and can fetch that piece again, except a neighbor the reclaiming request may not evict: its boundary piece is kept, and stays charged. A file that owns no independently reclaimable piece does not trigger a deletion that frees nothing.
 
 Physical deletion, bitfield changes, and database completion/accounting updates run under the source lock. The encrypted chunk store coordinates removal with in-flight file reads and writes. If physical cleanup or its commit fails, affected verification and completion state is cleared conservatively rather than claiming potentially missing data is stored.
 

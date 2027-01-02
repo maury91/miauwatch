@@ -50,7 +50,6 @@ export const CLAIM_TTL_MS: Record<ClaimKind, number | null> = {
   warmup: 10 * 60_000,
   watched: null,
   watchlist: 30 * 60_000,
-  saved: null,
 };
 
 /** Reads keep their file wanted for a short while; every range request renews it. */

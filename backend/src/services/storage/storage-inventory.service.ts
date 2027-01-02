@@ -14,7 +14,7 @@ import type {
   StorageMediaKind,
 } from '@mytypes/storage.types';
 import type { ContentSourceRepository } from '@repositories/content-source.repository';
-import type { ProfileLibraryRepository } from '@repositories/profile-library.repository';
+import type { UserStorageService } from '@services/library/user-storage.service';
 import type { MediaLoadClientService } from '@services/media-load/media-load-client.service';
 import { isVideoFile } from '@services/source/video-files';
 import { matchingFilesBytes, sqliteFileBytes } from '@utils/sqlite-size.util';
@@ -26,8 +26,8 @@ export type StorageRemovalStatus = Awaited<
 export interface StorageInventoryServiceOptions {
   contentSources: Pick<ContentSourceRepository, 'findWithMedia'>;
   mediaLoadClient: Pick<MediaLoadClientService, 'getInventory' | 'removeStorageWithResult'>;
-  /** What profiles keep; deleting a download takes it from them. */
-  library: Pick<ProfileLibraryRepository, 'countProfilesBySource' | 'totalQuota' | 'totals'>;
+  /** What is there for profiles; deleting a download takes it from them. */
+  userStorage: Pick<UserStorageService, 'holdings'>;
   onRemoved: (sourceId: number) => Promise<unknown>;
   /** The server's data folder, holding its database and backups; unmeasured when absent. */
   dataDir?: string;
@@ -44,8 +44,7 @@ function reclaimableBytes({ items }: StorageInventory): number | null {
   let bytes = 0;
   for (const { activeStreams, allocatedBytes, claimKinds } of items) {
     if (!claimKinds) return null;
-    if (activeStreams > 0 || claimKinds.includes('saved') || claimKinds.includes('playback'))
-      continue;
+    if (activeStreams > 0 || claimKinds.includes('playback')) continue;
     bytes += allocatedBytes ?? 0;
   }
   return bytes;
@@ -104,7 +103,7 @@ function describeMedia(
 export class StorageInventoryService {
   private readonly contentSources: StorageInventoryServiceOptions['contentSources'];
   private readonly mediaLoadClient: StorageInventoryServiceOptions['mediaLoadClient'];
-  private readonly library: StorageInventoryServiceOptions['library'];
+  private readonly userStorage: StorageInventoryServiceOptions['userStorage'];
   private readonly onRemoved: StorageInventoryServiceOptions['onRemoved'];
   private readonly dataDir: string | undefined;
   private readonly database: StorageInventoryServiceOptions['database'];
@@ -113,7 +112,7 @@ export class StorageInventoryService {
   constructor({
     contentSources,
     mediaLoadClient,
-    library,
+    userStorage,
     onRemoved,
     dataDir,
     database,
@@ -122,7 +121,7 @@ export class StorageInventoryService {
     this.bootIdPath = bootIdPath;
     this.contentSources = contentSources;
     this.mediaLoadClient = mediaLoadClient;
-    this.library = library;
+    this.userStorage = userStorage;
     this.onRemoved = onRemoved;
     this.dataDir = dataDir;
     this.database = database;
@@ -197,12 +196,12 @@ export class StorageInventoryService {
 
   async getInventory(): Promise<StorageInventoryResponse> {
     const inventory = await this.mediaLoadClient.getInventory();
-    const [databases, keptBy, { keptBytes, distinctBytes }, quotaBytes] = await Promise.all([
+    const [databases, holdings] = await Promise.all([
       this.databases(inventory),
-      this.library.countProfilesBySource(),
-      this.library.totals(),
-      this.library.totalQuota(),
+      this.userStorage.holdings(),
     ]);
+    const keptBy = holdings.countUsersBySource();
+    const { keptBytes, distinctBytes } = holdings.totals();
     const sources = new Map(
       (await this.contentSources.findWithMedia(inventory.items.map(item => item.sourceId))).map(
         source => [source.id, source]
@@ -247,7 +246,6 @@ export class StorageInventoryService {
         keptByProfilesBytes: keptBytes,
         sharedBytes: keptBytes - distinctBytes,
         reclaimableBytes: reclaimableBytes(inventory),
-        quotaBytes,
         databases,
       },
       // Largest charge first (the service's order), then by title.

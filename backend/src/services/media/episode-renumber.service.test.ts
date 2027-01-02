@@ -118,7 +118,6 @@ describe('EpisodeRenumberService', () => {
         userId: user.id,
         playableKind: 'episode',
         playableKey: `e:${SHOW}:1:5`,
-        origin: 'manual',
         state: 'ready',
         stateChangedAt: new Date(),
       })
@@ -129,7 +128,6 @@ describe('EpisodeRenumberService', () => {
         userId: user.id,
         playableKind: 'episode',
         playableKey: `e:${SHOW}:2:2`,
-        origin: 'watchlist',
         state: 'declined',
         stateChangedAt: new Date(),
       })
@@ -222,7 +220,7 @@ describe('EpisodeRenumberService', () => {
       `e:${SHOW}:2:1`,
     ]);
     expect(await db.getRepository(ProfileLibraryItem).find()).toEqual([
-      expect.objectContaining({ playableKey: `e:${SHOW}:2:2`, origin: 'manual', state: 'ready' }),
+      expect.objectContaining({ playableKey: `e:${SHOW}:2:2`, state: 'declined' }),
     ]);
     expect((await db.getTVShowRepository().findByMediaId(SHOW))?.seasonLayoutVersion).toBe('v1');
   });

@@ -260,6 +260,8 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
     releaseClaims: ({ sourceId, ownerKey, kind }) =>
       engine().downloads.releaseClaims(sourceId, ownerKey, kind),
     listClaims: ({ kinds, ownerPrefix }) => engine().storage.listClaims(kinds, ownerPrefix),
+    setStoragePools: ({ pools }) => engine().storage.setPools(pools),
+    setStorageLimits: () => undefined,
 
     warmSource: ({ target, targetBytes, leaseKey, startFraction }, ctx) =>
       peerEngineCall(ctx, async () =>
@@ -297,6 +299,9 @@ export function createMediaLoadService(options: MediaLoadServiceOptions = {}): {
         unusedSince: unusedSince ? new Date(unusedSince) : undefined,
         unclaimedSince: unclaimedSince ? new Date(unclaimedSince) : undefined,
       }),
+    trimStorage: async ({ unusedSince }) => ({
+      bytes: await engine().storage.trimStorage(new Date(unusedSince)),
+    }),
     storageBitfields: ({ sourceIds }) => runtime.storageBitfields(sourceIds),
     piecesChanged: (emit, filter) => runtime.onPieces(emit, filter?.sourceIds),
     transferHistory: ({ sourceId, since }) =>

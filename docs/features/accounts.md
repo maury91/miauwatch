@@ -14,8 +14,8 @@ The first administrator account can be created in the browser during initial set
 
 Administrators find **Manage profiles** in Home's settings menu. It lists every account on the server with its state, how much storage it uses, whether Trakt is connected and when it was last active, but not what anyone watches or keeps. Choose a profile to:
 
-- **Edit** its name, email address, whether it is an administrator, how much [storage](#my-storage) it may use, and whether it can save titles or use [AI subtitles](audio-subtitles.md#ai-translation). Lowering a limit never deletes anything.
-- **Answer its storage request**, when it asked for more space.
+- **Edit** its name, email address, whether it is an administrator, which [storage pool](storage-privacy.md#storage-pools) it is in, and whether it can download its watchlist or use [AI subtitles](audio-subtitles.md#ai-translation).
+- **Answer its storage request**, when it asked for more space: move it to another pool, or enlarge its pool first and approve.
 - **Sign out everywhere**, for example after a lost phone. It can sign in again.
 - **Create password reset link**, for someone who forgot their password. Send them the link: it works once, within 24 hours, and lets them choose a new password without you learning it. You can't make one for yourself.
 - **Block** it. This signs the profile out everywhere, stops what it is watching and pauses its Trakt sync, while keeping its watchlist, progress and settings. Unblock lets it back in. The Trakt pause needs an up-to-date list service; if that service is unavailable, it starts once the service is back.
@@ -23,13 +23,13 @@ Administrators find **Manage profiles** in Home's settings menu. It lists every 
 
 You can't block or delete your own profile here, and Miauwatch always keeps at least one active administrator. **Recent activity** shows what administrators changed in the last 90 days.
 
-Deleting a profile doesn't change backups already made: until they are deleted, they still contain it, and restoring one brings back the profile and undoes later blocks. What it saved is no longer kept for it, and the files go once their space is needed, unless someone else keeps them too.
+Deleting a profile doesn't change backups already made: until they are deleted, they still contain it, and restoring one brings back the profile and undoes later blocks. Its titles are no longer kept for it, and the files go once their space is needed, unless someone else has them too.
 
 The [server API](../../backend/docs/authentication.md#blocked-profiles-and-roles) offers the same controls.
 
 ## Invite someone
 
-**Invite someone** in Manage profiles creates a link with which a person makes their own profile, with their own password. You can fill in their name and email address, or leave both to them, set how much storage the new profile gets and whether it can save titles or use AI subtitles, and choose whether the link works for 1, 7 or 30 days. Miauwatch sends no email: copy the link, or let them scan its QR code.
+**Invite someone** in Manage profiles creates a link with which a person makes their own profile, with their own password. You can fill in their name and email address, or leave both to them, set how much storage the new profile gets and whether it can download its watchlist or use AI subtitles, and choose whether the link works for 1, 7 or 30 days. Miauwatch sends no email: copy the link, or let them scan its QR code.
 
 - The link works once, always makes a regular user, and is shown only when you create it. If it got lost, open the invitation and create a new link; the old one stops working.
 - The link uses the address you have Miauwatch open at. If that is `localhost` or an address of your home network, the page warns you, as people elsewhere can't open it.
@@ -63,16 +63,17 @@ Forgot your password? An administrator can [create a link to choose a new one](#
 
 ## My storage
 
-Press **Save** on a movie or an episode to keep it on the server for you. It downloads in the background, and isn't deleted when the server needs room. On a show's page, **Save episodes** saves a season or every season: Miauwatch first says how many episodes have a source and how much space they take, and saves nothing until you confirm.
+**My storage**, in My profile, shows what is on the server for you and how much space it takes: titles you watched, the next episodes prepared for you, and what your watchlist downloaded. You can filter the list, sort it by size or by what you watched longest ago, and remove one title or several at once. A removed title no longer counts for you. You can still watch it, but it may have to download again.
 
-**My storage**, in My profile, shows how much space you use and what is kept for you. You can filter the list, sort it by size or by what you watched longest ago, and remove one title or several at once. Removing gives back the space at once; the title can still be watched, but may have to download again.
+- **The space you share.** An administrator can put you in a group that shares a maximum. My storage then shows how full that space is, and which part is yours and which is everyone else's together. You don't see who they are or what they have. Without a maximum, you only see what you use.
+- **You can always watch**, also when that space is full. Older downloads then make room, those of whoever has the most first.
+- **A title others have too** counts only in part for you, or not at all. You aren't told that someone else has it.
+- **Download my watchlist** downloads the movies on your watchlist, and new episodes of its shows, while there is room. It is off for new profiles, and on for those from before this setting. Taking a title off the watchlist removes what was downloaded for it, and an episode's copy goes once you watched it.
+- **Ask for more space** sends the administrators a request, with a message if you like; they see how much you use, not which titles. It is there when your space has a maximum. You get a notification when 80% of that is used.
+- **Free up space** suggests up to five titles you may not need any more, the largest first: those you finished, and those you haven't watched for two months. A show is suggested only when you finished every episode you have, or watched none of them lately.
+- **Remove what I watched** removes finished movies and episodes from your storage by themselves, 7, 14 or 30 days after you watched them. It is off until you choose. Titles you haven't finished stay. A notification lists what was removed. What other profiles have isn't touched.
 
-- **A title others keep too** counts in full for each of you, although the server stores it once. You aren't told that someone else keeps it.
-- **Download my watchlist** downloads the movies on your watchlist, and new episodes of its shows. It is off for new profiles, and on for those from before this setting. Unlike saved titles, these copies can be deleted when the server needs room. Save one to keep it. Taking a title off the watchlist removes what was downloaded for it, and an episode's copy goes once you watched it.
-- **Your limit**, when an administrator set one, counts saved titles and watchlist downloads. When it is full, remove something, or press **Ask for more space** to send the administrators a request; they see how much you use, not which titles. You get a notification when 80% is used.
-- **What you only watch** isn't kept, and doesn't count.
-- **Free up space** suggests up to five titles you may not need any more, the largest first: those you finished, and those you haven't watched for two months. A show is suggested only when you finished every episode you keep, or watched none of them lately.
-- **Remove what I watched** removes finished movies and episodes from your storage by themselves, 7, 14 or 30 days after you watched them. It is off until you choose. Titles you haven't finished stay, and so does one you saved again after watching it. A notification lists what was removed. What other profiles keep isn't touched.
+An administrator can also have watched downloads deleted for everyone, in the [Storage settings](storage-privacy.md#automatic-space-management).
 
 ## Password and QR-code sign-in
 
@@ -120,7 +121,7 @@ It also tells you:
 - when an administrator answered your request for more storage, when a copy you kept was deleted, and which watched titles were removed for you.
 - for administrators, when someone asks for storage.
 
-**Notifications**, in My profile, has a switch for new episodes, better quality, saved titles, storage and Trakt, and for storage requests if you're an administrator. All are on until you turn them off. What happens while a switch is off isn't told later, except that Trakt still needs connecting again. Answers to something you asked for, and titles that were deleted, are always told.
+**Notifications**, in My profile, has a switch for new episodes, better quality, storage and Trakt, and for storage requests if you're an administrator. All are on until you turn them off. What happens while a switch is off isn't told later, except that Trakt still needs connecting again. Answers to something you asked for, and titles that were deleted, are always told.
 
 For an unavailable title, Notify me saves an availability request. Notifications stay in your account's inbox, where you can read them, mark them read, and open the related title. These are in-app notifications, not an email or mobile push-notification service.
 

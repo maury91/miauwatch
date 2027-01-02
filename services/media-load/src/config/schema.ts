@@ -154,9 +154,17 @@ export const createMediaLoadConfigSchema = (
         text({
           key: 'STORAGE_THRESHOLD',
           description:
-            'Maximum disk space available to downloaded content. When reached, the oldest content is removed to stay within this limit.',
+            'The most disk space downloads may ever take. A download that would go over it first removes others, least needed first.',
           example: '50GB',
           defaultValue: '50GB',
+          required: false,
+        }),
+        text({
+          key: 'STORAGE_TARGET',
+          description:
+            'How much disk space downloads should settle at, below the limit. Over it, a gentle hourly clean-up removes what nobody is likely to miss. 0 turns it off.',
+          example: '40GB',
+          defaultValue: '0GB',
           required: false,
         }),
         text({

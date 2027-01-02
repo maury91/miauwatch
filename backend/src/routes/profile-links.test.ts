@@ -9,6 +9,7 @@ import { join } from 'path';
 import type { Database } from '@database/database';
 import { PasswordReset } from '@entities/password-reset.entity';
 import { ProfileInvitation } from '@entities/profile-invitation.entity';
+import { StoragePool } from '@entities/storage-pool.entity';
 import { User, UserRole } from '@entities/user.entity';
 import { createAuditLogMiddleware } from '@middleware/audit-log.middleware';
 import { handleError } from '@middleware/error-handler.middleware';
@@ -244,42 +245,38 @@ describe('profile links', () => {
     expect((await users.findByEmail('joe@example.com'))?.canUseAiSubtitles).toBe(true);
   });
 
-  it('gives the new profile the storage of its invitation', async () => {
+  it('puts the new profile in the storage pool of its invitation', async () => {
     const { accept, actor, links } = await setupTest();
     const users = database.getUserRepository();
+    const pools = database.getRepository(StoragePool);
+    await pools.clear();
+    const [friends, testers] = await pools.save([
+      { name: 'Friends', position: 0 },
+      { name: 'Testers', position: 1, isDefault: true },
+    ]);
     const plain = await links.createInvitation({}, actor);
-    expect(plain.invitation).toMatchObject({ storageQuotaBytes: null, canDownload: true });
-    const { invitation, token } = await links.createInvitation({ storageQuotaBytes: 5_000 }, actor);
+    expect(plain.invitation).toMatchObject({ storagePoolId: null, canDownload: true });
+    const { invitation, token } = await links.createInvitation(
+      { storagePoolId: friends!.id },
+      actor
+    );
     expect(
       await links.updateInvitation(invitation.id, { canDownload: false }, actor)
-    ).toMatchObject({ storageQuotaBytes: 5_000, canDownload: false });
+    ).toMatchObject({ storagePoolId: friends!.id, canDownload: false });
+    await expect(
+      links.updateInvitation(invitation.id, { storagePoolId: crypto.randomUUID() }, actor)
+    ).rejects.toMatchObject({ code: 'no_pool' });
 
     expect((await accept(token)).status).toBe(201);
     expect((await accept(plain.token, { email: 'joe@example.com' })).status).toBe(201);
     expect(await users.findByEmail('eve@example.com')).toMatchObject({
-      storageQuotaBytes: 5_000,
+      storagePoolId: friends!.id,
       canDownload: false,
     });
     expect(await users.findByEmail('joe@example.com')).toMatchObject({
-      storageQuotaBytes: null,
+      storagePoolId: testers!.id,
       canDownload: true,
     });
-  });
-
-  it('tells no space at all from no limit in an invitation', async () => {
-    const { accept, actor, links } = await setupTest();
-    const users = database.getUserRepository();
-    const none = await links.createInvitation({ storageQuotaBytes: 0, canDownload: false }, actor);
-    const cleared = await links.createInvitation({ storageQuotaBytes: 0 }, actor);
-    await links.updateInvitation(cleared.invitation.id, { storageQuotaBytes: null }, actor);
-
-    expect((await accept(none.token)).status).toBe(201);
-    expect((await accept(cleared.token, { email: 'joe@example.com' })).status).toBe(201);
-    expect(await users.findByEmail('eve@example.com')).toMatchObject({
-      storageQuotaBytes: 0,
-      canDownload: false,
-    });
-    expect(await users.findByEmail('joe@example.com')).toMatchObject({ storageQuotaBytes: null });
   });
 
   it('changes a pending invitation, keeping its link', async () => {
@@ -422,7 +419,6 @@ describe('profile links', () => {
       {} as never,
       audit,
       {} as never,
-      {} as never,
       {} as never
     );
     const { token, invitation } = await links.createInvitation({}, actor);
@@ -494,7 +490,6 @@ describe('profile links', () => {
         database,
         {} as never,
         audit,
-        {} as never,
         {} as never,
         {} as never
       );

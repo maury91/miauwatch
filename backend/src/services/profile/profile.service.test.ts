@@ -106,7 +106,7 @@ describe('ProfileService', () => {
       mutedNotifications: topics,
     });
     expect(await change(null, { trakt: false })).toEqual(muted(['trakt']));
-    expect(await change(['trakt'], { library: false })).toEqual(muted(['library', 'trakt']));
+    expect(await change(['trakt'], { storage: false })).toEqual(muted(['storage', 'trakt']));
     expect(await change(['trakt'], { trakt: true })).toEqual(muted(null));
   });
 

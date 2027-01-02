@@ -17,7 +17,9 @@ import { RecentSearch } from '@entities/recent-search.entity';
 import { User, UserRole } from '@entities/user.entity';
 import { WatchEvent } from '@entities/watch-event.entity';
 import { ProfileLibraryRepository } from '@repositories/profile-library.repository';
+import { StoragePoolRepository } from '@repositories/storage-pool.repository';
 import { ProfileLibraryService } from '@services/library/profile-library.service';
+import { UserStorageService } from '@services/library/user-storage.service';
 import { ManagedProfilesService } from '@services/profile/managed-profiles.service';
 import { ProfileService } from '@services/profile/profile.service';
 import { AuditLogService } from '@services/security/audit-log.service';
@@ -56,11 +58,20 @@ describe('ProfilePurgeService', () => {
       isReady: jest.fn(() => true),
       getTraktConnections: jest.fn().mockResolvedValue(null),
     };
-    const mediaLoad = { releaseClaims: jest.fn().mockResolvedValue(undefined) };
+    const mediaLoad = {
+      releaseClaims: jest.fn().mockResolvedValue(undefined),
+      listsClaims: () => false,
+    };
     const onPurged = jest.fn();
     const libraryRepository = new ProfileLibraryRepository(database);
+    const storage = new UserStorageService({
+      pools: new StoragePoolRepository(database),
+      library: libraryRepository,
+      mediaLoad: mediaLoad as never,
+    });
     const library = new ProfileLibraryService({
       library: libraryRepository,
+      storage,
       mediaLoad,
     } as never);
     const purge = new ProfilePurgeService({
@@ -93,14 +104,9 @@ describe('ProfilePurgeService', () => {
     const gone = await users.create({ email: 'gone@example.com', passwordHash: 'x' });
     const kept = await users.create({ email: 'kept@example.com', passwordHash: 'x' });
     for (const user of [gone, kept]) await fill(user, profiles, auditLogService);
-    const managed = new ManagedProfilesService(
-      database,
-      lists as never,
-      auditLogService,
-      libraryRepository,
-      library,
-      { openByProfile: async () => new Map() }
-    );
+    const managed = new ManagedProfilesService(database, lists as never, auditLogService, storage, {
+      openByProfile: async () => new Map(),
+    });
     const actor = { id: admin.id, email: admin.email };
     return { purge, lifecycle, managed, lists, mediaLoad, onPurged, users, gone, kept, actor };
   };

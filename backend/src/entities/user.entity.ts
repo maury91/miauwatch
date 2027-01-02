@@ -93,9 +93,9 @@ export class User {
   @Column({ type: 'integer', nullable: true })
   maxBitrateKbps?: number | null;
 
-  /** How much the profile may keep on the server; null is unlimited, 0 keeps nothing. */
-  @Column({ type: 'integer', nullable: true })
-  storageQuotaBytes?: number | null;
+  /** The pool whose storage the profile shares; the default one when null. */
+  @Column({ type: 'varchar', nullable: true })
+  storagePoolId?: string | null;
 
   /** Whether the profile may keep titles on the server. Playing never depends on it. */
   @Column({ default: true })
@@ -105,7 +105,7 @@ export class User {
   @Column({ default: true })
   canUseAiSubtitles?: boolean;
 
-  /** Download what is on the watchlist by itself, within the quota. */
+  /** Download what is on the watchlist by itself, as far as there is room. */
   @Column({ default: false })
   autoDownloadWatchlist?: boolean;
 
@@ -117,7 +117,7 @@ export class User {
   @Column({ type: 'simple-json', nullable: true })
   mutedNotifications?: NotificationTopic[] | null;
 
-  /** The profile was told its storage is almost full; cleared once there is room again. */
+  /** The profile was told its pool's storage is almost full; cleared once there is room again. */
   @Column({ default: false })
   storageNoticeSent?: boolean;
 

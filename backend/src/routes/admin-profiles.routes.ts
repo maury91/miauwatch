@@ -17,7 +17,7 @@ import type { PasswordResetLink } from '@mytypes/profile-link.types';
 import { toManagedProfile } from '@services/profile/managed-profiles.service';
 
 import type { RouteDeps } from './common.types';
-import { displayNameSchema, storageQuotaSchema } from './profile.schema';
+import { displayNameSchema } from './profile.schema';
 
 const profileParam = z.object({ id: z.uuid() });
 
@@ -83,7 +83,7 @@ export const createAdminProfileRoutes = ({
             displayName: displayNameSchema.optional(),
             email: z.email().optional(),
             role: z.enum(UserRole).optional(),
-            storageQuotaBytes: storageQuotaSchema.nullable().optional(),
+            storagePoolId: z.uuid().optional(),
             canDownload: z.boolean().optional(),
             canUseAiSubtitles: z.boolean().optional(),
           })
@@ -140,7 +140,7 @@ export const createAdminProfileRoutes = ({
           201
         )
     )
-    // Answers the request for more storage the administrator saw: yes sets the profile's quota
+    // Answers the request for more storage the administrator saw: yes puts the profile in a pool
     .post(
       '/:id/storage-request',
       rateLimitGuard(2),
@@ -153,7 +153,7 @@ export const createAdminProfileRoutes = ({
             .object({
               answer: z.literal('approve'),
               requestId: z.uuid(),
-              storageQuotaBytes: storageQuotaSchema.nullable(),
+              storagePoolId: z.uuid(),
             })
             .strict(),
           z.object({ answer: z.literal('decline'), requestId: z.uuid() }).strict(),
@@ -168,7 +168,7 @@ export const createAdminProfileRoutes = ({
             ? await storageRequestsService.approve(
                 id,
                 answer.requestId,
-                answer.storageQuotaBytes,
+                answer.storagePoolId,
                 actor
               )
             : await storageRequestsService.decline(id, answer.requestId, actor);

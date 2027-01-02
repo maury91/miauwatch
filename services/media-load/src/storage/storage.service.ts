@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
-import { type ClaimRecord, raceSizeOf } from '@miauwatch/service-contracts';
+import type { ClaimRecord, StoragePool } from '@miauwatch/service-contracts';
 import { EventEmitter } from 'events';
 import type TypedEmitter from 'typed-emitter';
 
@@ -20,6 +20,15 @@ import { logger } from '../lib/logger';
 import type { StorageRepository } from './storage.repository';
 import type { StorageFileRepository } from './storage-file.repository';
 import { StorageImporter } from './storage-import';
+import {
+  type ClaimedFile,
+  OVER_LIMIT_EVICTION_RANK,
+  RETAINED_EVICTION_RANK,
+  type RoomRequest,
+  SPECULATIVE_EVICTION_RANK,
+  StorageStanding,
+  type TrimReason,
+} from './storage-standing';
 
 /** The running kernel's boot id (Linux): containers on one host share it. */
 const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
@@ -72,7 +81,7 @@ export interface ReclaimHandler {
   verifiedPieces(storage: Storage): Uint8Array | undefined;
   /**
    * Delete the encrypted files of `paths` and clear `pieces` (which include boundary pieces shared
-   * with neighbors) from any attached torrent. Of the `boundary` ones, shared with a saved file,
+   * with neighbors) from any attached torrent. Of the `boundary` ones, shared with a file that stays,
    * those verified by now keep their data. Returns the torrent's bitfield when one is attached.
    */
   reclaim(
@@ -117,19 +126,25 @@ async function getFilesystemCapacity(downloadPath: string) {
 const ALLOCATION_PROBE_PREFIX = '.allocation-probe-';
 const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'];
 
-/** Speculative admission may evict storage held only by warmups and watchlist downloads. */
-const SPECULATIVE_EVICTION_RANK = CLAIM_RANK.watchlist;
-/** Retained admission (watching) may also evict watched and prefetched storage, never playback. */
-const RETAINED_EVICTION_RANK = CLAIM_RANK.prefetch;
+/** One storage to evict from, and the claims that may be dropped for it. */
+interface Eviction {
+  id: number;
+  mayGo: MayGo;
+}
 
-/**
- * How protected a claim keeps its file. A viewer is waiting on a race, so its sources are not
- * speculative like other warmups: they must not evict each other.
- */
-const evictionRankOf = (claim: { kind: ClaimKind; ownerKey: string }): number =>
-  claim.kind === 'warmup' && raceSizeOf(claim.ownerKey) !== null
-    ? CLAIM_RANK.watched
-    : CLAIM_RANK[claim.kind];
+/** Whether a live claim yields to what room is made for; a file stays while one of its doesn't. */
+type MayGo = (claim: Pick<StorageFileClaim, 'kind' | 'ownerKey' | 'path' | 'storageId'>) => boolean;
+
+/** Whether the first of two equally long orders sorts before the second. */
+const comesBefore = (left: number[], right: number[]): boolean => compareOrder(left, right) < 0;
+
+const compareOrder = (left: number[], right: number[]): number => {
+  const at = left.findIndex((value, index) => value !== right[index]);
+  return at < 0 ? 0 : left[at]! - right[at]!;
+};
+
+const claimKey = ({ path, kind, ownerKey }: Omit<Parameters<MayGo>[0], 'storageId'>) =>
+  `${kind}|${ownerKey}|${path}`;
 
 /**
  * What a storage is charged: its source files (what is on disk besides its remuxes, or the
@@ -149,10 +164,20 @@ function chargeOf(
   );
 }
 
+/** Whether a storage was wanted, read or written after `date`. */
+const usedAfter = (storage: Storage, date: Date): boolean =>
+  [storage.lastInterestAt, storage.lastAccessAt, storage.lastWriteAt].some(
+    at => at instanceof Date && at.getTime() > date.getTime()
+  );
+
+/** How much one step of the gentle clean-up frees. */
+const TRIM_STEP_BYTES = 4n * 1024n ** 3n;
+
 export interface StorageInventory {
   items: Array<Storage & { requestedFiles: string[]; claimKinds: ClaimKind[] }>;
   physicalBytes: number | null;
   storageBudgetBytes: number;
+  storageTargetBytes: number;
   reservedBytes: number;
   chargedBytes: number;
   /** The disk holding the downloads; `device` is its id (`st_dev`), on the host `host` (boot id). */
@@ -178,6 +203,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   /** The database file, absolute; empty when it lives in memory. */
   private readonly databaseFile: string;
   private maxStorageBytes: bigint;
+  /** What downloads settle at; the limit itself without a target. */
+  private targetStorageBytes = 0n;
   private playbackReserveBytes: bigint;
   private readonly config: EngineConfig;
   private admissionTail: Promise<void> = Promise.resolve();
@@ -200,14 +227,20 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     this.importer = new StorageImporter(db);
     const filename = db.db.filename;
     this.databaseFile = filename && filename !== ':memory:' ? resolve(filename) : '';
-    this.maxStorageBytes = config.getOrThrow('STORAGE_THRESHOLD');
-    this.playbackReserveBytes = config.get('STORAGE_PLAYBACK_RESERVE') ?? 0n;
+    this.readLimits();
     this.allocationProbe = this.probeAllocationMode();
   }
 
-  async reload(): Promise<void> {
+  private readLimits(): void {
     this.maxStorageBytes = this.config.getOrThrow('STORAGE_THRESHOLD');
+    const target = this.config.get('STORAGE_TARGET') ?? 0n;
+    this.targetStorageBytes =
+      target > 0n && target < this.maxStorageBytes ? target : this.maxStorageBytes;
     this.playbackReserveBytes = this.config.get('STORAGE_PLAYBACK_RESERVE') ?? 0n;
+  }
+
+  async reload(): Promise<void> {
+    this.readLimits();
     // One probe at a time: the constructor's may still be writing its file
     const previous = this.allocationProbe;
     this.allocationProbe = previous.then(() => this.probeAllocationMode());
@@ -360,8 +393,6 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
             : nextReservation;
           const delta = nextCharge - currentCharge;
 
-          if (claim?.input.kind === 'saved')
-            await this.assertSavedCapacity(current, nextCharge, claim.path);
           if (delta > 0) {
             await this.cleanupWithinAdmission(
               true,
@@ -369,7 +400,14 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
               sourceId,
               speculative,
               speculative ? SPECULATIVE_EVICTION_RANK : RETAINED_EVICTION_RANK,
-              reselects
+              reselects,
+              claim && {
+                storageId: current?.id ?? null,
+                path: claim.path,
+                kind: claim.input.kind,
+                ownerKey: claim.input.ownerKey,
+                bytes: delta,
+              }
             );
             await this.assertCapacity(delta, speculative);
           }
@@ -700,6 +738,23 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     return records;
   }
 
+  /** Replace the storage pools; see the contract. */
+  setPools(pools: readonly StoragePool[]): void {
+    this.storageFiles.setPools(pools);
+  }
+
+  private async standing(
+    reason?: RoomRequest | TrimReason,
+    claims?: readonly ClaimedFile[]
+  ): Promise<StorageStanding> {
+    return new StorageStanding(
+      claims ?? (await this.storageFiles.findClaimedFiles()),
+      this.storageFiles.getPools(),
+      Number(this.targetStorageBytes),
+      reason
+    );
+  }
+
   /** Subtitle sidecars follow the retention of the video they belong to. */
   async copyClaims(sourceId: number, fromPath: string, toPaths: string[]): Promise<void> {
     await this.withAdmissionLock(sourceId, async () => {
@@ -792,10 +847,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
             ? await this.storageRepository.findBySourceIdWithRelation(sourceId)
             : null;
         if (storage && unusedSince) {
-          const used = [storage.lastInterestAt, storage.lastAccessAt, storage.lastWriteAt].some(
-            at => at instanceof Date && at.getTime() > unusedSince.getTime()
-          );
-          if (used) return { status: 'recently_used' };
+          if (usedAfter(storage, unusedSince)) return { status: 'recently_used' };
         }
         if (storage && (allowClaims || unclaimedSince)) {
           const live = await this.storageFiles.findLiveClaims(storage.id);
@@ -853,21 +905,22 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
 
   /**
    * Free the files of one storage that `maxClaimRank` allows to go: files whose strongest live
-   * claim ranks at most that (unclaimed files rank 0) and that hold data. Files with stronger
-   * claims stay and keep downloading. The whole storage is removed only when no file is left
-   * with a stronger claim. A file whose boundary piece is shared with a neighbor takes that piece
-   * with it, so a kept neighbor is marked incomplete and refetches just that piece. A saved
-   * neighbor keeps the piece instead, as it may have no peers left to fetch it from, and one under
-   * a live playback claim blocks the reclaim.
+   * claim ranks at most that (unclaimed files rank 0; see `StorageStanding.rankOf`) and that hold
+   * data. Files with stronger claims stay and keep downloading. The whole storage is removed only
+   * when no file is left with a stronger claim. A file whose boundary piece is shared with a
+   * neighbor takes that piece with it, so a kept neighbor is marked incomplete and refetches just
+   * that piece. A protected neighbor keeps the piece instead, as it may have no peers left to fetch
+   * it from, and one under a live playback claim blocks the reclaim.
    */
   async reclaimFiles(
     sourceId: number,
     maxClaimRank: number,
     allowRemoval = true
   ): Promise<StorageReclaimResult> {
+    const standing = await this.standing();
     const { result, reselect } = await this.reclaimFilesDeferred(
       sourceId,
-      maxClaimRank,
+      claim => standing.rankOf(claim) <= maxClaimRank,
       allowRemoval
     );
     if (reselect) await this.reselectQuietly(reselect);
@@ -880,7 +933,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
    */
   private async reclaimFilesDeferred(
     sourceId: number,
-    maxClaimRank: number,
+    mayGo: MayGo,
     allowRemoval: boolean
   ): Promise<{ result: StorageReclaimResult; reselect: Storage | null }> {
     let reselect: Storage | null = null;
@@ -890,7 +943,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         if (!storage) return { status: 'not_found' };
         if ((storage.activeStreams ?? 0) > 0) return { status: 'active_playback' };
 
-        const plan = await this.planReclaim(storage, maxClaimRank);
+        const plan = await this.planReclaim(storage, mayGo, await this.standing());
         if (!plan.kept.length) {
           if (!allowRemoval) return { status: 'kept_last' };
           return this.removeStorageLocked(sourceId);
@@ -953,30 +1006,139 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     for (const storage of pending) void this.reselectQuietly(storage);
   }
 
+  /** What evicting `mayGo`'s files from a storage would take off its charge; 0 if it can't now. */
+  private async reclaimableBytes(
+    storage: Storage,
+    mayGo: MayGo,
+    standing: StorageStanding
+  ): Promise<number> {
+    const plan = await this.planReclaim(storage, mayGo, standing);
+    // Counted from the pieces the reclaim will go by, or it could keep more than expected here
+    const downloadedPieces =
+      this.reclaimHandler?.verifiedPieces(storage) ?? storage.downloadedPieces;
+    const left = plan.kept.length
+      ? this.chargeAfterReclaim({ ...storage, downloadedPieces }, plan)
+      : 0;
+    return Math.max(0, chargeOf(storage) - left);
+  }
+
   /**
-   * Whether evicting all this admission may evict frees `missing` bytes. Asked before anything
-   * goes: a request that can't fit must not cost the others their files.
+   * What to evict for `missing` bytes, in order: the files `StorageStanding.order` puts first that
+   * hold enough together, without those the others can do without. Hundreds of barely started
+   * downloads would otherwise go for the few bytes they hold. All that hold something, and less
+   * `freed` than asked, when that isn't enough. With `unusedSince`, storage used after it or
+   * being warmed up stays.
    */
-  private async canReclaim(
+  private async planEviction(
     missing: bigint,
-    excludeSourceId: number,
-    maxClaimRank: number
-  ): Promise<boolean> {
-    let freed = 0n;
+    excludeSourceId: number | undefined,
+    maxClaimRank: number,
+    skipped: ReadonlySet<number>,
+    reason?: RoomRequest | TrimReason,
+    unusedSince?: Date
+  ): Promise<{ evictions: Eviction[]; freed: bigint }> {
+    const claims = await this.storageFiles.findClaimedFiles();
+    const standing = await this.standing(reason, claims);
+    const maxRank = standing.maxRank(maxClaimRank);
+    const claimsOf = new Map<number, ClaimedFile[]>();
+    for (const claim of claims)
+      claimsOf.set(claim.storageId, [...(claimsOf.get(claim.storageId) ?? []), claim]);
+
+    /**
+     * A storage's files go in steps, the least protected first: what nobody claims, what is being
+     * warmed up, then file by file, so as not to take more from anyone than is needed.
+     */
+    const open = new Map<
+      number,
+      { storage: Storage; started: boolean; bytes: number; gone: Set<string> }
+    >();
     for (const id of await this.storageFiles.findIdleStorageIds(excludeSourceId)) {
+      if (skipped.has(id)) continue;
       const storage = await this.storageRepository.findById(id);
       if (!storage || this.isBusy(storage.sourceId)) continue;
-      const plan = await this.planReclaim(storage, maxClaimRank);
-      // Counted from the pieces the reclaim will go by, or it could keep more than expected here
-      const downloadedPieces =
-        this.reclaimHandler?.verifiedPieces(storage) ?? storage.downloadedPieces;
-      const left = plan.kept.length
-        ? this.chargeAfterReclaim({ ...storage, downloadedPieces }, plan)
-        : 0;
-      freed += BigInt(Math.max(0, chargeOf(storage) - left));
-      if (freed >= missing) return true;
+      const wanted =
+        unusedSince &&
+        (usedAfter(storage, unusedSince) ||
+          claimsOf.get(id)?.some(claim => claim.kind === 'warmup'));
+      if (!wanted)
+        open.set(id, { storage, started: reason === 'maximum', bytes: 0, gone: new Set() });
     }
-    return false;
+
+    /** What of a storage would go next. */
+    const nextStep = (
+      id: number,
+      { started, gone }: { started: boolean; gone: Set<string> }
+    ): { rank: number; paths: string[]; order: number[] } | null => {
+      // What nobody claims goes before anything else, also from a storage with claimed files
+      if (!started) return { rank: 0, paths: [], order: standing.order(id, null, 0) };
+      const ranks = new Map<string, number>();
+      for (const claim of claimsOf.get(id) ?? [])
+        if (!gone.has(claim.path))
+          ranks.set(claim.path, Math.max(ranks.get(claim.path) ?? 0, standing.rankOf(claim)));
+      const warming = [...ranks].filter(([, rank]) => rank <= CLAIM_RANK.warmup);
+      if (warming.length)
+        return {
+          rank: CLAIM_RANK.warmup,
+          paths: warming.map(([path]) => path),
+          order: standing.order(id, null, CLAIM_RANK.warmup),
+        };
+      let next: { rank: number; paths: string[]; order: number[] } | null = null;
+      for (const [path, rank] of ranks) {
+        if (rank > maxRank) continue;
+        const order = standing.order(id, path, rank);
+        if (!next || comesBefore(order, next.order)) next = { rank, paths: [path], order };
+      }
+      return next;
+    };
+
+    const chosen: Array<Eviction & { rank: number; order: number[]; bytes: bigint }> = [];
+    let freed = 0n;
+    while (freed < missing && open.size) {
+      let best: { id: number; step: NonNullable<ReturnType<typeof nextStep>> } | undefined;
+      for (const [id, entry] of open) {
+        const step = nextStep(id, entry);
+        // Nothing left, or protected: as files go, the others only get more so
+        if (!step || step.rank > maxRank) {
+          open.delete(id);
+          continue;
+        }
+        if (!best || comesBefore(step.order, best.step.order)) best = { id, step };
+      }
+      if (!best) break;
+      const { id, step } = best;
+      const entry = open.get(id)!;
+      for (const path of step.paths) entry.gone.add(path);
+      const going = new Set(
+        (claimsOf.get(id) ?? []).filter(({ path }) => entry.gone.has(path)).map(claimKey)
+      );
+      const mayGo: MayGo = claim => going.has(claimKey(claim));
+      const total = await this.reclaimableBytes(entry.storage, mayGo, standing);
+      const bytes = BigInt(Math.max(0, total - entry.bytes));
+      entry.started = true;
+      entry.bytes = Math.max(total, entry.bytes);
+      // Also when it frees nothing by itself: it goes along with the storage's next step
+      standing.drop(id, step.paths);
+      if (!bytes) continue;
+      chosen.push({ id, mayGo, rank: step.rank, order: step.order.slice(0, 3), bytes });
+      freed += bytes;
+    }
+
+    const spared = new Set<(typeof chosen)[number]>();
+    // Those that should make the room last first, then the most protected and the smallest, so as
+    // many as possible stay
+    for (const eviction of [...chosen]
+      .reverse()
+      .sort(
+        (a, b) => compareOrder(b.order, a.order) || b.rank - a.rank || Number(a.bytes - b.bytes)
+      )) {
+      if (freed - eviction.bytes < missing) continue;
+      freed -= eviction.bytes;
+      spared.add(eviction);
+    }
+    // A storage's later step takes what its earlier ones do
+    const evictions = new Map<number, Eviction>();
+    for (const eviction of chosen) if (!spared.has(eviction)) evictions.set(eviction.id, eviction);
+    return { evictions: [...evictions.values()], freed };
   }
 
   /** What a storage will be charged once `plan`'s files are gone and the others stay. */
@@ -1054,11 +1216,13 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   }
 
   /** Split a storage's files into those that stay (stronger claim) and those holding data to free. */
-  private async planReclaim(storage: Storage, maxClaimRank: number) {
+  private async planReclaim(storage: Storage, mayGo: MayGo, standing: StorageStanding) {
     const layout = storage.encryptedLayout;
     const rank = new Map<string, number>();
+    const staying = new Set<string>();
     for (const claim of await this.storageFiles.findLiveClaims(storage.id)) {
-      rank.set(claim.path, Math.max(rank.get(claim.path) ?? 0, evictionRankOf(claim)));
+      rank.set(claim.path, Math.max(rank.get(claim.path) ?? 0, standing.rankOf(claim)));
+      if (!mayGo(claim)) staying.add(claim.path);
     }
     const rows = new Map(
       (await this.storageFiles.findFiles(storage.id)).map(file => [file.path, file])
@@ -1074,7 +1238,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     // Once the files are known, a claim on a path the source does not contain has no data and
     // must not keep the rest. Before that (admission just claimed a path) every claim counts.
     const paths = new Set(geometry.size ? geometry.keys() : rank.keys());
-    const kept = [...paths].filter(path => (rank.get(path) ?? 0) > maxClaimRank);
+    const kept = [...paths].filter(path => staying.has(path));
     const keptRanges = kept.flatMap(path => rangeOf(path) ?? []);
     const overlaps = (a: PieceRange, b: PieceRange) => a.first <= b.last && b.first <= a.last;
     const playingRanges = kept
@@ -1105,16 +1269,17 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       reclaim.push(path);
       if (range) pieces.push(range);
     }
-    // Boundary pieces of saved files outlive the neighbor they are shared with
-    const savedRanges = kept
-      .filter(path => rank.get(path) === CLAIM_RANK.saved)
+    // Boundary pieces of protected files outlive the neighbor they are shared with, unless the
+    // disk can't hold a few pieces of that one without room for all of it
+    const protectedRanges = (this.getAllocationMode() === 'full' ? [] : kept)
+      .filter(path => StorageStanding.isProtected(rank.get(path) ?? 0))
       .flatMap(path => rangeOf(path) ?? []);
     const boundary = new Set<number>();
     for (const range of pieces)
-      for (const saved of savedRanges)
+      for (const neighbor of protectedRanges)
         for (
-          let piece = Math.max(range.first, saved.first);
-          piece <= Math.min(range.last, saved.last);
+          let piece = Math.max(range.first, neighbor.first);
+          piece <= Math.min(range.last, neighbor.last);
           piece++
         )
           boundary.add(piece);
@@ -1248,6 +1413,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       items,
       physicalBytes: items.reduce((sum, storage) => sum + (storage.allocatedBytes ?? 0), 0),
       storageBudgetBytes: Number(this.maxStorageBytes),
+      storageTargetBytes: Number(this.targetStorageBytes),
       reservedBytes: Number(await this.storageRepository.getTotalReservedStorageUsage()),
       chargedBytes: Number(await this.storageRepository.getChargedStorageUsage()),
       filesystem,
@@ -1297,38 +1463,6 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     });
   }
 
-  /**
-   * Stop reserving room for files of a saved storage that nobody claims any more, such as another
-   * episode a viewer opened and left. Nothing evicts a saved storage, so that room would stay
-   * taken; what those files already hold on disk stays charged until it is reclaimed.
-   */
-  async trimSavedReservation(sourceId: number): Promise<void> {
-    await this.withAdmission(async () => {
-      const storage = await this.storageRepository.findBySourceId(sourceId);
-      const layout = storage?.encryptedLayout;
-      if (!storage?.reservedBytes || !layout) return;
-      const claims = await this.storageFiles.findLiveClaims(storage.id);
-      if (!claims.some(claim => claim.kind === 'saved')) return;
-      const plan = await this.planReclaim(storage, 0);
-      const padded =
-        this.config.getOrThrow('STORAGE_PAD_FILE_SIZES') && layout.encryptionVersion !== 1;
-      const claimed = layout.files
-        .filter(file => plan.kept.includes(file.path))
-        .reduce(
-          (total, { length }) =>
-            total + (padded ? paddedLength(length) : length) + 2 * layout.pieceLength,
-          0
-        );
-      const others = this.heldBytes(
-        storage,
-        plan,
-        layout.files.filter(file => !plan.kept.includes(file.path))
-      );
-      if (claimed + others < storage.reservedBytes)
-        await this.storageRepository.update(storage.id, { reservedBytes: claimed + others });
-    });
-  }
-
   /** The storages still holding a reservation, with their sources. */
   findReservedStorages(): Promise<Storage[]> {
     return this.storageRepository.findReserved();
@@ -1365,14 +1499,14 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   }
 
   /**
-   * Increase a row's reservation; speculative requests keep the playback reserve free, and
-   * `saved` ones keep what is never evicted within its share.
+   * Increase a row's reservation, for `claim` when given; speculative requests keep the playback
+   * reserve free.
    */
   async reserveStorage(
     sourceId: number,
     bytes: number,
     speculative = false,
-    saved = false
+    claim?: Omit<Parameters<MayGo>[0], 'storageId'>
   ): Promise<void> {
     const reselects: Storage[] = [];
     try {
@@ -1384,7 +1518,6 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
         const currentCharge = chargeOf(storage);
         const nextCharge = chargeOf({ ...storage, reservedBytes: nextReservation });
         const delta = nextCharge - currentCharge;
-        if (saved) await this.assertSavedCapacity(storage, nextCharge);
         if (delta > 0) {
           await this.cleanupWithinAdmission(
             true,
@@ -1392,7 +1525,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
             sourceId,
             speculative,
             speculative ? SPECULATIVE_EVICTION_RANK : RETAINED_EVICTION_RANK,
-            reselects
+            reselects,
+            claim && { ...claim, storageId: storage.id, bytes: delta }
           );
           await this.assertCapacity(delta, speculative);
         }
@@ -1485,6 +1619,14 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       await this.settleRemuxRoom(storage);
   }
 
+  /**
+   * No stream outlives the process serving it: forget those a previous one left counted, which
+   * would keep their source being watched forever. Called at startup, before any stream opens.
+   */
+  async resetActiveStreams(): Promise<void> {
+    await this.storageRepository.resetActiveStreams();
+  }
+
   private async withAdmission<T>(operation: () => Promise<T>): Promise<T> {
     const run = this.admissionTail.then(operation);
     this.admissionTail = run.then(
@@ -1497,7 +1639,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   /**
    * For each item, whether streaming a file of `bytes` from the source could be admitted once
    * every evictable download is freed. Live playback (an open stream or a live playback claim)
-   * and what profiles saved stay, so their charge and disk space are not available, except for
+   * stays, so its charge and disk space are not available, except for
    * playback of the sources asked about: they are one title's alternatives, so playing one
    * replaces the others (a failing source and its backup must not crowd out the rest). Admission
    * still decides when a stream starts. The
@@ -1514,9 +1656,7 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     const storages = await this.storageRepository.findAll();
     const candidates = new Set(items.map(item => item.sourceId));
     const pinned = new Set(await this.storageFiles.findPinnedStorageIds());
-    const saved = new Set(await this.storageFiles.findStorageIdsClaimed('saved'));
-    for (const storage of storages)
-      if (candidates.has(storage.sourceId) && !saved.has(storage.id)) pinned.delete(storage.id);
+    for (const storage of storages) if (candidates.has(storage.sourceId)) pinned.delete(storage.id);
     let pinnedCharge = 0;
     let evictableAllocated = 0;
     for (const storage of storages) {
@@ -1580,37 +1720,6 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       verified += Math.min(end, start + pieceLength) - Math.max(file.offset, start);
     }
     return Math.min(verified, onDisk);
-  }
-
-  /**
-   * What profiles saved is never evicted, so together it must leave the playback reserve free, or
-   * playback would stop fitting for everyone. What is saved already is refused only for growing;
-   * `path`, a file about to be claimed, counts as that only when it is saved itself, as a viewer
-   * may have reserved its room beside a saved one.
-   */
-  private async assertSavedCapacity(
-    storage: Storage | null,
-    nextCharge: number,
-    path?: string
-  ): Promise<void> {
-    const saved = new Set(await this.storageFiles.findStorageIdsClaimed('saved'));
-    if (
-      storage &&
-      saved.has(storage.id) &&
-      nextCharge <= chargeOf(storage) &&
-      (path === undefined ||
-        (await this.storageFiles.findLiveClaims(storage.id)).some(
-          claim => claim.kind === 'saved' && claim.path === path
-        ))
-    )
-      return;
-    const others = (await this.storageRepository.findAll()).reduce(
-      (total, item) =>
-        saved.has(item.id) && item.id !== storage?.id ? total + chargeOf(item) : total,
-      0
-    );
-    if (BigInt(others + nextCharge) + this.playbackReserveBytes > this.maxStorageBytes)
-      throw new Error('Insufficient storage capacity');
   }
 
   private async assertCapacity(bytes: number, preservePlaybackReserve = false): Promise<void> {
@@ -1757,10 +1866,68 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
   }
 
   /**
+   * One step of bringing downloads back to their target, and then each pool to its maximum: frees
+   * about `TRIM_STEP_BYTES`, and returns what it freed, 0 once nothing more may go. Gentle: nothing
+   * used after `unusedSince`, and no pool goes below its guarantee. Over the limit itself (it was
+   * lowered), anything that isn't being watched goes. A step at a time, so whoever presses Watch
+   * meanwhile doesn't wait for all of it.
+   */
+  async trimStorage(unusedSince: Date): Promise<number> {
+    const skipped = new Set<number>();
+    for (;;) {
+      const reselects: Storage[] = [];
+      try {
+        const freed = await this.withAdmission(() =>
+          this.trimWithinAdmission(unusedSince, skipped, reselects)
+        );
+        if (freed === null) return 0;
+        if (freed > 0) return freed;
+      } finally {
+        this.reselectAfterAdmission(reselects);
+      }
+    }
+  }
+
+  /** Null when there is nothing to trim, or nothing left that may go. */
+  private async trimWithinAdmission(
+    unusedSince: Date,
+    skipped: Set<number>,
+    reselects: Storage[]
+  ): Promise<number | null> {
+    const used = await this.storageRepository.getChargedStorageUsage();
+    const overLimit = used > this.maxStorageBytes;
+    const missing = used - (overLimit ? this.maxStorageBytes : this.targetStorageBytes);
+    const plan = (bytes: bigint, reason?: TrimReason) =>
+      this.planEviction(
+        bytes < TRIM_STEP_BYTES ? bytes : TRIM_STEP_BYTES,
+        undefined,
+        reason ? SPECULATIVE_EVICTION_RANK : OVER_LIMIT_EVICTION_RANK,
+        skipped,
+        reason,
+        reason && unusedSince
+      );
+    let evictions: Eviction[] = [];
+    if (missing > 0n) ({ evictions } = await plan(missing, overLimit ? undefined : 'target'));
+    // Stops by itself, once every pool is within its maximum
+    if (!evictions.length) ({ evictions } = await plan(TRIM_STEP_BYTES, 'maximum'));
+    if (!evictions.length) return null;
+    for (const { id, mayGo } of evictions) {
+      skipped.add(id);
+      const storage = await this.storageRepository.findById(id);
+      if (!storage || this.isBusy(storage.sourceId)) continue;
+      const { reselect } = await this.reclaimFilesDeferred(storage.sourceId, mayGo, true);
+      if (reselect) reselects.push(reselect);
+    }
+    const left = await this.storageRepository.getChargedStorageUsage();
+    return used > left ? Number(used - left) : 0;
+  }
+
+  /**
    * Free storage, least protected first, until the request fits: file by file where a storage also
    * holds stronger claims, whole storage once nothing stronger is left. `maxClaimRank` bounds
    * which files may go: 0 only unclaimed files, higher ranks also files whose strongest live
-   * claim is that weak (see CLAIM_RANK). Live playback claims and active streams are never evicted.
+   * claim is that weak (see `StorageStanding`, which tells whose files go first; `request`
+   * is who asks). Live playback claims and active streams are never evicted.
    */
   private async cleanupWithinAdmission(
     canCleanEverything: boolean,
@@ -1768,7 +1935,8 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     excludeSourceId: number | undefined,
     preservePlaybackReserve: boolean,
     maxClaimRank: number,
-    reselects: Storage[]
+    reselects: Storage[],
+    request?: RoomRequest
   ): Promise<void> {
     let currentUsage = await this.storageRepository.getChargedStorageUsage();
     const requested = BigInt(additionalBytes);
@@ -1782,8 +1950,15 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
       if (excluded + requested + reserve > this.maxStorageBytes)
         throw new Error('Insufficient storage capacity');
       const missing = currentUsage + requested + reserve - this.maxStorageBytes;
-      if (!(await this.canReclaim(missing, excludeSourceId, maxClaimRank)))
-        throw new Error('Insufficient storage capacity');
+      // Asked before anything goes: a request that can't fit must not cost the others their files
+      const { freed } = await this.planEviction(
+        missing,
+        excludeSourceId,
+        maxClaimRank,
+        new Set(),
+        request
+      );
+      if (freed < missing) throw new Error('Insufficient storage capacity');
     }
 
     logger.warn(
@@ -1797,56 +1972,74 @@ export class StorageService extends (EventEmitter as new () => TypedEmitter<{
     let cleanupAttempts = 0;
     let totalCleanedUp = 0n;
 
-    while (
-      currentUsage + requested + reserve > this.maxStorageBytes &&
-      cleanupAttempts < maxCleanupAttempts
-    ) {
-      let outcome: StorageReclaimResult | null = null;
-      for (const candidateId of await this.storageFiles.findIdleStorageIds(excludeSourceId)) {
+    const missing = () => currentUsage + requested + reserve - this.maxStorageBytes;
+    /** Storages that turned out to have nothing to give. */
+    const skipped = new Set<number>();
+    let stopped = false;
+
+    // Planned again when what went held less than expected
+    while (!stopped && missing() > 0n && cleanupAttempts < maxCleanupAttempts) {
+      const { evictions } = await this.planEviction(
+        missing(),
+        excludeSourceId,
+        maxClaimRank,
+        skipped,
+        request
+      );
+      if (!evictions.length) {
+        logger.warn('StorageService', 'No reclaimable storage found');
+        break;
+      }
+      for (const { id: candidateId, mayGo } of evictions) {
+        if (missing() <= 0n || cleanupAttempts >= maxCleanupAttempts) break;
         const candidate = await this.storageRepository.findById(candidateId);
-        if (!candidate) continue;
+        if (!candidate) {
+          skipped.add(candidateId);
+          continue;
+        }
         // During periodic cleanup, avoid deleting the last storage record
         const allowRemoval =
           canCleanEverything || (await this.storageRepository.getStorageCount()) > 1;
         // Checked in the same step as its lock is taken
-        if (this.isBusy(candidate.sourceId)) continue;
-        const { result, reselect } = await this.reclaimFilesDeferred(
+        if (this.isBusy(candidate.sourceId)) {
+          // Planned again once it is free; counted, so one that keeps turning busy ends this
+          cleanupAttempts++;
+          continue;
+        }
+        skipped.add(candidateId);
+        const { result: outcome, reselect } = await this.reclaimFilesDeferred(
           candidate.sourceId,
-          maxClaimRank,
+          mayGo,
           allowRemoval
         );
         if (reselect) reselects.push(reselect);
-        if (['nothing', 'not_found', 'active_playback'].includes(result.status)) continue;
-        outcome = result;
-        break;
-      }
-      if (!outcome) {
-        logger.warn('StorageService', 'No reclaimable storage found');
-        break;
-      }
-      if (outcome.status === 'kept_last') {
-        logger.info(
-          'StorageService',
-          'Stopping periodic cleanup to avoid deleting the last storage record'
-        );
-        break;
-      }
-      if (outcome.status === 'cleanup_failed') {
-        logger.warn('StorageService', 'Failed to free the least protected storage');
-        // If we can't free this record, we can't continue since it's the most stale
-        break;
-      }
-      if (outcome.status === 'removed' || outcome.status === 'reclaimed') {
-        totalCleanedUp += BigInt(outcome.bytes);
-        logger.info(
-          'StorageService',
-          `${outcome.status === 'removed' ? 'Removed' : 'Reclaimed files of'} storage (${humanReadableBytes(outcome.bytes)})`
-        );
+        if (outcome.status === 'kept_last') {
+          logger.info(
+            'StorageService',
+            'Stopping periodic cleanup to avoid deleting the last storage record'
+          );
+          stopped = true;
+          break;
+        }
+        if (outcome.status === 'cleanup_failed') {
+          logger.warn('StorageService', 'Failed to free the least protected storage');
+          // If we can't free this record, we can't continue since it's the most stale
+          stopped = true;
+          break;
+        }
+        if (outcome.status !== 'removed' && outcome.status !== 'reclaimed') continue;
         // Recalculate current usage to get accurate state
+        const usageBefore = currentUsage;
         currentUsage = await this.storageRepository.getChargedStorageUsage();
+        // What it gave back: a partial download holds less than the size of its files
+        const freed = usageBefore > currentUsage ? usageBefore - currentUsage : 0n;
+        totalCleanedUp += freed;
+        logger.info(
+          'StorageService',
+          `${outcome.status === 'removed' ? 'Removed' : 'Reclaimed files of'} storage (${humanReadableBytes(freed)})`
+        );
+        cleanupAttempts++;
       }
-
-      cleanupAttempts++;
     }
 
     if (cleanupAttempts >= maxCleanupAttempts) {

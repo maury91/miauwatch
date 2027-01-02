@@ -33,9 +33,9 @@ export class ProfileInvitation {
   @Column({ type: 'varchar', nullable: true })
   email: string | null;
 
-  /** The new profile's storage quota (see `User`). */
-  @Column({ type: 'integer', nullable: true })
-  storageQuotaBytes: number | null;
+  /** The new profile's storage pool; the one that is the default by then when null. */
+  @Column({ type: 'varchar', nullable: true })
+  storagePoolId: string | null;
 
   /** Whether the new profile may keep titles on the server. */
   @Column({ default: true })

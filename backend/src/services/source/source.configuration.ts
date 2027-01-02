@@ -64,6 +64,24 @@ export const sourceConfigurationDefinition = serviceConfiguration({
       example: '3d',
       transform: transforms.time(['h', 'd']),
     }),
+    DOWNLOAD_WATCHED_AFTER: variable({
+      description:
+        'How long a download stays once everyone who started it has finished it; downloads on a watchlist stay',
+      required: false,
+      advanced: true,
+      defaultValue: '2d',
+      example: '2d',
+      transform: transforms.time(['h', 'd']),
+    }),
+    DOWNLOAD_BARELY_WATCHED_AFTER: variable({
+      description:
+        'How long a download stays once whoever started it left in the first 10% and did not come back; downloads on a watchlist stay',
+      required: false,
+      advanced: true,
+      defaultValue: '2d',
+      example: '2d',
+      transform: transforms.time(['h', 'd']),
+    }),
     DOWNLOAD_ABANDONED_AFTER: variable({
       description:
         'How long a download waits, with nobody playing or starting any of its titles, before it is deleted; downloads on a watchlist stay',

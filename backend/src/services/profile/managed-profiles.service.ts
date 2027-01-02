@@ -10,14 +10,9 @@ import type {
   ProfileDeletionPreview,
 } from '@mytypes/managed-profile.types';
 import type { AuditLogCursor } from '@repositories/audit-log.repository';
-import {
-  chargeOf,
-  isCharged,
-  type ProfileLibraryRepository,
-} from '@repositories/profile-library.repository';
 import { toUserDto } from '@services/auth/user-dto.util';
-import type { ProfileLibraryService } from '@services/library/profile-library.service';
 import type { StorageRequestsService } from '@services/library/storage-requests.service';
+import type { UserStorageService } from '@services/library/user-storage.service';
 import type { ListClientService } from '@services/list/list-client.service';
 import type { AuditLogService } from '@services/security/audit-log.service';
 
@@ -36,7 +31,7 @@ export function toManagedProfile(user: User): ManagedProfile {
     statusChangedAt: user.statusChangedAt?.toISOString() ?? null,
     purgeAfter: user.purgeAfter?.toISOString() ?? null,
     createdAt: user.createdAt.toISOString(),
-    storageQuotaBytes: user.storageQuotaBytes ?? null,
+    storagePoolId: user.storagePoolId ?? null,
     canDownload: user.canDownload ?? true,
     canUseAiSubtitles: user.canUseAiSubtitles ?? true,
   };
@@ -51,17 +46,16 @@ export class ManagedProfilesService {
       'getTraktAssociation' | 'getTraktConnections' | 'isReady'
     >,
     private readonly auditLogService: Pick<AuditLogService, 'flush'>,
-    private readonly library: Pick<ProfileLibraryRepository, 'findByUser' | 'usages'>,
-    private readonly keeping: Pick<ProfileLibraryService, 'reclaimable'>,
+    private readonly storage: Pick<UserStorageService, 'holdings'>,
     private readonly requests: Pick<StorageRequestsService, 'openByProfile'>
   ) {}
 
   async list(): Promise<ManagedProfileListItem[]> {
     const users = this.db.getUserRepository();
-    const [profiles, lastActive, usages, requests, trakt] = await Promise.all([
+    const [profiles, lastActive, holdings, requests, trakt] = await Promise.all([
       users.findAll(),
       users.findLastActive(),
-      this.library.usages(),
+      this.storage.holdings(),
       this.requests.openByProfile(),
       this.traktStates(),
     ]);
@@ -70,7 +64,7 @@ export class ManagedProfilesService {
       return {
         ...toManagedProfile(user),
         lastActiveAt: at === undefined ? null : new Date(at).toISOString(),
-        storageUsedBytes: usages.get(user.id) ?? 0,
+        storageUsedBytes: holdings.usage(user.id),
         storageRequest: requests.get(user.id) ?? null,
         // Nothing is said of those Trakt is paused for
         trakt: trakt && user.status === 'active' ? (trakt.get(user.id) ?? 'not_connected') : null,
@@ -97,20 +91,20 @@ export class ManagedProfilesService {
   async deletionPreview(id: string): Promise<ProfileDeletionPreview | null> {
     const users = this.db.getUserRepository();
     if (!(await users.findById(id))) return null;
-    const [data, items, traktConnected] = await Promise.all([
+    const [data, holdings, traktConnected] = await Promise.all([
       users.countData(id),
-      this.library.findByUser(id),
+      this.storage.holdings(),
       this.lists.getTraktAssociation(id).then(
         association => association.connected,
         () => null
       ),
     ]);
-    const kept = items.filter(isCharged);
+    const titles = new Set(holdings.ofUser(id).map(hold => hold.playableKey));
     return {
       ...data,
-      library: kept.length,
-      libraryBytes: chargeOf(kept),
-      reclaimableBytes: await this.keeping.reclaimable(id, kept),
+      library: titles.size,
+      libraryBytes: holdings.usage(id),
+      reclaimableBytes: holdings.freedBy(id, titles).soleBytes,
       traktConnected,
     };
   }

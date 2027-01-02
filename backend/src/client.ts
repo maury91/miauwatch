@@ -46,4 +46,5 @@ export type * from './types/progress.types';
 export type * from './types/ratings.types';
 export type * from './types/search.types';
 export type * from './types/storage.types';
+export type * from './types/storage-pool.types';
 export type * from './types/user.types';

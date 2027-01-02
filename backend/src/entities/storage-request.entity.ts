@@ -29,10 +29,6 @@ export class StorageRequest {
   @JoinColumn({ name: 'userId' })
   user: Relation<User>;
 
-  /** The quota the profile would like. */
-  @Column({ type: 'integer' })
-  requestedBytes: number;
-
   @Column({
     type: 'varchar',
     name: 'm',

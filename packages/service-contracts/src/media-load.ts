@@ -74,11 +74,8 @@ export interface TargetRef {
   durationSeconds?: number;
 }
 
-/**
- * Why a file of a stored source is wanted. `saved` (since 1.9): a profile keeps it, so nothing
- * evicts it; a service before 1.9 would take it for unclaimed.
- */
-export type ClaimKind = 'playback' | 'prefetch' | 'saved' | 'warmup' | 'watched' | 'watchlist';
+/** Why a file of a stored source is wanted. */
+export type ClaimKind = 'playback' | 'prefetch' | 'warmup' | 'watched' | 'watchlist';
 
 /** One live claim on a file, as `listClaims` reports it. */
 export interface ClaimRecord {
@@ -303,7 +300,10 @@ export interface StorageItem {
 export interface StorageInventory {
   items: StorageItem[];
   physicalBytes: number | null;
+  /** The most downloads may take. */
   storageBudgetBytes: number;
+  /** What downloads settle at, at most the budget and equal to it without a target. Since 1.11. */
+  storageTargetBytes?: number;
   reservedBytes: number;
   chargedBytes: number;
   /**
@@ -356,6 +356,27 @@ export function raceSizeOf(ownerKey: string): number | null {
   const size = Number.parseInt(ownerKey.slice(RACE_CLAIM_PREFIX.length), 10);
   return size >= 1 ? size : null;
 }
+
+/**
+ * Users who share storage. A file held for users of several pools counts for the highest. When the
+ * server is full, the lowest pool makes room first, down to what it is guaranteed.
+ */
+export interface StoragePool {
+  userIds: string[];
+  /** What is beyond this is trimmed, also while the server has room; null for no maximum. */
+  maxBytes: number | null;
+  /** What the other pools can't take from it, and watching in it may take back from them. */
+  guaranteedBytes: number;
+}
+
+const USER_CLAIM = /^(?:user|next|library):([^:]+):/;
+
+/**
+ * The user a claim is held for, by its owner key: `user:<id>:…` (watched), `next:<id>:…` (the next
+ * episode) and `library:<id>:…` (their watchlist). Null for claims that are nobody's in particular.
+ */
+export const userOfClaim = (ownerKey: string): string | null =>
+  USER_CLAIM.exec(ownerKey)?.[1] ?? null;
 
 /**
  * Whether playback from `startSeconds` can run to `endSeconds` on verified bytes alone, by the
@@ -636,7 +657,7 @@ export function syncKey(request: SyncRequest): string {
 /** A remux file name that is not part of the remux. */
 export type RemuxReadError = MediaLoadError | 'remux_not_found';
 
-export const mediaLoad = contract('media-load', '1.9', {
+export const mediaLoad = contract('media-load', '1.12', {
   /**
    * The key that encrypts media and the service's records (the backend's `SOURCE_SECURITY_KEY`).
    * The host sends it on every connection, before the configuration; engine calls wait for it.
@@ -689,6 +710,15 @@ export const mediaLoad = contract('media-load', '1.9', {
    * how far each file is. Subtitle files kept beside a video repeat its claims.
    */
   listClaims: call<{ kinds: ClaimKind[]; ownerPrefix?: string }, ClaimRecord[]>({ since: 9 }),
+  /**
+   * The pools users share storage in, the highest first (see `StoragePool` and `userOfClaim`).
+   * Replaces the pools before and is remembered across restarts. Since 1.12.
+   */
+  setStoragePools: call<{ pools: StoragePool[] }, void>({ since: 12 }),
+  /** Since 1.10; has no effect since 1.12, which goes by pools. */
+  setStorageLimits: call<{ limits: Array<{ userId: string; bytes: number | null }> }, void>({
+    since: 10,
+  }),
 
   warmSource: call<
     { target: TargetRef; targetBytes: number; leaseKey: string; startFraction?: number },
@@ -744,6 +774,13 @@ export const mediaLoad = contract('media-load', '1.9', {
     SourceInput & { allowClaims?: ClaimKind[]; unusedSince?: string; unclaimedSince?: string },
     StorageRemovalResult
   >(),
+  /**
+   * One step of bringing downloads back to the storage target, and each pool to its maximum (since
+   * 1.12): removes the least needed, never what was used after `unusedSince` (an ISO date), is
+   * played, or is guaranteed to a pool. Over the threshold itself, whatever isn't being played may go. `bytes` is what it freed: call it
+   * again until that is 0.
+   */
+  trimStorage: call<{ unusedSince: string }, { bytes: number }>({ since: 11 }),
 
   /** The verified pieces of stored sources; `piecesChanged` reports every change after this. */
   storageBitfields: call<{ sourceIds: number[] }, StorageBitfield[]>({ since: 1 }),

@@ -18,6 +18,7 @@ import type {
   PasswordResetLink,
 } from '@mytypes/profile-link.types';
 import type { AvatarLook } from '@mytypes/user.types';
+import { defaultPoolId, requirePool } from '@repositories/storage-pool.repository';
 import { randomAvatar } from '@services/profile/random-avatar.util';
 import type { AuditLogService } from '@services/security/audit-log.service';
 import { hashToken } from '@utils/token-hash.util';
@@ -36,7 +37,8 @@ export interface InvitationDetails {
   label?: string | null;
   email?: string | null;
   expiresInDays?: number;
-  storageQuotaBytes?: number | null;
+  /** The pool it joins; null for the one new profiles join. */
+  storagePoolId?: string | null;
   canDownload?: boolean;
   canUseAiSubtitles?: boolean;
 }
@@ -96,7 +98,7 @@ export class ProfileLinksService {
       label = null,
       email = null,
       expiresInDays = DEFAULT_INVITATION_DAYS,
-      storageQuotaBytes = null,
+      storagePoolId = null,
       canDownload = true,
       canUseAiSubtitles = true,
     }: InvitationDetails,
@@ -106,12 +108,13 @@ export class ProfileLinksService {
     const invitation = await this.options.db.transaction(async em => {
       await requireAdministrator(em, actor);
       if (email) await requireFreeEmail(em, email);
+      if (storagePoolId) await requirePool(em, storagePoolId);
       return em.save(
         em.create(ProfileInvitation, {
           tokenHash: hashToken(token),
           label,
           email,
-          storageQuotaBytes,
+          storagePoolId,
           canDownload,
           canUseAiSubtitles,
           expiresAt: inDays(expiresInDays),
@@ -130,7 +133,7 @@ export class ProfileLinksService {
       label,
       email,
       expiresInDays,
-      storageQuotaBytes,
+      storagePoolId,
       canDownload,
       canUseAiSubtitles,
     }: InvitationDetails,
@@ -138,11 +141,12 @@ export class ProfileLinksService {
   ): Promise<Invitation | null> {
     const invitation = await this.change(id, actor, ['pending'], async (em, current) => {
       if (email && email !== current.email) await requireFreeEmail(em, email);
+      if (storagePoolId) await requirePool(em, storagePoolId);
       return {
         ...(label !== undefined && { label }),
         ...(email !== undefined && { email }),
         ...(expiresInDays !== undefined && { expiresAt: inDays(expiresInDays) }),
-        ...(storageQuotaBytes !== undefined && { storageQuotaBytes }),
+        ...(storagePoolId !== undefined && { storagePoolId }),
         ...(canDownload !== undefined && { canDownload }),
         ...(canUseAiSubtitles !== undefined && { canUseAiSubtitles }),
       };
@@ -213,7 +217,7 @@ export class ProfileLinksService {
           avatar: avatar ?? randomAvatar(),
           // Never from the request: a link can't make an administrator
           role: UserRole.USER,
-          storageQuotaBytes: invitation.storageQuotaBytes,
+          storagePoolId: invitation.storagePoolId ?? (await defaultPoolId(em)),
           canDownload: invitation.canDownload,
           canUseAiSubtitles: invitation.canUseAiSubtitles,
         })
@@ -421,7 +425,7 @@ const toInvitation = (invitation: ProfileInvitation): Invitation => ({
   id: invitation.id,
   label: invitation.label,
   email: invitation.email,
-  storageQuotaBytes: invitation.storageQuotaBytes ?? null,
+  storagePoolId: invitation.storagePoolId ?? null,
   canDownload: invitation.canDownload ?? true,
   canUseAiSubtitles: invitation.canUseAiSubtitles ?? true,
   state: invitationState(invitation),

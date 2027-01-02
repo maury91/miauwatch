@@ -134,4 +134,6 @@ export const migrations: string[] = [
     uploaded INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE vpn_minute (at INTEGER PRIMARY KEY, state TEXT NOT NULL);`,
+  // Titles are no longer kept for good: saved files are like any other that nobody asks for.
+  `DELETE FROM storage_file_claim WHERE kind = 'saved';`,
 ];

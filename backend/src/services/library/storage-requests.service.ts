@@ -7,6 +7,7 @@ import { User, UserRole } from '@entities/user.entity';
 import { HttpError } from '@errors/http.error';
 import type { OpenStorageRequest } from '@mytypes/library.types';
 import type { ProfileAction } from '@mytypes/managed-profile.types';
+import { requirePool } from '@repositories/storage-pool.repository';
 import type { LifecycleActor } from '@services/auth/account-lifecycle.service';
 import type { NotificationService } from '@services/notifications/notification.service';
 import type { AuditLogService } from '@services/security/audit-log.service';
@@ -15,13 +16,14 @@ export interface StorageRequestsServiceOptions {
   db: Pick<Database, 'getRepository' | 'transaction'>;
   notifications: Pick<NotificationService, 'aboutStorage'>;
   auditLogService: Pick<AuditLogService, 'logSecurityEvent'>;
-  /** A profile was given another quota: copies that wait may start. */
+  /** Whether the profile shares a limited space. */
+  isLimited: (userId: string) => Promise<boolean>;
+  /** A profile was given more room: copies that wait may start. */
   onStorageChanged: (userId: string) => void;
 }
 
 const toOpenRequest = (request: StorageRequest): OpenStorageRequest => ({
   id: request.id,
-  requestedBytes: request.requestedBytes,
   message: request.message,
   createdAt: request.createdAt.toISOString(),
 });
@@ -46,20 +48,15 @@ export class StorageRequestsService {
     return new Map(requests.map(request => [request.userId, toOpenRequest(request)]));
   }
 
-  /** Ask for a larger quota; asking again changes the open request. */
-  async ask(
-    userId: string,
-    requestedBytes: number,
-    message: string | null
-  ): Promise<OpenStorageRequest> {
+  /** Ask for more space; asking again changes the open request. */
+  async ask(userId: string, message: string | null): Promise<OpenStorageRequest> {
+    if (!(await this.options.isLimited(userId)))
+      throw new HttpError(409, 'Your storage has no limit', { code: 'no_limit' });
     const request = await this.options.db.transaction(async em => {
       const user = await em.findOneByOrFail(User, { id: userId });
-      const quota = user.storageQuotaBytes;
-      if (quota === null || quota === undefined || requestedBytes <= quota)
-        throw new HttpError(409, 'Ask for more storage than you have', { code: 'not_more' });
       const existing = await em.findOneBy(StorageRequest, { userId, state: 'open' });
       const saved = await em.save(
-        em.create(StorageRequest, { ...existing, userId, requestedBytes, message, state: 'open' })
+        em.create(StorageRequest, { ...existing, userId, message, state: 'open' })
       );
       if (!existing) {
         const administrators = await em.find(User, {
@@ -78,15 +75,19 @@ export class StorageRequestsService {
     return toOpenRequest(request);
   }
 
-  /** Give the profile a quota, answering this request with yes; false when it isn't open. */
+  /**
+   * Put the profile in this pool (its own, when that got more room), answering this request with
+   * yes; false when it isn't open.
+   */
   approve(
     userId: string,
     requestId: string,
-    storageQuotaBytes: number | null,
+    storagePoolId: string,
     actor: LifecycleActor
   ): Promise<boolean> {
     return this.answer(userId, requestId, actor, 'approved', async em => {
-      await em.update(User, userId, { storageQuotaBytes });
+      await requirePool(em, storagePoolId);
+      await em.update(User, userId, { storagePoolId });
     });
   }
 
